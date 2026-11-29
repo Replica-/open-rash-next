@@ -5036,7 +5036,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         for (ks = 0; ks < g_c.n; ks++) if (g_c.piece[ks].layout == 2 && (ks == 0 || g_c.piece[ks - 1].layout != 2)) { int kj = ks; while (kj < g_c.n && g_c.piece[kj].layout == 2) kj++;
             for (k = ks; k < kj; k += 5) { const C3Frame *a = &g_c.frame[k], *b = &g_c.frameB[k]; double d = (b->x - a->x) * cos(a->heading) - (b->z - a->z) * sin(a->heading), m = 1e30; int mj = -1;
                 for (j = ks - 60 > 0 ? ks - 60 : 0; j < kj + 60 && j <= g_c.n; j++) { double dx = b->x - g_c.frame[j].x, dz = b->z - g_c.frame[j].z, e = sqrt(dx * dx + dz * dz); if (e < m) { m = e; mj = j; } }
-                LOG("forkdump %d..%d piece %d: B right of A %.0f, nearest A %d at %.0f (B wL %d wR %d, A wR %d) dead %d", ks, kj, k, d, mj, m, g_c.piece[k].halfB.outerL, g_c.piece[k].halfB.outerR, g_c.piece[k].halfA.outerR, g_c.bdead[k]); } }
+                LOG("forkdump %d..%d piece %d: B right of A %.0f, nearest A %d at %.0f (B wL %d wR %d, A wR %d) dead %d fit %d", ks, kj, k, d, mj, m, g_c.piece[k].halfB.outerL, g_c.piece[k].halfB.outerR, g_c.piece[k].halfA.outerR, g_c.bdead[k], g_c.bfit ? g_c.bfit[k] : -1); } }
         LOG("forkdump done"); }
     if (getenv("CE_DUMP") && g_open) { int k0 = 0, k1 = 0, k, hh, sd, c; sscanf(getenv("CE_DUMP"), "%d %d", &k0, &k1);   /* (tests: "<from> <to>": each piece's cells, bands, kinds, widths) */
         for (k = k0; k <= k1 && k < g_c.n && k < g_ra.next; k++) for (hh = 0; hh < (g_c.piece[k].layout == 2 ? 2 : 1); hh++) for (sd = 0; sd < 2; sd++) { char b[400], *w = b; RrcExtra *x = &g_ra.ext[k]; const RoadSection *s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA;

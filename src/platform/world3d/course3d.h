@@ -186,6 +186,7 @@ static void C3_PushB(C3Course *c, int ks, int kb, int tail, int midOnly)   /* (m
     for (i = 0; i <= n; i++) {   /* push(i) = max over j of need(j) faded by the distance |i - j| (smooth step) */
         double best = 0;
         for (j = i - C3_PUSHFADE; j <= i + C3_PUSHFADE; j++) { double f, t; if (j < 0 || j > n || need[j] <= 0) continue; t = 1.0 - fabs((double)(i - j)) / C3_PUSHFADE; f = t * t * (3 - 2 * t); if (need[j] * f > best) best = need[j] * f; }
+        if (midOnly) { double e = (i < n - i ? i : n - i) / (double)(2 * C3_SEPK); if (e > 1) e = 1; best *= e * e * (3 - 2 * e); }   /* (a fitted fork: nothing at its ends - they meet A) */
         push[i] = best;
     }
     for (i = 1; i < n; i++) {   /* (B's first / last frame stay A's / the join) */
@@ -2928,7 +2929,7 @@ static double C3_FitMid(const C3Course *c, int k, int h)   /* where half h ends:
 static int C3_FitInner(const C3Course *c, int k, int h)   /* the side of half h facing the other half on a bfit fork (0 left, 1 right), -1 none */
 {
     int j; double d;
-    if (k < 0 || k > c->n || !c->bfit || !c->bfit[k] || !c->frameB || (c->piece[k < c->n ? k : c->n - 1].layout != 2 && (k < 1 || c->piece[k - 1].layout != 2))) return -1;   /* (the join's
+    if (c->forkPick || k < 0 || k > c->n || !c->bfit || !c->bfit[k] || !c->frameB || (c->piece[k < c->n ? k : c->n - 1].layout != 2 && (k < 1 || c->piece[k - 1].layout != 2))) return -1;   /* (the join's
                                                                                      row too: the last split piece's end) */
     for (j = k, d = C3_FitD(c, k); fabs(d) < 50 && j < c->n && c->bfit[j + 1] && j < k + 200; j++) d = C3_FitD(c, j + 1);   /* (at the fork the two lie on one line:
                                                                                      the side B parts to, a few pieces on - not the rounding's sign there) */
@@ -2949,7 +2950,8 @@ static void C3_ForkMid(const C3Course *c, int k, float *out)
 static void C3_InnerClamp(const C3Course *c, int k, int h, C3Row *r)
 {
     int i;
-    if (c->bfit && c->bfit[k] && c->frameB && k <= c->n) {   /* (B's lanes beside A's - courseedit.c PlanForkLanes: the roads touch at the fork, each one's inner side opening
+    if (c->bfit && c->bfit[k] && c->frameB && k <= c->n && !c->forkPick) {   /* (forks off: B is never built - A's inner side whole, not cut at the line to B: the hole at Sierra's
+                                                               first fork, RESUME open item 1) */   /* (B's lanes beside A's - courseedit.c PlanForkLanes: the roads touch at the fork, each one's inner side opening
                                                                out to the line between them as they part - no median: a filler strip near the ends only left a wedge where it began) */   /* (a fork made to come back beside A: the halves meet half way - user, 2026-11-21 "the forks need to be able to work
                                                                together so they dont produce this type of artifacting".  At the fork both lie on one line: A keeps the road's left
                                                                half, B its right; as they part, each one's inner side opens out to the line between them, at its height there) */

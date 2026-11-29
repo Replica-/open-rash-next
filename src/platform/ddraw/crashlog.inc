@@ -171,11 +171,16 @@ static LONG WINAPI CrashVeh(EXCEPTION_POINTERS *ep)
     {   CONTEXT *c = ep->ContextRecord; DWORD a = g_watchAddr; LONG i = InterlockedIncrement(&g_wn) - 1; WatchHit *h = &g_wring[i & 63];
         h->eip = c->Eip; h->addr = *(DWORD *)(a - 4); h->val = *(DWORD *)a; h->esp = c->Esp; c->Dr6 = 0; return EXCEPTION_CONTINUE_EXECUTION;
     }
+    if (code == EXCEPTION_ACCESS_VIOLATION) {   /* (an IsBad*Ptr probe faulting inside KERNEL32 - meant to: not logged.  They filled the file with 40 MB over the runs) */
+        static DWORD pr[4]; static int got; int i;
+        if (!got) { HMODULE k = GetModuleHandleA("kernel32.dll"); static const char *const nm[4] = { "IsBadReadPtr", "IsBadWritePtr", "IsBadCodePtr", "IsBadStringPtrA" };
+            for (i = 0; i < 4; i++) pr[i] = k ? (DWORD)(size_t)GetProcAddress(k, nm[i]) : 0; got = 1; }
+        for (i = 0; i < 4; i++) if (pr[i] && ep->ContextRecord->Eip >= pr[i] && ep->ContextRecord->Eip < pr[i] + 0x200) return EXCEPTION_CONTINUE_SEARCH; }
     if ((code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION || code == EXCEPTION_PRIV_INSTRUCTION || code == EXCEPTION_IN_PAGE_ERROR) && InterlockedIncrement(&n) <= 200)
     {   char *fn = getenv("RR_CRASH"), path[MAX_PATH], sym[300], rs[300]; FILE *f; CONTEXT *c = ep->ContextRecord; DWORD ret = 0; sym[0] = 0;
         _snprintf(path, sizeof path, "%s.av.txt", (fn && *fn) ? fn : "crash.txt"); path[sizeof path - 1] = 0;
         if (!IsBadReadPtr((void *)c->Esp, 4)) ret = *(DWORD *)c->Esp;
-        f = fopen(path, "a");
+        f = fopen(path, n == 1 ? "w" : "a");   /* (this run's lines only: it was appended to run after run) */
         if (f)
         {   char mod[MAX_PATH] = ""; HMODULE hm = NULL; if (!MapSym(c->Eip, sym, sizeof sym) && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(size_t)c->Eip, &hm) && hm) { char *b; GetModuleFileNameA(hm, mod, sizeof mod); b = strrchr(mod, 0x5C); _snprintf(sym, sizeof sym - 1, "(%s+%x)", b ? b + 1 : mod, (unsigned)(c->Eip - (size_t)hm)); sym[sizeof sym - 1] = 0; }
             fprintf(f, "#%ld code=%08x eip=%08x %s", n, (unsigned)code, (unsigned)c->Eip, sym[0] ? sym : "(not in game code)");

@@ -21,7 +21,8 @@
 #define HR_TEX 384                  /* textures (one per picture and colours; ~0.7 MB each with its mip levels), reused after 120 scenes unused */
 #define HR_LOADED 96                /* pictures held decoded, ~0.6 MB each (a 32-bit process: the least recently used is dropped, read again when needed) */
 #define HR_RIDERS 128
-typedef struct HrPic { int w, h, ox, oy; DWORD *px; BYTE *lab; int bad; unsigned used; } HrPic;   /* w, h, ox, oy in sprite pixels; px / lab: 4w x 4h */
+#define HR_FOOTREF (-26.9)          /* (HrQuad: the upright pose's tyre this many road units from the road line W3OrigAt gives) */
+typedef struct HrPic { int w, h, ox, oy; DWORD *px; BYTE *lab; int bad; unsigned used; int foot; } HrPic;   /* (foot: 1 + the lowest opaque row of px under its middle - the tyre; 0 not known) */   /* w, h, ox, oy in sprite pixels; px / lab: 4w x 4h */
 static int RcPartPick(int part, unsigned *rgb);   /* ridercol.inc */
 typedef struct HrMid { short a, b, n; HrPic pic[3]; } HrMid;
 typedef struct HrTex { GpuTex t; DWORD key; } HrTex;
@@ -243,12 +244,6 @@ static int HrQuad(const RrGpuQuad *q)
     if (ch || (g_gpuFrame & 15) == 0) HrPrefetch(q->riderSprite, c);
     if (!tx) return 0;   /* (not ready yet: the game's tile this frame) */
     q2 = *q;
-    {   /* the tuck poses on the road (user, 2026-11-27: "the bike is abit floating off the floor when turning"): the game draws 252 / 253 with the tyre 4 units over
-           where the upright pose (3) has it - measured with RR_W3LOGBIKE=2 (world3d.inc W3MapObj: the bottom corners' heights - 3: -26, 252: -22, 253's tyre -22);
-           unseen on the original's small picture, a gap under the 4x one.  Lowered by it (test switch RR_HRDROP=0: as the game has them) */
-        static const struct { short spr; float drop; } t[] = { { 252, 4 }, { 253, 4 } }; static int on = -1; double ocx, ory, osc; int i;
-        if (on < 0) { const char *e = getenv("RR_HRDROP"); on = !(e && *e == '0'); }
-        for (i = 0; on && i < (int)(sizeof t / sizeof t[0]); i++) if (q->riderSprite == t[i].spr && W3OrigAt(q->objDepth, &ocx, &ory, &osc)) for (k = 0; k < 4; k++) q2.y[k] += (float)(t[i].drop * osc); }
     if (p->ox || p->oy || p->w != q->w || p->h != q->h) {   /* an in-between on its canvas: the quad extended over it (bilinear in the tile's texel coordinates) */
         float uL = q->u[0], uR = q->u[0], vT = q->v[0], vB = q->v[0], du, dv;
         for (k = 1; k < 4; k++) { if (q->u[k] < uL) uL = q->u[k]; if (q->u[k] > uR) uR = q->u[k]; if (q->v[k] < vT) vT = q->v[k]; if (q->v[k] > vB) vB = q->v[k]; }
@@ -260,4 +255,22 @@ static int HrQuad(const RrGpuQuad *q)
                 q2.x[k] = (1 - S) * (1 - T) * q->x[c00] + S * (1 - T) * q->x[c10] + S * T * q->x[c11] + (1 - S) * T * q->x[c01];
                 q2.y[k] = (1 - S) * (1 - T) * q->y[c00] + S * (1 - T) * q->y[c10] + S * T * q->y[c11] + (1 - S) * T * q->y[c01];
                 q2.u[k] = U + p->ox; q2.v[k] = V + p->oy; } } }
+    {   /* the tyre on the road (user, 2026-11-27: "the bike is abit floating off the floor when turning"): the game puts each pose's tile by its own anchor - the tuck and leaning
+           poses a few units higher than the upright one (RR_W3LOGBIKE=2: 3's bottom -26, 252's -22), unseen on the original's small picture, a gap under the 4x one.  Every
+           pose that floats now has its tyre - the lowest opaque row of the picture under its middle - as far under the road line the game projects at the rider's depth
+           (W3OrigAt) as the upright pose's (HR_FOOTREF: 3's, measured with RR_HRFOOTLOG=1 on City - 252 floated 3 units, the leaning 14 / 19 12); it was 252 / 253 lowered by 4 alone.  Test switch RR_HRDROP=0: as the game has them */
+        static int on = -1; double ocx, ory, osc;
+        if (on < 0) { const char *e = getenv("RR_HRDROP"); on = !(e && *e == '0'); }
+        if (on && !p->foot && p->px && p->w > 0 && p->h > 0) { int W = 4 * p->w, H = 4 * p->h, x, y, f = 0;
+            for (y = H - 1; y >= 0 && !f; y--) for (x = W * 3 / 10; x < W * 7 / 10; x++) if ((p->px[y * W + x] >> 24) > 128) { f = y + 1; break; }
+            ((HrPic *)p)->foot = f ? f : -1; }
+        if (on && p->foot > 0 && q->objKind == RRO_PLAYER && W3OrigAt(q->objDepth, &ocx, &ory, &osc)) {
+            float y0 = q2.y[0], y1 = q2.y[0], ty, d; for (k = 1; k < 4; k++) { if (q2.y[k] < y0) y0 = q2.y[k]; if (q2.y[k] > y1) y1 = q2.y[k]; }
+            ty = y0 + (y1 - y0) * (float)p->foot / (4.0f * p->h); d = (float)ory - ty;
+            { static int lg = -1; if (lg < 0) lg = getenv("RR_HRFOOTLOG") != NULL; if (lg) LOG("hrfoot spr %d foot %d/%d tile %.1f..%.1f tyre %.1f road %.1f sc %.4f -> %+.1f u %+.2f", q->riderSprite, p->foot, 4 * p->h, y0, y1, ty, ory, osc, d, d / osc); }
+            if (osc > 0 && q->riderSprite >= 0 && q->riderSprite < HR_SPR) {   /* (each pose's mean over the frames it is drawn - its anchor's offset; the frame to frame bounce kept) */
+                static float av[HR_SPR]; static int na[HR_SPR]; int sp = q->riderSprite; float u = d / (float)osc, up;
+                if (u > -60 && u < 20) { av[sp] = na[sp] ? av[sp] + (u - av[sp]) * (na[sp] < 20 ? 1.0f / (na[sp] + 1) : 0.05f) : u; if (na[sp] < 1000) na[sp]++; }
+                up = na[sp] ? av[sp] - (float)HR_FOOTREF : 0;   /* (units over where the upright pose has its tyre) */
+                if (up > 0.5f) { if (up > 20) up = 20; for (k = 0; k < 4; k++) q2.y[k] += up * (float)osc; } } } }
     return W3Sprite(&q2, tx); }
