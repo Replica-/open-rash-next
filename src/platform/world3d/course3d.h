@@ -163,7 +163,7 @@ static int C3_BTail(const C3Course *c, int ks, int kj)
 #define C3_RAILGAP 120.0
 #define C3_RAILRAMP 4
 #define C3_PUSHFADE 40
-static void C3_PushB(C3Course *c, int ks, int kb, int tail)
+static void C3_PushB(C3Course *c, int ks, int kb, int tail, int midOnly)   /* (midOnly: a fork fitted in its own bends - its ends left as they are) */
 {
     int n = kb - ks, i, j; double *need, *push;
     if (n < 4 || !(need = (double *)calloc(n + 1, sizeof(double)))) return;
@@ -171,13 +171,17 @@ static void C3_PushB(C3Course *c, int ks, int kb, int tail)
     for (i = 0; i <= n; i++) {
         int k = ks + i, ka = k + (i > n / 2 ? tail : 0);   /* (the A piece beside it: C3_FramesB's pairing) */
         double th, d, gap, ramp;
-        if (ka > c->n || k >= c->n || (i > C3_SEPK && i < n - C3_SEPK)) continue;   /* (only where both carriageways are shown: the middle of B's made-up path may be anywhere) */
+        if (ka > c->n || k >= c->n) continue;   /* (all along: B's made-up path swung back across A before the join - Pacific Highway 1540 .. 1640, user note 2026-11-29 "change the
+                                                   overlapping fork here please, make it so its not overlapping. fix all overlapping forks please throughout the game"; it was only within C3_SEPK of the ends) */
         th = c->frame[ka].heading;
         d = (c->frameB[k].x - c->frame[ka].x) * cos(th) - (c->frameB[k].z - c->frame[ka].z) * sin(th);   /* B's centre right of A's */
         ramp = i < n / 2 ? (double)i / C3_RAILRAMP : (double)(n - i) / C3_RAILRAMP; if (ramp > 1) ramp = 1;
         gap = C3_RAILGAP * ramp;
+        if (midOnly && !(i > C3_SEPK && i < n - C3_SEPK)) continue;
+        if (i > C3_SEPK && i < n - C3_SEPK) gap = C3_RAILGAP + 500;   /* (the middle: well clear - two verges and a little ground between) */
         need[i] = (c->piece[ka].halfA.outerR + gap) - (d + c->piece[k].halfB.outerL);
         if (need[i] < 0) need[i] = 0;
+        if (need[i] > 12000) need[i] = 0;   /* (B far off on A's other side: a road of its own there, not pushed back across) */
     }
     for (i = 0; i <= n; i++) {   /* push(i) = max over j of need(j) faded by the distance |i - j| (smooth step) */
         double best = 0;
@@ -259,7 +263,7 @@ static void C3_FramesB(C3Course *c)
         ex = c->frame[kj].x - b[kb].x; ey = c->frame[kj].y - b[kb].y; ez = c->frame[kj].z - b[kb].z;   /* (x / z: what the solver left - up to ~20000 units on Peninsula) */
         for (j = ks + 1; j <= kb; j++) { double t = (double)(j - ks) / n, s = C3_S(t, n); b[j].x += ex * s; b[j].y += ey * t; b[j].z += ez * s; }   /* (x / z: smooth, none added at either end) */
         if (kb < kj) b[kb].heading = b[kj].heading;   /* B's end = A's join (position from the spread above, heading A's) */
-        if (!c->forkPick && !c->soft && !fit) C3_PushB(c, ks, kb, kj - kb);   /* (fit: B leaves A gradually in its own bends - user, 2026-11-21 "this angle ... is way too
+        if (!c->forkPick && !c->soft) C3_PushB(c, ks, kb, kj - kb, fit);   /* (fit: B leaves A gradually in its own bends - user, 2026-11-21 "this angle ... is way too
                                                                                   extreme ... it should be a gradual fork": pushed, B's first piece crossed a road's width) */   /* (forks off: nothing to keep apart; the original's way: B is the camera's path, on its own curves) */
         for (j = kb + 1; j < kj; j++) b[j] = b[kb];   /* (B's phantom tail: not built) */
         free(h0);
@@ -284,7 +288,8 @@ typedef struct C3Row { double u[C3_NP], h[C3_NP]; int mat[C3_NP - 1]; unsigned c
 
 static int g_c3Editor;   /* 1 = the Course Editor's own 3D view (courseedit.c, P3D): water, holes, dunes, cliffs, curbs, footpaths and gutters drawn flat, as painted */
 #define C3_TOP 1000.0    /* a cliff's top: rr_NearWallDraw steps it outwards from the face's top edge in tiles of 4 x lane record +0x24 = 1000 units (row 1, TOP1A) */
-#define C3_PLAT 4000.0   /* ... to the screen edge; here 1 + 4 tiles of a flat plateau at the face's height */
+#define C3_PLAT 16000.0   /* ... to the screen edge; here a flat plateau at the face's height this far (it was 4000: from up high its end was a cut edge with the sky / black beyond -
+                            user notes 2026-11-29 "This cliff wall here looks really weird, it should just keep going left", "this is completely blank, it needs a cliff here") */
 #define C3_FAR 2500.0   /* the flat extension beyond the last profile point (longer ones stick out through other parts of a winding course) */
 /* the kind of piece k's half h on side 0 left / 1 right: the piece's - or, edited (course_edit.h RrcExtra.sideKind 2), terrain on that side of an open-road
    piece (on a terrain piece the mark stays: its ground found further off where the sets loaded have none, C3_FarGround) */
@@ -359,7 +364,8 @@ static void C3_Side(const RoadSection *sec, int s, int kind, int ed, double *u, 
         mat[2] = M_TERRAIN; mat[3] = M_SLOPE; mat[4] = M_SLOPE;
     } else {   /* walls (rr_NearWallDraw): the face from (x0, road level) to (x1, height) */
         const int *w = sec->wall + r * 3;
-        if (w[2] > 0) { t[0] = w[0]; th[0] = 0; t[1] = w[1]; th[1] = w[2]; t[2] = w[1] + s * C3_TOP; th[2] = w[2]; }   /* a cliff: the face, then its top: flat at the face's height (row 1) */
+        if (w[2] > 0) { t[0] = w[0]; th[0] = 0; t[1] = w[1]; th[1] = w[2]; t[2] = w[1] + s * C3_TOP * 1.4; th[2] = w[2] * 1.22 + 120; }   /* a cliff: the face, then its top (row 1) going on
+                                                                     up - a mountainside, not a table (user note 2026-11-29 "make it look nicer and more realistic mountain please") */
         else { double dx = w[1] - w[0]; t[0] = w[0]; th[0] = 0; t[1] = w[0] + 0.4 * dx; th[1] = 0.25 * w[2]; t[2] = w[0] + 0.8 * dx; th[2] = 0.85 * w[2]; }   /* a drop (the coast): the face slopes down to (x1, depth) - here an S curve: */
         mat[2] = M_VERGE; mat[3] = M_WALL; mat[4] = M_TERRAIN;                                                                                                       /* rounded at the road, flattening into the sea (C3_Sea) */
     }
@@ -370,7 +376,7 @@ static void C3_Side(const RoadSection *sec, int s, int kind, int ed, double *u, 
     u[6] = s * C3_FAR; h[6] = h[5];
     if (kind != SEC_OPEN && kind != SEC_PROFILE) {
         const int *w = sec->wall + r * 3;
-        if (w[2] > 0) u[6] = u[5] + s * C3_PLAT;                           /* the plateau */
+        if (w[2] > 0) { u[6] = u[5] + s * C3_PLAT; h[6] = h[5] + 1800; }   /* the plateau: rising on away from the road */
         else { u[6] = w[0] + 1.1 * (w[1] - w[0]); h[6] = w[2]; }           /* the drop's foot at sea level */
     }
     mat[0] = M_CURB; mat[1] = M_WALK; mat[5] = M_FAR;
@@ -505,6 +511,8 @@ static void C3_CliffRow(const RxAssets *ra, const RoadSection *sec, int k, int h
             double u0 = row->u[side ? 8 + c + 1 : 6 - (c + 1)], u1 = row->u[side ? 8 + c + 2 : 6 - (c + 2)], w = fabs(u1 - u0), in = w * 0.75;
             if (w - in > 220) in = w - 220;
             row->u[side ? 8 + c + 2 : 6 - (c + 2)] = u1 - sg * in; } }
+    if ((m & 24) == 24) { double ue = row->u[side ? 14 : 0], ui = row->u[side ? 13 : 1]; if ((ue - ui) * sg < C3_PLAT) row->u[side ? 14 : 0] = ui + sg * C3_PLAT; }   /* (cliff on P2 and past P2: the top past P2 on out as a
+                                                                     walls' plateau - not a cut end with the sky beyond, user notes 2026-11-29 "it needs a cliff here", "sand cliffs ... behind the houses") */
 }
 /* a sea cliff (user, 2026-11-22 note: "add the cliff ones like in penisula course, tehres hould be two walls or cliffs one that goes into the ocean and the other one that goes
    off into p2. They should be placeable between p0-p3" - CLIFF the one rising, this the one dropping): the first cell of a side painted SEA CLIFF a steep rock face down
@@ -1633,7 +1641,10 @@ static void C3_Strip(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int k
                 if (C3_IsWaterTex(ra, tex[i])) { C3_QuadTint(c, a, b, cc, d, 0xfd8a5a2au, tex[i], uv, 0xfdffffffu); continue; }
                 if (!g_c3Editor && C3_IsHoleTex(ra, tex[i])) { C3_QuadTint(c, a, b, cc, d, 0xff000000u, tex[i], uv, 0xff000000u); continue; }
                 if (!g_c3Editor && ra && ra->nground > C3_GDUNES && tex[i] == ra->ground0 + C3_GDUNES) { C3_Dunes(c, k, i, r0, r1, tex[i], uv, ra); continue; }   /* (dunes in the game) */   /* (a hole's floor in the game: black, not its stripes) */   /* (painted water: the sea's shading, as it lies) */
-                C3_QuadTint(c, a, b, cc, d, 0xffffffffu, tex[i], uv, i == c->darkStrip ? 0xff8a8a8au : 0xffffffffu); gq = c->nv - 6;
+                {   int dt = tex[i];   /* (a cliff's flat top, raised in the game - C3_CliffRow: scrub, not the rock picture tiled over it; user note 2026-11-29 on the cliffs behind the beach houses) */
+                    if (!g_c3Editor && ra && ra->nground > C3_GSHRUB && tex[i] == ra->ground0 + C3_GCLIFF && r0->h[i] > 1000 && r0->h[i + 1] > 1000 && fabs(r0->h[i + 1] - r0->h[i]) < fabs(r0->u[i + 1] - r0->u[i]) * 0.3
+                        && fabs(r1->h[i + 1] - r1->h[i]) < fabs(r1->u[i + 1] - r1->u[i]) * 0.3 && ra->tex[ra->ground0 + C3_GSHRUB].gen) dt = ra->ground0 + C3_GSHRUB;
+                C3_QuadTint(c, a, b, cc, d, 0xffffffffu, dt, uv, i == c->darkStrip ? 0xff8a8a8au : 0xffffffffu); } gq = c->nv - 6;
                 if (!g_c3Editor && ra && ra->nground > C3_GCLIFF && (tex[i] == ra->ground0 + C3_GCLIFF || (ra->nground > C3_GSEACLIFF && tex[i] == ra->ground0 + C3_GSEACLIFF)) && (fabs(r0->h[i + 1] - r0->h[i]) > fabs(r0->u[i + 1] - r0->u[i]) * 0.8 || fabs(r1->h[i + 1] - r1->h[i]) > fabs(r1->u[i + 1] - r1->u[i]) * 0.8))
                     C3_Mark(c, m0, 0xfc);   /* (a cliff's face: rock - render3d.h vertex alpha 252, strata) */
                 if (ra && tex[i] >= ra->ground0 && tex[i] < ra->ground0 + ra->nground && tex[i] - ra->ground0 < 48 && ra->groundTree[tex[i] - ra->ground0]   /* (REDWOOD, FOREST, SHRUB: their trees - */
@@ -1804,6 +1815,8 @@ static void C3_ProfileTex(RxAssets *ra, const RoadSection *s, int k, int h, int 
                 if (pl < 0) pl = ra->global[17];
                 int up = s->wall[side * 3 + 2] > 0;   /* cliff: the face, then its top (row 1, TOP1A: green); drop: the slope down to the sea in the face texture */
                 int a = x0, b = up && x1 >= 0 ? x1 : x0, f = b;
+                if (up && !g_c3Editor && ra->nground > C3_GCLIFF && ra->tex[ra->ground0 + C3_GCLIFF].gen) a = ra->ground0 + C3_GCLIFF;   /* (the face: the HD sandstone - the original's rock picture
+                                                                     blurred and blotchy up close: user note 2026-11-29 "can you redo this clfi f texture please ... try to match the colours") */
                 if (side == 0) { tex[2] = a; tex[1] = b; tex[0] = f; tex[3] = tex[4] = pl; } else { tex[11] = a; tex[12] = b; tex[13] = f; tex[10] = tex[9] = pl; } }
             continue;
         }
@@ -2277,7 +2290,39 @@ static double C3_FacadeLike(C3Course *c, RxAssets *ra, int k, int h, int side, i
    where the piece before / after has no facade or another height (rows of buildings end at cross streets).  It runs from piece position pa to pb
    (k .. k + 1, shorter beside a cross street: C3_Corner); corner[end] = an end wall there whatever the neighbour */
 #define C3_BLDG 1500.0
-#define C3_SHOPH 400.0   /* a shop floor's height (a lane ~250 wide; a door ~2/3 of it) */
+#define C3_SHOPH 520.0   /* a shop floor's height, the same on every building (a lane ~250 wide; the door ~0.45 of it under the sign band - user, 2026-11-29: "the doors should be
+                            same height so people could potentially enter them"; it was 400, or the picture's own shop line's height from 320 up) */
+/* a canvas awning over a shop front of the City set (user, 2026-11-29: "can you do actual awnings please on different variety buildigns?"): on about 2 buildings in 5 that have no
+   awning painted on (FAC00 / 06 / 26 / 28 / 30 have), striped, the whole building long; sloping out from under the sign band over the footpath, a valance at its front, closed ends */
+static unsigned C3_Dim(unsigned rgba, double f)   /* rgba's colour times f */
+{   unsigned o = rgba & 0xff000000u; int j; for (j = 0; j < 3; j++) o |= (unsigned)(((rgba >> (8 * j)) & 255) * f) << (8 * j); return o; }
+static void C3_Awning(C3Course *c, int k, int h, int side, double pa, double pb, double x0, double x1, double t0, double t1, double sl, int fi)
+{
+    static const unsigned col[6][2] = { { 0xff2a2ab8u, 0xffe8ecf0u }, { 0xff2e7a2eu, 0xffe0e8e8u }, { 0xff8a4a1eu, 0xffd8e4ecu }, { 0xff303030u, 0xff2a8ae0u },
+                                        { 0xff1c5ab4u, 0xffe8f0f0u }, { 0xff6a2a7au, 0xffd8d8e0u } };
+    int b = C3_BldgStart(k, h, side), e = C3_BldgStart(k + 1, h, side) != b, s0 = b == k, n, j; unsigned ca, cb;
+    double sg = side ? 1 : -1, out = -sg, top = sl * 0.70, low = sl * 0.56, val = 34, dep = 125, p0 = pa, p1 = pb;
+    if (fi == 0 || fi == 6 || fi == 26 || fi == 28 || fi == 30 || C3_Hu(b * 7 + 3, side * 5 + h * 3 + 1.5) >= 0.42) return;
+    { int ci = (int)(C3_Hu(b * 3 + 11, side + h * 2 + 4.5) * 6) % 6; ca = col[ci][0]; cb = col[ci][1]; }
+    if (s0) p0 = pa + 40.0 / c->L; if (e) p1 = pb - 40.0 / c->L;
+    if (p1 - p0 < 1e-3) return;
+    n = (int)((p1 - p0) * c->L / 70.0); if (n < 1) n = 1;
+    for (j = 0; j < n; j++) {
+        double qa = p0 + (p1 - p0) * j / n, qb = p0 + (p1 - p0) * (j + 1) / n, fa = (qa - pa) / (pb - pa), fb = (qb - pa) / (pb - pa);
+        double xa = x0 + (x1 - x0) * fa, xb = x0 + (x1 - x0) * fb, ta = t0 + (t1 - t0) * fa, tb = t0 + (t1 - t0) * fb;
+        unsigned cl = ((int)floor(qa * c->L / 70.0 + 0.5) & 1) ? ca : cb; float A[3], B[3], C[3], D[3];
+        C3_Point(c, qa, xa - out * 2, ta + top, A); C3_Point(c, qa, xa + out * dep, ta + low, B); C3_Point(c, qb, xb + out * dep, tb + low, C); C3_Point(c, qb, xb - out * 2, tb + top, D);
+        C3_Quad(c, A, B, C, D, cl); C3_Quad(c, D, C, B, A, C3_Dim(cl, 0.62));   /* (the canvas: its underside darker) */
+        C3_Point(c, qa, xa + out * dep, ta + low, A); C3_Point(c, qa, xa + out * dep, ta + low - val, B); C3_Point(c, qb, xb + out * dep, tb + low - val, C); C3_Point(c, qb, xb + out * dep, tb + low, D);
+        C3_Quad(c, A, B, C, D, cl); C3_Quad(c, D, C, B, A, cl);   /* (the valance) */
+    }
+    for (j = 0; j < 2; j++) {   /* (its ends: a triangle of canvas and the valance's end) */
+        double q = j ? p1 : p0, f = (q - pa) / (pb - pa), x = x0 + (x1 - x0) * f, t = t0 + (t1 - t0) * f; float A[3], B[3], C[3], D[3];
+        if (!(j ? e : s0)) continue;
+        C3_Point(c, q, x, t + top, A); C3_Point(c, q, x + out * dep, t + low, B); C3_Point(c, q, x + out * dep, t + low - val, C); C3_Point(c, q, x, t + low - val, D);
+        C3_Quad(c, A, B, C, D, C3_Dim(ca, 0.8)); C3_Quad(c, D, C, B, A, C3_Dim(ca, 0.8));
+    }
+}
 static void C3_Building(C3Course *c, int k, int h, int side, double pa, double pb, double x0, double x1, double t0, double t1, double fh, int fac,
                         RxAssets *ra, const int *corner)
 {
@@ -2288,7 +2333,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
     double texel = fh / (tx->h > 0 ? tx->h : 1), sq = c->L / ((tx->w > 0 ? tx->w : 64) * texel), n = sq < 1.5 ? 0.5 : 1, per = c->L / n;
     float uk0 = (float)(pa * n), uk1 = (float)(pb * n), ud = (float)(C3_BLDG / per);
     tx->key = 1; tx->facade = 1;   /* drawn as sprites by the game: index 0 is see-through (roof outlines ...); facade: lit windows at night (world3d.inc W3GpuTex) */
-    unsigned roof = 0xff3c3a38u; int end; double sl = tx->shopV > 0 && tx->shopV < 1 ? (fh * (1 - tx->shopV) > C3_SHOPH * 0.8 && fh * (1 - tx->shopV) < C3_SHOPH * 1.25 ? fh * (1 - tx->shopV) : C3_SHOPH) : 0;   /* (the shop line's height) */
+    unsigned roof = 0xff3c3a38u; int end; double sl = tx->shopV > 0 && tx->shopV < 1 ? C3_SHOPH : 0;   /* (the shop line's height: one for all - C3_SHOPH) */
     if (sl > fh * 0.6) sl = 0;   /* (a low building: as the picture is) */
     {   float a[3], b[3], cc[3], d[3], uv[8];
         uv[0] = uk0; uv[1] = 1; uv[2] = uk0; uv[3] = 0; uv[4] = uk1; uv[5] = 0; uv[6] = uk1; uv[7] = 1;   /* a / b = foot / top at pa, cc / d = top / foot at pb */
@@ -2300,7 +2345,8 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
             uv[1] = v; uv[3] = 0; uv[5] = 0; uv[7] = v;
             C3_Point(c, pa, x0, t0 + sl, a); C3_Point(c, pa, x0, t0 + fh, b); C3_Point(c, pb, x1, t1 + fh, cc); C3_Point(c, pb, x1, t1 + sl, d);
             C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu);
-            uv[1] = 1; uv[3] = 0; uv[5] = 0; uv[7] = 1; }
+            uv[1] = 1; uv[3] = 0; uv[5] = 0; uv[7] = 1;
+            if (fac >= ra->gen0 && fac < ra->gen0 + ra->ngen) C3_Awning(c, k, h, side, pa, pb, x0, x1, t0, t1, sl, fac - ra->gen0); }
         else {
         C3_Point(c, pa, x0, t0, a); C3_Point(c, pa, x0, t0 + fh, b); C3_Point(c, pb, x1, t1 + fh, cc); C3_Point(c, pb, x1, t1, d);
         C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu); }   /* facade (vertex alpha 254: its windows may light up at night, render3d.h) */
@@ -3058,15 +3104,16 @@ static int C3_ArchTex(RxAssets *ra, const RoadSection *s, int k, int h, int col)
 #define C3_TUNNEL_FRAME 70.0   /* the frame round a portal's opening (lit; the rock face beyond it in shade, as the original's portal looks) */
 static void C3_TunnelOutline(const RoadSection *s, double o, double *u, double *hh)
 {
-    double xl = s->wall[1] + o, hl = s->wall[2] > 0 ? s->wall[2] : C3_TUNNEL_ROOF, xr = (s->wall[5] < 0 ? s->wall[3] : s->wall[4]) + o, top = hl * 0.6;
+    double xl = s->wall[1] + o, hl = s->wall[2] > 0 ? s->wall[2] : C3_TUNNEL_ROOF, xr = (s->wall[5] < 0 ? s->wall[3] : s->wall[4]) + o, top = hl * 0.92;   /* (the cliff's own height over the tube, not
+                                                                     0.6 of it: the portal's rock face one with the cliff beside it - user note 2026-11-29 "the cliff face isnt fully connected to the tunnel") */
     if (top < C3_TUNNEL_ROOF) top = C3_TUNNEL_ROOF;
     if (xr < s->outerR + o + 50) xr = s->outerR + o + 50;
     u[0] = s->wall[0] + o;               hh[0] = 0;              /* (the cliff face: the wall strip has it already) */
     u[1] = xl;                           hh[1] = hl;
     u[2] = (xl + s->outerL + o) * 0.5;   hh[2] = (hl + top) * 0.5;
     u[3] = (s->laneEdgeL + s->laneEdgeR) * 0.5 + o; hh[3] = top;
-    u[4] = (s->outerR + o + xr) * 0.5;   hh[4] = top * 0.8;
-    u[5] = xr;                           hh[5] = top * 0.35;
+    u[4] = (s->outerR + o + xr) * 0.5;   hh[4] = top * 0.9;
+    u[5] = xr;                           hh[5] = top * 0.55;
     u[6] = xr;                           hh[6] = 0;
 }
 /* a tunnel's footpath texture (rr_EdgeStripDraw with style 0 -> SlotLookupNear kind 2 / 3 -> BankEntry2(kindArg[1], 3, kind)): set category 3, entry kindArg[1],
