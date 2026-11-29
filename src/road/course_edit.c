@@ -405,9 +405,10 @@ void rr_CourseEditApply(int *p)
 /* painted water (user, 2026-11-18: "if the player lands in the water its instant game lost") or a hole (2026-11-19: "if the player falls into this they immediately lose"): 1 = lateral position lat at road position pos lies in a cell
    painted WATER (course3d.h C3_WaterRow: k_c3Ground[C3_GWATER], RRC_BAND | RRC_GEN | 1 on the bands P0 .. P2 / past P2 of a terrain side) - the cells as
    course3d.h C3_Side lays them (verge's outer edge, the profile points, then on out) */
+/* BEACH too (user, 2026-11-29: "if the bike gets stuck there its an instant loss/crash and the race is lost" - the sand where the people are) */
 int rr_CourseEditWater(unsigned pos, int lat, int half)   /* (half: the player's road - 1 = B of a split; user, 2026-11-23 "is there anything else like this?": B's rider was checked against A's cells) */
 {
-    const RrcExtra *x = rr_CourseEditExtra(pos); const RoadSection *s; int side, c, sg, b[6], i; unsigned w = RRC_BAND | RRC_GEN | 1u, ho = RRC_BAND | RRC_GEN | 2u, hd = RRC_BAND | RRC_GEN | 14u;   /* (WATER, HOLE, DHOLE: ground_art.h) */
+    const RrcExtra *x = rr_CourseEditExtra(pos); const RoadSection *s; int side, c, sg, b[6], i; unsigned w = RRC_BAND | RRC_GEN | 1u, ho = RRC_BAND | RRC_GEN | 2u, hd = RRC_BAND | RRC_GEN | 14u, be = RRC_BAND | RRC_GEN | 30u;   /* (WATER, HOLE, DHOLE, BEACH: ground_art.h) */
     if (!x) return 0;
     s = (const RoadSection *)RR_RING(pos)[3 + half];
     if (!s) return 0;
@@ -418,7 +419,7 @@ int rr_CourseEditWater(unsigned pos, int lat, int half)   /* (half: the player's
     b[5] = b[4] + sg * 1000000;
     for (c = 0; c <= 4; c++) {
         unsigned v = c == 0 ? x->cell[half][side][0] : c <= 3 ? x->band[half][side][c - 1] : x->cell[half][side][1];
-        if ((v == ho || v == hd || (v == w && c >= 1)) && (lat - b[c]) * sg > 0 && (b[c + 1] - lat) * sg >= 0) { char m[96]; wsprintfA(m, "%s: the player in it at %u (lateral %d, cell %d)", v == ho || v == hd ? "hole" : "water", pos >> 8, lat, c); Log(m); return 1; } }
+        if ((v == ho || v == hd || ((v == w || v == be) && c >= 1)) && (lat - b[c]) * sg > 0 && (b[c + 1] - lat) * sg >= 0) { char m[96]; wsprintfA(m, "%s: the player in it at %u (lateral %d, cell %d)", v == ho || v == hd ? "hole" : v == be ? "beach" : "water", pos >> 8, lat, c); Log(m); return 1; } }
     return 0;
 }
 

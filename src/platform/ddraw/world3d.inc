@@ -370,7 +370,7 @@ static int W3PieceBuild(int k, int sk)   /* piece k built and kept (sk: its skir
     g_w3sc = g_w3l; g_w3sc.v = sv; g_w3sc.vpiece = svp; g_w3sc.cap = scap; g_w3sc.nv = 0;
     g_w3sc.skirtEnd = (sk & 1) ? k + 1 : k; g_w3sc.detailEnd = (sk & 2) ? k + 1 : k;   /* (k > 0 here: the stretch starts behind the camera) */
     C3_BuildRange(&g_w3sc, k, k + 1, &g_w3a);
-    g_w3l.ob = g_w3sc.ob; g_w3l.nob = g_w3sc.nob; g_w3l.obN = g_w3sc.obN; g_w3l.lp = g_w3sc.lp; g_w3l.ntr = g_w3sc.ntr;   /* (its obstacles, posts, trees: the stretch's tables) */
+    g_w3l.ob = g_w3sc.ob; g_w3l.nob = g_w3sc.nob; g_w3l.obN = g_w3sc.obN; g_w3l.lp = g_w3sc.lp; g_w3l.ntr = g_w3sc.ntr; g_w3l.pc = g_w3sc.pc; g_w3l.npc = g_w3sc.npc; g_w3l.lw = g_w3sc.lw;   /* (its obstacles, posts, trees, perches, lamps: the stretch's tables - all of them, else a table C3_ObRoom made here was lost and the next piece wrote through NULL) */
     if (m->cap < g_w3sc.nv) { C3Vert *v = (C3Vert *)realloc(m->v, sizeof(C3Vert) * (g_w3sc.nv + 64)); if (!v) { m->ok = 0; return 0; } m->v = v; m->cap = g_w3sc.nv + 64; }
     m->n = g_w3sc.nv; m->nr = 0; free(m->rt); free(m->rn); m->rt = m->rn = NULL;
     if (m->n) {   /* (its triangles by texture, in order within each: C3_Batches' counting sort, piece by piece) */
@@ -510,7 +510,7 @@ static void W3Live(void)
    (COPCAR*), found once among the built billboards.  Each frame the nearest ones light the world (render3d.h point lights) and every one in sight gets a halo
    (a billboard added to the picture, batch alpha 3); the bike's headlight and a chasing police rider (RRO_COP) light it too ---- */
 static float WxDark(void); static double WxSeconds(void); static void WxWorld(R3Frame *f); static float WxSunShadow(float *bear, float *len); static void WxView(double hd); static int WxEnv(const char *n, int v, int lo, int hi); static float WxSunDir(const float *fwd, const float *right, float *dir);   /* weather.inc */
-typedef struct W3Lamp { float x, y, z, gox, goy, w; int piece, cop; } W3Lamp;
+typedef struct W3Lamp { float x, y, z, gox, goy, w; int piece, cop, glow; } W3Lamp;   /* (glow: a railing light - a small halo, no light) */
 static W3Lamp *g_w3lamp; static int g_w3nlamp;
 static int W3LampKind(const char *nm)   /* street lamps (LAMPPST, LMPPST3 / LMPPSTC, STRTLTE), parking-lot lamps (PRKGLMP); parked police cars (COPCAR) */
 {   if (!strncmp(nm, "LAMPPST", 7) || !strncmp(nm, "LMPPST", 6) || !strncmp(nm, "STRTLTE", 7) || !strncmp(nm, "PRKGLMP", 7)) return 1;
@@ -538,7 +538,7 @@ static void W3Lamps(void)
         if (!have[t]) { have[t] = 1; if (kind == 1) W3Bulb(t, &bu[2 * t], &bu[2 * t + 1]); else { bu[2 * t] = 0.5f; bu[2 * t + 1] = 0.12f; } }
         if (g_w3nlamp == cap) { W3Lamp *nl = (W3Lamp *)realloc(g_w3lamp, sizeof(W3Lamp) * (cap = cap ? cap * 2 : 256)); if (!nl) break; g_w3lamp = nl; }
         L = &g_w3lamp[g_w3nlamp++];
-        L->x = v->x; L->y = v->y; L->z = v->z; L->w = oxb - oxa; L->cop = kind == 2; L->piece = g_w3c.vpiece ? g_w3c.vpiece[i] : 0;
+        L->x = v->x; L->y = v->y; L->z = v->z; L->w = oxb - oxa; L->cop = kind == 2; L->glow = 0; L->piece = g_w3c.vpiece ? g_w3c.vpiece[i] : 0;
         L->gox = oxa + (oxb - oxa) * (uL < 0.5f ? bu[2 * t] : 1 - bu[2 * t]); L->goy = oyb - (oyb - oya) * bu[2 * t + 1];
         i = j;
     }
@@ -565,6 +565,10 @@ static void W3Lamps(void)
                 fclose(o); }
             free(px2); } }
     free(bu); free(have);
+    if (g_w3c.lw && g_w3c.obN >= g_w3c.n) for (j = 0; j < g_w3c.n; j++) for (kind = 0; kind < 4; kind++) if (g_w3c.lw[j][kind][3] != 0) {   /* the lamps the course builds itself (course3d.h C3_Lamp: the bridge's) */
+        W3Lamp *L; if (g_w3nlamp == cap) { W3Lamp *nl = (W3Lamp *)realloc(g_w3lamp, sizeof(W3Lamp) * (cap = cap ? cap * 2 : 256)); if (!nl) break; g_w3lamp = nl; }
+        L = &g_w3lamp[g_w3nlamp++]; L->x = g_w3c.lw[j][kind][0]; L->y = g_w3c.lw[j][kind][1]; L->z = g_w3c.lw[j][kind][2]; L->gox = 0; L->cop = 0; L->piece = j;
+        L->glow = g_w3c.lw[j][kind][3] < 0; L->goy = L->glow ? -g_w3c.lw[j][kind][3] : g_w3c.lw[j][kind][3]; L->w = L->glow ? 150 : 640; }
     if (g_w3nlamp) qsort(g_w3lamp, g_w3nlamp, sizeof(W3Lamp), W3LampCmp);
     {   int j, lo = -1, hi = -1, nw = 0; for (j = 0; j < g_w3c.nv; j++) if ((g_w3c.v[j].rgba >> 24) == 0xfd) { int pc = g_w3c.vpiece ? g_w3c.vpiece[j] : 0; if (lo < 0 || pc < lo) lo = pc; if (pc > hi) hi = pc; nw++; }
         if (nw) LOG("world3d: water %d vertices, pieces %d..%d", nw, lo, hi); }
@@ -1769,6 +1773,82 @@ static int W3Boulders(R3Vert *v, int cap, double vp)   /* this frame's falling b
             for (j = n0; j < o.n; j++) { unsigned g = v[j].rgba & 0xff; v[j].rgba = 0xff000000u | ((((col >> 16) & 255) * g / 255) << 16) | ((((col >> 8) & 255) * g / 255) << 8) | ((col & 255) * g / 255);
                 v[j].y += (float)y; } } }
     return o.n; }
+/* ---- seagulls (user, 2026-11-29: "can you do seagulls and birds where the beach / sand / ocean tiles are flying around and perching on fences and posts") ----
+   Flocks: every W3_GGAP pieces or so where a side has BEACH or SURF painted (course3d.h C3_GBEACH / C3_GSURF), a few gulls circling and gliding over the sand and the sea there,
+   wings beating now and then.  Perched: on the posts, the lifeguard towers' roofs and the beach walls' capstones the course recorded (C3_Perch), one in two - each flies up and
+   away as the rider comes within W3_GFLEE pieces.  Drawn each frame round the camera (solid colours, lit as the boulders); nothing solid, nothing in the race changes */
+#define W3_GMAX 160
+#define W3_GGAP 22
+#define W3_GFLEE 2.5
+#define W3_GVX 24000
+static struct { int k; double u, h, r; unsigned s; int n; } g_w3gs[W3_GMAX]; static int g_w3ngs = -1, g_w3gsN; static const RrcExtra *g_w3gsExt;
+static void W3GullScan(void)
+{   int k, sd, last = -1000; g_w3ngs = 0; g_w3gsExt = g_w3a.ext; g_w3gsN = g_w3c.n;
+    if (!g_w3a.ext || g_w3a.nground <= C3_GSURF) return;
+    for (k = 0; k + 2 < g_w3c.n && g_w3ngs < W3_GMAX; k++) for (sd = 0; sd < 2 && g_w3ngs < W3_GMAX; sd++) {
+        unsigned h = (unsigned)k * 2654435761u ^ (unsigned)sd * 0x27d4eb2du ^ 0x5bd1e995u; C3Row row;
+        if (k - last < W3_GGAP || !(C3_ExtSideHas(&g_w3a, k, 0, sd, C3_GBEACH) || C3_ExtSideHas(&g_w3a, k, 0, sd, C3_GSURF))) continue;
+        h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; if (h % 100 >= 70) continue;
+        C3_SectionAt(&g_w3a, &g_w3c.piece[k].halfA, k, 0, 0, &row);
+        g_w3gs[g_w3ngs].k = k; g_w3gs[g_w3ngs].u = row.u[sd ? 12 : 2]; g_w3gs[g_w3ngs].h = row.h[sd ? 12 : 2] > 0 ? row.h[sd ? 12 : 2] : 0;
+        g_w3gs[g_w3ngs].r = 700 + (h >> 8) % 1100; g_w3gs[g_w3ngs].s = h; g_w3gs[g_w3ngs].n = 3 + (int)((h >> 20) % 5); g_w3ngs++; last = k; }
+    LOG("world3d: %d seagull flocks over the beaches", g_w3ngs); }
+/* a gull at local (x, y, z) (x right, z forward along the road, y up), heading yaw (0 = along the road), wings flap (radians, + up; folded: perched), body pitch */
+static void W3GullMesh(Mesh3DOut *o, double x, double y, double z, double yaw, double flap, int perched, double pitch, unsigned s)
+{   static const float t0[2] = { 0, 0 }; double cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch); int i, n0 = o->n;
+    float P[12][3], nn[3] = { 0, 1, 0 };
+    /* (local gull points: f forward, r right, up) */
+    static const float B[8][3] = { { 0, 0, 30 }, { -7, 0, 6 }, { 0, 7, 6 }, { 7, 0, 6 }, { 0, -6, 6 }, { 0, 0, -28 }, { 0, 12, 40 }, { 0, 10, 46 } };   /* nose, sides, top, bottom, tail, head top, beak */
+    double ws = perched ? 0.15 : 1.0, span = 62 * ws, ch = 20;
+    #define W3G_P(dst, f, r, u) { double ff = (f), rr = (r), uu = (u), u2 = uu * cp + ff * sp, f2 = ff * cp - uu * sp; (dst)[0] = (float)(x + rr * cy + f2 * sy); (dst)[1] = (float)(y + u2); (dst)[2] = (float)(z - rr * sy + f2 * cy); }
+    for (i = 0; i < 8; i++) W3G_P(P[i], B[i][2] * (perched ? 0.85 : 1.0), B[i][0], B[i][1] + (perched ? 6 : 0));
+    W3G_P(P[8], perched ? 34 : 38, 0, perched ? 22 : 8); W3G_P(P[9], perched ? 26 : 30, 0, perched ? 14 : 2);   /* (the head, a little up when perched) */
+    Mesh3D_Quad(o, P[0], P[3], P[5], P[2], t0, t0, t0, t0, nn); Mesh3D_Quad(o, P[0], P[2], P[5], P[1], t0, t0, t0, t0, nn);   /* the body: top halves */
+    Mesh3D_Quad(o, P[0], P[1], P[5], P[4], t0, t0, t0, t0, nn); Mesh3D_Quad(o, P[0], P[4], P[5], P[3], t0, t0, t0, t0, nn);   /* bottom halves */
+    Mesh3D_Tri(o, P[0], P[8], P[2], t0, t0, t0, nn); Mesh3D_Tri(o, P[2], P[8], P[0], t0, t0, t0, nn);   /* the head */
+    { int nb = o->n; float bk[3]; W3G_P(bk, (perched ? 34 : 38) + 14, 0, perched ? 18 : 5); Mesh3D_Tri(o, P[8], bk, P[0], t0, t0, t0, nn); Mesh3D_Tri(o, P[0], bk, P[8], t0, t0, t0, nn);
+      for (i = nb; i < o->n; i++) { unsigned g = o->v[i].rgba & 0xff; o->v[i].rgba = 0xff000000u | ((40u * g / 255) << 16) | ((170u * g / 255) << 8) | (230u * g / 255); } }   /* (the beak: yellow) */
+    for (i = n0; i < o->n; i++) { unsigned g = o->v[i].rgba & 0xff; if ((o->v[i].rgba & 0x00ffffffu) == (g | (g << 8) | (g << 16))) o->v[i].rgba = 0xff000000u | ((246u * g / 255) << 16) | ((246u * g / 255) << 8) | (246u * g / 255); }   /* (white) */
+    {   int side; for (side = -1; side <= 1; side += 2) {   /* the wings: the inner half grey, the outer half beating further, black-tipped */
+            double a1 = flap, a2 = flap * 1.6, e1 = span * 0.5, w0[3], w1[3]; float A[3], Bq[3], C[3], D[3], E[3], F[3]; int m0;
+            w0[0] = side * (6 + e1 * cos(a1)); w0[1] = 4 + e1 * sin(a1);
+            w1[0] = w0[0] + side * e1 * cos(a2); w1[1] = w0[1] + e1 * sin(a2);
+            W3G_P(A, 12, side * 6, 4); W3G_P(Bq, -6, side * 6, 4); W3G_P(C, -4 - ch * 0.2, w0[0], w0[1]); W3G_P(D, 12 + ch * 0.1, w0[0], w0[1]);
+            W3G_P(E, -2 - ch * 0.3, w1[0], w1[1]); W3G_P(F, 6, w1[0], w1[1]);
+            m0 = o->n; Mesh3D_Quad(o, A, Bq, C, D, t0, t0, t0, t0, nn); Mesh3D_Quad(o, D, C, Bq, A, t0, t0, t0, t0, nn);
+            for (i = m0; i < o->n; i++) { unsigned g = o->v[i].rgba & 0xff; o->v[i].rgba = 0xff000000u | ((200u * g / 255) << 16) | ((196u * g / 255) << 8) | (190u * g / 255); }
+            m0 = o->n; Mesh3D_Quad(o, D, C, E, F, t0, t0, t0, t0, nn); Mesh3D_Quad(o, F, E, C, D, t0, t0, t0, t0, nn);
+            for (i = m0; i < o->n; i++) { unsigned g = o->v[i].rgba & 0xff, k2 = (i - m0) % 6 < 3 ? 60u : 150u; o->v[i].rgba = 0xff000000u | ((k2 * g / 255) << 16) | ((k2 * g / 255) << 8) | (k2 * g / 255); } } }
+    #undef W3G_P
+    (void)s; }
+static int W3Birds(R3Vert *v, int cap, double vp)   /* this frame's seagulls into v (W3SolidTex); returns the vertices */
+{   Mesh3DOut o; int i, j, k; double T = g_w3cam.raceTime / 30.0, L = g_w3c.L; W3RoadPose pose; const C3Course *pc = g_w3lo >= 0 && g_w3l.npc ? &g_w3l : &g_w3c;
+    static int off = -1; if (off < 0) off = getenv("RR_NOGULLS") != NULL; if (off) return 0;   /* (test switch RR_NOGULLS=1: none) */
+    if (g_w3ngs < 0 || g_w3gsExt != g_w3a.ext || g_w3gsN != g_w3c.n) W3GullScan();
+    o.v = v; o.n = 0; o.cap = cap; o.xf = W3RoadXf; pose.L = L; pose.c = 1; pose.s = 0; o.ctx = &pose;
+    for (i = 0; i < g_w3ngs; i++) {   /* the flocks: each gull on its own circle round the flock's middle, gliding, flapping in bursts */
+        if (g_w3gs[i].k < vp - 6 || g_w3gs[i].k > vp + 130) continue;
+        for (j = 0; j < g_w3gs[i].n; j++) { unsigned h = g_w3gs[i].s ^ (unsigned)(j + 1) * 0x9e3779b9u; double r, w, ph, th, alt, x, z, yaw, beat, fl;
+            h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+            r = g_w3gs[i].r * (0.45 + 0.55 * ((h >> 4) % 1000) / 1000.0); w = (0.18 + 0.12 * ((h >> 14) % 100) / 100.0) * ((h & 1) ? 1 : -1); ph = ((h >> 20) % 628) / 100.0;
+            th = ph + w * T; alt = g_w3gs[i].h + 650 + (h >> 9) % 900 + 120 * sin(T * 0.7 + ph);
+            x = r * sin(th); z = r * cos(th) * 1.6; yaw = atan2(w * cos(th), -w * 1.6 * sin(th));   /* (an oval, longer along the road; heading its tangent) */
+            beat = sin(T * 0.9 + ph * 3); fl = beat > 0.3 ? 0.55 * sin(T * 11.0 + ph) : 0.12 + 0.05 * sin(T * 2 + ph);   /* (beating now and then, else gliding, wings a little up) */
+            pose.q = g_w3gs[i].k; pose.u0 = g_w3gs[i].u;
+            W3GullMesh(&o, x, alt, z, yaw, fl, 0, -0.08 * sin(th * 2), h); } }
+    {   static const C3Course *lg; if (pc->npc && pc->obN >= g_w3c.n && lg != pc) { int t = 0; lg = pc; for (k = 0; k < g_w3c.n; k++) t += pc->npc[k]; LOG("world3d: %d places for gulls to sit", t);
+        if (getenv("RR_GULLLOG")) for (k = 0, t = 0; k < g_w3c.n && t < 40; k++) { int m; for (m = 0; m < pc->npc[k]; m++, t++) LOG("gull perch %.2f %.0f %.0f", pc->pc[k][m][0], pc->pc[k][m][1], pc->pc[k][m][2]); } } }
+    if (pc->npc && pc->obN >= g_w3c.n) for (k = (int)vp - 3; k < (int)vp + 70; k++) { int m;   /* the perched ones */
+        if (k < 0 || k >= g_w3c.n) continue;
+        for (m = 0; m < pc->npc[k]; m++) { const float *e = pc->pc[k][m]; unsigned h = (unsigned)(e[0] * 977.0f) * 2654435761u ^ (unsigned)(int)e[1] * 40503u; double d, yaw, up;
+            static int all = -1; if (all < 0) all = getenv("RR_GULLTEST") != NULL;   /* (test switch RR_GULLTEST=1: a gull on every perch, none flying off) */
+            h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; if ((h % 2) && !all) continue;
+            yaw = ((h >> 8) % 628) / 100.0; d = all ? -1 : vp - (e[0] - W3_GFLEE);   /* (pieces since the rider came near: flying off) */
+            pose.q = e[0]; pose.u0 = e[1];
+            if (d <= 0) { double bob = sin(T * 3.0 + yaw * 5) > 0.8 ? 0.25 : 0; W3GullMesh(&o, 0, e[2] + 9, 0, yaw, 0, 1, -0.35 + bob, h); }   /* (sitting, now and then pecking) */
+            else { double t = d * 0.9; if (t > 9) continue; up = 260 * t + 60 * t * t; yaw = (e[1] < 0 ? -1.2 : 1.2) + ((h >> 12) % 60) / 100.0 - 0.3;
+                W3GullMesh(&o, sin(yaw) * 380 * t, e[2] + 9 + up, cos(yaw) * 380 * t, yaw, 0.6 * sin(T * 13.0 + yaw * 7), 0, -0.35, h); } } }
+    return o.n; }
 /* a speed bump crossed (race\player_control.c, rr_CourseEditBump): RR_Bump(strength 0..1) - the camera jolted up and down, dying away in ~14 game frames */
 static float g_w3bumpS; static unsigned long g_w3bumpF;
 __declspec(dllexport) void __stdcall RR_Bump(float s) { g_w3bumpS = 0.3f + 0.7f * (s < 0 ? 0 : s > 1 ? 1 : s); g_w3bumpF = (unsigned long)g_frame; LOG("world3d: a speed bump crossed (%.2f)", s); }
@@ -1997,6 +2077,10 @@ static int W3Lights(R3Frame *f, R3Vert *v, int cap, double p, const float *eye, 
     for (i = lo; i < g_w3nlamp && g_w3lamp[i].piece <= kEnd; i++) {
         const W3Lamp *L = &g_w3lamp[i]; float lx = L->x + f->right[0] * L->gox, ly = L->y + L->goy, lz = L->z + f->right[2] * L->gox, d2, a;
         if (!L->cop && dark < 0.02f) continue;
+        if (L->glow) {   /* a railing light: a small warm halo, no light of its own */
+            if (nv + 12 > cap || !W3InView(lx, ly, lz, 120)) continue;
+            nv = (int)(W3Halo(v + nv, L, 0, 46, W3Rgba(1.0f, 0.72f, 0.38f, 0.45f * dark)) - v);
+            nv = (int)(W3Halo(v + nv, L, 0, 14, W3Rgba(1.0f, 0.92f, 0.75f, 0.95f * dark)) - v); continue; }
         d2 = (lx - eye[0]) * (lx - eye[0]) + (ly - eye[1]) * (ly - eye[1]) + (lz - eye[2]) * (lz - eye[2]);
         {   int fresh = nb < 15, k = fresh ? nb++ : 14;   /* the 15 nearest light the world (+ a police rider) */
             if (fresh || d2 < bd[14]) { while (k > 0 && bd[k - 1] > d2) { bd[k] = bd[k - 1]; best[k] = best[k - 1]; k--; } bd[k] = d2; best[k] = i; } }
@@ -2668,13 +2752,14 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         float a[3]; C3_PointF(&g_w3c, W3Fr(), p + 2.0, g_w3camB ? W3MidB(p + 2.0) : C3_RoadMid(&g_w3c, p + 2.0), 0, a); f.reflect = 1; f.reflectY = a[1]; }
     {   /* per-frame geometry of the world pass: trams, then the light halos (their point lights into f) */
         static R3Vert *cv; static int ccap; static R3Batch cb[68 + 256]; int i, nb = 0, nv = 0, need, nh;
-        need = W3_TRAMVX + W3_BVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants) */
+        need = W3_TRAMVX + W3_BVX + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants) */
         W3HydCheck(p);   /* (a rider on a fire hydrant breaks it) */
         if (ccap < need) { ccap = need; cv = (R3Vert *)realloc(cv, sizeof(R3Vert) * ccap); if (!cv) ccap = 0; }
         if (cv) {
             PF_T0(pfX);   /* (RR_PROFILE: extras - grass included) */
             {   int nt = W3Trams(cv + nv, W3_TRAMVX, vp); if (nt > 0) { cb[nb].first = nv; cb[nb].count = nt; cb[nb].tex = W3TramTex(); cb[nb].alpha = 0; nb++; nv += nt; } }   /* (trams) */
             if (W3SolidTex() >= 0) { int nr = W3Boulders(cv + nv, W3_BVX, vp); if (nr > 0) { cb[nb].first = nv; cb[nb].count = nr; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 0; nb++; nv += nr; } }   /* (falling boulders) */
+            if (W3SolidTex() >= 0) { int ng = W3Birds(cv + nv, W3_GVX, vp); if (ng > 0) { cb[nb].first = nv; cb[nb].count = ng; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 0; nb++; nv += ng; } }   /* (seagulls) */
             if (W3SolidTex() >= 0) { int ns = W3Signals(cv + nv, 12 * 128, vp); if (ns > 0) { cb[nb].first = nv; cb[nb].count = ns; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 0; nb++; nv += ns; } }   /* (the traffic lights' lit lamps) */
             if (g_w3ngr && W3GrassTex() >= 0) { PF_T0(pfG); LARGE_INTEGER g0, g1, gf; int ng; QueryPerformanceCounter(&g0); ng = W3Grass(cv + nv, W3_GRMAX * 6, eye); QueryPerformanceCounter(&g1); QueryPerformanceFrequency(&gf);
                 g_grLast = ng / 6; g_grLastMs = (float)((g1.QuadPart - g0.QuadPart) * 1000.0 / gf.QuadPart); PF_ADD(PF_GRASS, pfG); if (ng > 0) { cb[nb].first = nv; cb[nb].count = ng; cb[nb].tex = W3GrassTex(); cb[nb].alpha = 0; nb++; nv += ng; } }   /* grass tufts on the green ground */
