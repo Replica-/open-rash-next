@@ -28,7 +28,7 @@ static C3Course g_w3l; static R3Batch g_w3lb[4096]; static int g_w3lnb, g_w3lo =
 static R3Batch g_w3sb[8192]; static int g_w3snb;   /* the static batches without that stretch */
 static char g_w3meshTag[24];   /* on the segment tracker line (W3MeshTag) */
 static int g_w3compiled;   /* this race: 1 = the compiled mesh (cut each frame: W3StaticCut), 0 = built on the fly (the static mesh + the live stretch, W3Live) */
-/* g_w3fork (declared in gpuscene.inc): 1 = forks off, every split is the left road A only (True 3D), 0 = both roads (test switch RR_NOFORK=0) */
+/* g_w3fork (declared in gpuscene.inc): 1 = forks off, every split is the left road A only (True 3D, a course without the Course Editor's forks), 0 = both roads */
 static int g_w3off, g_w3offB, g_w3camB;   /* g_w3camB: the camera follows B (W3Track; the game keeps its half flag on B long after B has rejoined A); the game's road position + g_w3off pieces = the file's piece on road A (g_w3offB: on road B) (W3Track) */
 static int g_w3On, g_w3Init; static int g_w3Piece0;
 /* the game asks which carriageway every rider must take at a split (race/physics.c): 1 = A, 0 = their own choice (the original) */
@@ -40,12 +40,9 @@ __declspec(dllexport) void __stdcall RR_SetForkPieces(int n, const int *rec) { i
 static int W3EdFork(int k)   /* piece k is on one of the Course Editor's forks */
 {   int i; if (!g_w3forkWant) return 0; for (i = 0; i < g_w3nEd; i++) if (k >= g_w3edRec[2 * i] && k < g_w3edRec[2 * i + 1]) return 1; return 0; }
 /* the game asks at the race start (road\road_build.c, before it builds the road): True 3D with forks off -> it builds ONE road, the course's splits never
-   exist (its course file too: world3d\t<track>_l<level>_1r.rrx).  Test switch RR_NOFORK=0: the course as it is (the forks-on experiment) */
+   exist (its course file too: world3d\t<track>_l<level>_1r.rrx).  (The test switch RR_NOFORK is gone - user, 2026-11-29) */
 __declspec(dllexport) int __stdcall RR_World3DWanted(void);
-__declspec(dllexport) int __stdcall RR_OneRoad(void)
-{   const char *e = getenv("RR_NOFORK");
-    if (e && *e == '0') return 0;
-    return RR_World3DWanted(); }
+__declspec(dllexport) int __stdcall RR_OneRoad(void) { return RR_World3DWanted(); }
 static int g_w3texGen;   /* +1 whenever the renderer's textures are dropped (race start): textures made later (car models) know they must be made again */
 static RrWorld3DCam g_w3cam; static int g_w3HaveCam;
 static SDL_Texture *g_w3tex; static int g_w3tw, g_w3th;
@@ -1217,10 +1214,8 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
         for (j = 0; j < s->spriteN && j < 2; j++) if ((t = RX_NarrTex(&g_w3a, i, 0, s->sprite[j].code, 4, 1, &ax, &ay)) >= 0)
             LOG("w3spr %d kind %d flags %x spr %s x %d", i, s->kind, s->kindFlags, g_w3a.tex[t].name, s->sprite[j].x);
     }
-    {   /* True 3D has no forks: every split road is its left road A only (Pseudo 3D keeps the game's forks).  Test switch RR_NOFORK=0: the
-           game's forks in the 3D world, the other carriageway built round the camera like the original's view (course3d.h C3_SoftFrames; best with RR_W3DIST=33) */
-        const char *e = getenv("RR_NOFORK");
-        g_w3fork = (e && *e) ? *e != '0' : !g_w3forkWant;   /* (the editor's forks: on) */
+    {   /* True 3D has no forks of the original's: every split road is its left road A only; a course with the Course Editor's forks has them on (both roads) */
+        g_w3fork = !g_w3forkWant;   /* (the editor's forks: on; the test switch RR_NOFORK is gone - user, 2026-11-29) */
         g_w3c.forkPick = g_w3fork; g_w3c.soft = !g_w3fork; g_w3c.noGround = !g_vid.ground;   /* (True 3D detail > Ground detail: rocks, fallen leaves) */
         {   const char *bt = getenv("RR_W3BTRUE"); if (!g_w3fork && (bt && *bt ? *bt == '1' : g_w3forkWant)) g_w3c.soft = 0; }   /* (a course with the Course Editor's forks: B on its
                                                                                                                   own path as the editor draws it - course3d.h C3_FramesB - not built round the camera like
