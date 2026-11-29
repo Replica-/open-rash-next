@@ -335,7 +335,7 @@ static int OpenCourse(int track, int level)
     return 1; }
 
 /* ---------------------------------------------------------------- windows */
-enum { ID_TRACK = 100, ID_LEVEL, ID_OPEN, ID_SAVE, ID_UNDO, ID_REDO, ID_REVSEL, ID_REVALL, ID_COPY, ID_PASTE, ID_DRIVE, ID_HALF, ID_LIST, ID_PROPS, ID_EDIT, ID_STATUS, ID_GAMEVIEW, ID_P3D, ID_REGEN, ID_TPL, ID_TSAVE, ID_TPASTE, ID_TDEL, ID_PART, ID_PAINT, ID_BRUSH, ID_BVAL, ID_BPICK, ID_MARKS, ID_BIGPLAN, ID_TPICS, ID_TERRAIN, ID_EDITPART, ID_BLOCKS, ID_GRID, ID_STOPPAINT, ID_BFILTER, ID_HRAISE, ID_HLOWER, ID_HLEVEL, ID_HNOTE, ID_HBAR, ID_HSTEP, ID_HFLAT, ID_CLEAR, ID_VTXCHK, ID_TEXTCHK, ID_FPRAISE, ID_WDRAG, ID_NEWTRACK, ID_AIDRIVE, ID_PLANSTART, ID_MAPSET };
+enum { ID_TRACK = 100, ID_LEVEL, ID_OPEN, ID_SAVE, ID_UNDO, ID_REDO, ID_REVSEL, ID_REVALL, ID_COPY, ID_PASTE, ID_DRIVE, ID_HALF, ID_LIST, ID_PROPS, ID_EDIT, ID_STATUS, ID_GAMEVIEW, ID_P3D, ID_REGEN, ID_TPL, ID_TSAVE, ID_TPASTE, ID_TDEL, ID_PART, ID_PAINT, ID_BRUSH, ID_BVAL, ID_BPICK, ID_MARKS, ID_BIGPLAN, ID_TPICS, ID_TERRAIN, ID_EDITPART, ID_BLOCKS, ID_GRID, ID_STOPPAINT, ID_BFILTER, ID_HRAISE, ID_HLOWER, ID_HLEVEL, ID_HNOTE, ID_HBAR, ID_HSTEP, ID_HFLAT, ID_CLEAR, ID_VTXCHK, ID_TEXTCHK, ID_FPRAISE, ID_WDRAG, ID_NEWTRACK, ID_AIDRIVE, ID_PLANSTART, ID_MAPSET, ID_WSIDE, ID_WAPPLY, ID_WF0 };
 static HWND g_partWin, g_blocks, g_blkHint, g_partBtn, g_gridChk, g_stopBtn; static int g_grid = 1, g_hx = -1, g_hy = -1;   /* g_grid: the blocks' grid shown (Show grid); g_hx, g_hy: the mouse over the 3D view (window points, -1 away) */   /* the Edit Part window (the fields list), the blocks (right panel) */
 static HWND g_main, g_list, g_props, g_plan, g_prof, g_view, g_statusw, g_edit, g_cbTrack, g_cbLevel, g_half2, g_gameChk, g_p3dBtn; static HFONT g_font; static int g_editRow = -1;
 static void ModeSwitch(int t3d) { SendMessageA(g_p3dBtn, BM_SETCHECK, t3d ? BST_UNCHECKED : BST_CHECKED, 0); SendMessageA(g_gameChk, BM_SETCHECK, t3d ? BST_CHECKED : BST_UNCHECKED, 0); }   /* (the P3D / T3D switch) */
@@ -406,8 +406,10 @@ static void Redraw(void)   /* everything that shows the course */
 static void PickFill(void);   /* (below: the open picker follows the choice) */
 static void PaintBarFill(void); static void PaintBarToggle(void); static void TerrBarFill(void);
 static void PlanBigToggle(void); static int IsSelK(int k); static void BlocksFill(void); static void HBarToggle(void);
+static void WidthsFill(void);   /* (below: the Widths toolbar's numbers) */
 static void PropsFill(void)
 {   int i, j; char t[64]; LVITEMA it;
+    WidthsFill();
     ListView_DeleteAllItems(g_props);
     if (!g_open || !g_nsel) return;
     for (i = 0; i < NFLD; i++) {
@@ -3203,7 +3205,32 @@ static LRESULT CALLBACK HBarProc(HWND w, UINT m, WPARAM wp, LPARAM lp)   /* the 
     case WM_COMMAND: if (LOWORD(wp) == ID_HSTEP) { if (HIWORD(wp) == CBN_SELCHANGE) { static const int st[5] = { 25, 50, 100, 200, 400 }; int i = (int)SendMessageA(g_hStepCb, CB_GETCURSEL, 0, 0); if (i >= 0 && i < 5) g_hStep = st[i]; } return 0; }
         return SendMessageA(g_main, m, wp, lp); }
     return DefWindowProcA(w, m, wp, lp); }
-static HWND g_wBar, g_wBtn;   /* the Widths toolbar, its Drag edges */
+static HWND g_wBar, g_wBtn, g_wSideCb, g_wEd[5];   /* the Widths toolbar, its Drag edges; the numbers (user note 2026-11-27: "instead of dragging the road widths, can i set the road width
+                                                         using the floating toolbar in numbers"): the side, its lanes, the verge's, P0's, P1's and P2's widths (units) */
+static double VtxOut(int k, int side, int v); static void VtxOutSet(int k, int side, int v, double o); static void LaneSet(int k, int side, int lanes);   /* (below) */
+static void WidthsFill(void)   /* the numbers as the focus piece has them (the side chosen; both: the right's) */
+{   int k = g_focus, sd, v; char t[32]; const RoadSection *s;
+    if (!g_wBar || !g_open || k < 0 || k >= g_c.n) return;
+    sd = (int)SendMessageA(g_wSideCb, CB_GETCURSEL, 0, 0) == 0 ? 0 : 1;
+    s = g_half && g_c.piece[k].layout == 2 ? &g_c.piece[k].halfB : &g_c.piece[k].halfA;
+    sprintf(t, "%g", (sd ? s->laneR : s->laneL) / 256.0); SetWindowTextA(g_wEd[0], t);
+    for (v = 1; v <= 4; v++) { sprintf(t, "%d", (int)floor(VtxOut(k, sd, v) - VtxOut(k, sd, v - 1) + 0.5)); SetWindowTextA(g_wEd[v], t); } }
+static void WidthsApply(void)   /* the numbers onto every chosen piece's side(s): its lanes, then each cell's width out from the road's edge - one undo step; a box left empty: as it is */
+{   char t[32]; double val[5]; int has[5], i, j, sd, sw = (int)SendMessageA(g_wSideCb, CB_GETCURSEL, 0, 0), n = 0;
+    if (!g_open || !g_nsel) { Status("Widths: choose the pieces first"); return; }
+    for (i = 0; i < 5; i++) { GetWindowTextA(g_wEd[i], t, sizeof t); has[i] = t[0] && sscanf(t, "%lf", &val[i]) == 1; if (has[i] && i && val[i] < 50) val[i] = 50; }
+    if (has[0] && (val[0] < 1 || val[0] > 4)) { Status("Widths: lanes 1 .. 4"); return; }
+    TerrBegin();
+    for (i = 0; i < g_nsel; i++) { int k = g_sel[i]; if (!TerrRec(k)) continue;
+        for (sd = 0; sd < 2; sd++) { double tg[5]; int pass;
+            if (sw != 2 && sd != sw) continue;
+            if (has[0]) LaneSet(k, sd, (int)floor(val[0] * 256 + 0.5));
+            tg[0] = VtxOut(k, sd, 0); for (j = 1; j <= 4; j++) tg[j] = tg[j - 1] + (has[j] ? val[j] : VtxOut(k, sd, j) - VtxOut(k, sd, j - 1));
+            for (pass = 0; pass < 3; pass++) { for (j = 4; j >= 1; j--) VtxOutSet(k, sd, j, tg[j]); for (j = 1; j <= 4; j++) VtxOutSet(k, sd, j, tg[j]); }   /* (each between its neighbours: outwards and inwards till all sit) */
+            n++; }
+        BlockSync(k); }
+    TerrEnd(); g_dirty = 1; g_meshDirty = 1; Title(); Redraw(); WidthsFill();
+    Status("Widths: %d side%s set (%s)", n, n == 1 ? "" : "s", sw == 0 ? "left" : sw == 1 ? "right" : "both sides"); }
 static void HBarToggle(void)   /* the Heights and Widths toolbars shown, over the 3D view's top left (always: user, 2026-11-18 "always show the height floating toolbar") */
 {   RECT vr, hr; GetWindowRect(g_view, &vr); SetWindowPos(g_hBar, HWND_TOP, vr.left + 8, vr.top + 30, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     GetWindowRect(g_hBar, &hr); if (g_wBar) SetWindowPos(g_wBar, HWND_TOP, vr.left + 8, hr.bottom + 4, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -3258,9 +3285,11 @@ static void VtxOutSet(int k, int side, int v, double o)   /* vertex v (1 verge e
    as the City's own widening does it) */
 enum { LN_TAPER = 4 };
 static int g_lnA, g_lnB, g_lnN, g_lnDone, *g_lnOrig;   /* (the run a .. b, its lanes before - from a - LN_TAPER - and the lanes added so far) */
-static void LaneSet(int k, int side, int lanes)   /* piece k's lanes on that side (24.8, 1 .. 4 lanes), the things beyond its edge moved with it - TerrRec(k) first */
+static void LaneSetMin(int k, int side, int lanes, int lo);
+static void LaneSet(int k, int side, int lanes) { LaneSetMin(k, side, lanes, 0x100); }   /* piece k's lanes on that side (24.8, 1 .. 4 lanes), the things beyond its edge moved with it - TerrRec(k) first */
+static void LaneSetMin(int k, int side, int lanes, int lo)   /* (lo: the fewest - 0: none on that side of the centre line, as the course's own road) */
 {   int hh = g_half && g_c.piece[k].layout == 2, i, old, dE; RoadSection *s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; int *ln = side ? &s->laneR : &s->laneL;
-    if (lanes < 0x100) lanes = 0x100; if (lanes > 0x400) lanes = 0x400;
+    if (lanes < lo) lanes = lo; if (lanes > 0x400) lanes = 0x400;
     if (*ln == lanes) return;
     old = side ? s->laneEdgeR : s->laneEdgeL;
     *ln = lanes; Derive(s, side ? 0x2c : 0x30);
@@ -3537,7 +3566,7 @@ static int FacIsCabin(unsigned v)   /* a facade value that is a forest building 
 static void FacList(void)   /* every building facade of the course into g_facVal ..: the generated ones (the City's), then each sprite set's (category 1 entries whose group
                                has a facade height - RX_FacadeHeight), one of each name */
 {   int i, e, q; g_nFac = 0;
-    if (g_ra.ncab >= C3_NCABCODE) for (i = 0; i < C3_NCABCODE; i++) { static const int ord[C3_NCABCODE] = { C3_CAB_MIX, C3_CAB_LOG, C3_CAB_AFRAME, C3_CAB_LODGE, C3_CAB_RANGER, C3_CAB_SHED, C3_CAB_CAMP, C3_CAB_LOGPILE, C3_CAB_SAWMILL }; int kd = ord[i]; g_facVal[g_nFac] = RRC_BAND | RRC_GEN | (unsigned)(C3_CABGEN + kd); g_facSet[g_nFac] = 0; g_facTex[g_nFac++] = g_ra.cab0 + C3C_NTEX + kd; }   /* (the forest buildings first, their mix
+    if (g_ra.ncab >= C3_NCABCODE) for (i = 0; i < C3_NCABCODE; i++) { static const int ord[C3_NCABCODE] = { C3_CAB_MIX, C3_CAB_LOG, C3_CAB_AFRAME, C3_CAB_LODGE, C3_CAB_RANGER, C3_CAB_SHED, C3_CAB_CAMP, C3_CAB_LOGPILE, C3_CAB_SAWMILL, C3_CAB_SUBURB, C3_CAB_HOUSE, C3_CAB_HOUSE2, C3_CAB_BEACHMIX, C3_CAB_BEACH, C3_CAB_SHACK }; int kd = ord[i]; g_facVal[g_nFac] = RRC_BAND | RRC_GEN | (unsigned)(C3_CABGEN + kd); g_facSet[g_nFac] = 0; g_facTex[g_nFac++] = g_ra.cab0 + C3C_NTEX + kd; }   /* (the forest buildings first, their mix
                                                                      first: user, 2026-11-26 "more types of houses/buildings ... maybe cabins?" - course3d.h C3_Cabin) */
     for (i = 0; i < g_ra.ngen && g_nFac < 512; i++) { g_facVal[g_nFac] = RRC_BAND | RRC_GEN | (unsigned)i; g_facSet[g_nFac] = 0; g_facTex[g_nFac++] = g_ra.gen0 + i; }
     if (g_ra.ngen > 0 && g_ra.tex[g_ra.gen0].shopV > 0) return;   /* (the City set, CityArt: the game draws it in place of the course's own facades - those not listed) */
@@ -3949,6 +3978,8 @@ static LRESULT CALLBACK MainProc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         case ID_TEXTCHK: g_showText = SendMessageA(g_textChk, BM_GETCHECK, 0, 0) == BST_CHECKED; Status(g_showText ? "Labels shown: the piece numbers, the finishes and the line along the top of the 3D view" : "Labels hidden (the 3D view's piece numbers, finishes and top line)"); return 0;
         case ID_HFLAT: BlockSet(g_bpaint == 9 ? 0 : 9); SetFocus(g_view); return 0;
         case ID_WDRAG: BlockSet(g_bpaint == 10 ? 0 : 10); SetFocus(g_view); return 0;
+        case ID_WAPPLY: WidthsApply(); return 0;
+        case ID_WSIDE: if (HIWORD(wp) == CBN_SELCHANGE) WidthsFill(); return 0;
         case ID_HNOTE: NoteDraw(); return 0;
 
         case ID_GRID: g_grid = SendMessageA(g_gridChk, BM_GETCHECK, 0, 0) == BST_CHECKED; Status(g_grid ? "Grid on: the cells beside the road (road side, P0, P1, P2, P3 - past P2) - right-click one for its pictures" : "Grid off"); return 0;
@@ -4054,6 +4085,7 @@ static void SampleEdges(int k0, int k1)   /* the course's default road edge (use
     for (k = k0; k < k1 && k < g_ra.next; k++) for (hh = 0; hh < (g_c.piece[k].layout == 2 ? 2 : 1); hh++) for (sd = 0; sd < 2; sd++) {
         const RoadSection *s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; unsigned char *g = &g_ra.ext[k].gutter[hh][sd];
         if (C3_SideKind(&g_ra, s, k, hh, sd) != SEC_PROFILE || C3_SideBld(&g_ra, s, k, hh, sd) == 4) continue;
+        if (C3_SideCells(&g_ra, s, k, hh, sd, 9) & 1) { *g = (unsigned char)((*g & ~(7 << 2) & ~3 & ~(3 << 5)) | 2 | 0x80); g_ra.ext[k].lift[hh][sd][0] = 0; continue; }   /* (a sand path: flush, the white line, no gravel strip - user, 2026-11-28 "half sand and half ashaplt"; its sand barrier: course3d.h C3_SandBarrier) */
         if (C3_SideCells(&g_ra, s, k, hh, sd, C3_GCONCRETE) & 1 || C3_SideCells(&g_ra, s, k, hh, sd, C3_GBRIDGE) & 1 || (C3_SideCells(&g_ra, s, k, hh, sd, C3_GSIDEST) | C3_SideCells(&g_ra, s, k, hh, sd, C3_GTLIGHTS) | C3_SideCells(&g_ra, s, k, hh, sd, C3_GSTOP)) & 1) continue;
         {   int tr = C3_SideCells(&g_ra, s, k, hh, sd, 0) | C3_SideCells(&g_ra, s, k, hh, sd, C3_GFOREST) | C3_SideCells(&g_ra, s, k, hh, sd, C3_GDUFF);   /* (the trees' sides: REDWOOD, FOREST, DUFF - P0 / P1) */
             (void)tr; *g =   /* (GRAVEL EDGE by the trees too - no ASPHALT EDGE: user note 2026-11-27) */ (unsigned char)((*g & ~(7 << 2) & ~3 & ~(3 << 5)) | 4 << 2 | 2 | 3 << 5 | 0x80); }
@@ -4337,6 +4369,240 @@ static void SampleTidy(void)
             VtxAdd(k, 1, 3, (int)(350 * hgt)); VtxAdd(k, 1, 4, (int)(1000 * hgt)); BlockSync(k); nh++; }
         TerrEnd(); LOG("tidy: grass hills on %d pieces (640..770, right)", nh); }
     LOG("tidy: %d trail verges gravel, %d forks", nt, nf); }
+/* the Sierra Nevada after the notes of 2026-11-27 evening (CE_SIERRA2 - the saved course, its edits kept):
+   - after each join no lanes left of the centre line (the fork's B merging back had left two there over ~12 pieces: user note "can you make these reduce to a smaller amount of
+     lanes and straighten it abit") and the bends just after it halved, what they turned taken up gently further on (the road's way on the same);
+   - where a side falls away (the outside of a turn past level 2: SampleMountains' drops) P2 and P3 SEA CLIFF: a rock face down to water (note "cliff face just put water there");
+   - big dips and crests, one every ~330 pieces, and four huge S-bends between level 1's finish and level 3's (note "massive dips of hills up and down with signs ... on average
+     the course should keep going up ... Feel free to put in massive turns") - each undone if the road then comes nearer another stretch of itself than it did; the signs are the
+     game's (course3d.h C3_RoadSigns);
+   - empty cells (nothing painted) past the verge filled: FOREST up to level 3's finish, SCREE / SNOW past it ("reduce empty spaces throughout the courses") */
+static int SampleCellIs(int k, int sd, int c, unsigned g) { unsigned short *set, *v; if (!g_ra.ext || k < 0 || k >= g_ra.next) return 0; v = CellVal(&g_ra.ext[k], 0, sd, c, &set); return *v == (unsigned short)(RRC_BAND | RRC_GEN | g); }
+static int SampleSpecialIn(int k0, int n)   /* water, a hole, a bridge, a side street near pieces k0 .. k0 + n - 1: 1 */
+{   int k, sd, c;
+    for (k = k0 - 6; k < k0 + n + 6; k++) { if (k < 0 || k >= g_c.n || k >= g_ra.next) return 1;
+        for (sd = 0; sd < 2; sd++) for (c = 0; c <= 4; c++) if (SampleCellIs(k, sd, c, C3_GWATER) || SampleCellIs(k, sd, c, C3_GHOLE) || SampleCellIs(k, sd, c, C3_GDHOLE) || SampleCellIs(k, sd, c, C3_GBRIDGE) || SampleCellIs(k, sd, c, C3_GSIDEST)) return 1; }
+    return 0; }
+static void SampleFrames(void) { int i; C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame; for (i = 0; i < g_c.n; i++) BlockSync(i); }
+static double SampleSelfGap(int skip)   /* how near two stretches of road A at least `skip` pieces apart come (centre lines; every third piece) */
+{   double m = 1e30; int i, j;
+    for (i = 0; i < g_c.n; i += 3) for (j = i + skip; j < g_c.n; j += 3) { double dx = g_c.frame[i].x - g_c.frame[j].x, dz = g_c.frame[i].z - g_c.frame[j].z, d = dx * dx + dz * dz; if (d < m) m = d; }
+    return sqrt(m); }
+static int SampleFinishNear(int k, int d) { int i; if (abs(k - g_c.start) < d + 40) return 1; for (i = 0; i < 5; i++) if (g_lvFin[i] >= 0 && abs(k - g_lvFin[i]) < d) return 1; return 0; }
+static void SampleCurveClamp(int k0, int n) { int j; for (j = k0; j < k0 + n && j < g_c.n; j++) { RoadSection *s = &g_c.piece[j].halfA; if (s->curve > CE_MAXCURVE) s->curve = CE_MAXCURVE; if (s->curve < -CE_MAXCURVE) s->curve = -CE_MAXCURVE; Derive(s, 0xb8); BlockSync(j); } }
+static void SampleSierra2(void)
+{   int k, sd, nj = 0, nh = 0, nt = 0, ns = 0, nf = 0, S = g_c.start, L1 = g_lvFin[0], L2 = g_lvFin[1], L3 = g_lvFin[2], L5 = g_lvFin[4] > 0 ? g_lvFin[4] : g_c.n - 1; double gap0, lim;
+    int skip = getenv("CE_S2SKIP") ? atoi(getenv("CE_S2SKIP")) : 0;   /* (tests: parts left out - 1 joins, 2 dips, 4 S-bends, 8 sea cliffs, 16 the empty cells) */
+    if (!g_ra.ext || L1 <= S || L2 <= L1 || L3 <= L2) { LOG("sierra2: the course has no level finishes"); return; }
+    for (k = 1; k + 40 < g_c.n && !(skip & 1); k++) if (g_c.piece[k - 1].layout == 2 && g_c.piece[k].layout != 2) {   /* each join */
+        int j, sum = 0, half = 0; TerrBegin();
+        for (j = k; j < k + 24; j++) if (g_c.piece[j].layout != 2 && g_c.piece[j].halfA.laneL > 0 && TerrRec(j)) { LaneSetMin(j, 0, 0, 0); BlockSync(j); nj++; }
+        TerrEnd();
+        for (j = k; j < k + 36 && j < g_c.n && g_c.piece[j].layout != 2; j++) { RoadSection *s = &g_c.piece[j].halfA; int c2 = s->curve / 2; sum += s->curve - c2; s->curve = c2; Derive(s, 0xb8); BlockSync(j); half++; }
+        for (j = k + 36; j < k + 90 && j < g_c.n && sum; j++) { RoadSection *s = &g_c.piece[j].halfA; int add = sum / (k + 90 - j); if (g_c.piece[j].layout == 2) break; s->curve += add; sum -= add; Derive(s, 0xb8); BlockSync(j); }
+        SampleCurveClamp(k, 90);
+        LOG("sierra2: the join at %d - no lanes left of the centre line, %d pieces' bends halved", k, half); }
+    SampleFrames(); gap0 = SampleSelfGap(160); lim = gap0 < 6000 ? gap0 : 6000;
+    LOG("sierra2: the road's nearest approach to itself %.0f (kept at least %.0f)", gap0, lim);
+    {   int at, dip = 1;   /* big dips and crests */
+        for (at = S + 150; at + 140 < L5 - 60 && !(skip & 2); at += 330) { int k0, ok = 0, P = 120, j; int *sv = (int *)malloc(sizeof(int) * P);
+            for (k0 = at; k0 < at + 120 && !ok; k0 += 8) ok = !SampleSplitIn(k0, P) && !SampleSpecialIn(k0, P) && !SampleFinishNear(k0, 40) && !SampleFinishNear(k0 + P, 40);
+            if (!ok || !sv) { free(sv); continue; } k0 -= 8;
+            for (j = 0; j < P; j++) sv[j] = g_c.piece[k0 + j].halfA.hill;
+            SampleHill(k0, P, dip ? -95 : 95); nh++; LOG("sierra2: a %s at %d..%d", dip ? "dip" : "crest", k0, k0 + P); dip = !dip; free(sv); } }
+    {   static const double zt[4] = { 0.25, 0.70, 0.30, 0.75 }; int z;   /* huge S-bends: two in level 2's stretch, two in level 3's */
+        for (z = 0; z < 4 && !(skip & 4); z++) { int a = z < 2 ? L1 : L2, b = z < 2 ? L2 : L3, k0 = a + (int)((b - a) * zt[z]), P = 110, ok = 0, j, *sv = (int *)malloc(sizeof(int) * 110);
+            for (; k0 < b - P - 40 && !ok; k0 += 6) ok = !SampleSplitIn(k0, P) && !SampleSpecialIn(k0, P) && !SampleFinishNear(k0, 30) && !SampleFinishNear(k0 + P, 30);
+            if (!ok || !sv) { free(sv); continue; } k0 -= 6;
+            for (j = 0; j < P; j++) sv[j] = g_c.piece[k0 + j].halfA.curve;
+            SampleBend(k0, P, z & 1 ? -38 : 38); SampleCurveClamp(k0, P); SampleFrames();
+            {   double g = SampleSelfGap(160); if (g < lim) { for (j = 0; j < P; j++) { RoadSection *s = &g_c.piece[k0 + j].halfA; s->curve = sv[j]; Derive(s, 0xb8); BlockSync(k0 + j); } SampleFrames(); LOG("sierra2: S-bend at %d undone (the road %.0f from itself)", k0, g); }
+                else { nt++; LOG("sierra2: a huge S-bend at %d..%d (the road at least %.0f from itself)", k0, k0 + P, g); } }
+            free(sv); } }
+    {   unsigned char (*dr)[2] = (unsigned char (*)[2])calloc((size_t)g_c.n + 1, 2); int e;   /* the drops: SEA CLIFF on P2 and P3 */
+        if (dr && !(skip & 8)) { for (k = L2; k < L5; k++) for (sd = 0; sd < 2; sd++) if (g_c.piece[k].layout != 2 && VtxGet(k, sd, 4) < VtxGet(k, sd, 1) - 900) dr[k][sd] = 1;
+            for (sd = 0; sd < 2; sd++) for (k = L2; k < L5; k = e) { e = k + 1; if (!dr[k][sd]) continue; while (e < L5 && dr[e][sd]) e++;
+                if (e - k >= 6) { SamplePaint(5, "SEA CLIFF", k, e - k, 0, sd, 3); SamplePaint(5, "SEA CLIFF", k, e - k, 0, sd, 4); ns += e - k; } }
+            free(dr); } }
+    {   int c;   /* the empty cells */
+        for (sd = 0; sd < 2 && !(skip & 16); sd++) for (c = 1; c <= 4; c++) {
+            if (sd == 1) { nf += SampleFillEmpty("FOREST", S - 30, 640, sd, c); nf += SampleFillEmpty("FOREST", 770, L3, sd, c); } else nf += SampleFillEmpty("FOREST", S - 30, L3, sd, c);   /* (the grass hills on the right, 640 .. 770, kept: user note) */
+            nf += SampleFillEmpty(c == 4 ? "SNOW" : "SCREE", L3, L5 + 20, sd, c); } }
+    LOG("sierra2: %d join pieces narrowed, %d dips / crests, %d huge S-bends, %d drop sides sea cliff, %d empty cells filled", nj, nh, nt, ns, nf); }
+/* the coast (user, 2026-11-28: "L4 and L5 is beach / palm trees and ocean setting", Pacific Highway "start on the beach"): one side of pieces k0 .. k0 + n - 1 (half A) a beach -
+   the verge a sand path, P0 and P1 BEACH (umbrellas, towels, a lifeguard tower), P2 SURF (where the waves wash in), P3 WATER (the sea on out to the horizon), the beach sloping
+   down to it; the other side the land - a BOARDWALK (benches, lamps), PALMS on P0, BEACH HOUSES from P1, palms behind */
+static void SampleRails(int k0, int k1); static void SampleEdges(int k0, int k1);   /* (below / above) */
+static void SampleBeachSide(int k0, int n, int sea, int palms)   /* (palms 0: no palm trees - low shrubs and beach grass instead: the Peninsula, user 2026-11-29 "no tall trees in this one") */
+{   int k, land = !sea;
+    g_fpFlat = 1; SamplePaint(4, "SANDPATH", k0, n, 0, sea, 0); g_fpFlat = 0; SampleCells(2, "BEACH", k0, n, 0, sea, 1, 2); SamplePaint(2, "SURF", k0, n, 0, sea, 3); SamplePaint(2, "WATER", k0, n, 0, sea, 4);
+    g_fpFlat = 1; SamplePaint(4, "BOARDWALK", k0, n, 0, land, 0); g_fpFlat = 0;
+    if (palms) { SamplePaint(2, "PALMS", k0, n, 0, land, 1); SampleCells(2, "BEACH", k0, n, 0, land, 2, 2); SampleCells(2, "PALMS", k0, n, 0, land, 3, 4); }
+    else { SamplePaint(2, "BEACH", k0, n, 0, land, 1); SampleCells(2, "BEACH", k0, n, 0, land, 2, 2); SamplePaint(2, "SHRUB", k0, n, 0, land, 3); SamplePaint(2, "GREEN SHRUB", k0, n, 0, land, 4); }
+    SamplePaint(3, "BEACH HOUSES", k0, n, 0, land, 2);
+    TerrBegin(); for (k = k0; k < k0 + n && k < g_c.n; k++) if (g_c.piece[k].layout != 2 && TerrRec(k)) { VtxAdd(k, sea, 3, -40); VtxAdd(k, sea, 4, -110); BlockSync(k); } TerrEnd();   /* (down to the water) */
+    LOG("coast: %d..%d - the beach on the %s, beach houses on the %s", k0, k0 + n, sea ? "right" : "left", land ? "right" : "left"); }
+static void ClearRange(int k0, int k1)   /* Clear course's work on pieces k0 .. k1 - 1 alone (half A; the road kept): flat terrain, nothing on it */
+{   int k, side, ds, d, i; RoadSection dn;
+    if (!g_ra.ext || (d = BlockDonor(k0 > 0 ? k0 : 0, 2, 0, &ds)) < 0) { LOG("clear range: no terrain to take the grass from"); return; }
+    dn = g_c.piece[d].halfA; TerrBegin();
+    for (k = k0 < 0 ? 0 : k0; k < k1 && k < g_c.n; k++) { RoadSection *s = &g_c.piece[k].halfA; RrcExtra *x = &g_ra.ext[k];
+        if (g_c.piece[k].layout == 2 || !TerrRec(k)) continue;
+        for (side = 0; side < 2; side++) { BlockSideTerrain(s, x, 0, side, &dn, ds);
+            for (i = 0; i < 3; i++) { s->profile[(i * 2 + side) * 2] = (int)((side ? s->outerR : s->outerL) + (side ? 1 : -1) * (500 + 1500 * i)); s->profile[(i * 2 + side) * 2 + 1] = 0; }
+            x->bld[0][side] = 0; x->walk[0][side] = 0; x->gutter[0][side] = 2; x->fac[0][side] = 0; x->edge[0][side] = 0; x->lift[0][side][0] = x->lift[0][side][1] = 0; x->cell[0][side][0] = x->cell[0][side][1] = 0; }
+        if (s->kind != SEC_PROFILE) { s->kind = SEC_PROFILE; Derive(s, 0x3c); }
+        s->kindFlags &= ~0x20; s->rowN = 0; s->spriteN = 0; x->forest[0] = 0; BlockSync(k); }
+    TerrEnd(); }
+/* Pacific Highway (user, 2026-11-28: "For pacific highway I want it to start on the beach please then the rest of the level"): the track's own road, its first stretch after the
+   start a beach - the sea on the side the coast drops to further on (its walls of negative height), else the left - the level as long as before (CE_PCH) */
+static void SamplePch(const char *path)
+{   int S = g_c.start, F = g_lvFin[0] > S ? g_lvFin[0] : g_c.n - 1, N = 360, k, votes[2] = { 0, 0 }, sea, n = g_c.n, D = -1, i, f0[5];
+    for (k = S; k < F && k < g_c.n; k++) { const RoadSection *s = &g_c.piece[k].halfA; int sd; if (s->kind >= SEC_WALL1 && s->kind <= SEC_WALL_SPLIT) for (sd = 0; sd < 2; sd++) if (s->wall[sd * 3 + 2] < 0) votes[sd]++; }
+    sea = votes[1] > votes[0] ? 1 : 0;
+    for (i = 0; i < 5; i++) f0[i] = g_lvFin[i];
+    if (!getenv("CE_PCHSHIFT")) {   /* (the beach ON the road's first stretch - the shift below takes originals out, and the game's course-data cursors crash over the objects of the
+                                       pieces taken out (render\scenery_draw.c, 2026-11-29): only with CE_PCHSHIFT=1, a test) */
+        N = (F - S) / 4; if (N > 320) N = 320;
+        for (k = S; k < S + N + 4 && k < g_c.n; k++) if (g_c.piece[k].layout == 2) { N = k - S - 6; break; }
+        g_noRedraw = 1; ClearRange(S - 40, S + N); SampleBeachSide(S - 40, N + 40, sea, 1); SampleEdges(S - 40, S + N); g_noRedraw = 0; Redraw(); g_dirty = 1;
+        LOG("pch: the beach %d..%d on the road's first stretch (sea on the %s)", S - 40, S + N, sea ? "right" : "left");
+        if (path) LOG("pch: saved as %s: %d", path, SaveRrcTo(path));
+        return; }
+    /* (user, 2026-11-29 "do 7": the beach put IN after the start, the original road after it - the level as long as before: as many single originals of level 1 left out,
+       spread over it (none near a split, none at a block's start - the game needs a piece of every block of its course data, PlanSrcOk), each one's curve and hill on the
+       piece before - so every finish stays on its piece and levels 2 .. 5 are as they were) */
+    {   char *drop = (char *)calloc((size_t)g_n0 + 1, 1); int nd = 0, a0 = g_src[S] + 60, a1 = g_src[F] - 40, o, step; RoadPiece *pc; int *sr, j;
+        if (!drop || a1 - a0 < 3 * N) { free(drop); LOG("pch: level 1 too short"); return; }
+        step = (a1 - a0) / N;
+        for (o = a1; o > a0 && nd < N; o -= step) { int q = o, t;
+            for (t = 0; t < step - 1; t++, q--) { int j2, ok = 1;
+                for (j2 = q - 12; j2 <= q + 12 && ok; j2++) if (j2 < 0 || j2 >= g_n0 || g_ext[j2].layout == 2) ok = 0;
+                if (ok && g_pcur0 && (g_pcur0[q][0] != g_pcur0[q - 1][0] || g_pcur0[q + 1][0] != g_pcur0[q][0])) ok = 0;
+                if (ok) { int j3; for (j3 = q - 1; j3 <= q + 1 && ok; j3++) { const RoadSection *h3 = &g_ext[j3].halfA; if (h3->rowN || h3->kindArg[0] || (j3 == q && getenv("CE_PCHNOSPR") && h3->spriteN)) ok = 0; } }   /* (no roadside things of its own or its neighbours': the game's objects hang on the originals - a piece of theirs left out crashed its sprite drawing) */
+                if (ok && !drop[q - 1] && !drop[q + 1]) { drop[q] = 1; nd++; break; } } }
+        if (nd < N) { LOG("pch: only %d originals of level 1 can be left out (%d wanted)", nd, N); N = nd; }
+        pc = (RoadPiece *)malloc(sizeof(RoadPiece) * n); sr = (int *)malloc(sizeof(int) * n);
+        if (!pc || !sr) { free(pc); free(sr); free(drop); return; }
+        for (i = 0; i < S; i++) { pc[i] = g_c.piece[i]; sr[i] = g_src[i]; }
+        for (; i < S + N; i++) { pc[i] = g_c.piece[S]; sr[i] = g_src[S]; pc[i].layout = 0; pc[i].halfA.curve = 0; pc[i].halfA.hill = 0; Derive(&pc[i].halfA, 0xb8); Derive(&pc[i].halfA, 0xbc);
+            if (i > S) { pc[i].halfA.kindFlags &= ~0x38; pc[i].halfA.kindArg[0] = 0; } pc[i].halfB = pc[i].halfA; }   /* (one start grid: the copies of the start piece without its marks) */
+        for (j = S; j < n && i < n; j++) { if (g_src[j] < g_n0 && drop[g_src[j]] && j < F) { RoadSection *pv = &pc[i - 1].halfA; int cv = pv->curve + g_c.piece[j].halfA.curve;
+                pv->curve = cv > CE_MAXCURVE ? CE_MAXCURVE : cv < -CE_MAXCURVE ? -CE_MAXCURVE : cv; pv->hill += g_c.piece[j].halfA.hill; Derive(pv, 0xb8); Derive(pv, 0xbc); if (pc[i - 1].layout != 2) pc[i - 1].halfB = pc[i - 1].halfA; continue; }
+            pc[i] = g_c.piece[j]; sr[i] = g_src[j]; i++; }
+        free(drop);
+        if (i != n || !PlanSrcOk(sr, n)) { LOG("pch: the shifted course does not work out (%d of %d pieces, blocks %d) - not done", i, n, PlanSrcOk(sr, n)); free(pc); free(sr); return; }
+        CourseSet(n, pc, sr); D = a0; }
+    LOG("pch: the beach %d..%d put in after the start, %d originals from %d on left out (finishes %d %d %d %d %d -> %d %d %d %d %d, start %d)", S, S + N, N, D,
+        f0[0], f0[1], f0[2], f0[3], f0[4], g_lvFin[0], g_lvFin[1], g_lvFin[2], g_lvFin[3], g_lvFin[4], g_c.start);
+    g_noRedraw = 1; ClearRange(S - 40, S + N);
+    SampleBend(S + 30, 150, 9); SampleBend(S + 190, 150, -9);   /* (the beach road: two gentle bends) */
+    SampleBeachSide(S - 40, N + 40, sea, 1);
+    SampleEdges(S - 40, S + N);
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pch: the beach %d..%d (sea on the %s: walls dropping %d left, %d right)", S - 40, S + N, sea ? "right" : "left", votes[0], votes[1]);
+    if (path) LOG("pch: saved as %s: %d", path, SaveRrcTo(path)); }
+/* The Peninsula (user, 2026-11-28: "I want to start off in the city briefly and then it should start to have suburb houses and then go to L2 which is green/ grass L3, then L4 and
+   L5 is beach / palm trees and ocean setting"): New track (the track's own forks out), then by stretch - the city (concrete, the City's buildings), the suburbs to level 1's finish
+   (pavement, lawns, the SUBURB houses with their driveways, hedges behind), level 2 green and rolling (grass, shrubs, a wood now and then), level 3 woods and hills, levels 4
+   and 5 the coast (SampleBeachSide, now and then a sea cliff with the sea below); bends all the way, hills only inland (CE_PENINSULA) */
+static void SamplePeninsula(const char *path)
+{   int S, L1, L2, L3, L5, k, sd, j, C0, sea = 0;
+    if (!g_open) return;
+    ClearCourse(1); g_noRedraw = 1;
+    for (k = 0; k < g_c.n; k++) if (g_c.piece[k].layout == 2) { g_c.piece[k].layout = 0; BlockSync(k); } g_optNoTrackForks = 1;   /* (the track's own forks out: single road) */
+    if (g_ra.ext) memset(g_ra.ext, 0, sizeof(RrcExtra) * g_ra.next);
+    for (k = 0; k < g_c.n; k++) { RoadSection *s = &g_c.piece[k].halfA; if (s->kindFlags & 0x18 && (k < g_c.start - 12 || k > g_c.start + 12)) { s->kindFlags &= ~0x18; BlockSync(k); } }   /* (no junction marks but the start grid's) */
+    S = g_c.start; L1 = g_lvFin[0]; L2 = g_lvFin[1]; L3 = g_lvFin[2]; L5 = g_lvFin[4] > 0 ? g_lvFin[4] : g_c.n - 1;
+    if (L1 <= S + 300 || L2 <= L1 || L3 <= L2 || L5 <= L3) { LOG("peninsula: the finishes %d %d %d %d (start %d) - too short", L1, L2, L3, L5, S); return; }
+    C0 = S + (L1 - S) / 5;   /* (the city: the first fifth of level 1) */
+    LOG("peninsula: start %d, city to %d, suburbs to %d, green to %d, woods to %d, the coast to %d (%d pieces)", S, C0, L1, L2, L3, L5, g_c.n);
+    /* the road: the original Peninsula's own curves and hills (user, 2026-11-29 "make the New Peninsula copy the heights/curves of the previous version please where possible. its
+       too boring at the moment") - each piece's from the original it is made from; the beach stretches level below */
+    for (k = 0; k < g_c.n; k++) { RoadSection *s = &g_c.piece[k].halfA; const RoadSection *o = &g_ext[g_src[k] >= 0 && g_src[k] < g_n0 ? g_src[k] : 0].halfA;
+        s->curve = o->curve; s->hill = o->hill;
+        if (k > C0 && k < L1) { double w = (k - C0) / 40.0, f; if ((L1 - k) / 40.0 < w) w = (L1 - k) / 40.0; if (w > 1) w = 1; f = 1 - 0.65 * w; s->hill = (int)(s->hill * f); }   /* (the suburbs gentler:
+                                                                     a third of the hills, eased in and out over 40 pieces - user, 2026-11-29 "make the suburbs a little bit less hilly") */
+        Derive(s, 0xb8); Derive(s, 0xbc); BlockSync(k); }
+    (void)j;
+    g_noRedraw = 0; Redraw(); g_noRedraw = 1;
+    /* the city */
+    for (sd = 0; sd < 2; sd++) { SampleCells(2, "CONCRETE", S - 40, C0 - S + 40, 0, sd, 0, 1); SamplePaint(3, "mix", S - 40, C0 - S + 40, 0, sd, 2); }
+    {   int nw = 0; TerrBegin();   /* (the shops near the road - user note 2026-11-29 "can you bring the shops/city closer to the road please": P0, the pavement before them, 180 wide;
+                                      P1 and P2 as wide as they were) */
+        for (k = S - 40 > 0 ? S - 40 : 0; k < C0 && k < g_c.n; k++) for (sd = 0; sd < 2; sd++) if (TerrRec(k)) { double ve = VtxOut(k, sd, 1), w1 = VtxOut(k, sd, 3) - VtxOut(k, sd, 2), w2 = VtxOut(k, sd, 4) - VtxOut(k, sd, 3); int q;
+            if (VtxOut(k, sd, 2) - ve <= 200) continue;
+            for (q = 0; q < 2; q++) { VtxOutSet(k, sd, 2, ve + 180); VtxOutSet(k, sd, 3, ve + 180 + w1); VtxOutSet(k, sd, 4, ve + 180 + w1 + w2); }
+            BlockSync(k); nw++; }
+        TerrEnd(); LOG("peninsula: %d city sides narrowed", nw); }
+    /* the suburbs: a pavement, lawns, the houses from P1, a hedge or the trees behind */
+    for (sd = 0; sd < 2; sd++) { SamplePaint(2, "CONCRETE", C0, L1 - C0, 0, sd, 0); SampleCells(2, "LAWN", C0, L1 - C0, 0, sd, 1, 3);
+        for (k = C0; k < L1; k += 60) SamplePaint(2, ((k / 60) & 1) ? "GREEN SHRUB" : "SHRUB", k, 60 < L1 - k ? 60 : L1 - k, 0, sd, 4);
+        SamplePaint(3, "SUBURB", C0, L1 - C0, 0, sd, 2); }
+    {   int nw = 0; TerrBegin();   /* (the suburbs closer to the road - user, 2026-11-29 "bring the houses ... closer to the road please, bring the terrain walls closer too": P0 a strip of
+                                      lawn, P1 the lots, P2 narrow - the hedge behind them near) */
+        for (k = C0; k < L1 && k < g_c.n; k++) for (sd = 0; sd < 2; sd++) if (TerrRec(k)) { double ve = VtxOut(k, sd, 1); int q;
+            for (q = 0; q < 2; q++) { VtxOutSet(k, sd, 2, ve + 200); VtxOutSet(k, sd, 3, ve + 200 + 1950); VtxOutSet(k, sd, 4, ve + 200 + 1950 + 250); }
+            BlockSync(k); nw++; }
+        TerrEnd(); LOG("peninsula: %d suburb sides narrowed", nw); }   /* (the houses last: ground painted past their first cell after them took them away) */
+    {   /* the suburbs' cross streets (user, 2026-11-29 "Put more intersections and crossings between the suburbs houses please maybe every 20 houses"): every 20 lots (C3_CABLOT
+           pieces each) a street - a crossing with traffic lights on its four corners, then a T junction (its side street left, then right) with a stop sign; the street on a lot's
+           middle two pieces, its corner pieces too short for a house (lawn) */
+        int jn = 0, jk;
+        for (jk = C0 + 20 * C3_CABLOT; jk + 2 * C3_CABLOT < L1; jk += 20 * C3_CABLOT, jn++) { int j0 = jk - jk % C3_CABLOT + 1, cross = !(jn & 1), ts = (jn >> 1) & 1;
+            SamplePaint(0, "JUNCTION", j0, 2, 0, 0, 6);
+            for (sd = 0; sd < 2; sd++) if (cross || sd == ts) SampleCells(2, "SIDE STREET", j0, 2, 0, sd, 0, 4);
+            if (cross) for (sd = 0; sd < 2; sd++) { SamplePaint(2, "TRAFFIC LIGHTS", j0 - 1, 1, 0, sd, 0); SamplePaint(2, "TRAFFIC LIGHTS", j0 + 2, 1, 0, sd, 0); }
+            else SamplePaint(2, "STOP SIGN", j0 + 2, 1, 0, ts, 0);
+            LOG("peninsula: %s %d..%d", cross ? "crossing" : ts ? "T junction (right)" : "T junction (left)", j0, j0 + 1); } }
+    /* level 2: green and grass - meadows, shrubs, a wood now and then */
+    for (sd = 0; sd < 2; sd++) for (k = L1; k < L2; k += 40) { unsigned h = SampleH((unsigned)(k / 40), (unsigned)sd * 5 + 1); int n = 40 < L2 - k ? 40 : L2 - k, r = (int)(h % 100);
+        g_fpFlat = 1; SamplePaint(4, "GRAVEL", k, n, 0, sd, 0); g_fpFlat = 0;
+        if (r < 55) { SampleCells(2, "original", k, n, 0, sd, 1, 3); SamplePaint(2, r < 25 ? "SHRUB" : "GREEN SHRUB", k, n, 0, sd, 4); }
+        else if (r < 80) { SampleCells(2, "original", k, n, 0, sd, 1, 1); SampleCells(2, "SHRUB", k, n, 0, sd, 2, 2); SampleCells(2, "GREEN SHRUB", k, n, 0, sd, 3, 4); }
+        else { SampleCells(2, "LAWN", k, n, 0, sd, 1, 2); SampleCells(2, "SHRUB", k, n, 0, sd, 3, 4); } }   /* (no tall trees on this course: user, 2026-11-29) */
+    {   int nh = 0; TerrBegin();   /* (the meadows' hills: P2 and P3 up and down along the road) */
+        for (k = L1; k < L3; k++) for (sd = 0; sd < 2; sd++) if (TerrRec(k)) { double t = sin((k - L1) * 0.021 + sd * 1.7) * sin((k - L1) * 0.0063 + sd), hg = t > 0 ? t : 0; VtxAdd(k, sd, 3, (int)(500 * hg)); VtxAdd(k, sd, 4, (int)(1600 * hg)); BlockSync(k); nh++; }
+        TerrEnd(); (void)nh; }
+    /* level 3: woods and hills */
+    for (sd = 0; sd < 2; sd++) for (k = L2; k < L3; k += 36) { unsigned h = SampleH((unsigned)(k / 36), (unsigned)sd * 9 + 4); int n = 36 < L3 - k ? 36 : L3 - k, r = (int)(h % 100);
+        g_fpFlat = 1; SamplePaint(4, "GRAVEL", k, n, 0, sd, 0); g_fpFlat = 0;
+        if (r < 45) { SampleCells(2, "SHRUB", k, n, 0, sd, 1, 2); SampleCells(2, "GREEN SHRUB", k, n, 0, sd, 3, 4); }   /* (scrub and hedgerows - no tall trees) */
+        else if (r < 70) { SampleCells(2, "original", k, n, 0, sd, 1, 1); SampleCells(2, "SHRUB", k, n, 0, sd, 2, 4); }
+        else { SampleCells(2, "original", k, n, 0, sd, 1, 2); SampleCells(2, "GREEN SHRUB", k, n, 0, sd, 3, 4); } }
+    /* levels 4 and 5: the coast - the beach on one side, and now and then (a stretch in five) a sea cliff instead, the sea below */
+    {   int zl = (L5 + 20 - L3) / 9, z; if (zl < 60) zl = 60;
+        for (z = 0, k = L3; k < L5 + 20; k += zl, z++) { int n = zl < L5 + 20 - k ? zl : L5 + 20 - k; unsigned h = SampleH((unsigned)z, 77u);
+            if (h % 5 == 0 && z > 0) { g_fpFlat = 1; SamplePaint(4, "GRAVEL", k, n, 0, sea, 0); g_fpFlat = 0; SamplePaint(2, "SCREE", k, n, 0, sea, 1); SampleCells(5, "SEA CLIFF", k, n, 0, sea, 2, 4);
+                g_fpFlat = 1; SamplePaint(4, "GRAVEL", k, n, 0, !sea, 0); g_fpFlat = 0; SampleCells(2, "SHRUB", k, n, 0, !sea, 1, 2); SampleCells(5, "CLIFF", k, n, 0, !sea, 3, 4); LOG("peninsula: sea cliffs %d..%d", k, k + n); }
+            else { int q; for (q = k; q < k + n && q < g_c.n; q++) { RoadSection *s = &g_c.piece[q].halfA; s->hill = 0; Derive(s, 0xbc); BlockSync(q); } SampleBeachSide(k, n, sea, 0); } } }   /* (the beach level: the sea at one height) */
+    g_noRedraw = 0; Redraw();
+    SampleEdges(S - 40, L5 + 20); SampleRails(S > 40 ? S - 40 : 0, L5 + 20 < g_c.n ? L5 + 20 : g_c.n);
+    {   int ng = 0;   /* gutters along the streets (user, 2026-11-29 "in the penisula put gutters please for whereever there are shops or houses"): every side with buildings - its gutter
+                         on, the plain style, no white edge line; not across a cross street's mouth */
+        for (k = 0; k < g_c.n && k < g_ra.next; k++) for (sd = 0; sd < 2; sd++) { const RoadSection *s = &g_c.piece[k].halfA; unsigned char *g = &g_ra.ext[k].gutter[0][sd];
+            if (g_c.piece[k].layout == 2 || !C3_SideBld(&g_ra, s, k, 0, sd) || (C3_SideCells(&g_ra, s, k, 0, sd, C3_GSIDEST) & 1)) continue;
+            *g = (unsigned char)((*g & ~3 & ~(3 << 5) & ~0x80) | 1); ng++; }
+        LOG("peninsula: gutters on %d sides with buildings", ng); }
+    g_optTraffic = 80;
+    LOG("peninsula: done");
+    if (path) LOG("peninsula: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the Sierra Nevada after the notes of 2026-11-29 (CE_SIERRA3 - the saved course, its edits kept): the lake bank (pieces 1411 .. 1593 right, P1 and P2 SEA CLIFF - a drop of ~2000
+   into water, "a massive hole in the terrain and water looks like its a water fall"): the lake at the ground's height (WATER on P1 and P2), a cliff rising behind it (P3 CLIFF);
+   where cabins stand (CABINS and the forest buildings from P1) P0 narrow - the cabins near the road ("bring them closer to the road") */
+static void SampleSierra3(void)
+{   int k, sd, n = 0, nc = 0, a = -1; unsigned short sc = (unsigned short)(RRC_BAND | RRC_GEN | C3_GSEACLIFF);
+    if (!g_ra.ext) return;
+    for (sd = 0; sd < 2; sd++) for (k = 0; k <= g_lvFin[1] && k <= g_c.n; k++) {   /* (before level 2's finish: the mountain's drops past it are SampleSierra2's, kept) */
+        int has = k < g_lvFin[1] && k < g_c.n && k < g_ra.next && (g_ra.ext[k].band[0][sd][1] == sc || g_ra.ext[k].band[0][sd][0] == sc);
+        if (has && a < 0) a = k;
+        if (!has && a >= 0) { SampleCells(2, "WATER", a, k - a, 0, sd, 2, 3); SamplePaint(5, "CLIFF", a, k - a, 0, sd, 4); LOG("sierra3: %d..%d %s - a lake with a cliff behind", a, k - 1, sd ? "right" : "left"); n += k - a; a = -1; } }
+    TerrBegin();
+    for (k = 0; k < g_c.n && k < g_ra.next; k++) for (sd = 0; sd < 2; sd++) {
+        if (g_c.piece[k].layout == 2 || FacIsCabin(g_ra.ext[k].fac[0][sd]) < 0 || !TerrRec(k)) continue;
+        { double ve = VtxOut(k, sd, 1), p0 = VtxOut(k, sd, 2); if (p0 - ve > 300) { VtxOutSet(k, sd, 2, ve + 260); BlockSync(k); nc++; } } }
+    TerrEnd();
+    LOG("sierra3: %d lake pieces, %d cabin sides' P0 narrowed", n, nc); }
 static void SampleRails(int k0, int k1)   /* guard rails on the outside of every turn (user, 2026-11-26: "safety rails that stop cars from crashing into the terrain. dont put them
                                               everywhere but make sure they are on the turns"): a piece of carriageway A curving |curve| >= 20 is a turn - its outside the side whose
                                               edge runs the longer way round; runs of them, 3 pieces more at each end; not where the side has a footpath, buildings from P0 (a street), water, a bridge or
@@ -4350,11 +4616,16 @@ static void SampleRails(int k0, int k1)   /* guard rails on the outside of every
         on[k] = dl > dr ? 1 : 2; }
     for (k = k0; k < k1; k++) if (on[k] && on[k] < 3) { int j, sdk = on[k]; for (j = k - 3; j <= k + 3; j++) if (j >= k0 && j < k1 && !on[j]) on[j] = (unsigned char)(sdk | 4); }   /* (3 more each end) */
     for (k = k0; k < k1; k++) if (on[k]) { const RoadSection *s = &g_c.piece[k].halfA; sd = (on[k] & 3) == 1 ? 0 : 1;
-        if (C3_SideWalk(&g_ra, s, k, 0, sd) || C3_SideBld(&g_ra, s, k, 0, sd) == 4 || (C3_SideCells(&g_ra, s, k, 0, sd, C3_GWATER) & 3) || (C3_SideCells(&g_ra, s, k, 0, sd, C3_GBRIDGE) & 1)
+        if (C3_SideWalk(&g_ra, s, k, 0, sd) || C3_SideBld(&g_ra, s, k, 0, sd) || (C3_SideCells(&g_ra, s, k, 0, sd, C3_GWATER) & 3) || (C3_SideCells(&g_ra, s, k, 0, sd, C3_GBRIDGE) & 1)
             || (C3_SideCells(&g_ra, s, k, 0, sd, C3_GSIDEST) | C3_SideCells(&g_ra, s, k, 0, sd, C3_GTLIGHTS) | C3_SideCells(&g_ra, s, k, 0, sd, C3_GSTOP)) || C3_SideKind(&g_ra, s, k, 0, sd) != SEC_PROFILE) continue;
         {   RoadSection *rs = &g_c.piece[k].halfA;   /* (the game's own guard rail: as the GUARD RAIL brush) */
             if (rs->kindArg[0] != 0 && rs->kindArg[0] != 5) continue;
             RailSide(k, 0, sd, 1, 1); BlockSync(k); n++; } }   /* (on the footpath: the verge's middle, paved) */
+    {   int nb = 0;   /* (no guard rail where buildings stand on the side, whichever P they start on - houses, cabins: user, 2026-11-29 "where theres houses get rid of the safety
+                         rails please. shouldnt have both"; the course's own rails there too) */
+        for (k = k0; k < k1 && k < g_c.n; k++) for (sd = 0; sd < 2; sd++) { RoadSection *rs = &g_c.piece[k].halfA;
+            if (rs->kindArg[0] == 5 && rs->kindArg[3] & (1 << sd) && C3_SideBld(&g_ra, rs, k, 0, sd)) { RailSide(k, 0, sd, 0, 0); BlockSync(k); nb++; } }
+        if (nb) LOG("sample: guard rails taken off %d sides with buildings", nb); }
     free(on); LOG("sample: guard rails on %d pieces' outside", n); }
 static void SampleCourse(const char *path)
 {   int S, F, D, fl, fs, fe, ok = 0, k, a, b, i; double mind = 1e30;
@@ -4582,9 +4853,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     {   static const char *const hn[3] = { "Raise", "Lower", "Level" }; static const int st[5] = { 25, 50, 100, 200, 400 }; int i; char t[16]; WNDCLASSA wc; RECT vr;   /* (the Heights toolbar) */
         memset(&wc, 0, sizeof wc); wc.hInstance = inst; wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.lpfnWndProc = HBarProc; wc.lpszClassName = "CEHeightBar"; RegisterClassA(&wc);
         g_hBar = CreateWindowExA(WS_EX_TOOLWINDOW, "CEHeightBar", "Heights", WS_POPUP | WS_CAPTION, 0, 0, 404, 66, g_main, NULL, inst, NULL);
-        g_wBar = CreateWindowExA(WS_EX_TOOLWINDOW, "CEHeightBar", "Widths", WS_POPUP | WS_CAPTION, 0, 0, 404, 66, g_main, NULL, inst, NULL);   /* (the same window procedure: buttons to the main window) */
+        g_wBar = CreateWindowExA(WS_EX_TOOLWINDOW, "CEHeightBar", "Widths", WS_POPUP | WS_CAPTION, 0, 0, 560, 104, g_main, NULL, inst, NULL);   /* (the same window procedure: buttons to the main window) */
         g_wBtn = CreateWindowA("BUTTON", "Drag edges", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE, 4, 4, 100, 28, g_wBar, (HMENU)ID_WDRAG, inst, NULL); SendMessageA(g_wBtn, WM_SETFONT, (WPARAM)g_font, 0);
-        {   HWND t = CreateWindowA("STATIC", "road edge: lanes; verge, P0..P2: widths", WS_CHILD | WS_VISIBLE, 112, 10, 286, 20, g_wBar, NULL, inst, NULL); SendMessageA(t, WM_SETFONT, (WPARAM)g_font, 0); }
+        {   HWND t = CreateWindowA("STATIC", "road edge: lanes; verge, P0..P2: widths - or type them, Apply: the chosen pieces", WS_CHILD | WS_VISIBLE, 112, 10, 440, 20, g_wBar, NULL, inst, NULL); SendMessageA(t, WM_SETFONT, (WPARAM)g_font, 0); }
+        {   static const char *const lb[5] = { "Lanes", "Verge", "P0", "P1", "P2" }; static const int lw[5] = { 40, 40, 22, 22, 22 }, ew[5] = { 34, 50, 50, 50, 50 }; int xx = 82, q; HWND b;   /* (the numbers' row) */
+            g_wSideCb = CreateWindowA("COMBOBOX", "", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST, 4, 40, 74, 200, g_wBar, (HMENU)ID_WSIDE, inst, NULL); SendMessageA(g_wSideCb, WM_SETFONT, (WPARAM)g_font, 0);
+            SendMessageA(g_wSideCb, CB_ADDSTRING, 0, (LPARAM)"Left"); SendMessageA(g_wSideCb, CB_ADDSTRING, 0, (LPARAM)"Right"); SendMessageA(g_wSideCb, CB_ADDSTRING, 0, (LPARAM)"Both"); SendMessageA(g_wSideCb, CB_SETCURSEL, 1, 0);
+            for (q = 0; q < 5; q++) { HWND l = CreateWindowA("STATIC", lb[q], WS_CHILD | WS_VISIBLE | SS_RIGHT, xx, 44, lw[q], 20, g_wBar, NULL, inst, NULL); SendMessageA(l, WM_SETFONT, (WPARAM)g_font, 0); xx += lw[q] + 3;
+                g_wEd[q] = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, xx, 41, ew[q], 24, g_wBar, (HMENU)(INT_PTR)(ID_WF0 + q), inst, NULL); SendMessageA(g_wEd[q], WM_SETFONT, (WPARAM)g_font, 0); xx += ew[q] + 5; }
+            b = CreateWindowA("BUTTON", "Apply", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, xx + 2, 40, 60, 26, g_wBar, (HMENU)ID_WAPPLY, inst, NULL); SendMessageA(b, WM_SETFONT, (WPARAM)g_font, 0); }
         for (i = 0; i < 3; i++) { g_hBtn[i] = CreateWindowA("BUTTON", hn[i], WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE, 4 + i * 70, 4, 66, 28, g_hBar, (HMENU)(INT_PTR)(ID_HRAISE + i), inst, NULL);
             SendMessageA(g_hBtn[i], WM_SETFONT, (WPARAM)g_font, 0); }
         g_hFlat = CreateWindowA("BUTTON", "Flatten", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_PUSHLIKE, 214, 4, 70, 28, g_hBar, (HMENU)ID_HFLAT, inst, NULL); SendMessageA(g_hFlat, WM_SETFONT, (WPARAM)g_font, 0);
@@ -4753,6 +5030,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_FORKSEP") && g_open) { int k, a = -1;   /* (every fork's B apart from A, saved there) */
         for (k = 0; k <= g_c.n; k++) { int sp = k < g_c.n && g_c.piece[k].layout == 2; if (sp && a < 0) a = k; if (!sp && a >= 0) { SampleForkSeparate(a, k - 1, 4000); a = -1; } }
         for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("forks apart: saved as %s: %d", getenv("CE_FORKSEP"), SaveRrcTo(getenv("CE_FORKSEP"))); }
+    if (getenv("CE_PENINSULA") && g_open) SamplePeninsula(getenv("CE_PENINSULA"));   /* (the Peninsula built anew, saved there) */
+    if (getenv("CE_PCH") && g_open) SamplePch(getenv("CE_PCH"));   /* (Pacific Highway: its start a beach, saved there) */
+    if (getenv("CE_SIERRA3") && g_open) { int k; SampleSierra3(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("sierra3: saved as %s: %d", getenv("CE_SIERRA3"), SaveRrcTo(getenv("CE_SIERRA3"))); }
+    if (getenv("CE_SIERRA2") && g_open) { int k; SampleSierra2(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("sierra2: saved as %s: %d", getenv("CE_SIERRA2"), SaveRrcTo(getenv("CE_SIERRA2"))); }   /* (the notes of 2026-11-27 evening on the saved course - saved there; NOT idempotent) */
     if (getenv("CE_GRAVELVERGE") && g_open) { int k; SampleVergeGravel(0, g_c.n); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("verge gravel: saved as %s: %d", getenv("CE_GRAVELVERGE"), SaveRrcTo(getenv("CE_GRAVELVERGE"))); }   /* (the saved course's verges gravel, saved there) */
     HBarToggle();   /* (Heights and Widths: always shown) */
     if (getenv("CE_TESTTOOL")) { BlockSet(atoi(getenv("CE_TESTTOOL"))); }   /* (tests: a tool on - 5 Raise, 6 Lower, 7 Level) */

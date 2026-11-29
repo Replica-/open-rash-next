@@ -74,6 +74,7 @@ void __fastcall rr_ScenerySpriteDraw(int *o, int pos, int side, char kind)
         spr[0xf] = *(unsigned *)(&(*(char *)&tbl_objectTables.tbl_shiftTable) + slot[5] * 4);
         spr[0x10] = *(unsigned *)(&(*(char *)&tbl_objectTables.tbl_shiftTable) + slot[6] * 4);
         res = (int *)slot[1];
+        if (!res) return;   /* (a slot without its resource: nothing to draw - it read address 0, Pacific Highway's course with its beach put in, 2026-11-29) */
         if (*res == 0xbc614e) {
             spr[0xf] = *(unsigned *)(&(*(char *)&tbl_objectTables.tbl_shiftTable) + ((int)(short)res[2] - (int)(short)res[1]) * 4);
             spr[0x10] = *(unsigned *)(&(*(char *)&tbl_objectTables.tbl_shiftTable) + ((int)*(short *)((int)res + 10) - (int)*(short *)((int)res + 6)) * 4);
@@ -106,6 +107,7 @@ void __fastcall rr_ScenerySpriteDraw(int *o, int pos, int side, char kind)
     else
         *(int **)(*tabs + 0x78 + side * 0xc) = slot;
     res = (int *)slot[1];
+    if (!res) return;   /* (as above) */
     if (*res == 0xbc614e) {
         spr[0xf] = *(unsigned *)(&(*(char *)&tbl_objectTables.tbl_shiftTable) + ((int)(short)res[2] - (int)(short)res[1]) * 4);
         spr[0x10] = *(unsigned *)(&(*(char *)&tbl_objectTables.tbl_shiftTable) + ((int)*(short *)((int)res + 10) - (int)*(short *)((int)res + 6)) * 4);
@@ -114,13 +116,14 @@ void __fastcall rr_ScenerySpriteDraw(int *o, int pos, int side, char kind)
         *(char *)(pos + 1) = (char)slot[4];
         *(int *)(pos + 8) = slot[3];
         res = (int *)slot[1];
-        if (*res == 0xbc614e) {
+        if (res && *res == 0xbc614e) {
             *(int *)(pos + 0x4c) = res[3];
             *(int **)(pos + 0x50) = res + 4;
         }
         *(unsigned char *)(pos + 4) = *(unsigned char *)(pos + 4) | 4;
     }
 placed:
+    if (!slot[2] || !*o) return;   /* (a slot without its offsets: nothing to draw - Pacific Highway's beach, 2026-11-29) */
     a.x = (((o[4] + I32(*o, 0x10) >> 1) + I32(pos, 0xc + side * 4)) - rec_stepSaved.g_camLateral) * scale +
           ((*(unsigned *)&rec_Controls.g_projWidth) & 0xfffffffe) * 0x8000;
     if ((*(unsigned char *)(pos + 4) & 1) == 0) {
