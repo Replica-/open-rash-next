@@ -584,7 +584,7 @@ void __fastcall rr_RoadSectionFill(int *p, int src, char flag)
         int tb = I32(I32(I32(src, 4), 0x10), 0x24), *rc = (int *)(tb + 0x14), left = *(int *)(tb + 8);
         for (; left > 0; rc += 3, left--) { int lv = *(char *)((char *)rc + 9); if (*(char *)(rc + 2) == 6 && lv >= 1 && lv <= 5 && rc[0] > 0 && !rr_levelFinPos[lv]) rr_levelFinPos[lv] = I32(p[10], 8) + rc[0] * 0x100; } }
     if (flag != '\0' && g_courseLength == 0 && (iVar6 = I32(I32(I32(src, 4), 0x10), 0x2c)) != 0)
-        g_courseLength = I32(p[10], 8) + iVar6 * 0x100;
+    {   g_courseLength = I32(p[10], 8) + iVar6 * 0x100; rr_levelFinPos[0] = g_courseLength; }   /* (index 0: this race's own finish - the True 3D flares before it, world3d.inc W3Flares) */
     uVar1 = *(unsigned *)(src + 8);
     *p = I32(src, 4);
     p[1] = (int)uVar1;

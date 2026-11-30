@@ -1744,7 +1744,7 @@ static void W3BoulderScan(void)
         g_w3bs[g_w3nbs].u0 = row.u[ip]; g_w3bs[g_w3nbs].h0 = row.h[ip] + W3_BUP;
         g_w3bs[g_w3nbs].ul = sd ? s->laneEdgeR + 60 : s->laneEdgeL - 60;
         g_w3bs[g_w3nbs].us = s->laneEdgeL + 220 + (s->laneEdgeR - s->laneEdgeL - 440) * ((h >> 8) % 1000) / 1000.0;
-        g_w3bs[g_w3nbs].r = 95 + (h >> 18) % 70;
+        g_w3bs[g_w3nbs].r = g_w3nbs == 0 ? 120 : 46 + (h >> 18) % 22;   /* (one large boulder, the first site; the rest about half the size - user, 2026-12-01 "only do one large boulder please, and reduce the size of them please": all were 95 .. 165) */
         g_w3bs[g_w3nbs].snow = C3_ExtSideHas(&g_w3a, k, 0, sd, 28) || C3_ExtSideHas(&g_w3a, k, 0, !sd, 28);   /* (SNOW painted there: a snow cap on it) */
         g_w3nbs++; last = k; }
     LOG("world3d: %d falling boulder sites past level 2's finish (piece %d)", g_w3nbs, k2); }
@@ -2523,7 +2523,7 @@ static void TkWheel(unsigned id, int wheel, const float *pt, double now, int wid
         else TkStamp(pt[0], pt[2], wide); }
     else { e = &g_tkp[old]; e->id = id; e->wheel = wheel; TkStamp(pt[0], pt[2], wide); }
     e->x = pt[0]; e->z = pt[2]; e->t = now; }
-static void TkUpdate(double vp, const float *eye, const float *fwd)
+static void TkUpdate(const R3Frame *wf, double vp, const float *eye, const float *fwd)
 {   static int gen = -1; int i, j, k; double now = WxSeconds();
     if (gen != g_w3texGen) { gen = g_w3texGen; g_tkInit = 0; }   /* (a new race) */
     TkFollow(eye[0] + fwd[0] * 4000, eye[2] + fwd[2] * 4000);
@@ -2534,6 +2534,11 @@ static void TkUpdate(double vp, const float *eye, const float *fwd)
         if (j < i || !W3OrigAt(s->objDepth, &cx, &ry, &sc)) continue;
         for (j = i; j < g_w3ns; j++) if (g_w3s[j].id == s->id && g_w3s[j].kind == s->kind && g_w3s[j].tx) for (k = 0; k < 4; k++) { if (g_w3s[j].x[k] < x0) x0 = g_w3s[j].x[k]; if (g_w3s[j].x[k] > x1) x1 = g_w3s[j].x[k]; }
         if (x1 <= x0) continue;
+        if (!car && wf && g_w3Pcap >= g_w3ns) {   /* a bike: its track under the tyre as drawn - the bottom middle of its picture (as W3Splash's spray), not the game's lateral place,
+                                                     which sat off to one side of the tyre (user, 2026-12-01 "the snow trail can you align it exactly to the tyre please") */
+            float fx = 0, fy = -1e9f, pt[3];
+            for (j = i; j < g_w3ns; j++) if (g_w3s[j].id == s->id && g_w3s[j].kind == s->kind && !W3IsGameShadow(&g_w3s[j])) for (k = 0; k < 4; k++) if (g_w3P[8 * j + 4 + k] > fy) { fy = g_w3P[8 * j + 4 + k]; fx = (g_w3P[8 * j] + g_w3P[8 * j + 1] + g_w3P[8 * j + 2] + g_w3P[8 * j + 3]) / 4; }
+            if (fy > -1e8f) { W3Unproj(wf, fx, fy, s->dObj > 30 ? s->dObj : 30, pt); TkWheel(s->id, 0, pt, now, 0); continue; } }
         {   double U = s->lat, q = vp + s->objDepth - 1.0, half = car ? (x1 - x0) / sc * 0.3 : 0; float pt[3];   /* (the game's own lateral place) a bike: one track; a car: two */
             for (k = 0; k < (car ? 2 : 1); k++) { C3_PointF(&g_w3c, W3Fr(), q, U + (k ? half : -half), 0, pt); TkWheel(s->id, k, pt, now, car); } } }
     if (!g_tkTex && g_w3r.dev) { D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof td);
@@ -2546,7 +2551,7 @@ static void TkUpdate(double vp, const float *eye, const float *fwd)
 
 /* ---- blood: when a rider is hit (race\rider.c rr_RiderApplyHit -> RR_HitFx with the hit rider's object) a burst of droplets flies from him in the
    3D world (gravity, fading), drawn over the world (W3Blood, GpuCompose).  Drawing only ---- */
-#define BL_N 1500
+#define BL_N 4000   /* (was 1500: the finish flares share it) */
 static SDL_Texture *g_wxGlow; static void WxGlowMake(void);   /* weather.inc: the soft round spot */
 typedef struct W3Drop { float p[3], v[3], life, max, size; int water; float col[3]; } W3Drop;   /* (water: 1 a puddle splash, 2 a clod of dirt, 3 bits of grass - W3Splash; 0 blood; col: dirt / grass colour) */
 static W3Drop g_bl[BL_N]; static int g_blN; static volatile unsigned g_blHit[8]; static volatile LONG g_blHitN;
@@ -2670,7 +2675,22 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
                     d->max = d->life = 0.30f + 0.35f * GfRnd(&s); d->size = gk == 2 ? 3.0f + 6.0f * GfRnd(&s) : 2.5f + 3.5f * GfRnd(&s); d->water = gk;
                     d->col[0] = col[0] * sh; d->col[1] = col[1] * sh; d->col[2] = col[2] * sh;
                     if (gk == 2 && (k & 3) == 0 && g_blN < BL_N) { W3Drop *u = &g_bl[g_blN++]; *u = *d; u->water = 4; u->size = 14 + 16 * GfRnd(&s); u->v[0] *= 0.35f; u->v[2] *= 0.35f; u->v[1] = 120 + 160 * GfRnd(&s); u->max = u->life = 0.7f + 0.5f * GfRnd(&s);   /* (a dust cloud: big, soft, faint, hanging) */
-                        u->col[0] = col[0] * 1.25f; u->col[1] = col[1] * 1.2f; u->col[2] = col[2] * 1.15f; } } } }
+                        u->col[0] = col[0] * 1.25f; u->col[1] = col[1] * 1.2f; u->col[2] = col[2] * 1.15f; } } }
+            else if (v >= 4 && sp->dObj < 4000 && f->snow <= 0) {   /* on the tarmac: a thin haze of road dust off the rear tyre (user, 2026-12-01 "show dust coming from the tyre") -
+                                                                    small soft puffs (kind 5) at the contact patch, rising a little, drifting back, gone in ~0.6 s; more with speed */
+                static float acc5[64]; int sl5 = (int)(sp->id % 64); float rate = (float)((v - 4) * 0.6 + 1.5); if (rate > 10) rate = 10;
+                acc5[sl5] += rate * (float)dt * 30 * 0.5f;
+                q = vp + sp->objDepth - 1.0;
+                C3_PointF(&g_w3c, W3Fr(), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3Fr(), q + 0.5, sp->lat, 0, t1);
+                bk[0] = t0[0] - t1[0]; bk[1] = t0[2] - t1[2]; l = (float)sqrt(bk[0] * bk[0] + bk[1] * bk[1]);
+                if (l >= 1) { bk[0] /= l; bk[1] /= l; sd[0] = -bk[1]; sd[1] = bk[0];
+                    for (; acc5[sl5] >= 1 && g_blN < BL_N - 8; acc5[sl5] -= 1) { W3Drop *d = &g_bl[g_blN++]; float sp2 = (float)(v * 1.6) * (0.4f + 0.6f * GfRnd(&s)), side = (GfRnd(&s) * 2 - 1), sh = 0.9f + 0.2f * GfRnd(&s);
+                        if (sp2 > 160) sp2 = 160;
+                        d->p[0] = foot[0] + sd[0] * side * 8; d->p[1] = foot[1] + 3; d->p[2] = foot[2] + sd[1] * side * 8;
+                        d->v[0] = bk[0] * sp2 + sd[0] * side * (20 + 40 * GfRnd(&s)); d->v[2] = bk[1] * sp2 + sd[1] * side * (20 + 40 * GfRnd(&s)); d->v[1] = 40 + 70 * GfRnd(&s);
+                        d->max = d->life = 0.5f + 0.4f * GfRnd(&s); d->size = 9 + 8 * GfRnd(&s); d->water = 5;
+                        d->col[0] = 0.62f * sh; d->col[1] = 0.60f * sh; d->col[2] = 0.57f * sh; } }
+                if (acc5[sl5] > 1) acc5[sl5] = 1; } }
         if (pd < 0.3f || v < 1.5 || !g_vid.spray || g_blN >= BL_N - 8) continue;   /* (Spray and splashes off: the splash sound stays) */
         q = vp + sp->objDepth - 1.0;   /* the way he rides: along the road there */
         C3_PointF(&g_w3c, W3Fr(), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3Fr(), q + 0.5, sp->lat, 0, t1);
@@ -2682,6 +2702,48 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
             d->p[0] = foot[0] - bk[0] * tyre + sd[0] * side * 12; d->p[1] = foot[1] + 2; d->p[2] = foot[2] - bk[1] * tyre + sd[1] * side * 12;   /* the bottom of the rear / front tyre */
             d->v[0] = bk[0] * sp2 + sd[0] * side * (50 + 120 * GfRnd(&s)); d->v[2] = bk[1] * sp2 + sd[1] * side * (50 + 120 * GfRnd(&s)); d->v[1] = 300 + 450 * GfRnd(&s);   /* up and back, a narrow fan */
             d->max = d->life = 0.2f + 0.25f * GfRnd(&s); d->size = 2 + 3 * GfRnd(&s); d->water = 1; } } }
+/* ---- the finish's flares (user, 2026-12-01: "as your approaching the end finish line can you give me flares and firework sparklers on the sides of the road?"): over the
+   last W3_FLAREK pieces before this race's finish (the game's g_courseLength - road_build.c rr_levelFinPos[0], RR_SetFinishPtr), every third piece a post on each verge
+   just off the road's edge, by turns a red road flare (a flickering red glow, sparks and a wisp of smoke off it) and a sparkler fountain (gold sparks thrown up and falling,
+   drawn as short streaks).  The posts within W3_FLARENEAR pieces ahead of the camera burn; in the blood's particles (W3Drop kinds 6 spark, 7 glow, 8 smoke).  Drawing only;
+   RR_NOFLARES=1 off, RR_FLARETEST=1 every piece from the start on is a finish's ---- */
+static volatile int *g_posFin;   /* (rrddraw.c: the game's rr_levelFinPos) */
+#define W3_FLAREK 160   /* (pieces before the finish: was 70 - over in two seconds at speed) */
+#define W3_FLARENEAR 22.0
+static void W3Flares(double vp)
+{   static double last = -1; static unsigned s = 0x51a2e; static float acc[64]; double now = WxSeconds(), dt = last < 0 ? 0 : now - last; int kf, k, sd, test;
+    static int off = -1; if (off < 0) off = getenv("RR_NOFLARES") != NULL;
+    last = now; if (off || dt <= 0 || dt > 0.1 || !g_w3c.n || !g_w3c.piece) return;
+    test = getenv("RR_FLARETEST") != NULL;
+    kf = test ? (int)vp + W3_FLAREK / 2 : g_posFin && g_posFin[0] > 0 ? g_posFin[0] >> 8 : -1;
+    {   static int said = -2; if (kf != said && !test) { said = kf; LOG("world3d: finish flares before piece %d", kf); } }
+    if (kf < 0 || kf >= g_w3c.n || vp < kf - W3_FLAREK - W3_FLARENEAR || vp > kf + 1) return;
+    for (k = (int)floor(vp); k <= kf && k < vp + W3_FLARENEAR; k++) {
+        const RoadSection *s0; if (k < 0 || k < kf - W3_FLAREK || (kf - k) % 3) continue;
+        s0 = &g_w3c.piece[k].halfA;
+        for (sd = 0; sd < 2; sd++) { float P[3]; int kind = ((kf - k) / 3 + sd) & 1, slot = ((k / 3) * 2 + sd) & 63, n, i; double u = sd ? s0->laneEdgeR + 170 : s0->laneEdgeL - 170, near1 = 1 - (k - vp) / W3_FLARENEAR;
+            if (g_blN >= BL_N - 200) return;   /* (room for blood / spray first) */
+            C3_PointF(&g_w3c, W3Fr(), k + 0.5, u, kind ? 18 : 60, P);
+            if (!kind) {   /* a road flare: its glow each frame (flickering), sparks, smoke */
+                W3Drop *d = &g_bl[g_blN++]; float fl = 0.75f + 0.25f * GfRnd(&s);
+                d->p[0] = P[0]; d->p[1] = P[1]; d->p[2] = P[2]; d->v[0] = d->v[1] = d->v[2] = 0; d->max = d->life = 0.03f; d->size = 70 * fl; d->water = 7;
+                d->col[0] = 1.0f; d->col[1] = 0.20f + 0.12f * fl; d->col[2] = 0.08f;
+                acc[slot] += (float)(dt * 70); n = (int)acc[slot]; acc[slot] -= n;
+                for (i = 0; i < n && g_blN < BL_N; i++) { W3Drop *e = &g_bl[g_blN++]; float a = GfRnd(&s) * 6.2832f, sp = 60 + 140 * GfRnd(&s);
+                    e->p[0] = P[0]; e->p[1] = P[1] - 8; e->p[2] = P[2]; e->v[0] = cosf(a) * sp; e->v[2] = sinf(a) * sp; e->v[1] = 120 + 260 * GfRnd(&s);
+                    e->max = e->life = 0.3f + 0.35f * GfRnd(&s); e->size = 4.0f + 3.0f * GfRnd(&s); e->water = 6; e->col[0] = 1.0f; e->col[1] = 0.45f + 0.3f * GfRnd(&s); e->col[2] = 0.25f; }
+                if (GfRnd(&s) < dt * 6 && g_blN < BL_N) { W3Drop *e = &g_bl[g_blN++];   /* (a wisp of red-lit smoke) */
+                    e->p[0] = P[0]; e->p[1] = P[1] + 20; e->p[2] = P[2]; e->v[0] = (GfRnd(&s) - 0.5f) * 30; e->v[2] = (GfRnd(&s) - 0.5f) * 30; e->v[1] = 90 + 60 * GfRnd(&s);
+                    e->max = e->life = 1.2f + 0.6f * GfRnd(&s); e->size = 18 + 10 * GfRnd(&s); e->water = 8; e->col[0] = 0.75f; e->col[1] = 0.55f; e->col[2] = 0.52f; } }
+            else {   /* a sparkler fountain: gold sparks up in a cone, falling; a little white glow at its foot */
+                W3Drop *d = &g_bl[g_blN++];
+                d->p[0] = P[0]; d->p[1] = P[1]; d->p[2] = P[2]; d->v[0] = d->v[1] = d->v[2] = 0; d->max = d->life = 0.03f; d->size = 46 + 14 * GfRnd(&s); d->water = 7;
+                d->col[0] = 1.0f; d->col[1] = 0.85f; d->col[2] = 0.55f;
+                acc[slot] += (float)(dt * (50 + 210 * near1 * near1)); n = (int)acc[slot]; acc[slot] -= n;
+                for (i = 0; i < n && g_blN < BL_N; i++) { W3Drop *e = &g_bl[g_blN++]; float a = GfRnd(&s) * 6.2832f, sp = 40 + 150 * GfRnd(&s), w = GfRnd(&s);
+                    e->p[0] = P[0]; e->p[1] = P[1]; e->p[2] = P[2]; e->v[0] = cosf(a) * sp; e->v[2] = sinf(a) * sp; e->v[1] = 600 + 500 * GfRnd(&s);
+                    e->max = e->life = 0.55f + 0.45f * GfRnd(&s); e->size = 4.5f + 3.5f * GfRnd(&s); e->water = 6;
+                    e->col[0] = 1.0f; e->col[1] = 0.72f + 0.25f * w; e->col[2] = 0.30f + 0.5f * w * w; } } } } }
 static void W3Blood(int fw, int fh)
 {   static double last = -1; static SDL_Vertex v[BL_N * 4]; static int ix[BL_N * 6]; double now = WxSeconds(); float dt = last < 0 ? 0 : (float)(now - last), F, cx, hy; int i, n = 0;
     (void)fw; (void)fh; last = now;
@@ -2692,26 +2754,30 @@ static void W3Blood(int fw, int fh)
     for (i = 0; i < g_blN; i++) {
         W3Drop *d = &g_bl[i]; float r[3], z, x, y, a, s; int q;
         d->life -= dt; if (d->life <= 0) { g_bl[i--] = g_bl[--g_blN]; continue; }
-        d->v[1] -= (d->water == 4 ? 260 : 2600) * dt; if (d->water == 4) { d->v[0] *= 1 - 2.5f * dt; d->v[2] *= 1 - 2.5f * dt; d->size += 18 * dt; }   /* (dust: hangs, slows, spreads) */
+        d->v[1] -= (d->water == 6 ? 1500 : d->water == 7 ? 0 : d->water == 8 ? -20 : d->water >= 4 ? (d->water == 5 ? 40 : 260) : 2600) * dt;   /* (sparks fall slower than drops; a glow stays; smoke rises) */
+        if (d->water == 4 || d->water == 5 || d->water == 8) { d->v[0] *= 1 - 2.5f * dt; d->v[2] *= 1 - 2.5f * dt; d->size += (d->water == 5 ? 30 : d->water == 8 ? 26 : 18) * dt; }   /* (dust, smoke: hangs, slows, spreads) */
+        if (d->water == 6) { d->v[0] *= 1 - 1.2f * dt; d->v[2] *= 1 - 1.2f * dt; }
         d->p[0] += d->v[0] * dt; d->p[1] += d->v[1] * dt; d->p[2] += d->v[2] * dt;
         r[0] = d->p[0] - g_w3eye[0]; r[1] = d->p[1] - g_w3eye[1]; r[2] = d->p[2] - g_w3eye[2];
         z = r[0] * g_w3fw[0] + r[2] * g_w3fw[2]; if (z < 40) continue;
-        x = cx + F * (r[0] * g_w3rt[0] + r[2] * g_w3rt[2]) / z; y = hy - F * r[1] / z; s = F * d->size / z; if (s < 0.6f) s = 0.6f; if (s > (d->water == 4 ? 70 : 9)) s = d->water == 4 ? 70.0f : 9.0f;
+        x = cx + F * (r[0] * g_w3rt[0] + r[2] * g_w3rt[2]) / z; y = hy - F * r[1] / z; s = F * d->size / z; if (s < 0.6f) s = 0.6f; if (s > (d->water >= 4 && d->water != 6 ? 70 : 9)) s = d->water >= 4 && d->water != 6 ? 70.0f : 9.0f;
         if (x < g_gpuClip[0] - 80 || x > g_gpuClip[2] + 80 || y < g_gpuClip[1] - 80 || y > g_gpuClip[3] + 80) continue;   /* (off the 3D view: not drawn, still moving) */
         a = d->life / d->max;
-        if (d->water == 1) {   /* a water drop: a short streak along its flight (where it was ~35 ms ago -> now): spray, not blobs */
+        if (d->water == 1 || d->water == 6) {   /* a water drop (a spark: gold) - a short streak along its flight (where it was ~35 ms ago -> now): spray, not blobs */
             float t2[3], z2, x2, y2, dx, dy, l, nx, ny; int c2;
-            t2[0] = r[0] - d->v[0] * 0.035f; t2[1] = r[1] - d->v[1] * 0.035f; t2[2] = r[2] - d->v[2] * 0.035f;
+            { float sl = d->water == 6 ? 0.06f : 0.035f; t2[0] = r[0] - d->v[0] * sl; t2[1] = r[1] - d->v[1] * sl; t2[2] = r[2] - d->v[2] * sl; }
             z2 = t2[0] * g_w3fw[0] + t2[2] * g_w3fw[2]; if (z2 < 40) z2 = 40;
             x2 = cx + F * (t2[0] * g_w3rt[0] + t2[2] * g_w3rt[2]) / z2; y2 = hy - F * t2[1] / z2;
             dx = x - x2; dy = y - y2; l = sqrtf(dx * dx + dy * dy); if (l < 0.5f) { dx = 0; dy = 0.5f; l = 0.5f; }
             nx = -dy / l * s * 0.5f; ny = dx / l * s * 0.5f;
             for (c2 = 0; c2 < 4; c2++) { SDL_Vertex *o = &v[n * 4 + c2]; float px2 = (c2 & 2) ? x : x2, py2 = (c2 & 2) ? y : y2, lw = 0.85f * (1 - 0.7f * WxDark());
                 o->position.x = px2 + ((c2 & 1) ? nx : -nx); o->position.y = py2 + ((c2 & 1) ? ny : -ny);
-                o->color.r = lw * 0.88f; o->color.g = lw * 0.93f; o->color.b = lw; o->color.a = 0.45f * a; o->tex_coord.x = (c2 & 1) ? 1.0f : 0.0f; o->tex_coord.y = (c2 & 2) ? 0.75f : 0.25f; } }
+                if (d->water == 6) { o->color.r = d->col[0]; o->color.g = d->col[1]; o->color.b = d->col[2]; o->color.a = 0.95f * (a < 0.4f ? a / 0.4f : 1); } else { o->color.r = lw * 0.88f; o->color.g = lw * 0.93f; o->color.b = lw; o->color.a = 0.45f * a; } o->tex_coord.x = (c2 & 1) ? 1.0f : 0.0f; o->tex_coord.y = (c2 & 2) ? 0.75f : 0.25f; } }
         else
         for (q = 0; q < 4; q++) { SDL_Vertex *o = &v[n * 4 + q]; o->position.x = x + ((q & 1) ? s : -s); o->position.y = y + ((q & 2) ? s * 1.3f : -s * 0.7f);
-            if (d->water >= 2) { float l = 1 - 0.6f * WxDark(); o->color.r = d->col[0] * l; o->color.g = d->col[1] * l; o->color.b = d->col[2] * l; o->color.a = d->water == 4 ? 0.30f * a : (d->water == 2 ? 0.95f : 0.85f) * (a < 0.3f ? a / 0.3f : 1); }   /* (dirt / grass: solid till the end) */
+            if (d->water == 7) { o->color.r = d->col[0]; o->color.g = d->col[1]; o->color.b = d->col[2]; o->color.a = 0.85f; }   /* (a flare's glow: as bright at night) */
+            else if (d->water == 8) { float l = 1 - 0.5f * WxDark(); o->color.r = d->col[0] * l; o->color.g = d->col[1] * l; o->color.b = d->col[2] * l; o->color.a = 0.22f * a * (a > 0.8f ? (1 - a) / 0.2f : 1); }   /* (smoke) */
+            else if (d->water >= 2) { float l = 1 - 0.6f * WxDark(); o->color.r = d->col[0] * l; o->color.g = d->col[1] * l; o->color.b = d->col[2] * l; o->color.a = d->water == 5 ? 0.34f * a * (a > 0.85f ? (1 - a) / 0.15f : 1) : d->water == 4 ? 0.30f * a : (d->water == 2 ? 0.95f : 0.85f) * (a < 0.3f ? a / 0.3f : 1); }   /* (dirt / grass: solid till the end) */
             else if (d->water) { float l = 0.85f * (1 - 0.7f * WxDark()); o->color.r = l * 0.88f; o->color.g = l * 0.93f; o->color.b = l; o->color.a = 0.5f * a; } else { o->color.r = 0.62f * (1 - 0.55f * WxDark()); o->color.g = 0.02f; o->color.b = 0.02f; o->color.a = 0.9f * a; } o->tex_coord.x = (q & 1) ? 1.0f : 0.0f; o->tex_coord.y = (q & 2) ? 1.0f : 0.0f; }
         ix[n * 6] = n * 4; ix[n * 6 + 1] = n * 4 + 1; ix[n * 6 + 2] = n * 4 + 2; ix[n * 6 + 3] = n * 4 + 1; ix[n * 6 + 4] = n * 4 + 3; ix[n * 6 + 5] = n * 4 + 2; n++; }
     if (n) { SDL_Rect vr; vr.x = g_gpuClip[0]; vr.y = g_gpuClip[1]; vr.w = g_gpuClip[2] - g_gpuClip[0]; vr.h = g_gpuClip[3] - g_gpuClip[1] + 1; SDL_SetRenderClipRect(g_ren, &vr);
@@ -2857,7 +2923,8 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     if (getenv("RR_W3HITTEST")) { static int fc; int j; if (++fc % 60 == 0) for (j = 0; j < g_w3ns; j++) if (g_w3s[j].kind == RRO_PLAYER) { RR_HitFx(g_w3s[j].id); break; } }   /* test switch RR_W3HITTEST=1: the player hit every 60 frames */
     if (g_blHitN) W3BloodSpawn(vp);   /* blood from riders hit this frame */
     W3Splash(&f, vp, w);   /* rain: water from the tyres in puddles; dirt / grass off the tarmac */
-    if (f.snow > 0) { TkUpdate(vp, eye, fwd); f.tracks = g_tkSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
+    W3Flares(vp);   /* the finish's flares and sparklers (above) */
+    if (f.snow > 0) { TkUpdate(&f, vp, eye, fwd); f.tracks = g_tkSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
     else g_tkInit = 0;
     { PF_T0(pfR); R3_Render(&g_w3r, &f); PF_ADD(PF_RENDER, pfR); }
     { static int ns = -1; if (ns < 0) ns = getenv("RR_W3NOSHADOW") != NULL; g_w3NoShadow = ns; }

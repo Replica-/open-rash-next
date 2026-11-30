@@ -456,6 +456,12 @@ int rr_CourseEditCobble(unsigned pos, int lat, int half)
     {   static unsigned said; if (pos >> 8 != said + 1 && pos >> 8 != said) { char m[80]; wsprintfA(m, "cobbles: the player on them at %u (lane %d)", pos >> 8, j + 1); Log(m); } said = pos >> 8; }   /* (each time onto them) */
     return 1;
 }
+/* 1 = lateral position lat at road position pos lies on the road between its edges (any course, the original's too: the asphalt's tyre roar, race\player_control.c) */
+int rr_CourseEditOnRoad(unsigned pos, int lat, int half)
+{
+    const RoadSection *s = (const RoadSection *)RR_RING(pos)[3 + (half ? 1 : 0)];
+    return s && lat >= s->edgeL && lat <= s->edgeR;
+}
 /* a speed bump (user, 2026-11-20: speed bumps you feel): 1 = lateral position lat at road position pos lies on a lane painted SPDBUMP (RrcExtra.road / lane =
    RRC_BAND | RRC_GEN | 3: ground_art.h k_c3Road[3]) within its hump - the middle of the piece, as course3d.h C3_Lanes draws it (C3_BUMPW: 90 of the piece's ~662) */
 int rr_CourseEditBump(unsigned pos, int lat, int half)

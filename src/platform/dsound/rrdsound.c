@@ -60,6 +60,11 @@ __declspec(dllexport) void __stdcall RR_Splash(float strength,float pan){ if(str
    out when the calls stop (~0.15 s) */
 static volatile float g_cobSpd; static volatile DWORD g_cobT;
 __declspec(dllexport) void __stdcall RR_Cobble(float speed){ g_cobSpd=speed<0?0:(speed>1?1:speed); g_cobT=GetTickCount(); }
+/* the player's tyres on the tarmac (user, 2026-12-01: "when riding on the asphalt can you make asphalt tyre noise"): RR_Asphalt(speed 0..1) every frame the bike rolls on the
+   road (race\player_control.c, not on cobbles) - a tyre roar: noise in a low band (~120 .. 700 Hz) with a faint hiss over it, louder and a little brighter with speed,
+   swelling slowly with the road's grain; it fades out when the calls stop (~0.15 s) */
+static volatile float g_asSpd; static volatile DWORD g_asT;
+__declspec(dllexport) void __stdcall RR_Asphalt(float speed){ g_asSpd=speed<0?0:(speed>1?1:speed); g_asT=GetTickCount(); }
 /* a tram's bell (the ddraw shim's world3d.inc, a tram near the player - user, 2026-11-20 "when its near the player it should make a ding ding noise"): RR_Ding(volume
    0..1, pan 0 left .. 1 right) - two strikes 0.32 s apart, each a struck bell: inharmonic partials of ~1.1 kHz, the higher ones dying faster */
 static volatile float g_dingVol, g_dingPan=0.5f; static volatile LONG g_dingReq;
@@ -83,6 +88,17 @@ static void AmbMix(float *acc,int frames)
                 cbR=cbR*0.9985f+w*0.02f; cbR2+=(cbR-cbR2)*0.01f; /* rumble */
                 v=((cbA-cbB)*cbTh*3.0f+(w-cbW)*cbCl*0.35f+cbR2*1.4f)*cbL*0.9f;
                 cbTh*=0.9975f; cbCl*=0.992f;
+                acc[i*2]+=(float)(v*cg); acc[i*2+1]+=(float)(v*cg); } } }
+    {   static float asL, asA, asB, asC, asD, asH, asG, asGt; float tgt=(GetTickCount()-g_asT<150)?g_asSpd:0;   /* (the tarmac: RR_Asphalt) */
+        if(tgt>0.01f || asL>0.0005f){ double cg=MasterGain();
+            for(i=0;i<frames;i++){ float w, v, lo, hi, bright; asL+=(tgt-asL)*0.0004f;
+                s=s*1664525u+1013904223u; w=((s>>9)&0xffff)/32768.0f-1;
+                if((i&511)==0){ asGt+=512.0f/OUT_RATE*(1.0f+4.0f*asL); asG=0.8f+0.2f*(float)sin(asGt*2.1)*(float)sin(asGt*0.77+0.4); }   /* (the grain of the road: a slow swell) */
+                bright=0.010f+0.030f*asL;
+                asA+=(w-asA)*bright; asB+=(asA-asB)*bright; lo=asA-asB*0.6f;           /* the roar: a soft low band, higher with speed */
+                asC+=(asB-asC)*0.004f; lo-=asC;                                        /* (no rumble below ~100 Hz) */
+                asD+=(w-asD)*0.35f; asH+=(asD-asH)*0.12f; hi=asD-asH;                  /* the hiss */
+                v=(lo*2.6f+hi*0.10f*asL)*asG*asL*asL*0.55f;
                 acc[i*2]+=(float)(v*cg); acc[i*2+1]+=(float)(v*cg); } } }
     {   static double ph[4], env[4], t2; static int left; static float dv, dp; static const double fr[4]={ 1120.0, 2980.0, 5540.0, 8410.0 }, dk[4]={ 1.6, 2.6, 4.6, 7.5 }, am[4]={ 0.55, 0.30, 0.16, 0.08 };   /* (the tram's bell: RR_Ding) */
         if(InterlockedExchange(&g_dingReq,0)){ int q; dv=g_dingVol; dp=g_dingPan; for(q=0;q<4;q++) env[q]=am[q]; left=1; t2=0; }

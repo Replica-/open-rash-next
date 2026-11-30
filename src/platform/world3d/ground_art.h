@@ -218,7 +218,7 @@ static unsigned *g_c3GroundPx[C3_NGROUND * 5];   /* (kinds: 0 the ground, 1 _TRE
    glass texel alpha 0xBF (render3d.h: lit at night on a wall of vertex alpha 254); C3C_DOOR a plank door, a Z brace, an iron latch.  Then a thumbnail of each kind of
    building (the Course Editor's Buildings list) */
 static const char *const k_c3CabName[C3_NCABCODE] = { "LOG CABIN", "A-FRAME", "LODGE", "RANGER STATION", "WOODSHED", "CABINS", "LOG PILE", "SAWMILL", "LOGGING CAMP", "BEACH HOUSE", "SURF SHACK", "BEACH HOUSES", "HOUSE", "TWO STOREY", "SUBURB" };
-static const int k_c3CabTexW[C3C_NTEX] = { 128, 128, 128, 64, 128, 64, 64, 128, 128, 128, 128, 128, 64, 64, 64, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128 }, k_c3CabTexH[C3C_NTEX] = { 128, 128, 128, 64, 128, 64, 128, 128, 128, 128, 128, 128, 64, 128, 64, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128 };
+static const int k_c3CabTexW[C3C_NTEX] = { 128, 128, 128, 64, 128, 64, 64, 128, 128, 128, 128, 128, 64, 64, 64, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128 , 256 }, k_c3CabTexH[C3C_NTEX] = { 128, 128, 128, 64, 128, 64, 128, 128, 128, 128, 128, 128, 64, 128, 64, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128 , 96 };
 static unsigned *g_c3CabPx[C3C_NTEX + C3_NCABCODE + 2];   /* (+ 1: the GUARD RAIL block's thumbnail - the Course Editor's Curbs list) */
 static unsigned C3G_Pa(int r, int g, int b, int a) { return (C3G_Px(r, g, b) & 0xffffffu) | (unsigned)a << 24; }
 /* a road sign's face (user note 2026-11-27: "When a road fork is coming up we need to warn with signs that there si a road split coming up. In fact we need to put road
@@ -284,6 +284,15 @@ static void C3G_Cloud(unsigned *px)   /* a bank of cloud seen from above (C3C_CL
         double th = 0.47 + 0.06 * ((C3G_H((unsigned)x, (unsigned)y, 605) % 100) / 100.0); int v = (int)(196 + 70 * (n - 0.45) * 2.2);
         if (v > 255) v = 255; if (v < 150) v = 150;
         px[y * 128 + x] = n > th ? C3G_Pa(v, v, v + (v < 250 ? 4 : 0), 255) : 0; } }
+static void C3G_LogPile(unsigned *px, int S, int H)   /* (no LOGS2.png: a pile of logs seen end on - three, two and one sawn ends in a pyramid, rings and bark; cut out round them) */
+{   int x, y, i; for (i = 0; i < S * H; i++) px[i] = 0;
+    for (i = 0; i < 6; i++) { int row = i < 3 ? 0 : i < 5 ? 1 : 2, col = i < 3 ? i : i < 5 ? i - 3 : 0; double R = H * 0.19, cx = S * 0.5 + (col - (row == 0 ? 1 : row == 1 ? 0.5 : 0)) * R * 2.05, cy = H - R - 1 - row * R * 1.75;
+        for (y = (int)(cy - R) - 1; y <= (int)(cy + R) + 1; y++) for (x = (int)(cx - R * 1.15) - 1; x <= (int)(cx + R * 1.15) + 1; x++) { double dx = (x + 0.5 - cx) / 1.15, dy = y + 0.5 - cy, d = sqrt(dx * dx + dy * dy) / R; unsigned h; int v, r, g, b;
+            if (x < 0 || x >= S || y < 0 || y >= H || d > 1) continue;
+            h = C3G_H((unsigned)x, (unsigned)y, 131u + (unsigned)i); v = (int)(h % 13) - 6;
+            if (d > 0.84) { r = 70 + v; g = 48 + v; b = 32 + v / 2; }   /* (the bark) */
+            else { double ring = 0.5 + 0.5 * sin(d * 34.0 + i); r = (int)(196 - 30 * ring - 40 * d) + v; g = (int)(150 - 26 * ring - 34 * d) + v; b = (int)(98 - 18 * ring - 24 * d) + v / 2; }   /* (the sawn end: rings) */
+            px[y * S + x] = C3G_Pa(r, g, b, 255); } } }
 static unsigned *C3G_CabTex(int t)
 {   int S = k_c3CabTexW[t], H = k_c3CabTexH[t], x, y, n; unsigned *px = (unsigned *)malloc((size_t)S * H * 4);
     if (!px) return NULL;
@@ -344,6 +353,7 @@ static unsigned *C3G_CabTex(int t)
         for (y = H / 2 - 3; y < H / 2 + 3; y++) for (x = S - 16; x < S - 8; x++) px[y * S + x] = C3G_Px(40, 40, 42); }
     if (t >= C3C_SGN0 && t < C3C_SGNEND) C3G_SignFace(px, t - C3C_SGN0);
     if (t == C3C_CLOUD) C3G_Cloud(px);
+    if (t == C3C_RLOG) C3G_LogPile(px, S, H);
     return px; }
 /* a thumbnail: the building seen from the front against the sky (pictures from the materials, tinted) - a rectangle or (tri) a triangle of the 128 square, placed at ox, oy and scaled sc */
 static void C3G_TFill(unsigned *c, double ox, double oy, double sc, int x0, int y0, int x1, int y1, int t, unsigned tint, int tri, int x2, int y2)
@@ -429,12 +439,14 @@ static unsigned *C3G_RailThumb(void)   /* (GUARD RAIL's thumbnail: a W-beam on p
     return c; }
 /* the materials and the thumbnails into ra's textures: tex[cab0 + C3C_*], thumbnails tex[cab0 + C3C_NTEX + kind] (C3_NCAB: the mix); drawn once, shared */
 static unsigned *C3G_LoadPng(const char *path, int w, int h);
+static unsigned *g_c3RLogPx;   /* (<hdDir>\t4\LOGS2.png, 512 x 192: the Napa Valley's log pile from the HD pack - the Sierra's logs on the road, user 2026-12-01 "the logs on the road, can you convert them into sprites please or use sprites existing if they exist") */
 static unsigned *g_c3HousePx[C3C_NTEX];   /* (<hdDir>\house\CLAP / TILE / BRICK / GARAGE / HWIN / HDOOR.png, 256 x 256: the houses' materials photographed - user, 2026-11-29 "texture the houses properly please"; none: drawn here) */
 static void C3_CabinArt(RxAssets *ra, const char *hdDir)
 {   {   static const int ht[11] = { C3C_CLAP, C3C_TILE, C3C_BRICK, C3C_GARAGE, C3C_HWIN, C3C_HDOOR, C3C_LOGS, C3C_BOARD, C3C_SHINGLE, C3C_METAL, C3C_STONE }; static const char *const hn[11] = { "CLAP", "TILE", "BRICK", "GARAGE", "HWIN", "HDOOR", "LOGS", "BOARD", "SHINGLE", "METAL", "STONE" };   /* (LOGS .. STONE: the Sierra cabins' materials, user 2026-11-30 "texture the houses ... and their roofs") */ static char at[520] = "?"; int i;
         if (hdDir && strcmp(at, hdDir)) { strncpy(at, hdDir, sizeof at - 1);
             for (i = 0; i < 11; i++) { char p[600]; free(g_c3HousePx[ht[i]]); g_c3HousePx[ht[i]] = NULL; if (!hdDir[0]) continue;
-                _snprintf(p, sizeof p - 1, "%s\\house\\%s.png", hdDir, hn[i]); p[sizeof p - 1] = 0; g_c3HousePx[ht[i]] = C3G_LoadPng(p, 256, 256); } } }   static const char *const nm[C3C_NTEX] = { "CABLOGS", "CABBOARD", "CABSHING", "CABMETAL", "CABSTONE", "CABWIN", "CABDOOR", "CABFERN", "CABCLAP", "CABTILE", "CABBRICK", "CABGARAG", "HSEWIN", "HSEDOOR", "PICKET", "SGNCL", "SGNCR", "SGNSL", "SGNSR", "SGNSLR", "SGNSRL", "SGNFORK", "SGNHILL", "SGNDIP", "SGNCREST", "SGNCHVL", "SGNCHVR", "SGNSLOW", "CABCLOUD" }; int t;
+                _snprintf(p, sizeof p - 1, "%s\\house\\%s.png", hdDir, hn[i]); p[sizeof p - 1] = 0; g_c3HousePx[ht[i]] = C3G_LoadPng(p, 256, 256); }
+            free(g_c3RLogPx); g_c3RLogPx = NULL; if (hdDir[0]) { char p[600]; _snprintf(p, sizeof p - 1, "%s\\t4\\LOGS2.png", hdDir); p[sizeof p - 1] = 0; g_c3RLogPx = C3G_LoadPng(p, 512, 192); } } }   static const char *const nm[C3C_NTEX] = { "CABLOGS", "CABBOARD", "CABSHING", "CABMETAL", "CABSTONE", "CABWIN", "CABDOOR", "CABFERN", "CABCLAP", "CABTILE", "CABBRICK", "CABGARAG", "HSEWIN", "HSEDOOR", "PICKET", "SGNCL", "SGNCR", "SGNSL", "SGNSR", "SGNSLR", "SGNSRL", "SGNFORK", "SGNHILL", "SGNDIP", "SGNCREST", "SGNCHVL", "SGNCHVR", "SGNSLOW", "CABCLOUD", "RDLOGS" }; int t;
     ra->railTex = 0;
     if (ra->ntex < 8192) { RxTex *x = &ra->tex[ra->ntex];   /* (the original guard rail picture: rail_art.h) */
         memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name, "RRRAIL1"); x->name[8] = 0; x->w = 64; x->h = 16; x->gen = k_c3RailPx; x->gpu = -1; x->key = 1; ra->railTex = ++ra->ntex; }
@@ -449,6 +461,7 @@ static void C3_CabinArt(RxAssets *ra, const char *hdDir)
         memset(x, 0, sizeof *x);
         if (t < C3C_NTEX) _snprintf(x->name, sizeof x->name, "%s", nm[t]); else _snprintf(x->name, sizeof x->name, "CABTHM%d", t - C3C_NTEX);
         x->name[8] = 0; x->w = t < C3C_NTEX ? k_c3CabTexW[t] : 128; x->h = t < C3C_NTEX ? k_c3CabTexH[t] : 128; x->gen = g_c3CabPx[t]; x->gpu = -1; x->facade = t == C3C_WINDOW || t == C3C_HWIN; x->key = t == C3C_FERN || t == C3C_PICKET || (t >= C3C_SGN0 && t < C3C_SGNEND) || t == C3C_CLOUD;
+        if (t == C3C_RLOG) { x->key = 1; if (g_c3RLogPx) { x->gen = g_c3RLogPx; x->w = 512; x->h = 192; } }   /* (the game's own log pile, hd\t4\LOGS2.png - cut out) */
         if (t < C3C_NTEX && g_c3HousePx[t]) { x->gen = g_c3HousePx[t]; x->w = x->h = 256; }   /* (the photographed house materials, hd\house\*.png) */ }
     ra->ncab = C3_NCABCODE; }
 static unsigned *C3G_LoadPng(const char *path, int w, int h)   /* ABGR texels of a w x h PNG, NULL = none / another size */

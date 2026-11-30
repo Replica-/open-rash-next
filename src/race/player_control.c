@@ -96,9 +96,14 @@ void __fastcall rr_PlayerControlTick(int self)
     {   /* cobbles (road\course_edit.c rr_CourseEditCobble): their rattle while the player rides on them (rrdsound.dll RR_Cobble, synthesised there; the speed
            +0xec, 0 .. ~16000 at full) */
         int rr_CourseEditCobble(unsigned pos, int lat, int half); static void (__stdcall *cob)(float);
+        int rr_CourseEditOnRoad(unsigned pos, int lat, int half); static void (__stdcall *asph)(float); static int lookedA;
         if (I32(ctl, 0x2f4) == 0 && rr_CourseEditCobble((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, PlayerOnB(ctl))) {
             if (!cob) { HMODULE m = GetModuleHandleA("rrdsound.dll"); cob = m ? (void (__stdcall *)(float))GetProcAddress(m, "RR_Cobble") : 0; }
             if (cob) cob((float)I32(ctl, 0xec) / 16000.0f); }
+        else if (I32(ctl, 0x2f4) == 0 && I32(ctl, 0xec) > 300 && rr_CourseEditOnRoad((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, PlayerOnB(ctl))) {   /* the tarmac: the tyres' roar
+                                                                    (rrdsound.dll RR_Asphalt; user, 2026-12-01 "when riding on the asphalt can you make asphalt tyre noise") */
+            if (!lookedA) { HMODULE m = GetModuleHandleA("rrdsound.dll"); asph = m ? (void (__stdcall *)(float))GetProcAddress(m, "RR_Asphalt") : 0; lookedA = 1; }
+            if (asph) asph((float)I32(ctl, 0xec) / 16000.0f); }
     }
     {   /* the player's weapon (arsenal.c: a Big Game's carried weapon, else the Esc pause choice) at the race start and when it changes; the race
            set-up gave the level's weapon; a rival can still steal it */
