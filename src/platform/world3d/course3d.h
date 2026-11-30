@@ -3245,7 +3245,8 @@ static void C3_InnerClamp(const C3Course *c, int k, int h, C3Row *r)
                                                         232843: "can you make this less flat please maybe this whole section") */
             int iv = right ? 10 : 4; double uv0 = r->u[iv], span = m - uv0, A = fabs(span) * 0.4;
             if (A > 1100) A = 1100; A *= 0.6 + 0.4 * sin(k * 0.13);
-            if (fabs(span) > 200) for (i = 0; i < C3_NP; i++) { double tt = (r->u[i] - uv0) / span;
+            if (right ? span > 200 : span < -200) for (i = 0; i < C3_NP; i++) {   /* (only where the line lies out past the verge: where the roads still touch it is inside it - the kerb
+                                                                                      and verge points were raised into a ridge along the seam) */ double tt = (r->u[i] - uv0) / span;
                 if (tt > 0.02 && tt < 0.98) r->h[i] += A * sin(3.14159265 * tt) * (1 + 0.2 * sin(tt * 8.0 + k * 0.37)); } }
         for (i = 0; i < C3_NP; i++) if (right ? r->u[i] > m : r->u[i] < m) { r->u[i] = m; r->h[i] = hm; }
         if (right ? r->u[C3_NP - 1] < m : r->u[0] > m) { if (right) r->u[C3_NP - 1] = m; else r->u[0] = m; }   /* (the halves far apart: the inner side's last

@@ -6,7 +6,7 @@
  * how quickly the worker thread ran: this was the remaining source of run-to-run differences in the race (found by diffing the game's memory between two runs with the same
  * seed: g_loaderStatus / tbl_spriteSetIds / g_resourceSeed differed first).
  *
- * RR_DETERMINISTIC=1 (RR_ASSET_SYNC=0 disables): the request is processed right here on the game thread - exactly the worker's loop body - instead of waking the thread.
+ * Always (since 2026-12-01; RR_ASSET_SYNC=0 brings the thread back): the request is processed right here on the game thread - exactly the worker's loop body - instead of waking the thread.
  */
 #include "../rr.h"
 #include "../data/records.h"
@@ -49,9 +49,13 @@ unsigned __fastcall rr_LoaderRequestRun(int *req)
     }
     if (ok != 1) { GlobalGet((int)&g_loaderBusy); return 1; }
     rec_loadRequest.g_loadRequest = req[0]; rec_loadRequest.g_loadRequestSlot = req[1]; (*(int *)&rec_loadRequest.g_loadRequestMode) = req[2];
-    if (!g_syncInit) { char e[8]; g_syncInit = 1; g_sync = GetEnvironmentVariableA("RR_DETERMINISTIC", e, sizeof e) > 0 && e[0] == '1';
-                       if (GetEnvironmentVariableA("RR_ASSET_SYNC", e, sizeof e) > 0) g_sync = (e[0] == '1'); }
-    if (g_sync) WorkerStep();
+    if (!g_syncInit) { char e[8]; g_syncInit = 1; g_sync = 1;   /* (always on the game thread now - user, 2026-12-01: with the worker thread, Peninsula L5 races crashed on 4 seeds in 6 - the
+                                                                   frame drew a slot's set the worker was still filling (SlotRecordCopy read a null frame table; rrddraw GpuHashBits read
+                                                                   01010101) and memory grew to 1.4 GB; a load takes 4 us typically, 4.2 ms at most: RR_LOADTIME=1 logs each) */
+                       if (GetEnvironmentVariableA("RR_ASSET_SYNC", e, sizeof e) > 0) g_sync = (e[0] == '1'); }   /* (RR_ASSET_SYNC=0: the worker thread, as the original) */
+    if (g_sync) { LARGE_INTEGER t0, t1, f; char e[4]; QueryPerformanceCounter(&t0); WorkerStep(); QueryPerformanceCounter(&t1);
+        if (GetEnvironmentVariableA("RR_LOADTIME", e, sizeof e) > 0) { void (__stdcall *dl)(const char *) = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog"); char s[120];
+            QueryPerformanceFrequency(&f); wsprintfA(s, "asset load: set %d slot %d mode %d: %d us", req[0], req[1], req[2], (int)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart)); if (dl) dl(s); } }   /* (test switch RR_LOADTIME=1) */
     else SetEvent(g_loaderEvent);
     return 0;
 }
