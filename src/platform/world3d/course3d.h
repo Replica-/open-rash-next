@@ -807,8 +807,11 @@ static void C3_Perch(C3Course *c, double p, double x, double y)   /* a gull may 
 {   int k = (int)floor(p);
     if (c->obH || g_c3Editor || k < 0 || k >= c->n || !C3_ObRoom(c)) return;
     if (c->npc[k] < C3_NPERCH) { float *e = c->pc[k][c->npc[k]++]; e[0] = (float)p; e[1] = (float)x; e[2] = (float)y; } }
+static int C3_PbSnow(unsigned col);   /* (below, with C3_PBox) */
+static const RxAssets *g_c3PbRa; static int g_c3PbLogs;   /* (the props' materials, C3_PbMat - g_c3PbLogs: the wood is a log's - bark, LOGS) */
 static void C3_Rock(C3Course *c, double p, double x, double y, double r, unsigned s, unsigned rgba, int tex)   /* (tex: the rock texture, -1 = flat colour) */
 {
+    if (tex < 0) tex = C3_PbSnow(rgba);   /* (a snowman, a drift: the snow picture - Sierra) */
     enum { NS = 7 }; float ring[NS][3], mid[NS][3], top[3]; double h = r * (0.45 + ((s >> 9) % 40) / 100.0), sq = 0.75 + ((s >> 3) % 50) / 100.0; int i, m0 = c->nv;
     if (r < 40 && c->detailEnd > 0 && c->cur >= c->detailEnd) return;   /* (far out in the live stretch: no pebbles - nobody sees them, and they were most of its vertices) */
     for (i = 0; i < NS; i++) {
@@ -1091,6 +1094,9 @@ static void C3_StreetProp1(C3Course *c, int k, int left, double u0, double u1, d
 static int C3_BeachRailSide(const RxAssets *ra, const RoadSection *s, int k, int h, int side)   /* piece k's side a SANDPATH verge beside a beach (BEACH / SURF) - C3_VergeProps' beach */
 {   if (!ra || !ra->ext || k < 0 || k >= ra->next || !(C3_SideCells(ra, s, k, h, side, 9) & 1)) return 0;
     return C3_ExtSideHas(ra, k, h, side, C3_GBEACH) || C3_ExtSideHas(ra, k, h, side, C3_GSURF); }
+static void C3_Billboard(C3Course *c, double p, double x, double ground, int t, int ax, int ay, float unit, int mirror, const RxAssets *ra);   /* (below) */
+static void C3_SignBoard(C3Course *c, double kp, double u, double g, int kind, const RxAssets *ra, double hw, double y0, double y1);
+static int C3_LampSprite(const C3Course *c, RxAssets *ra, int *t, int *ax, int *ay, float *unit);
 static void C3_VergeProps(C3Course *c, int k, int left, double u0, double u1, double h0, double h1, double v0, double v1, double g0, double g1, int path, int snowy, int beach, const RxAssets *ra)
 {   unsigned s = (unsigned)k * 2246822519u ^ (unsigned)(left ? 0x51ed27u : 0x2c1b3cu); int kind; double pp, t, x, y, sg = left ? -1 : 1, ue;
     {   static int off = -1; if (off < 0) off = getenv("RR_NOPATHP") != NULL; if (off) return; }   /* (test switch RR_NOPATHP=1) */
@@ -1136,28 +1142,23 @@ static void C3_VergeProps(C3Course *c, int k, int left, double u0, double u1, do
         if (kind < 30) { int j; for (j = 0; j < 3; j++) { double q = pp + (j - 1) * 0.3; C3_PBox(c, q, x, y - 20, 3, 3, 260, 0xff1c6ce8u); C3_PBox(c, q, x, y + 200, 3.3, 3.3, 40, 0xff202020u); C3_Obst(c, q, x, 6); } }   /* snow poles, orange, black tips */
         else if (kind < 48) { C3_Rock(c, pp, x, y + 30, 55, s, 0xfff8f4f0u, -1); C3_Rock(c, pp, x, y + 105, 38, s >> 3, 0xfff8f4f0u, -1); C3_Rock(c, pp, x, y + 160, 26, s >> 5, 0xfff8f4f0u, -1);   /* a snowman */
             C3_PBox(c, pp - 26 / c->L, x, y + 160, 2, 4, 3, 0xff1c6ce8u); C3_PBox(c, pp, x, y + 184, 14, 14, 20, 0xff202020u); C3_Obst(c, pp, x, 50); }
-        else if (kind < 64) { int j; for (j = -1; j <= 1; j += 2) C3_PBox(c, pp + j * 70 / c->L, x, y - 10, 5, 22, 52, 0xff404448u);   /* a bench, snow on it */
-            C3_PBox(c, pp, x, y + 42, 80, 22, 6, 0xff3c6890u); C3_PBox(c, pp, x, y + 48, 82, 24, 10, 0xfffafafau); C3_Obst(c, pp, x, 60); }
+        else if (kind < 64) return;   /* (no snowy bench: user note 2026-11-30 "remove all those wooden tables benches") */
         else if (kind < 78) { int j; C3_PBox(c, pp, x, y - 10, 70, 6, 8, 0xff38587au); C3_PBox(c, pp, x, y + 90, 70, 6, 8, 0xff38587au);   /* a ski rack, skis in it */
             for (j = 0; j < 4; j++) C3_PBox(c, pp + (j * 40 - 60) / c->L, x - sg * 6, y - 5, 3, 1.5, 170, (j & 1) ? 0xff2a2ad8u : 0xffd89a2au); C3_Obst(c, pp, x, 40); }
         else if (kind < 88) { C3_PBox(c, pp, x, y, 55, 20, 8, 0xff2020c0u); C3_PBox(c, pp, x, y + 8, 4, 22, 12, 0xff2020c0u); C3_Obst(c, pp, x, 40); }   /* a sled */
         else { C3_PBox(c, pp, x, y - 20, 4, 4, 230, 0xff909090u); C3_PBox(c, pp - 6 / c->L, x, y + 160, 1.5, 60, 60, 0xff20c8f0u); C3_PBox(c, pp - 7 / c->L, x, y + 182, 1.5, 34, 14, 0xff202020u); C3_Obst(c, pp, x, 10); }   /* a CHAINS sign */
         return; }
-    if (kind < 22) {   /* a bench: two ends, a seat of slats, a back away from the road */
-        int j; for (j = -1; j <= 1; j += 2) C3_PBox(c, pp + j * 70 / c->L, x, y - 10, 5, 22, 52, 0xff404448u);
-        for (j = 0; j < 3; j++) C3_PBox(c, pp, x - sg * (14 - j * 10), y + 42, 80, 4, 4, 0xff3c6890u);
-        for (j = 0; j < 2; j++) C3_PBox(c, pp, x + sg * 20, y + 58 + j * 18, 80, 3, 6, 0xff3c6890u);
-        C3_Obst(c, pp, x, 60); }
+    if (!(k & 1) && fabs(pp - (k + 0.5)) < 0.25) return;   /* (not on the reflector post: user note 2026-11-30 "dont overlap them with other props") */
+    if (kind < 22 || (kind >= 50 && kind < 60)) return;   /* (no benches, no picnic tables: user note 2026-11-30 "remove all those wooden tables benches please") */
     else if (kind < 36) { C3_PBox(c, pp, x, y - 6, 16, 16, 70, 0xff2e5a2eu); C3_PBox(c, pp, x, y + 64, 18, 18, 6, 0xff222222u); C3_Obst(c, pp, x, 18); }   /* a litter bin */
     else if (kind < 50) { C3_PBox(c, pp, x, y - 20, 7, 7, 120, 0xff38587au); C3_PBox(c, pp, x, y + 98, 7.5, 7.5, 12, 0xff1cb4e8u); C3_Obst(c, pp, x, 12); }   /* a trail marker post */
-    else if (kind < 60) {   /* a picnic table: its top, two benches, legs */
-        double xt = x + sg * 40; int j;
-        C3_PBox(c, pp, xt, y + 66, 90, 34, 5, 0xff4a7aa4u); for (j = -1; j <= 1; j += 2) { C3_PBox(c, pp, xt + j * 58, y + 38, 90, 12, 4, 0xff4a7aa4u); C3_PBox(c, pp + j * 70 / c->L, xt, y - 6, 4, 52, 44, 0xff35587au); C3_PBox(c, pp + j * 70 / c->L, xt, y + 38, 4, 4, 30, 0xff35587au); }
-        C3_Obst(c, pp, xt, 80); }
-    else if (kind < 70) { C3_PBox(c, pp, x, y - 20, 4, 4, 380, 0xff303438u); C3_PBox(c, pp, x - sg * 30, y + 352, 34, 6, 4, 0xff303438u); C3_PBox(c, pp, x - sg * 58, y + 340, 10, 10, 14, 0xffd0f0ffu); C3_Obst(c, pp, x, 10); }   /* a lamp post */
-    else if (kind < 80) { C3_PBox(c, pp, x, y - 4, 90, 18, 30, 0xff34485eu); C3_PBox(c, pp, x, y + 26, 92, 19, 4, 0xff5c88b4u); C3_Obst(c, pp, x, 50); }   /* a log seat */
+    else if (kind < 70) {   /* a lamp post: the game's own (the Sierra's LAMPPST2 sprite - user note 2026-11-30 "Replace all these lights with sprites please"); none found: none */
+        int t, ax, ay; float un; if (ra && C3_LampSprite(c, (RxAssets *)ra, &t, &ax, &ay, &un)) { C3_Billboard(c, pp, x, y, t, ax, ay, un, left, ra); C3_Obst(c, pp, x, 10); } }
+    else if (kind < 80) return;   /* (no log seat: a wooden bench too - user note 2026-11-30 "remove all those wooden tables benches please") */
     else if (kind < 90) { int j; for (j = 0; j < 4; j++) C3_Rock(c, pp, x, y + j * 26, 34 - j * 7, s >> j, 0xff8a9098u, ra ? ra->rockTex : -1); C3_Obst(c, pp, x, 34); }   /* a rock cairn */
-    else { C3_PBox(c, pp, x, y - 20, 5, 5, 200, 0xff38587au); C3_PBox(c, pp - 6 / c->L, x, y + 140, 2, 70, 22, 0xff5a86aeu); C3_PBox(c, pp - 6 / c->L, x + sg * 20, y + 108, 2, 60, 20, 0xff5a86aeu); C3_Obst(c, pp, x, 10); }   /* a wooden direction sign */
+    else if (ra && ra->ncab >= C3_NCABCODE) {   /* a road sign (the sign pictures, not a wooden direction sign: user note 2026-11-30 "replace this with a sprite sign ... Get riid of these wooden signs") */
+        static const int sk[6] = { C3_SG_CURVEL, C3_SG_CURVER, C3_SG_HILL, C3_SG_DIP, C3_SG_CREST, C3_SG_SLOW };
+        C3_SignBoard(c, pp, x, y, sk[(s >> 7) % 6], ra, 75, 160, 370); }
 }
 /* strip i of the piece being built lies where buildings stand on its side (C3_SideBld: from their first cell out) */
 static int C3_StripUnderBld(const C3Course *c, const RxAssets *ra, int k, int i)
@@ -1411,10 +1412,37 @@ static void C3_SuspBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
    kerb: a grey pole and, facing the traffic coming along the road, a light's head (red / amber dark, green lit) or an octagonal stop sign.  Scenery only -
    the game's traffic does not stop for them.  Not in the editor's flat view (g_c3Editor: the verge's picture shows the symbol) */
 #define C3_POSTIN 35.0
+/* the Sierra's props textured (user, 2026-11-30 "can you texture all the untextured objects please", "the wooden sign should be textured"): on track 2 (g_c3PbRa set by C3_BuildRange)
+   a box or a flat-coloured rock takes a material from its colour - wood (browns: the cabins' BOARD planks, a log's LOGS bark), snow (near-white: the SNOW ground picture),
+   metal (greys, black, painted colours: the cabins' METAL, tinted) - its colour kept as the tint.  Elsewhere flat as before */
+#define C3_CT(rgb) (0xfe000000u | (rgb))   /* (as below, with C3_CabQ) */
+static int C3_PbMat(unsigned col, unsigned *tint, double *rep)   /* the texture (RxTex index) for colour col (ABGR), -1 = flat */
+{   const RxAssets *ra = g_c3PbRa; int R = col & 0xff, G = (col >> 8) & 0xff, B = (col >> 16) & 0xff, mx = R > G ? (R > B ? R : B) : (G > B ? G : B), mn = R < G ? (R < B ? R : B) : (G < B ? G : B);
+    double lum = 0.3 * R + 0.59 * G + 0.11 * B, k; int t = -1;
+    if (!ra || g_c3Editor || g_c3GroundTrack != 2 || ((col >> 24) & 0xff) != 0xff) return -1;   /* (alpha 255 only: the snow banks' 250, the glows keep theirs) */
+    if (mn > 200 && mx - mn < 30) { if (ra->nground > 28) { t = ra->ground0 + 28; *rep = 260; *tint = C3_CT(0xffffffu); } return t; }   /* (white: snow) */
+    if (!ra->ncab) return -1;
+    if (R > B + 20 && R >= G && G >= B - 6 && mx < 200) {   /* (brown / tan: wood - its brightness as a grey tint, the planks' own colour) */
+        k = lum / 70.0; if (k > 1.25) k = 1.25; if (k < 0.45) k = 0.45; { int g = (int)(220 * k); if (g > 255) g = 255; *tint = C3_CT((unsigned)(g | g << 8 | g << 16)); }
+        *rep = 140; return ra->cab0 + C3C_BOARD; }
+    k = 1.7; *rep = 90;   /* (the rest: metal, painted) */
+    {   int r2 = (int)(R * k), g2 = (int)(G * k), b2 = (int)(B * k); if (r2 > 255) r2 = 255; if (g2 > 255) g2 = 255; if (b2 > 255) b2 = 255; *tint = C3_CT((unsigned)(r2 | g2 << 8 | b2 << 16)); }
+    return ra->cab0 + C3C_METAL; }
+static int C3_PbSnow(unsigned col) { unsigned t; double r; int m = C3_PbMat(col, &t, &r); return m >= 0 && g_c3PbRa && m == g_c3PbRa->ground0 + 28 ? m : -1; }   /* (the snow picture for a white rock, -1 none) */
 static void C3_PBox(C3Course *c, double kp, double u, double h0, double ha, double wa, double hh, unsigned col)   /* a box: along +-ha, across +-wa (units), h0 .. h0 + hh */
-{   float p[8][3]; int i, f; double da = ha / c->L; static const int q[5][4] = { { 0, 1, 5, 4 }, { 1, 3, 7, 5 }, { 3, 2, 6, 7 }, { 2, 0, 4, 6 }, { 4, 5, 7, 6 } };
+{   float p[8][3]; int i, f; double da = ha / c->L, rep = 100; static const int q[5][4] = { { 0, 1, 5, 4 }, { 1, 3, 7, 5 }, { 3, 2, 6, 7 }, { 2, 0, 4, 6 }, { 4, 5, 7, 6 } };
+    unsigned tint = 0; int tex = C3_PbMat(col, &tint, &rep);
+    if (tex >= 0 && tex == g_c3PbRa->ground0 + 28 && (ha < 12 || wa < 12 || hh < 12)) { tex = g_c3PbRa->ncab ? g_c3PbRa->cab0 + C3C_METAL : -1; tint = C3_CT(0xffffffu); rep = 90; }   /* (a thin white post: painted metal, not snow) */
+    if (tex >= 0 && g_c3PbLogs && g_c3PbRa->ncab && tex == g_c3PbRa->cab0 + C3C_BOARD) { tex = g_c3PbRa->cab0 + C3C_LOGS; rep = 110; }   /* (a log: bark) */
     for (i = 0; i < 8; i++) C3_Point(c, kp + (i & 1 ? da : -da), u + (i & 2 ? wa : -wa), h0 + (i & 4 ? hh : 0), p[i]);
-    for (f = 0; f < 5; f++) { C3_Quad(c, p[q[f][0]], p[q[f][1]], p[q[f][2]], p[q[f][3]], col); C3_Quad(c, p[q[f][3]], p[q[f][2]], p[q[f][1]], p[q[f][0]], col); } }
+    for (f = 0; f < 5; f++) {
+        if (tex >= 0) {   /* (the face's own size in repeats: sides along / across by height, the top along by across) */
+            float w = (float)(((f & 1) || f == 4 ? 2 * wa : 2 * ha) / rep), hgt = (float)((f == 4 ? 2 * wa : hh) / rep), uv[8], ub[8]; int j;
+            if (f == 4) w = (float)(2 * ha / rep);
+            uv[0] = 0; uv[1] = hgt; uv[2] = w; uv[3] = hgt; uv[4] = w; uv[5] = 0; uv[6] = 0; uv[7] = 0;
+            for (j = 0; j < 4; j++) { ub[j * 2] = uv[(3 - j) * 2]; ub[j * 2 + 1] = uv[(3 - j) * 2 + 1]; }
+            C3_QuadTint(c, p[q[f][0]], p[q[f][1]], p[q[f][2]], p[q[f][3]], 0xffffffffu, tex, uv, tint); C3_QuadTint(c, p[q[f][3]], p[q[f][2]], p[q[f][1]], p[q[f][0]], 0xffffffffu, tex, ub, tint); }
+        else { C3_Quad(c, p[q[f][0]], p[q[f][1]], p[q[f][2]], p[q[f][3]], col); C3_Quad(c, p[q[f][3]], p[q[f][2]], p[q[f][1]], p[q[f][0]], col); } } }
 static void C3_PFace(C3Course *c, double kp, double u, double h, const double (*xy)[2], int n, unsigned col)   /* a flat shape facing back along the road (n = 4: one quad) */
 {   float a[3], b[3], cc[3], d[3];
     (void)n; C3_Point(c, kp, u + xy[0][0], h + xy[0][1], a); C3_Point(c, kp, u + xy[1][0], h + xy[1][1], b); C3_Point(c, kp, u + xy[2][0], h + xy[2][1], cc); C3_Point(c, kp, u + xy[3][0], h + xy[3][1], d);
@@ -1868,11 +1896,13 @@ static void C3_Strip(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int k
 
 /* snow banks along both road edges (piece k .. k + 1, rows r0 / r1): a bumpy ridge from the gutter over the curb onto the sidewalk / verge, 4 bumps a
    piece.  Always in the mesh, vertex alpha 250: the world shader shows them only while it snows (render3d.h) */
-static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1)
+static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int skip)   /* (skip: a side without one - a split road's inner side, -1 none) */
 {
-    enum { NB = 4, NP = 5 }; int side, j, i;
+    enum { NB = 4, NP = 5 }; int side, j, i, sn = -1;
+    if (g_c3PbRa && !g_c3Editor && g_c3GroundTrack == 2 && g_c3PbRa->nground > 28) sn = g_c3PbRa->ground0 + 28;
     for (side = 0; side < 2; side++) {
-        int ie = side ? 8 : 6, it = side ? 9 : 5; double s = side ? 1.0 : -1.0; float pa[NP][3], pb[NP][3];
+        int ie = side ? 8 : 6, it = side ? 9 : 5;
+        if (side == skip) continue;   /* (the split road's inner side: the road between the carriageways - the bank lay across it, user note 2026-11-30 "holes in the road") */ double s = side ? 1.0 : -1.0; float pa[NP][3], pb[NP][3];
         for (j = 0; j <= NB; j++) {
             double t = (double)j / NB, p = k + t, e = r0->u[ie] + (r1->u[ie] - r0->u[ie]) * t, top = r0->h[it] + (r1->h[it] - r0->h[it]) * t, x = p * 1.7 + side * 31.0, bump, wid;
             static const double fu[NP] = { -60, -18, 22, 70, 110 }, fh[NP] = { 0, 0.55, 1.0, 0.7, 0 };   /* across: gutter, front, crest, back, foot */
@@ -1882,7 +1912,11 @@ static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1)
             for (i = 0; i < NP; i++) {
                 double u = e + s * fu[i] * wid, hh = i == 0 ? 1 : (i == NP - 1 ? top + 1 : (i == 1 ? top * 0.55 + bump * fh[i] : top + bump * fh[i]));
                 C3_Point(c, p, u, hh, pb[i]); }
-            if (j) for (i = 0; i < NP - 1; i++) C3_Quad(c, pa[i], pa[i + 1], pb[i + 1], pb[i], 0xfaf2f4f8u);
+            if (j) for (i = 0; i < NP - 1; i++) {
+                if (sn >= 0) { float uv[8]; double p0 = (k + (double)(j - 1) / NB) * c->L / 260.0, p1 = p * c->L / 260.0;   /* (the Sierra: the SNOW picture on them - user, 2026-11-30 "texture all the untextured objects") */
+                    uv[0] = (float)(fu[i] / 260.0); uv[1] = (float)p0; uv[2] = (float)(fu[i + 1] / 260.0); uv[3] = (float)p0; uv[4] = uv[2]; uv[5] = (float)p1; uv[6] = uv[0]; uv[7] = (float)p1;
+                    C3_QuadTint(c, pa[i], pa[i + 1], pb[i + 1], pb[i], 0xffffffffu, sn, uv, 0xfaffffffu); }
+                else C3_Quad(c, pa[i], pa[i + 1], pb[i + 1], pb[i], 0xfaf2f4f8u); }
             memcpy(pa, pb, sizeof pa); } }
 }
 
@@ -2191,7 +2225,13 @@ static void C3_CabBeam(const C3Cab *b, double a0, double d0, double a1, double d
 static void C3_CabQ(const C3Cab *b, const double q[4][3], int tex, const float *uv, unsigned tint)
 {   float P[4][3]; int i;
     for (i = 0; i < 4; i++) C3_CabPt(b, q[i][0], q[i][1], q[i][2], P[i]);
-    if (tex < 0) C3_Quad(b->c, P[0], P[1], P[2], P[3], tint); else C3_QuadTint(b->c, P[0], P[1], P[2], P[3], 0xffffffffu, b->t0 + tex, uv, tint); }
+    if (tex < 0) { unsigned t2; double rp = 100; int m = C3_PbMat(tint, &t2, &rp);   /* (a flat-coloured part - log piles, posts, bins, crates: a material from its colour, C3_PbMat) */
+        if (m >= 0) { double la = 0, lb = 0; float u2[8]; for (i = 0; i < 3; i++) { la += (q[1][i] - q[0][i]) * (q[1][i] - q[0][i]); lb += (q[3][i] - q[0][i]) * (q[3][i] - q[0][i]); }
+            if (g_c3PbLogs && g_c3PbRa->ncab && m == g_c3PbRa->cab0 + C3C_BOARD) { m = g_c3PbRa->cab0 + C3C_LOGS; rp = 110; }
+            la = sqrt(la) / rp; lb = sqrt(lb) / rp; u2[0] = 0; u2[1] = (float)lb; u2[2] = (float)la; u2[3] = (float)lb; u2[4] = (float)la; u2[5] = 0; u2[6] = 0; u2[7] = 0;
+            C3_QuadTint(b->c, P[0], P[1], P[2], P[3], 0xffffffffu, m, u2, t2); }
+        else C3_Quad(b->c, P[0], P[1], P[2], P[3], tint); }
+    else C3_QuadTint(b->c, P[0], P[1], P[2], P[3], 0xffffffffu, b->t0 + tex, uv, tint); }
 static void C3_CabRect(const C3Cab *b, double a0, double d0, double a1, double d1, double y0, double y1, int tex, double rep, double vref, unsigned tint)   /* upright, (a0, d0) -> (a1, d1),
                                                                     y0 .. y1; the picture every rep units (v from vref down), rep 0 = once */
 {   double q[4][3] = { { a0, d0, y0 }, { a1, d1, y0 }, { a1, d1, y1 }, { a0, d0, y1 } }, len = sqrt((a1 - a0) * (a1 - a0) + (d1 - d0) * (d1 - d0)); float uv[8];
@@ -2227,7 +2267,7 @@ static void C3_CabLog(const C3Cab *b, double a0, double a1, double d0, double d1
     for (e = 0; e < 2; e++) for (j = 0; j < 8; j++) { double t = j * 0.7853982, ca = cos(t) * r, sa = sin(t) * r;
         q[e][j][0] = (e ? a1 : a0) + pa * ca; q[e][j][1] = (e ? d1 : d0) + pd * ca; q[e][j][2] = y + sa; }
     for (j = 0; j < 8; j++) { int j2 = (j + 1) % 8; double f[4][3]; memcpy(f[0], q[0][j], sizeof f[0]); memcpy(f[1], q[1][j], sizeof f[0]); memcpy(f[2], q[1][j2], sizeof f[0]); memcpy(f[3], q[0][j2], sizeof f[0]);
-        C3_CabQ(b, f, -1, NULL, bark); }
+        g_c3PbLogs = 1; C3_CabQ(b, f, -1, NULL, bark); g_c3PbLogs = 0; }
     for (e = 0; e < 2; e++) { double ea = e ? a1 : a0, ed = e ? d1 : d0, out = (e ? 1.5 : -1.5) / l;   /* (each end: the cut face, then the heart a little proud of it) */
         for (j = 0; j < 8; j++) { int j2 = (j + 1) % 8; double f[4][3] = { { ea, ed, y }, { q[e][j][0], q[e][j][1], q[e][j][2] }, { q[e][j2][0], q[e][j2][1], q[e][j2][2] }, { q[e][j2][0], q[e][j2][1], q[e][j2][2] } };
             C3_CabQ(b, f, -1, NULL, dark ? 0xff4a6680u : 0xff6c9ec8u);
@@ -2920,6 +2960,23 @@ static void C3_Patch(C3Course *c, double p, double x, double g, int t, int ax, f
     if (kind <= 3) C3_Mark(c, m0, 0xf6 - kind);
 }
 static int C3_IsTree(const RxAssets *ra, int t) { const char *n = ra->tex[t].name; return !strncmp(n, "TREE", 4) || !strncmp(n, "BUSH", 4) || !strncmp(n, "BSH", 3); }
+/* the course's own lamp post sprite (LAMPPST*, PRKGLMP*, LMPPST*: an object row's or a section's sprite somewhere on the course), found once: its picture, anchor and scale - 0 none */
+static int C3_LampSprite(const C3Course *c, RxAssets *ra, int *t, int *ax, int *ay, float *unit)
+{   static const void *at; static int n = -1, ft = -1, fax, fay; static float fu; int k, i;
+    if (at != (const void *)ra || n != c->n) { at = ra; n = c->n; ft = -1;
+        for (k = 0; k < c->n && ft < 0; k++) { const RoadSection *s = &c->piece[k].halfA; int tt, a1, a2;
+            for (i = -1; i < s->spriteN && i < 2 && ft < 0; i++) {
+                if (i < 0) { if (!s->rowN || (s->rowCode & 0x3f) == 0x3f || (tt = RX_NarrTex(ra, k, 0, s->rowCode, 0, 0, &a1, &a2)) < 0) continue; }
+                else if ((tt = RX_NarrTex(ra, k, 0, s->sprite[i].code, 4, 1, &a1, &a2)) < 0) continue;
+                if (!strncmp(ra->tex[tt].name, "LAMPPST", 7) || !strncmp(ra->tex[tt].name, "LMPPST", 6) || !strncmp(ra->tex[tt].name, "PRKGLMP", 7)) {
+                    ft = tt; fax = a1; fay = a2; fu = i < 0 ? s->rowScale * 0.25f : 2.0f; } } }
+        for (k = 0; k < c->n && ft < 0; k += 40) { int sl, e, cat;   /* (none placed: any loaded set's entry - every slot, entry, as a row object / a sprite) */
+            for (sl = 0; sl < 4 && ft < 0; sl++) for (e = 0; e < 64 && ft < 0; e++) for (cat = 0; cat <= 4 && ft < 0; cat += 4) { int tt, a1, a2;
+                if ((tt = RX_NarrTex(ra, k, 0, (unsigned)(sl << 6 | e), cat, cat ? 1 : 0, &a1, &a2)) < 0) continue;
+                if (!strncmp(ra->tex[tt].name, "LAMPPST", 7) || !strncmp(ra->tex[tt].name, "LMPPST", 6) || !strncmp(ra->tex[tt].name, "PRKGLMP", 7)) { ft = tt; fax = a1; fay = a2; fu = 2.0f; } } }
+        if (getenv("RR_SIGLOG")) LOG("lamp sprite: %d (%s)", ft, ft >= 0 ? ra->tex[ft].name : "none"); }
+    if (ft < 0) return 0;
+    *t = ft; *ax = fax; *ay = fay; *unit = fu; return 1; }
 static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o, RxAssets *ra)
 {
     int fi = c->piece[k].layout == 2 ? C3_FitInner(c, k, h) : -1; double fm = fi >= 0 ? C3_FitMid(c, k, h) : 0;   /* (a fitted fork's inner side: nothing past the line half way to the
@@ -3174,6 +3231,7 @@ static void C3_ForkMid(const C3Course *c, int k, float *out)
 static void C3_InnerClamp(const C3Course *c, int k, int h, C3Row *r)
 {
     int i;
+    if (getenv("RR_CLAMPLOG") && !(k % 20)) LOG("innerclamp k %d h %d bfit %d near %d frameB %d pick %d row u0 %.0f u4 %.0f h0 %.0f h4 %.0f", k, h, c->bfit ? c->bfit[k] : -1, C3_NearForkJoin(c, k, h), c->frameB != NULL, c->forkPick, r->u[0], r->u[4], r->h[0], r->h[4]);   /* (test switch RR_CLAMPLOG=1) */
     if (c->bfit && c->bfit[k] && c->frameB && k <= c->n && !c->forkPick) {   /* (forks off: B is never built - A's inner side whole, not cut at the line to B: the hole at Sierra's
                                                                first fork, RESUME open item 1) */   /* (B's lanes beside A's - courseedit.c PlanForkLanes: the roads touch at the fork, each one's inner side opening
                                                                out to the line between them as they part - no median: a filler strip near the ends only left a wedge where it began) */   /* (a fork made to come back beside A: the halves meet half way - user, 2026-11-21 "the forks need to be able to work
@@ -3182,6 +3240,13 @@ static void C3_InnerClamp(const C3Course *c, int k, int h, C3Row *r)
         double m = C3_FitMid(c, k, h), hm;
         int right = C3_FitInner(c, k, h) == 1;   /* (the inner side: A's right when B is right of it, B's left) */
         hm = C3_RowHeight(r, m);
+        if (!g_c3Editor && g_c3GroundTrack == 2) {   /* the Sierra: the ground between the carriageways rolling - from this road's verge (point 4 / 10) out to the line, a mound that is 0 at
+                                                        both ends (the other half meets it at hm), higher where the roads lie further apart, rising and falling along the road (user note 2026-11-30
+                                                        232843: "can you make this less flat please maybe this whole section") */
+            int iv = right ? 10 : 4; double uv0 = r->u[iv], span = m - uv0, A = fabs(span) * 0.4;
+            if (A > 1100) A = 1100; A *= 0.6 + 0.4 * sin(k * 0.13);
+            if (fabs(span) > 200) for (i = 0; i < C3_NP; i++) { double tt = (r->u[i] - uv0) / span;
+                if (tt > 0.02 && tt < 0.98) r->h[i] += A * sin(3.14159265 * tt) * (1 + 0.2 * sin(tt * 8.0 + k * 0.37)); } }
         for (i = 0; i < C3_NP; i++) if (right ? r->u[i] > m : r->u[i] < m) { r->u[i] = m; r->h[i] = hm; }
         if (right ? r->u[C3_NP - 1] < m : r->u[0] > m) { if (right) r->u[C3_NP - 1] = m; else r->u[0] = m; }   /* (the halves far apart: the inner side's last
                                                                  edge stretched out to the line - user, 2026-11-21 "Can these not be joined up just vertex to vertex?": sky showed between) */
@@ -3570,25 +3635,25 @@ static void C3_RoadObstacles(C3Course *c, int k, int h, const RoadSection *s0, c
     if (getenv("RR_ROADOBSTLOG")) LOG("road obstacle %d at piece %.2f x %.0f (level %d)", kind, pp, x, lv);   /* (test switch RR_ROADOBSTLOG=1) */
     if (kind == 0) {   /* a fallen branch: a crooked bough across the lane, twigs, needles */
         double a = ((r >> 13) % 60 - 30) / 100.0; int q;
-        for (q = -2; q <= 2; q++) C3_PBox(c, pp + q * 60 * sin(a) / c->L, x + q * 60, -4 + ((q * 7 + (int)(r >> 5)) & 7), 8, 32, 14, 0xff2c3e54u);
-        for (q = -2; q <= 2; q += 2) C3_PBox(c, pp + (q * 50 + 30) / c->L, x + q * 55, -4, 26, 6, 22, 0xff2e5a36u);
-        C3_Obst(c, pp, x - 80, 60); C3_Obst(c, pp, x + 80, 60); }
-    else if (kind == 1) {   /* a log section, sawn ends pale */
-        double w = 130 + (r >> 15) % 90; C3_PBox(c, pp, x, -4, 26, w, 48, 0xff2a4058u); C3_PBox(c, pp, x - w - 1, -4, 24, 2, 46, 0xff5c88b4u); C3_PBox(c, pp, x + w + 1, -4, 24, 2, 46, 0xff5c88b4u);
+        g_c3PbLogs = 1; for (q = -2; q <= 2; q++) C3_PBox(c, pp + q * 36 * sin(a) / c->L, x + q * 36, -4 + ((q * 7 + (int)(r >> 5)) & 7), 8, 20, 14, 0xff2c3e54u); g_c3PbLogs = 0;
+        for (q = -2; q <= 2; q += 2) C3_PBox(c, pp + (q * 50 + 30) / c->L, x + q * 33, -4, 26, 6, 22, 0xff2e5a36u);
+        C3_Obst(c, pp, x - 48, 45); C3_Obst(c, pp, x + 48, 45); }
+    else if (kind == 1) {   /* a log section, sawn ends pale (user, 2026-11-30 "the obstacles on the road, can you make less wide": all of them about 0.6 as wide as they were) */
+        double w = 75 + (r >> 15) % 50; g_c3PbLogs = 1; C3_PBox(c, pp, x, -4, 26, w, 48, 0xff2a4058u); g_c3PbLogs = 0; C3_PBox(c, pp, x - w - 1, -4, 24, 2, 46, 0xff5c88b4u); C3_PBox(c, pp, x + w + 1, -4, 24, 2, 46, 0xff5c88b4u);
         C3_Obst(c, pp, x - w * 0.5, 50); C3_Obst(c, pp, x + w * 0.5, 50); }
     else if (kind == 2) {   /* a rock fall: a few rocks and stones across the lane */
         int q, nq = 3 + (int)((r >> 17) % 3);
-        for (q = 0; q < nq; q++) { unsigned t = r * (unsigned)(q + 7) * 2246822519u; double rr = q ? 26 + (t >> 9) % 34 : 60 + (t >> 9) % 30, dx = ((int)((t >> 14) % 240) - 120), dp = ((int)((t >> 22) % 120) - 60) / c->L;
+        for (q = 0; q < nq; q++) { unsigned t = r * (unsigned)(q + 7) * 2246822519u; double rr = q ? 22 + (t >> 9) % 24 : 45 + (t >> 9) % 20, dx = ((int)((t >> 14) % 140) - 70), dp = ((int)((t >> 22) % 120) - 60) / c->L;
             C3_Rock(c, pp + dp, x + dx, -6, rr, t, 0xff9098a0u, ra->rockTex); if (rr > 40) C3_Obst(c, pp + dp, x + dx, rr * 0.85); } }
     else if (kind == 3) {   /* road works: three cones in a row, a sawhorse */
         int q; for (q = 0; q < 3; q++) { double cp = pp + (q - 1) * 120 / c->L; C3_PBox(c, cp, x, -2, 14, 14, 6, 0xff1e1e1eu); C3_PBox(c, cp, x, 4, 9, 9, 22, 0xff1a6cf0u); C3_PBox(c, cp, x, 26, 6.5, 6.5, 10, 0xfff0f0f0u); C3_PBox(c, cp, x, 36, 4, 4, 14, 0xff1a6cf0u); C3_Obst(c, cp, x, 16); }
-        C3_PBox(c, pp + 200 / c->L, x - 50, -2, 3, 3, 70, 0xff4a6a8au); C3_PBox(c, pp + 200 / c->L, x + 50, -2, 3, 3, 70, 0xff4a6a8au); C3_PBox(c, pp + 200 / c->L, x, 58, 4, 70, 14, 0xff1a8cf0u);
-        C3_Obst(c, pp + 200 / c->L, x, 60); }
+        C3_PBox(c, pp + 200 / c->L, x - 32, -2, 3, 3, 70, 0xff4a6a8au); C3_PBox(c, pp + 200 / c->L, x + 32, -2, 3, 3, 70, 0xff4a6a8au); C3_PBox(c, pp + 200 / c->L, x, 58, 4, 42, 14, 0xff1a8cf0u);
+        C3_Obst(c, pp + 200 / c->L, x, 40); }
     else if (kind == 4) {   /* a snow drift: a white heap across the lane, a lump or two */
-        C3_Rock(c, pp, x, -30, 110 + (r >> 15) % 50, r, 0xfff4f2f0u, -1); C3_Rock(c, pp + 60 / c->L, x + 90, -24, 60, r >> 3, 0xfff8f6f4u, -1); C3_Obst(c, pp, x, 100); }
+        C3_Rock(c, pp, x, -30, 70 + (r >> 15) % 30, r, 0xfff4f2f0u, -1); C3_Rock(c, pp + 60 / c->L, x + 55, -24, 40, r >> 3, 0xfff8f6f4u, -1); C3_Obst(c, pp, x, 65); }
     else {   /* a fallen fir: its trunk across the lane, the crown's boughs dark green, snow on them up the mountain */
-        double w = 240; int q; C3_PBox(c, pp, x, -2, 14, w, 26, 0xff2a3c50u);
-        for (q = 0; q < 5; q++) { double bx = x + (sd ? -1 : 1) * (w - 40 - q * 46); C3_PBox(c, pp, bx, -4, 34 - q * 4, 20, 34 - q * 3, 0xff2a4a2eu); if (lv >= 4) C3_PBox(c, pp, bx, 28 - q * 3, 30 - q * 4, 18, 5, 0xfff0f0f0u); }
+        double w = 145; int q; g_c3PbLogs = 1; C3_PBox(c, pp, x, -2, 14, w, 26, 0xff2a3c50u); g_c3PbLogs = 0;
+        for (q = 0; q < 5; q++) { double bx = x + (sd ? -1 : 1) * (w - 24 - q * 28); C3_PBox(c, pp, bx, -4, 34 - q * 4, 13, 34 - q * 3, 0xff2a4a2eu); if (lv >= 4) C3_PBox(c, pp, bx, 28 - q * 3, 30 - q * 4, 12, 5, 0xfff0f0f0u); }
         C3_Obst(c, pp, x - w * 0.6, 50); C3_Obst(c, pp, x, 50); C3_Obst(c, pp, x + w * 0.6, 50); } }
 static void C3_RoadSigns(C3Course *c, int k, int h, const RoadSection *s0, const RxAssets *ra)
 {   int kind; double u, g, kp = k + 0.5; const C3Frame *F = h ? c->frameB : c->frame;
@@ -3615,6 +3680,7 @@ static void C3_RoadSigns(C3Course *c, int k, int h, const RoadSection *s0, const
 static void C3_BuildRange(C3Course *c, int k0, int k1, RxAssets *ra)
 {
     int k;
+    g_c3PbRa = ra;   /* (the props' materials: C3_PbMat) */
     if (k0 < 0) k0 = 0;
     if (k1 > c->n - 1) k1 = c->n - 1;
     for (k = k0; k < k1; k++) {
@@ -3739,7 +3805,7 @@ static void C3_BuildRange(C3Course *c, int k0, int k1, RxAssets *ra)
                     ub[0] = uv[0]; ub[1] = uv[1]; ub[2] = uv[6]; ub[3] = uv[7]; ub[4] = uv[4]; ub[5] = uv[5]; ub[6] = uv[2]; ub[7] = uv[3];
                     {   int wt = C3_HoleWallAt(ra, c, k, ra->ground0 + C3_GHOLE);   /* (rock - under a bridge's bay: its concrete sea wall) */
                         C3_QuadTint(c, a, bb, cc, d, 0xffffffffu, wt, uv, 0xffffffffu); C3_QuadTint(c, a, d, cc, bb, 0xffffffffu, wt, ub, 0xffffffffu); } } }
-            if (!(walk && (s0->kindFlags & 0x20)) && s0->kind != SEC_WALL_SPLIT) C3_SnowBank(c, k, &r0, &r1);   /* (seen only in snow; not in tunnels / across cross streets; no drifts on the road itself) */
+            if (!(walk && (s0->kindFlags & 0x20)) && s0->kind != SEC_WALL_SPLIT) C3_SnowBank(c, k, &r0, &r1, c->piece[k].layout == 2 ? C3_InnerSide(c, k, h) : -1);   /* (seen only in snow; not in tunnels / across cross streets; no drifts on the road itself) */
             if (c->darkStrip >= 0) {   /* the solid white edge line at the road side of that dark shoulder (no TEXG texture has one: drawn as a strip) */
                 double e0 = h ? s0->edgeL : s0->edgeR, e1 = h ? s1->edgeL : s1->edgeR, w = h ? -C3_EDGELINE : C3_EDGELINE; float a[3], b[3], cc[3], d[3];
                 C3_Point(c, k, e0, 1, a); C3_Point(c, k, e0 + w, 1, b); C3_Point(c, k + 1, e1 + w, 1, cc); C3_Point(c, k + 1, e1, 1, d);

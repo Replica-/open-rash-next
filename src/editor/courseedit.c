@@ -5220,6 +5220,47 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_MTNFILL") && g_open && g_lvFin[2] > 0 && g_lvFin[3] > g_lvFin[2] && g_lvFin[4] > g_lvFin[3]) { int k; SampleMountainFill(g_lvFin[2], g_lvFin[3], g_lvFin[4]); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
         LOG("mountain fill: saved as %s: %d", getenv("CE_MTNFILL"), SaveRrcTo(getenv("CE_MTNFILL"))); }   /* (the saved course's mountain: cliffs joined, firs, narrow shelves - saved there; NOT idempotent: the firs' dice paint over) */
     if (getenv("CE_REDSTART") && g_open) { int k; SampleRedwoodStart(0, g_c.start); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("redstart: saved as %s: %d", getenv("CE_REDSTART"), SaveRrcTo(getenv("CE_REDSTART"))); }   /* (the redwoods from piece 0 to the start: the pieces behind the grid were bare - user, 2026-11-29 "the first segment i think it has holes in the map") */
+    if (getenv("CE_FORK4") && g_open) {   /* "<k0> <split> <join> <k1> <path>": a four-lane road into the fork at <split>, each carriageway two lanes (A left of the centre line, B right)
+                                             to the join, four lanes again from it to k1 - user note 2026-11-30 (Sierra fork 2594) "just keep it four lanes and split the road with two lanes left
+                                             and two lanes right on the fork".  A side's lanes set and its edge moved; its lane lines, verge, profile points and walls moved with the edge */
+        int k0 = 0, ks = 0, kj = 0, k1 = 0, k, n = 0; char out[512] = ""; sscanf(getenv("CE_FORK4"), "%d %d %d %d %511[^\n]", &k0, &ks, &kj, &k1, out);
+#define CE_SIDESET(sec, sd, ln, edge) do { RoadSection *q_ = (sec); int d_ = (edge) - ((sd) ? q_->edgeR : q_->edgeL);   /* (side 0 left, 1 right; ln 24.8 lanes; edge: the road edge) */ \
+            if (sd) { q_->laneR = (ln); q_->lanesR = (unsigned char)(((ln) + 255) >> 8); q_->edgeR += d_; q_->laneEdgeR += d_; q_->extR += d_; q_->outerR += d_; q_->profile[2] += d_; q_->profile[6] += d_; q_->profile[10] += d_; q_->wall[3] += d_; q_->wall[4] += d_; } \
+            else { q_->laneL = (ln); q_->lanesL = (unsigned char)(((ln) + 255) >> 8); q_->edgeL += d_; q_->laneEdgeL += d_; q_->extL += d_; q_->outerL += d_; q_->profile[0] += d_; q_->profile[4] += d_; q_->profile[8] += d_; q_->wall[0] += d_; q_->wall[1] += d_; } \
+            q_->width = q_->laneEdgeR - q_->laneEdgeL; } while (0)
+        for (k = k0; k < k1 && k < g_c.n; k++) { RoadPiece *p = &g_c.piece[k];
+            if (k >= ks && k < kj && p->layout == 2) { CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 0, 0); CE_SIDESET(&p->halfB, 0, 0, 0); CE_SIDESET(&p->halfB, 1, 512, 500); n++; }
+            else if ((k < ks || k >= kj) && p->layout == 1) { CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 512, 500); n++; } }
+#undef CE_SIDESET
+        for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("fork4: %d pieces (%d..%d, split %d, join %d): saved as %s: %d", n, k0, k1, ks, kj, out, SaveRrcTo(out)); }
+    if (getenv("CE_NOWALK") && g_open && g_ra.ext) {   /* "<k0> <k1> <side 0 L / 1 R> <path>": no footpath on that side of pieces k0..k1 (half A) - user, 2026-11-30 "Get rid of the asphalt on the right hand side" */
+        int k0 = 0, k1 = -1, sd = 1, k, n = 0; char out[512] = ""; sscanf(getenv("CE_NOWALK"), "%d %d %d %511[^\n]", &k0, &k1, &sd, out);
+        for (k = k0; k <= k1 && k < g_ra.next && k < g_c.n; k++) if (g_ra.ext[k].walk[0][sd & 1]) { g_ra.ext[k].walk[0][sd & 1] = 0; n++; }
+        for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("nowalk: %d pieces' footpaths off (%d..%d side %d): saved as %s: %d", n, k0, k1, sd, out, SaveRrcTo(out)); }
+    if (getenv("CE_BANDCOPY") && g_open && g_ra.ext) {   /* "<k0> <k1> <side 0 L / 1 R> <band from> <band to> <only where to is (hex)> <path>": band `to` painted as band `from` (half A) */
+        int k0 = 0, k1 = -1, sd = 1, bf = 0, bt = 1, k, n = 0; unsigned only = 0; char out[512] = "";
+        sscanf(getenv("CE_BANDCOPY"), "%d %d %d %d %d %x %511[^\n]", &k0, &k1, &sd, &bf, &bt, &only, out); sd &= 1;
+        if (bf >= 0 && bf < 3 && bt >= 0 && bt < 4) for (k = k0; k <= k1 && k < g_ra.next && k < g_c.n; k++) { RrcExtra *x = &g_ra.ext[k];   /* (to 3: the verge - cell 0) */
+            unsigned short *t = bt < 3 ? &x->band[0][sd][bt] : &x->cell[0][sd][0], *ts = bt < 3 ? &x->bandSet[0][sd][bt] : &x->cellSet[0][sd][0];
+            if (*t == only) { *t = x->band[0][sd][bf]; *ts = x->bandSet[0][sd][bf]; n++; } }
+        for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("bandcopy: %d pieces (%d..%d side %d band %d -> %d where %x): saved as %s: %d", n, k0, k1, sd, bf, bt, only, out, SaveRrcTo(out)); }
+    if (getenv("CE_STARTSIDES") && g_open && g_ra.ext && g_c.start > 0 && g_c.start < g_ra.next) {   /* the start piece's side pictures (verge, bands, past P2, kerb, gutter, lift) onto every piece behind
+                                     the grid: their verges were bare grass (the gravel verge painted from the start on) - user, 2026-11-30 "fix the hole bottom left please at the start" */
+        const RrcExtra *s = &g_ra.ext[g_c.start]; int k, sd, n = 0;
+        for (k = 0; k < g_c.start; k++) for (sd = 0; sd < 2; sd++) { RrcExtra *x = &g_ra.ext[k];
+            memcpy(x->band[0][sd], s->band[0][sd], sizeof x->band[0][sd]); memcpy(x->bandSet[0][sd], s->bandSet[0][sd], sizeof x->bandSet[0][sd]);
+            memcpy(x->cell[0][sd], s->cell[0][sd], sizeof x->cell[0][sd]); memcpy(x->cellSet[0][sd], s->cellSet[0][sd], sizeof x->cellSet[0][sd]);
+            x->edge[0][sd] = s->edge[0][sd]; x->edgeSet[0][sd] = s->edgeSet[0][sd]; x->gutter[0][sd] = s->gutter[0][sd];
+            x->lift[0][sd][0] = s->lift[0][sd][0]; x->lift[0][sd][1] = s->lift[0][sd][1]; n++; }
+        for (k = 0; k < g_c.start; k++) { RoadSection *a = &g_c.piece[k].halfA; const RoadSection *b = &g_c.piece[g_c.start].halfA; int i;   /* (and its lanes: the road behind the grid sat 500 to
+                                     the left of the grid's - a jog in its edge and a gap at the seam the ground showed through) */
+            if (g_c.piece[k].layout != 1) continue;
+            a->laneR = b->laneR; a->laneL = b->laneL; a->lanesR = b->lanesR; a->lanesL = b->lanesL; a->width = b->width; a->offset = b->offset;
+            a->extL = b->extL; a->extR = b->extR; a->edgeL = b->edgeL; a->edgeR = b->edgeR; a->laneEdgeL = b->laneEdgeL; a->laneEdgeR = b->laneEdgeR; a->outerL = b->outerL; a->outerR = b->outerR;
+            for (i = 0; i < 12; i++) a->profile[i] = b->profile[i];
+            for (i = 0; i < 2; i++) { a->shoulderW[i] = b->shoulderW[i]; a->shoulderH[i] = b->shoulderH[i]; }
+            for (i = 0; i < 6; i++) a->wall[i] = b->wall[i]; }
+        for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("startsides: %d sides from piece %d: saved as %s: %d", n, g_c.start, getenv("CE_STARTSIDES"), SaveRrcTo(getenv("CE_STARTSIDES"))); }
     if (getenv("CE_TIDY") && g_open) { int k; SampleTidy(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("tidy: saved as %s: %d", getenv("CE_TIDY"), SaveRrcTo(getenv("CE_TIDY"))); }   /* (the notes' tidy on the saved course) */
     if (getenv("CE_FORKSEP1") && g_open) { int at = -1, a, b, k; double want = 0; char path[MAX_PATH] = "";   /* ("<piece> <distance> <path>": the fork over that piece's B further from A, saved there -
                                                                      user note 2026-11-29 "Separate these fork paths mroe please they are way too close") */

@@ -555,6 +555,9 @@ static void W3Lamps(void)
         {   int np = 0, last = -1000; char ln[400]; ln[0] = 0;   /* the road patches laid flat (course3d.h C3_Patch: vertex alpha 243..245), where */
             for (j = 0; j < g_w3c.nv; j++) { unsigned a = g_w3c.v[j].rgba >> 24; if (a >= 0xf3 && a <= 0xf5 && g_w3c.vpiece[j] != last) { last = g_w3c.vpiece[j]; np++; if (strlen(ln) < 300) _snprintf(ln + strlen(ln), sizeof ln - strlen(ln) - 1, " %d(%u)", last, a); } }
             LOG("w3patches %d:%s", np, ln); } }
+    if (getenv("RR_W3TEXNAMES")) { int k2; char ln[1100]; ln[0] = 0;   /* test switch RR_W3TEXNAMES=1: every picture's name (and size) in the log */
+        for (k2 = 0; k2 < g_w3a.ntex; k2++) { _snprintf(ln + strlen(ln), sizeof ln - strlen(ln) - 1, " %d:%s:%dx%d", k2, g_w3a.tex[k2].name, g_w3a.tex[k2].w, g_w3a.tex[k2].h);
+            if (strlen(ln) > 900 || k2 == g_w3a.ntex - 1) { LOG("w3tex%s", ln); ln[0] = 0; } } }
     if (getenv("RR_W3TEXDUMP")) {   /* test switch RR_W3TEXDUMP=<folder>: the course's tree / bush / lamp pictures as .bmp (alpha 0 = magenta) */
         int k2; for (k2 = 0; k2 < g_w3a.ntex; k2++) { const RxTex *x = &g_w3a.tex[k2]; unsigned *px2; char fn[MAX_PATH]; FILE *o; int X, Y, gi, glob = -1;
             for (gi = 0; gi < 64; gi++) if (g_w3a.global[gi] == k2) glob = gi;   /* (and the road's own pictures: TEXG entries, named g<entry>_) */
