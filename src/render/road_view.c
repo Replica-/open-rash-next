@@ -68,6 +68,12 @@ void __fastcall rr_TileCopy256(int o)
         I32(o, 0x14) = (&(*(unsigned char *)&rec_tilesB.tbl_tileH))[tile];
         h = (&(*(unsigned char *)&rec_tilesB.tbl_tileH))[tile];
         rr_tileSprDst = dst;
+        if (h != 0 && (!dst || !src || IsBadWritePtr(dst, h * 0x100) || IsBadReadPtr(src, h * (&rec_tilesB.tbl_tileW)[tile]))) {   /* (a bad bitmap or tile pointer: this rider's tile not
+                                                                     drawn this frame - user, 2026-11-30: Pacific Coast Highway AI drive, level 5's 49 riders, crashed here writing
+                                                                     through a stale pointer once; not reproduced in 7 runs) */
+            static int told; if (told++ < 5) { char b[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
+                wsprintfA(b, "rider tile %d (row %u): bad pointer (dst %p src %p) - skipped", tile / 8, row, (void *)dst, (void *)src); if (dl) dl(b); }
+            return; }
         if (h != 0) {
             do {
                 unsigned char *d = dst;
@@ -93,6 +99,7 @@ void __fastcall rr_TileCopy256(int o)
             I32(o, 8) = 0;
             I32(o, 0x10) = ent[4];
             I32(o, 0x14) = ent[5];
+            if (!dst || !src || IsBadWritePtr(dst, ent[5] * 0x100) || IsBadReadPtr(src, ent[4] * ent[5])) return;   /* (as above) */
             for (h = ent[5]; h != 0; h--) {
                 unsigned char *d = dst;
                 for (w = ent[4]; w != 0; w--)

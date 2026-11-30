@@ -57,6 +57,25 @@ void rr_CourseEditLoad(int track, int level)
 /* the extras of the piece at road position pos (course_edit.h RrcExtra; NULL = none): the course file's CEXT chunk (road\road_build.c CourseExtract) */
 /* an edited course's own settings (RrcHeader.spare[2..4], the Course Editor's - 0 = none): 0 traffic, percent of the usual (user, 2026-11-26 "reduce the amount of cars
    please in this map"), 1 / 2 the piece where snow starts / is full, + 1 (user: "start snow at marker so then the snow gradually builds up to the max level") */
+/* the City's downtown build-up (user note 2026-11-29: "more traffic should occur naturally the closer you get to the L5 and more police"): percent of the usual traffic and
+   police at the camera's piece - 100 up to level 3's finish (3863), rising smoothly to 250 at level 5's (5417); 100 elsewhere and on other tracks */
+int rr_CourseEditRamp(void)
+{   extern int rr_courseEdited; int k; double t;
+    if (!rr_courseEdited || g_rrcTrack != 1) return 100;
+    k = (rec_stepSaved.g_camRoadPos - g_rrcHdr.piece0) >> 8;
+    if (k <= 3863) return 100;
+    t = (k - 3863) / (5417.0 - 3863.0); if (t > 1) t = 1; t = t * t * (3 - 2 * t);
+    return 100 + (int)(150 * t); }
+/* the City's cars along the whole road (user, 2026-11-30: "reduce the cars at the start of it please and slowly increase the car rate between level 1 and 5. level 5 should
+   be alot of cars, level 1 should be a low count of cars"): percent of the usual traffic at the camera's piece - straight lines through the level finishes: 100 all through
+   level 1, 155 at level 2's finish, 210 at 3's, 265 at 4's, 320 at 5's; 100 on other tracks (the police: rr_CourseEditRamp above) */
+int rr_CourseEditCarRamp(void)
+{   extern int rr_courseEdited; static const int pk[6] = { 48, 1819, 2838, 3863, 4508, 5417 }, pc[6] = { 100, 100, 155, 210, 265, 320 };   /* (user, 2026-11-30: "100% of the original rate for city at level 1 and then 320% by level 5 (evenly distribute)") */ int k, i;
+    if (!rr_courseEdited || g_rrcTrack != 1) return 100;
+    k = (rec_stepSaved.g_camRoadPos - g_rrcHdr.piece0) >> 8;
+    if (k <= pk[0]) return pc[0];
+    for (i = 1; i < 6; i++) if (k <= pk[i]) return pc[i - 1] + (pc[i] - pc[i - 1]) * (k - pk[i - 1]) / (pk[i] - pk[i - 1]);
+    return pc[5]; }
 int rr_CourseEditOpt(int i) { extern int rr_courseEdited; return rr_courseEdited && i >= 0 && i < 5 ? g_rrcHdr.spare[2 + i] : 0; }   /* (3: the horizon - a track's, 1..5; 0 its own; 4: the vehicles left out - bit n = traffic variant n) */
 const RrcExtra *rr_CourseEditExtra(unsigned pos)
 {

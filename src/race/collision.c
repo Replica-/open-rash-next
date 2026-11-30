@@ -4,6 +4,7 @@
 #include "../rr.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
+int rr_PlayerGhost(void);   /* (system\shutdown.c: the Course Editor's AI drive - the player a ghost) */
 #include <mmsystem.h>
 
 RR_DATA(char,          g_collisionResult);
@@ -86,7 +87,7 @@ unsigned char __fastcall rr_RidersCollisionPass(int **list)
             bl = *(unsigned char *)(a[0x2c / 4] + 0x36);
             b = (int *)*a;
             while (*b != 0) {
-                if (((*(unsigned char *)((char *)b + 0xc0)) & 5) == 5) {
+                if (((*(unsigned char *)((char *)b + 0xc0)) & 5) == 5 && !(rr_PlayerGhost() && ((int)a == g_playerRider || (int)b == g_playerRider))) {   /* (the AI drive: the player through everything) */
                     if (iabs(a[0x1c / 4] - b[0x1c / 4]) > b[0x178 / 4] + a[0x178 / 4]) break;
                     if (iabs(a[0x28 / 4] - b[0x28 / 4]) <= b[0x174 / 4] + a[0x174 / 4] &&
                         ((*(unsigned char *)(b[0x2c / 4] + 0x36) & bl) & 3) != 0 &&

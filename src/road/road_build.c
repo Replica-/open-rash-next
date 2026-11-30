@@ -568,6 +568,10 @@ void __fastcall rr_RoadScroll(int step)
 /* ---- fill a road section record ---- */
 /* p = section record being filled, src = course-data entry (src+4 / +8 / +0xc = its first fields, +0x10.. = the packed sub-tables), flag != 0 for the first entry of a block (then g_courseLength, the end of the generated road, is initialised once).
    Derives the section's lane range (p[0xb] / p[0xc]), the x/y extents of the road edges in 250-unit steps (p[0x34..0x3b], p[0x31]), the kind byte (p+0x3c) and the wall counters, adjusts the shoulder widths (p[0x53..0x58]) for kind 3 (jump), places the scenery objects (NodeFromDescription) and finally links the section (SpriteRecompute) and, for marked ones, the pit/line object (SceneryGroupBuild). */
+/* every level's finish line on this race's road (road positions 24.8, 0 = not met yet): index 1..5 - the game finds only its own level's (g_courseLength, below); the
+   segment tracker shows the ones passed (the shim's RR_SetFinishPtr, rrddraw.c ShowRoadPos - user, 2026-11-30 "in the on screen debug log can you show what part of the
+   level you've passed") */
+volatile int rr_levelFinPos[6];
 RR_REPLACE_FAST(RoadSectionFill, rr_RoadSectionFill, 12);
 void __fastcall rr_RoadSectionFill(int *p, int src, char flag)
 {
@@ -576,6 +580,9 @@ void __fastcall rr_RoadSectionFill(int *p, int src, char flag)
     int *scan;
     int *pn;
 
+    if (flag != '\0' && I32(I32(src, 4), 0x10) && I32(I32(I32(src, 4), 0x10), 0x24)) {   /* (the block's finish table: one entry a level - render\anim_cursor.c rr_LevelEntryFind) */
+        int tb = I32(I32(I32(src, 4), 0x10), 0x24), *rc = (int *)(tb + 0x14), left = *(int *)(tb + 8);
+        for (; left > 0; rc += 3, left--) { int lv = *(char *)((char *)rc + 9); if (*(char *)(rc + 2) == 6 && lv >= 1 && lv <= 5 && rc[0] > 0 && !rr_levelFinPos[lv]) rr_levelFinPos[lv] = I32(p[10], 8) + rc[0] * 0x100; } }
     if (flag != '\0' && g_courseLength == 0 && (iVar6 = I32(I32(I32(src, 4), 0x10), 0x2c)) != 0)
         g_courseLength = I32(p[10], 8) + iVar6 * 0x100;
     uVar1 = *(unsigned *)(src + 8);
@@ -1423,6 +1430,7 @@ void __fastcall rr_RoadRingBuild(int *course, int start)
     { void rr_CourseEditLoad(int track, int level); rr_CourseEditLoad((*(int *)&rec_demoPage.g_raceTrack), (*(unsigned char *)&rec_playerRecord.g_playerLevel) + 1); }   /* an edited course of this track / level (road\course_edit.c) */
     { void rr_CourseEditMap(int *course); rr_CourseEditMap(course); }   /* its pieces put in / taken out: the course's blocks as edited (before the game prepares them) */
     g_courseLength = 0;
+    { extern volatile int rr_levelFinPos[6]; int q; for (q = 0; q < 6; q++) rr_levelFinPos[q] = 0; }   /* (every level's finish: found again as the road is laid) */
     g_roadScene = course;
     RingSelect(); ring = rr_ring;
     g_roadNodePool = (int *)ListPoolAlloc(0xec, 0x14, 0);

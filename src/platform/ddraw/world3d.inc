@@ -495,7 +495,11 @@ static void W3Live(void)
     if (changed || lo != g_w3lo || hiNeed > g_w3hi || g_w3lo < 0) {
         int nb; LARGE_INTEGER t0, t1, fq; static double sum; static int nr, nch;
         QueryPerformanceCounter(&t0);
-        g_w3l.skirtEnd = lo + RRW_LIVE + q; g_w3l.detailEnd = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q; nb = W3LiveBuild(lo, hi, changed, lb, 4096);
+        {   int kc = vwk >= 0 ? vwk : (g_w3cam.viewPos - g_w3Piece0) >> 8; if (kc < 0) kc = 0; if (kc > g_w3c.n - 1) kc = g_w3c.n - 1;   /* the skirts: the whole stretch (they stopped RRW_LIVE pieces on -
+                                                                     beyond, the hills' cut edges with the sky through them: Napa 4900 .. 5120; the editor's viewer had none round the piece it looks at) -
+                                                                     past RRW_LIVE only those below the camera's road + 2500 (one higher is a sheet across the sky) */
+            g_w3l.skirtCapFrom = vwk >= 0 ? 0 : lo + RRW_LIVE + q; g_w3l.skirtTop = (g_w3l.frame ? g_w3l.frame[kc].y : 0) + 2500; }
+        g_w3l.skirtEnd = getenv("RR_W3SHORTSKIRT") ? lo + RRW_LIVE + q : hi + 2; g_w3l.detailEnd = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q; nb = W3LiveBuild(lo, hi, changed, lb, 4096);
         W3GpuBatches(lb, nb, g_w3lb); g_w3lnb = nb;
         W3HydHideLive(); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv);   /* (broken hydrants stay gone) */
         g_w3lo = lo; g_w3hi = hi; W3GrassLive();   /* (grass on the live ground) */
@@ -565,7 +569,7 @@ static void W3Lamps(void)
                 fclose(o); }
             free(px2); } }
     free(bu); free(have);
-    if (g_w3c.lw && g_w3c.obN >= g_w3c.n) for (j = 0; j < g_w3c.n; j++) for (kind = 0; kind < 4; kind++) if (g_w3c.lw[j][kind][3] != 0) {   /* the lamps the course builds itself (course3d.h C3_Lamp: the bridge's) */
+    if (g_w3c.lw && g_w3c.obN >= g_w3c.n) for (j = 0; j < g_w3c.n; j++) for (kind = 0; kind < 8; kind++) if (g_w3c.lw[j][kind][3] != 0) {   /* the lamps the course builds itself (course3d.h C3_Lamp: the bridge's) */
         W3Lamp *L; if (g_w3nlamp == cap) { W3Lamp *nl = (W3Lamp *)realloc(g_w3lamp, sizeof(W3Lamp) * (cap = cap ? cap * 2 : 256)); if (!nl) break; g_w3lamp = nl; }
         L = &g_w3lamp[g_w3nlamp++]; L->x = g_w3c.lw[j][kind][0]; L->y = g_w3c.lw[j][kind][1]; L->z = g_w3c.lw[j][kind][2]; L->gox = 0; L->cop = 0; L->piece = j;
         L->glow = g_w3c.lw[j][kind][3] < 0; L->goy = L->glow ? -g_w3c.lw[j][kind][3] : g_w3c.lw[j][kind][3]; L->w = L->glow ? 150 : 640; }
@@ -1487,7 +1491,8 @@ static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, flo
         cc = (g_w3l.piece && kp >= g_w3lo && kp < g_w3hi) ? &g_w3l : &g_w3c;
         if (kp >= 0 && kp < g_w3c.n - 1 && (!half || cc->piece[kp].layout == 2)) {
             g = C3_GroundAt(cc, kp, half && cc->piece[kp].layout == 2, fu);
-            if (g > H[kf] + 80) lift = g - H[kf]; } }
+            if (g > H[kf] + (s->kind == RRO_CAR ? 10 : 80)) lift = g - H[kf]; } }   /* (a car: onto the road whenever it is under it - sunk its 40 .. 80 units, an uphill cut a third of it off
+                                                                     until it came near: user, 2026-11-30 "the cars get incorrectly clipped in the city the 1/3 of their bottoms are cut off") */
     {   static double lastVp = -1; static int lb = -1; int logb; if (lb < 0) { const char *e = getenv("RR_W3LOGBIKE"); lb = e ? atoi(e) : 0; } logb = s->kind == RRO_PLAYER && lb && (vp != lastVp || lb > 1);   /* (2: every polygon of the player, not the first alone) */   /* (test switch RR_W3LOGBIKE=1: the player's lateral as mapped (U) against the game's own (lat), and where it lands on the screen, each frame) */
     for (k = 0; k < 4; k++) { float pt[3]; double X, Y, W;
         static int curve = -1; if (curve < 0) curve = getenv("RR_W3BIKECURVE") != NULL;
@@ -1710,14 +1715,16 @@ static int W3Trams(R3Vert *v, int cap, double vp)   /* this frame's trams into v
    W3_BGAP pieces at least.  When the camera comes W3_BWAKE pieces before it the boulder breaks off the cliff W3_BUP above its foot, falls to the road's edge (W3_BFALL ticks of
    the race clock), bounces and rolls across, slowing, to a stop on the road - stones with it - and lies there.  Solid from its landing on (RR_ObstacleAt: the player knocked off) */
 #define W3_BMAX 96
-#define W3_BGAP 70
-#define W3_BWAKE 24.0
+#define W3_BGAP 160      /* (fewer: user, 2026-11-30 "do less boulders seems like quite abit" - was 70, one site in 4.5 cliff sides, now one in 8) */
+#define W3_BWAKE 45.0    /* (it falls this many pieces before the rider - user, 2026-11-30 "the boulders should crash down alot earlier so the player has time to see it and react"; was 24) */
+#define W3_BLATE 14.0    /* (not woken nearer than this) */
 #define W3_BUP 2200.0
-#define W3_BFALL 24.0    /* (ticks: the race clock's - ~30 a second) */
+#define W3_BFALL 40.0    /* (ticks: the race clock's - ~30 a second) */
 #define W3_BROLL 1500.0  /* (units a second across the road at landing, ~10 m/s) */
 #define W3_BTPS 30.0
-#define W3_BVX 9000      /* (the vertices a frame: the boulders in sight) */
-static struct { int k, side, t0; double u0, h0, ul, us, r; unsigned s; } g_w3bs[W3_BMAX]; static int g_w3nbs = -1, g_w3bsN, g_w3bsLastT; static const RrcExtra *g_w3bsExt;
+#define W3_BVX 40000     /* (the vertices a frame: the boulders in sight, their snow) */
+#define W3_BDUST 132     /* (the snow a boulder throws: W3Boulders) */
+static struct { int k, side, t0, snow; double u0, h0, ul, us, r; unsigned s; } g_w3bs[W3_BMAX]; static int g_w3nbs = -1, g_w3bsN, g_w3bsLastT; static const RrcExtra *g_w3bsExt;
 static void W3BoulderScan(void)
 {   int k, sd, k2 = -1, last = -100000; g_w3nbs = 0; g_w3bsExt = g_w3a.ext; g_w3bsN = g_w3c.n;
     if (!g_w3a.ext || g_w3a.nground <= C3_GCLIFF) return;
@@ -1727,7 +1734,7 @@ static void W3BoulderScan(void)
         const RoadSection *s = &g_w3c.piece[k].halfA; int m; unsigned h = (unsigned)k * 2654435761u ^ (unsigned)sd * 40503u ^ 0x1b873593u; C3Row row; int c, ip;
         if (k - last < W3_BGAP || g_w3c.piece[k].layout == 2 || g_w3c.piece[k + 1].layout == 2) continue;
         if (!((m = C3_SideCells(&g_w3a, s, k, 0, sd, C3_GCLIFF)) & 0x1c)) continue;
-        h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; if (h % 100 >= 22) continue;
+        h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; if (h % 100 >= 12) continue;
         for (c = 1; c <= 4 && !(m & (1 << c)); c++) ;
         C3_SectionAt(&g_w3a, s, k, 0, 0, &row); ip = sd ? 8 + c + 1 : 6 - (c + 1);
         g_w3bs[g_w3nbs].k = k; g_w3bs[g_w3nbs].side = sd; g_w3bs[g_w3nbs].t0 = -1; g_w3bs[g_w3nbs].s = h;
@@ -1735,31 +1742,41 @@ static void W3BoulderScan(void)
         g_w3bs[g_w3nbs].ul = sd ? s->laneEdgeR + 60 : s->laneEdgeL - 60;
         g_w3bs[g_w3nbs].us = s->laneEdgeL + 220 + (s->laneEdgeR - s->laneEdgeL - 440) * ((h >> 8) % 1000) / 1000.0;
         g_w3bs[g_w3nbs].r = 95 + (h >> 18) % 70;
+        g_w3bs[g_w3nbs].snow = C3_ExtSideHas(&g_w3a, k, 0, sd, 28) || C3_ExtSideHas(&g_w3a, k, 0, !sd, 28);   /* (SNOW painted there: a snow cap on it) */
         g_w3nbs++; last = k; }
     LOG("world3d: %d falling boulder sites past level 2's finish (piece %d)", g_w3nbs, k2); }
-static void W3RockMesh(Mesh3DOut *o, double r, double spin, unsigned s)   /* a lumpy rock round the local origin (y up), turned spin about the x axis (rolling) */
-{   enum { NA = 8, NB = 5 }; float P[NB + 1][NA][3]; int i, j; static const float t0[2] = { 0, 0 };
+static void W3RockMesh(Mesh3DOut *o, double r, double spin, unsigned s)   /* a lumpy rock round the local origin (y up), turned spin about the x axis (rolling); the rock texture
+                                                                             (W3BoulderTex) twice round it - its first 2 x NA quads the top (a snow cap: W3Boulders) */
+{   enum { NA = 8, NB = 5 }; float P[NB + 1][NA][3]; int i, j; const float rep = (float)(r / 60.0);
     for (i = 0; i <= NB; i++) for (j = 0; j < NA; j++) { double th = 3.14159265 * i / NB, ph = 6.2831853 * j / NA, rr = r * (0.78 + 0.22 * (((s >> ((i * 3 + j) % 24)) & 7) / 7.0)), y, z, x;
         x = rr * sin(th) * cos(ph); y = rr * cos(th); z = rr * sin(th) * sin(ph) * 1.15;
         P[i][j][0] = (float)x; P[i][j][1] = (float)(y * cos(spin) - z * sin(spin)); P[i][j][2] = (float)(y * sin(spin) + z * cos(spin)); }
     for (i = 0; i < NB; i++) for (j = 0; j < NA; j++) { int n = (j + 1) % NA; float nn[3], *a = P[i][j], *b = P[i][n], *c = P[i + 1][n], *d = P[i + 1][j];
         nn[0] = (a[0] + b[0] + c[0] + d[0]) * 0.25f; nn[1] = (a[1] + b[1] + c[1] + d[1]) * 0.25f; nn[2] = (a[2] + b[2] + c[2] + d[2]) * 0.25f;
         { float l = sqrtf(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]); if (l > 0) { nn[0] /= l; nn[1] /= l; nn[2] /= l; } }
-        Mesh3D_Quad(o, a, d, c, b, t0, t0, t0, t0, nn); } }
-static int W3Boulders(R3Vert *v, int cap, double vp)   /* this frame's falling boulders into v (W3SolidTex); returns the vertices */
-{   Mesh3DOut o; int i, j, T = g_w3cam.raceTime; double L = g_w3c.L;
+        {   float ta[2] = { j * 2.0f / NA * rep, i * 1.0f / NB * rep }, tb[2] = { (j + 1) * 2.0f / NA * rep, ta[1] }, tc[2] = { tb[0], (i + 1) * 1.0f / NB * rep }, td[2] = { ta[0], tc[1] };
+            Mesh3D_Quad(o, a, d, c, b, ta, td, tc, tb, nn); } } }
+static int g_w3btex = -1, g_w3btexGen = -1;
+static int W3BoulderTex(void)   /* the rocks' texture (W3RockTex) for the falling boulders (made again after the race start drops the renderer's textures) */
+{   if (g_w3btexGen != g_w3texGen) { g_w3btex = g_w3a.rockTex >= 0 ? R3_Texture(&g_w3r, g_rockPx, 128, 128) : -1; g_w3btexGen = g_w3texGen; }
+    return g_w3btex >= 0 ? g_w3btex : W3SolidTex(); }
+#define W3_BDV 30000
+static R3Vert g_w3bdv[W3_BDV]; static int g_w3nbdv;   /* (this frame's snow off the boulders: drawn plain - W3SolidTex) */
+static int W3Boulders(R3Vert *v, int cap, double vp)   /* this frame's falling boulders into v (W3BoulderTex), their snow into g_w3bdv; returns the vertices */
+{   Mesh3DOut o, od; int i, j, T = g_w3cam.raceTime; double L = g_w3c.L;
     if (g_w3nbs < 0 || g_w3bsExt != g_w3a.ext || g_w3bsN != g_w3c.n) W3BoulderScan();
-    g_w3nbo = 0;
+    g_w3nbo = 0; g_w3nbdv = 0;
     if (!g_w3nbs) return 0;
     if (T < g_w3bsLastT - 5) for (i = 0; i < g_w3nbs; i++) g_w3bs[i].t0 = -1;   /* (a new race: all on their cliffs again) */
     g_w3bsLastT = T;
-    o.v = v; o.n = 0; o.cap = cap; o.xf = W3RoadXf;
+    o.v = v; o.n = 0; o.cap = cap; o.xf = W3RoadXf; od.v = g_w3bdv; od.n = 0; od.cap = W3_BDV; od.xf = W3RoadXf; g_w3nbdv = 0;
     for (i = 0; i < g_w3nbs; i++) { double dt, u, y, spin, q; int m;
-        if (g_w3bs[i].t0 < 0) { if (vp > g_w3bs[i].k - W3_BWAKE && vp < g_w3bs[i].k - 6) { g_w3bs[i].t0 = T; LOG("world3d: a boulder falls at piece %d (%s side)", g_w3bs[i].k, g_w3bs[i].side ? "right" : "left"); } else continue; }
+        static double wk = -1, wl; if (wk < 0) { wk = getenv("RR_BWAKE") ? atof(getenv("RR_BWAKE")) : W3_BWAKE; wl = getenv("RR_BWAKE") ? 2 : W3_BLATE; }   /* (test switch RR_BWAKE=<pieces>: woken that near) */
+        if (g_w3bs[i].t0 < 0) { if (vp > g_w3bs[i].k - wk && vp < g_w3bs[i].k - wl) { g_w3bs[i].t0 = T; LOG("world3d: a boulder falls at piece %d (%s side)", g_w3bs[i].k, g_w3bs[i].side ? "right" : "left"); } else continue; }
         dt = (T - g_w3bs[i].t0);
         for (m = 0; m < 4; m++) {   /* the boulder, three stones after it */
             double r = m ? g_w3bs[i].r * (0.28 + 0.1 * m) : g_w3bs[i].r, lag = m * 3.0, td = dt - lag, us = g_w3bs[i].us + (m ? ((int)((g_w3bs[i].s >> (m * 5)) % 600) - 300) : 0), D, vr, a, tr, ds;
-            unsigned col = m ? 0xff7a8086u : 0xff6a7078u; W3RoadPose pose; int n0;
+            unsigned col = m ? 0xffa8b0b8u : 0xff98a0a8u; W3RoadPose pose; int n0;   /* (tints of the rock texture) */
             if (td < 0) continue;
             q = g_w3bs[i].k + 0.5 + (m ? ((int)((g_w3bs[i].s >> (m * 7)) % 100) - 50) / 100.0 : 0);
             if (td < W3_BFALL) { double f = td / W3_BFALL; u = g_w3bs[i].u0 + (g_w3bs[i].ul - g_w3bs[i].u0) * f; y = g_w3bs[i].h0 * (1 - f * f) + r * f * f; spin = f * 3; }   /* (falling) */
@@ -1770,8 +1787,40 @@ static int W3Boulders(R3Vert *v, int cap, double vp)   /* this frame's falling b
             if (q < vp - 3 || q > vp + 150) continue;
             pose.q = q; pose.u0 = u; pose.L = L; pose.c = 1; pose.s = 0; o.ctx = &pose;
             n0 = o.n; W3RockMesh(&o, r, g_w3bs[i].side ? -spin : spin, g_w3bs[i].s + m * 977u);
-            for (j = n0; j < o.n; j++) { unsigned g = v[j].rgba & 0xff; v[j].rgba = 0xff000000u | ((((col >> 16) & 255) * g / 255) << 16) | ((((col >> 8) & 255) * g / 255) << 8) | ((col & 255) * g / 255);
-                v[j].y += (float)y; } } }
+            for (j = n0; j < o.n; j++) { unsigned g = v[j].rgba & 0xff, cj = g_w3bs[i].snow && j - n0 < 8 * 6 * (m ? 1 : 2) ? 0xfff4f2f0u : col;   /* (the cap: the top ring - two on the boulder itself) */
+                v[j].rgba = 0xff000000u | ((((cj >> 16) & 255) * g / 255) << 16) | ((((cj >> 8) & 255) * g / 255) << 8) | ((cj & 255) * g / 255);
+                v[j].y += (float)y; } }
+        {   /* the landslide's snow (user, 2026-11-30: "add snow particle effects to the boulders to show its a landslide effect when they drop"): a powder trail off the boulder as it
+               falls, a burst where it lands, spray behind it as it rolls - small tumbling lumps, snow where SNOW is painted, grey-brown dust elsewhere; nothing solid */
+            int pn; W3RoadPose dpose; unsigned pc = g_w3bs[i].snow ? 0xfff4f4f4u : 0xff7c8c9cu; double td0 = dt - W3_BFALL, ql = g_w3bs[i].k + 0.5;
+            if (ql > vp - 3 && ql < vp + 150) for (pn = 0; pn < W3_BDUST; pn++) {
+                unsigned hn = g_w3bs[i].s * 2654435761u ^ (unsigned)pn * 2246822519u; double t, life, pu, pq, py, sz, vu, vq, vy; int fall = pn < W3_BDUST / 3, n0, j2;
+                hn ^= hn >> 15; hn *= 2246822519u; hn ^= hn >> 13;
+                vu = (double)((int)(hn % 1400) - 700); vq = ((int)((hn >> 11) % 900) - 450) / L; vy = 250 + (hn >> 20) % 800;
+                if (fall) {   /* (the trail: born along the fall, drifting down and out) */
+                    double fb = (double)(pn % (W3_BDUST / 3)) / (W3_BDUST / 3), tb = fb * W3_BFALL, f = fb; if (dt < tb) continue;
+                    t = (dt - tb) / W3_BTPS; life = 0.9; if (t > life) continue;
+                    pu = g_w3bs[i].u0 + (g_w3bs[i].ul - g_w3bs[i].u0) * f + vu * 0.25 * t; pq = ql + vq * 0.3 * t; py = g_w3bs[i].h0 * (1 - f * f) + g_w3bs[i].r * f * f - 120 * t; }
+                else if (pn < W3_BDUST * 5 / 6) {   /* (the burst where it lands) */
+                    t = td0 / W3_BTPS - ((hn >> 5) % 30) / 100.0; life = 1.7; if (t < 0 || t > life) continue;
+                    pu = g_w3bs[i].ul + vu * 0.7 * t * (1 - 0.25 * t); pq = ql + vq * t; py = 20 + vy * t - 0.5 * 1500 * t * t; if (py < 0) continue; }
+                else {   /* (the spray as it rolls: thrown up behind it) */
+                    double tr2 = td0 / W3_BTPS - ((hn >> 5) % 120) / 100.0, D = fabs(g_w3bs[i].us - g_w3bs[i].ul), ds; if (tr2 < 0) continue;
+                    t = td0 / W3_BTPS - tr2; life = 0.7; if (t > life) continue;
+                    ds = W3_BROLL * tr2; if (ds > D) continue;
+                    pu = g_w3bs[i].ul + (g_w3bs[i].us > g_w3bs[i].ul ? ds : -ds) + vu * 0.2 * t; pq = ql + vq * 0.4 * t; py = 10 + vy * 0.6 * t - 0.5 * 1500 * t * t; if (py < 0) continue; }
+                sz = (11 + (hn >> 26) % 24) * (1.0 - 0.6 * t / life);
+                dpose.q = pq; dpose.u0 = pu; dpose.L = L; dpose.c = 1; dpose.s = 0; od.ctx = &dpose; n0 = od.n;
+                {   float P[8][3]; int q2; static const int fc[6][4] = { { 0, 1, 3, 2 }, { 4, 6, 7, 5 }, { 0, 4, 5, 1 }, { 2, 3, 7, 6 }, { 0, 2, 6, 4 }, { 1, 5, 7, 3 } }; static const float t0[2] = { 0, 0 };
+                    static const float shd[6] = { 0.80f, 0.86f, 0.62f, 1.0f, 0.74f, 0.92f };   /* (each face its own shade: lumps, not flat white cards) */
+                    double sa = t * 5 + pn, ca = cos(sa), sna = sin(sa), sb = t * 3.7 + pn * 0.7, cb = cos(sb), snb = sin(sb), br = 0.84 + 0.16 * ((hn >> 3) % 100) / 100.0;
+                    for (q2 = 0; q2 < 8; q2++) { double x0 = (q2 & 1 ? sz : -sz), y0 = (q2 & 2 ? sz * 0.8 : -sz * 0.8), z0 = (q2 & 4 ? sz : -sz), x1 = x0 * ca - z0 * sna, z1 = x0 * sna + z0 * ca;
+                        P[q2][0] = (float)x1; P[q2][1] = (float)(y0 * cb - z1 * snb); P[q2][2] = (float)(y0 * snb + z1 * cb); }
+                    for (q2 = 0; q2 < 6; q2++) { float nn[3] = { 0, 1, 0 }; int e0 = od.n, e;
+                        Mesh3D_Quad(&od, P[fc[q2][0]], P[fc[q2][1]], P[fc[q2][2]], P[fc[q2][3]], t0, t0, t0, t0, nn);
+                        for (e = e0; e < od.n; e++) { double f = shd[q2] * br; g_w3bdv[e].rgba = 0xff000000u | (unsigned)(((pc >> 16) & 255) * f) << 16 | (unsigned)(((pc >> 8) & 255) * f) << 8 | (unsigned)((pc & 255) * f); } } }
+                for (j2 = n0; j2 < od.n; j2++) g_w3bdv[j2].y += (float)py; } } }
+    g_w3nbdv = od.n;
     return o.n; }
 /* ---- seagulls (user, 2026-11-29: "can you do seagulls and birds where the beach / sand / ocean tiles are flying around and perching on fences and posts") ----
    Flocks: every W3_GGAP pieces or so where a side has BEACH or SURF painted (course3d.h C3_GBEACH / C3_GSURF), a few gulls circling and gliding over the sand and the sea there,
@@ -2752,13 +2801,14 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         float a[3]; C3_PointF(&g_w3c, W3Fr(), p + 2.0, g_w3camB ? W3MidB(p + 2.0) : C3_RoadMid(&g_w3c, p + 2.0), 0, a); f.reflect = 1; f.reflectY = a[1]; }
     {   /* per-frame geometry of the world pass: trams, then the light halos (their point lights into f) */
         static R3Vert *cv; static int ccap; static R3Batch cb[68 + 256]; int i, nb = 0, nv = 0, need, nh;
-        need = W3_TRAMVX + W3_BVX + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants) */
+        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants) */
         W3HydCheck(p);   /* (a rider on a fire hydrant breaks it) */
         if (ccap < need) { ccap = need; cv = (R3Vert *)realloc(cv, sizeof(R3Vert) * ccap); if (!cv) ccap = 0; }
         if (cv) {
             PF_T0(pfX);   /* (RR_PROFILE: extras - grass included) */
             {   int nt = W3Trams(cv + nv, W3_TRAMVX, vp); if (nt > 0) { cb[nb].first = nv; cb[nb].count = nt; cb[nb].tex = W3TramTex(); cb[nb].alpha = 0; nb++; nv += nt; } }   /* (trams) */
-            if (W3SolidTex() >= 0) { int nr = W3Boulders(cv + nv, W3_BVX, vp); if (nr > 0) { cb[nb].first = nv; cb[nb].count = nr; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 0; nb++; nv += nr; } }   /* (falling boulders) */
+            if (W3SolidTex() >= 0) { int nr = W3Boulders(cv + nv, W3_BVX, vp); if (nr > 0) { cb[nb].first = nv; cb[nb].count = nr; cb[nb].tex = W3BoulderTex(); cb[nb].alpha = 0; nb++; nv += nr; }
+                if (g_w3nbdv > 0 && nv + g_w3nbdv <= ccap) { memcpy(cv + nv, g_w3bdv, sizeof(R3Vert) * g_w3nbdv); cb[nb].first = nv; cb[nb].count = g_w3nbdv; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 0; nb++; nv += g_w3nbdv; } }   /* (falling boulders, their snow) */
             if (W3SolidTex() >= 0) { int ng = W3Birds(cv + nv, W3_GVX, vp); if (ng > 0) { cb[nb].first = nv; cb[nb].count = ng; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 0; nb++; nv += ng; } }   /* (seagulls) */
             if (W3SolidTex() >= 0) { int ns = W3Signals(cv + nv, 12 * 128, vp); if (ns > 0) { cb[nb].first = nv; cb[nb].count = ns; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 0; nb++; nv += ns; } }   /* (the traffic lights' lit lamps) */
             if (g_w3ngr && W3GrassTex() >= 0) { PF_T0(pfG); LARGE_INTEGER g0, g1, gf; int ng; QueryPerformanceCounter(&g0); ng = W3Grass(cv + nv, W3_GRMAX * 6, eye); QueryPerformanceCounter(&g1); QueryPerformanceFrequency(&gf);

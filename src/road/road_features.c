@@ -34,6 +34,7 @@ int rr_TrafficPct(void)
     p = p < 100 ? 100 : p > 400 ? 400 : p;
     {   int rr_CourseEditOpt(int i); int c = rr_CourseEditOpt(0);   /* (an edited course's own traffic: percent of that - its cars that much more / less often) */
         if (c > 0) { p = p * c / 100; if (p < 10) p = 10; if (p > 400) p = 400; } }
+    {   int rr_CourseEditCarRamp(void); int g = rr_CourseEditCarRamp(); if (g != 100) { p = p * g / 100; if (p < 20) p = 20; if (p > 600) p = 600; } }   /* (the City: few cars at the start, more and more on to level 5's finish - road\course_edit.c) */
     return p;
 }
 #define TRAFFIC_IV(x, pct) ((pct) == 100 ? (x) : (int)((long long)(x) * 100 / (pct)))   /* an interval at this traffic (Default: untouched) */

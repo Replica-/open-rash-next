@@ -4,6 +4,7 @@
 #include "../rr.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
+int rr_PlayerGhost(void);   /* (system\shutdown.c: the Course Editor's AI drive - the player a ghost) */
 
 RR_DATA(int,      g_playerRider);
 RR_DATA(int,      tbl_aiAnims);
@@ -62,7 +63,7 @@ void __fastcall rr_PlayerControlTick(int self)
            car; user, 2026-11-20 "do the 3 above" - the tram made solid) */
         static int (__stdcall *tramAt)(unsigned, int); static int looked;
         if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); tramAt = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_TramAt") : 0; looked = 1; }
-        if (tramAt && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && tramAt((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) {
+        if (tramAt && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && tramAt((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) {
             int fly[3] = { (int)0xffffff00, 0, 0x700 }, bike[3] = { 0, 0, 0x400 }; RRF_RiderApplyHit(ctl, (int)fly, (int)bike, 2); }   /* (thrown off as RiderCollide does - not its damage: that wrecks the bike and ends the race) */
     }
     if (rec_sndPlayerEngine.g_raceState == 1) {   /* a speed bump (rr_CourseEditBump): once a crossing - a fifth of the speed off (at speed), a thump, the True 3D camera jolted (the shim's RR_Bump) */
@@ -83,14 +84,14 @@ void __fastcall rr_PlayerControlTick(int self)
     {   /* painted water (road\course_edit.c rr_CourseEditWater; user, 2026-11-18: "if the player lands in the water its instant game lost"): out of the race at once,
            as over the edge of Pacific Highway's coast (ai.c: the bike meter 0, race state 5) */
         int rr_CourseEditWater(unsigned pos, int lat, int half);
-        if (I32(ctl, 0x2f4) == 0 && rr_CourseEditWater((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, PlayerOnB(ctl))) {
+        if (!rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && rr_CourseEditWater((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, PlayerOnB(ctl))) {
             RiderCollide(ctl, 0x2000000, 0x2000000, 2); I32(ctl, 0x2f0) = 0; RRF_RaceStateSet(5, 0xb4); return; }
     }
     {   /* the Course Editor's solid scenery (REDWOOD's trunks, boulders, stumps, a RAIL FENCE - the shim's True 3D course, world3d.inc RR_ObstacleAt): ridden into, the
            player is knocked off the bike as at any obstacle (user, 2026-11-24) - carriageway A only */
         static int (__stdcall *obst)(unsigned, int); static int looked;
         if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); obst = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_ObstacleAt") : 0; looked = 1; }
-        if (obst && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) { RiderCollide(ctl, 0x2000000, 0x2000000, 2); return; }
+        if (obst && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) { RiderCollide(ctl, 0x2000000, 0x2000000, 2); return; }
     }
     {   /* cobbles (road\course_edit.c rr_CourseEditCobble): their rattle while the player rides on them (rrdsound.dll RR_Cobble, synthesised there; the speed
            +0xec, 0 .. ~16000 at full) */

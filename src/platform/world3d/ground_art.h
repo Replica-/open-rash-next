@@ -218,18 +218,20 @@ static unsigned *g_c3GroundPx[C3_NGROUND * 5];   /* (kinds: 0 the ground, 1 _TRE
    glass texel alpha 0xBF (render3d.h: lit at night on a wall of vertex alpha 254); C3C_DOOR a plank door, a Z brace, an iron latch.  Then a thumbnail of each kind of
    building (the Course Editor's Buildings list) */
 static const char *const k_c3CabName[C3_NCABCODE] = { "LOG CABIN", "A-FRAME", "LODGE", "RANGER STATION", "WOODSHED", "CABINS", "LOG PILE", "SAWMILL", "LOGGING CAMP", "BEACH HOUSE", "SURF SHACK", "BEACH HOUSES", "HOUSE", "TWO STOREY", "SUBURB" };
-static const int k_c3CabTexW[C3C_NTEX] = { 128, 128, 128, 64, 128, 64, 64, 128, 128, 128, 128, 128, 64, 64, 64, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128 }, k_c3CabTexH[C3C_NTEX] = { 128, 128, 128, 64, 128, 64, 128, 128, 128, 128, 128, 128, 64, 128, 64, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128 };
+static const int k_c3CabTexW[C3C_NTEX] = { 128, 128, 128, 64, 128, 64, 64, 128, 128, 128, 128, 128, 64, 64, 64, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128 }, k_c3CabTexH[C3C_NTEX] = { 128, 128, 128, 64, 128, 64, 128, 128, 128, 128, 128, 128, 64, 128, 64, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128 };
 static unsigned *g_c3CabPx[C3C_NTEX + C3_NCABCODE + 2];   /* (+ 1: the GUARD RAIL block's thumbnail - the Course Editor's Curbs list) */
 static unsigned C3G_Pa(int r, int g, int b, int a) { return (C3G_Px(r, g, b) & 0xffffffu) | (unsigned)a << 24; }
 /* a road sign's face (user note 2026-11-27: "When a road fork is coming up we need to warn with signs that there si a road split coming up. In fact we need to put road
    signs for all large turns and the type of turn"; "massive dips of hills up and down with signs that mention it"): a yellow diamond, its black border, the symbol in black -
    alpha 0 outside the diamond (cut out).  C3_SG_* (course3d.h) */
-static void C3G_SgLine(unsigned *px, double x0, double y0, double x1, double y1, double w)   /* a thick black line on the 128 square */
+static void C3G_SgLineC(unsigned *px, double x0, double y0, double x1, double y1, double w, unsigned col);
+static void C3G_SgLine(unsigned *px, double x0, double y0, double x1, double y1, double w) { C3G_SgLineC(px, x0, y0, x1, y1, w, C3G_Pa(16, 16, 16, 255)); }   /* a thick black line on the 128 square */
+static void C3G_SgLineC(unsigned *px, double x0, double y0, double x1, double y1, double w, unsigned col)   /* (in col) */
 {   int x, y; double dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
     for (y = (int)(fmin(y0, y1) - w); y <= (int)(fmax(y0, y1) + w); y++) for (x = (int)(fmin(x0, x1) - w); x <= (int)(fmax(x0, x1) + w); x++) { double t, ex, ey;
         if (x < 0 || x >= 128 || y < 0 || y >= 128) continue;
         t = l2 > 0 ? ((x + 0.5 - x0) * dx + (y + 0.5 - y0) * dy) / l2 : 0; if (t < 0) t = 0; if (t > 1) t = 1;
-        ex = x + 0.5 - (x0 + dx * t); ey = y + 0.5 - (y0 + dy * t); if (ex * ex + ey * ey <= w * w * 0.25) px[y * 128 + x] = C3G_Pa(16, 16, 16, 255); } }
+        ex = x + 0.5 - (x0 + dx * t); ey = y + 0.5 - (y0 + dy * t); if (ex * ex + ey * ey <= w * w * 0.25) px[y * 128 + x] = col; } }
 static void C3G_SgArrow(unsigned *px, double x, double y, double dx, double dy)   /* an arrowhead, its tip at x, y pointing along dx, dy */
 {   double l = sqrt(dx * dx + dy * dy), ux = dx / l, uy = dy / l, bx = x - ux * 24, by = y - uy * 24; int X, Y;
     for (Y = 0; Y < 128; Y++) for (X = 0; X < 128; X++) { double px_ = X + 0.5 - bx, py_ = Y + 0.5 - by, a = px_ * ux + py_ * uy, b = -px_ * uy + py_ * ux;
@@ -245,6 +247,25 @@ static void C3G_SignFace(unsigned *px, int kind)
 {   int x, y, m = kind == C3_SG_CURVEL || kind == C3_SG_SHARPL || kind == C3_SG_SLR;   /* (m: the right-hand symbol mirrored) */
     for (y = 0; y < 128; y++) for (x = 0; x < 128; x++) { int d = abs(x - 64) + abs(y - 64); unsigned h = C3G_H((unsigned)x, (unsigned)y, 163) % 9;
         px[y * 128 + x] = d > 62 ? 0 : d > 57 ? C3G_Pa(236 + (int)h, 190 + (int)h, 20, 255) : d > 52 ? C3G_Pa(16, 16, 16, 255) : C3G_Pa(244 + (int)h / 2, 196 + (int)h, 24, 255); }
+    if (kind == C3_SG_CHEVL || kind == C3_SG_CHEVR) {   /* a chevron board: yellow, a black rim, two black arrows pointing the turn's way (CHEVR right; CHEVL mirrored below) */
+        int j; for (y = 0; y < 128; y++) for (x = 0; x < 128; x++) { unsigned h = C3G_H((unsigned)x, (unsigned)y, 167) % 9; int e = x < 6 || x > 121 || y < 6 || y > 121;
+            px[y * 128 + x] = e ? C3G_Pa(16, 16, 16, 255) : C3G_Pa(244 + (int)h / 2, 196 + (int)h, 24, 255); }
+        for (j = 0; j < 2; j++) { double x0 = 30 + j * 40; C3G_SgLine(px, x0, 22, x0 + 30, 64, 16); C3G_SgLine(px, x0 + 30, 64, x0, 106, 16); }
+        if (kind == C3_SG_CHEVL) for (y = 0; y < 128; y++) for (x = 0; x < 64; x++) { unsigned q = px[y * 128 + x]; px[y * 128 + x] = px[y * 128 + 127 - x]; px[y * 128 + 127 - x] = q; }
+        return; }
+    if (kind == C3_SG_SLOW) {   /* SLOW DOWN: a red board, a white rim, the words in white (stroked letters on a 4 x 6 grid) */
+        static const signed char L[6][14] = { { 4,1, 3,0, 1,0, 0,1, 0,2, 1,3, 3,3 }, { 0,0, 0,6, 4,6, -1 }, { 1,0, 3,0, 4,1, 4,5, 3,6, 1,6, 0,5 }, { 0,0, 1,6, 2,3, 3,6, 4,0, -1 },
+                                              { 0,0, 0,6, 2,6, 4,4, 4,2, 2,0, 0,0 }, { 0,6, 0,0, 4,6, 4,0, -1 } };   /* S (top half; its bottom below), L, O (closed below), W, D, N */
+        static const char *const wd[2] = { "SLOW", "DOWN" }; int w2, ch, q;
+        for (y = 0; y < 128; y++) for (x = 0; x < 128; x++) { unsigned h = C3G_H((unsigned)x, (unsigned)y, 169) % 9; int e = x < 9 || x > 118 || y < 9 || y > 118, e2 = x < 4 || x > 123 || y < 4 || y > 123;
+            px[y * 128 + x] = e2 ? C3G_Pa(150, 16, 16, 255) : e ? C3G_Pa(244, 244, 244, 255) : C3G_Pa(196 + (int)h, 24, 24, 255); }
+        for (w2 = 0; w2 < 2; w2++) for (ch = 0; ch < 4; ch++) { int c2 = wd[w2][ch], li = c2 == 'S' ? 0 : c2 == 'L' ? 1 : c2 == 'O' ? 2 : c2 == 'W' ? 3 : c2 == 'D' ? 4 : 5; double ox = 16 + ch * 25.5, oy = w2 ? 70 : 22, sx = 5, sy = 5.6;
+            unsigned wc = C3G_Pa(248, 248, 248, 255);
+            for (q = 0; q + 3 < 14 && L[li][q + 2] >= 0; q += 2) C3G_SgLineC(px, ox + L[li][q] * sx, oy + L[li][q + 1] * sy, ox + L[li][q + 2] * sx, oy + L[li][q + 3] * sy, 6.5, wc);
+            if (li == 0) { C3G_SgLineC(px, ox + 3 * sx, oy + 3 * sy, ox + 4 * sx, oy + 4 * sy, 6.5, wc); C3G_SgLineC(px, ox + 4 * sx, oy + 4 * sy, ox + 4 * sx, oy + 5 * sy, 6.5, wc);
+                C3G_SgLineC(px, ox + 4 * sx, oy + 5 * sy, ox + 3 * sx, oy + 6 * sy, 6.5, wc); C3G_SgLineC(px, ox + 3 * sx, oy + 6 * sy, ox + 1 * sx, oy + 6 * sy, 6.5, wc); C3G_SgLineC(px, ox + 1 * sx, oy + 6 * sy, ox, oy + 5 * sy, 6.5, wc); }
+            if (li == 2) { C3G_SgLineC(px, ox, oy + 5 * sy, ox, oy + 1 * sy, 6.5, wc); C3G_SgLineC(px, ox, oy + 1 * sy, ox + 1 * sx, oy, 6.5, wc); } }
+        return; }
     if (kind == C3_SG_CURVER || kind == C3_SG_CURVEL) { double P[6] = { 54, 98, 54, 46, 86, 44 }; C3G_SgCurve(px, P, 3, 1); }
     else if (kind == C3_SG_SHARPR || kind == C3_SG_SHARPL) { C3G_SgLine(px, 52, 98, 52, 46, 11); C3G_SgLine(px, 52, 46, 70, 46, 11); C3G_SgArrow(px, 90, 46, 1, 0); }
     else if (kind == C3_SG_SRL || kind == C3_SG_SLR) { double P[8] = { 52, 100, 92, 80, 34, 60, 70, 32 }; C3G_SgCurve(px, P, 4, 1); }   /* (right, then left) */
@@ -253,6 +274,16 @@ static void C3G_SignFace(unsigned *px, int kind)
     else if (kind == C3_SG_DIP) { C3G_SgLine(px, 26, 60, 48, 60, 10); C3G_SgLine(px, 48, 60, 64, 86, 10); C3G_SgLine(px, 64, 86, 80, 60, 10); C3G_SgLine(px, 80, 60, 102, 60, 10); }
     else { C3G_SgLine(px, 26, 84, 48, 84, 10); C3G_SgLine(px, 48, 84, 64, 54, 10); C3G_SgLine(px, 64, 54, 80, 84, 10); C3G_SgLine(px, 80, 84, 102, 84, 10); }   /* (a crest) */
     if (m) for (y = 0; y < 128; y++) for (x = 0; x < 64; x++) { unsigned q = px[y * 128 + x]; px[y * 128 + x] = px[y * 128 + 127 - x]; px[y * 128 + 127 - x] = q; } }
+static double C3G_VN(double x, double y, int P, unsigned sd)   /* value noise wrapping every P cells */
+{   int xi = (int)floor(x), yi = (int)floor(y), k; double fx = x - xi, fy = y - yi, v[4];
+    for (k = 0; k < 4; k++) v[k] = (C3G_H((unsigned)(((xi + (k & 1)) % P + P) % P), (unsigned)(((yi + (k >> 1)) % P + P) % P), sd) & 65535u) / 65535.0;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    return (v[0] + (v[1] - v[0]) * fx) * (1 - fy) + (v[2] + (v[3] - v[2]) * fx) * fy; }
+static void C3G_Cloud(unsigned *px)   /* a bank of cloud seen from above (C3C_CLOUD, 128 square, wrapping): billows where fractal noise is high, cut out between (ragged edges); lit on top */
+{   int x, y; for (y = 0; y < 128; y++) for (x = 0; x < 128; x++) { double n = C3G_VN(x / 32.0, y / 32.0, 4, 601) * 0.5 + C3G_VN(x / 16.0, y / 16.0, 8, 602) * 0.27 + C3G_VN(x / 8.0, y / 8.0, 16, 603) * 0.15 + C3G_VN(x / 4.0, y / 4.0, 32, 604) * 0.08;
+        double th = 0.47 + 0.06 * ((C3G_H((unsigned)x, (unsigned)y, 605) % 100) / 100.0); int v = (int)(196 + 70 * (n - 0.45) * 2.2);
+        if (v > 255) v = 255; if (v < 150) v = 150;
+        px[y * 128 + x] = n > th ? C3G_Pa(v, v, v + (v < 250 ? 4 : 0), 255) : 0; } }
 static unsigned *C3G_CabTex(int t)
 {   int S = k_c3CabTexW[t], H = k_c3CabTexH[t], x, y, n; unsigned *px = (unsigned *)malloc((size_t)S * H * 4);
     if (!px) return NULL;
@@ -312,6 +343,7 @@ static unsigned *C3G_CabTex(int t)
             else for (xx = 5; xx < S - 5; xx++) { int yc = 4 * H / 5 - (xx - 5) * (3 * H / 5) / (S - 10); for (yy = yc - 4; yy < yc + 4; yy++) if (yy >= 0 && yy < H) px[yy * S + xx] = C3G_Px(108, 70, 44); } }
         for (y = H / 2 - 3; y < H / 2 + 3; y++) for (x = S - 16; x < S - 8; x++) px[y * S + x] = C3G_Px(40, 40, 42); }
     if (t >= C3C_SGN0 && t < C3C_SGNEND) C3G_SignFace(px, t - C3C_SGN0);
+    if (t == C3C_CLOUD) C3G_Cloud(px);
     return px; }
 /* a thumbnail: the building seen from the front against the sky (pictures from the materials, tinted) - a rectangle or (tri) a triangle of the 128 square, placed at ox, oy and scaled sc */
 static void C3G_TFill(unsigned *c, double ox, double oy, double sc, int x0, int y0, int x1, int y1, int t, unsigned tint, int tri, int x2, int y2)
@@ -399,10 +431,10 @@ static unsigned *C3G_RailThumb(void)   /* (GUARD RAIL's thumbnail: a W-beam on p
 static unsigned *C3G_LoadPng(const char *path, int w, int h);
 static unsigned *g_c3HousePx[C3C_NTEX];   /* (<hdDir>\house\CLAP / TILE / BRICK / GARAGE / HWIN / HDOOR.png, 256 x 256: the houses' materials photographed - user, 2026-11-29 "texture the houses properly please"; none: drawn here) */
 static void C3_CabinArt(RxAssets *ra, const char *hdDir)
-{   {   static const int ht[6] = { C3C_CLAP, C3C_TILE, C3C_BRICK, C3C_GARAGE, C3C_HWIN, C3C_HDOOR }; static const char *const hn[6] = { "CLAP", "TILE", "BRICK", "GARAGE", "HWIN", "HDOOR" }; static char at[520] = "?"; int i;
+{   {   static const int ht[11] = { C3C_CLAP, C3C_TILE, C3C_BRICK, C3C_GARAGE, C3C_HWIN, C3C_HDOOR, C3C_LOGS, C3C_BOARD, C3C_SHINGLE, C3C_METAL, C3C_STONE }; static const char *const hn[11] = { "CLAP", "TILE", "BRICK", "GARAGE", "HWIN", "HDOOR", "LOGS", "BOARD", "SHINGLE", "METAL", "STONE" };   /* (LOGS .. STONE: the Sierra cabins' materials, user 2026-11-30 "texture the houses ... and their roofs") */ static char at[520] = "?"; int i;
         if (hdDir && strcmp(at, hdDir)) { strncpy(at, hdDir, sizeof at - 1);
-            for (i = 0; i < 6; i++) { char p[600]; free(g_c3HousePx[ht[i]]); g_c3HousePx[ht[i]] = NULL; if (!hdDir[0]) continue;
-                _snprintf(p, sizeof p - 1, "%s\\house\\%s.png", hdDir, hn[i]); p[sizeof p - 1] = 0; g_c3HousePx[ht[i]] = C3G_LoadPng(p, 256, 256); } } }   static const char *const nm[C3C_NTEX] = { "CABLOGS", "CABBOARD", "CABSHING", "CABMETAL", "CABSTONE", "CABWIN", "CABDOOR", "CABFERN", "CABCLAP", "CABTILE", "CABBRICK", "CABGARAG", "HSEWIN", "HSEDOOR", "PICKET", "SGNCL", "SGNCR", "SGNSL", "SGNSR", "SGNSLR", "SGNSRL", "SGNFORK", "SGNHILL", "SGNDIP", "SGNCREST" }; int t;
+            for (i = 0; i < 11; i++) { char p[600]; free(g_c3HousePx[ht[i]]); g_c3HousePx[ht[i]] = NULL; if (!hdDir[0]) continue;
+                _snprintf(p, sizeof p - 1, "%s\\house\\%s.png", hdDir, hn[i]); p[sizeof p - 1] = 0; g_c3HousePx[ht[i]] = C3G_LoadPng(p, 256, 256); } } }   static const char *const nm[C3C_NTEX] = { "CABLOGS", "CABBOARD", "CABSHING", "CABMETAL", "CABSTONE", "CABWIN", "CABDOOR", "CABFERN", "CABCLAP", "CABTILE", "CABBRICK", "CABGARAG", "HSEWIN", "HSEDOOR", "PICKET", "SGNCL", "SGNCR", "SGNSL", "SGNSR", "SGNSLR", "SGNSRL", "SGNFORK", "SGNHILL", "SGNDIP", "SGNCREST", "SGNCHVL", "SGNCHVR", "SGNSLOW", "CABCLOUD" }; int t;
     ra->railTex = 0;
     if (ra->ntex < 8192) { RxTex *x = &ra->tex[ra->ntex];   /* (the original guard rail picture: rail_art.h) */
         memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name, "RRRAIL1"); x->name[8] = 0; x->w = 64; x->h = 16; x->gen = k_c3RailPx; x->gpu = -1; x->key = 1; ra->railTex = ++ra->ntex; }
@@ -416,7 +448,7 @@ static void C3_CabinArt(RxAssets *ra, const char *hdDir)
     for (t = 0; t < C3C_NTEX + C3_NCABCODE + 2; t++) { RxTex *x = &ra->tex[ra->ntex++];
         memset(x, 0, sizeof *x);
         if (t < C3C_NTEX) _snprintf(x->name, sizeof x->name, "%s", nm[t]); else _snprintf(x->name, sizeof x->name, "CABTHM%d", t - C3C_NTEX);
-        x->name[8] = 0; x->w = t < C3C_NTEX ? k_c3CabTexW[t] : 128; x->h = t < C3C_NTEX ? k_c3CabTexH[t] : 128; x->gen = g_c3CabPx[t]; x->gpu = -1; x->facade = t == C3C_WINDOW || t == C3C_HWIN; x->key = t == C3C_FERN || t == C3C_PICKET || (t >= C3C_SGN0 && t < C3C_SGNEND);
+        x->name[8] = 0; x->w = t < C3C_NTEX ? k_c3CabTexW[t] : 128; x->h = t < C3C_NTEX ? k_c3CabTexH[t] : 128; x->gen = g_c3CabPx[t]; x->gpu = -1; x->facade = t == C3C_WINDOW || t == C3C_HWIN; x->key = t == C3C_FERN || t == C3C_PICKET || (t >= C3C_SGN0 && t < C3C_SGNEND) || t == C3C_CLOUD;
         if (t < C3C_NTEX && g_c3HousePx[t]) { x->gen = g_c3HousePx[t]; x->w = x->h = 256; }   /* (the photographed house materials, hd\house\*.png) */ }
     ra->ncab = C3_NCABCODE; }
 static unsigned *C3G_LoadPng(const char *path, int w, int h)   /* ABGR texels of a w x h PNG, NULL = none / another size */
@@ -430,7 +462,7 @@ static unsigned *C3G_LoadPng(const char *path, int w, int h)   /* ABGR texels of
     SDL_DestroySurface(c); return px; }
 /* the pictures from <hdDir>\ground into ra's textures (after RX_Load and the generated sets; again on every course load) - 0 = none there.  An
    absent picture still takes its place (a flat colour: course3d.h draws the cell as before) so the codes stay the same */
-static int g_c3GroundTrack;   /* the track (1..5) whose own ground pictures come first: hd\t<track>\ground\ before hd\ground\ (user, 2026-11-27: The City's course a Sierra - its CLIFF
+/* static int g_c3GroundTrack: course3d.h */   /* the track (1..5) whose own ground pictures come first: hd\t<track>\ground\ before hd\ground\ (user, 2026-11-27: The City's course a Sierra - its CLIFF
                                  granite, not the shared sandstone); 0 none.  Set before C3_GroundArt (world3d.inc W3GroundArt, courseedit.c) */
 static int C3_GroundArt(RxAssets *ra, const char *hdDir)
 {   char p[520]; int n, kind, found = 0;

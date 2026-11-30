@@ -118,6 +118,7 @@ void __fastcall rr_RiderApplyHit(int r, int *p2, int *p3, int kind)
     int s = *(int *)(r + 0x324);
     int x, edx;
     if (s == -1) return;
+    { int rr_PlayerGhost(void); if (r == g_playerRider && rr_PlayerGhost()) return; }   /* (the Course Editor's AI drive: never knocked off - system/shutdown.c rr_PlayerGhost) */
     x = (&(*(signed char *)&rec_sndPlayerEngine.tbl_riderLink))[*(signed char *)(r + 0x328)];
     if (s == 1 || (g_copRider != 0 && g_copRider == r)) {
         if ((unsigned char)x != *(unsigned char *)(g_playerRider + 0x328) && (unsigned char)x != 0xff) return;
@@ -493,6 +494,7 @@ RR_REPLACE_FAST(RiderCollide, rr_RiderCollide, 16);
 int __fastcall rr_RiderCollide(int a, int p2, int p3, int cls)
 {
     int v[7];                       /* v[0..2] and v[3..5] are two 3-vectors passed to RiderApplyHit; v[6] is the first status */
+    { int rr_PlayerGhost(void); if (a == g_playerRider && rr_PlayerGhost()) return 0; }   /* (the AI drive: no damage, no knock) */
     int owner = I32(a, 0x2fc);
     int s1, s2, t;
     switch (cls) {
@@ -1458,6 +1460,11 @@ void __fastcall rr_RiderCrashTick(int p)
 }
 
 /* ---- pick the rider's animation for this frame ---- */
+/* the City's downtown (road\course_edit.c rr_CourseEditRamp): a police rider due more often toward level 5's finish - every 0x1000 frames x 100 / ramp, besides the original's */
+static int CopRampDue(void)
+{   int rr_CourseEditRamp(void); int g = rr_CourseEditRamp(); unsigned iv;
+    if (g <= 100) return 0;
+    iv = 0x1000u * 100u / (unsigned)g; return iv > 0 && (g_raceTime_as_unsigned % iv) == 0; }
 /* r = rider, bike = r+0x2fc, anim = the bike's animation player (bike+0x70; current animation = bike byte 0x80). While racing (r+0x324 0 or
    -1, not crashed): a slow rider close to another one (RiderFindChaseTarget) honks (sound 4 for the player) and every 0x1000 frames with no chaser one is spawned behind the player (RoadChainStep / ChaserSpawn).
    Crash state r+0x2f4 == 1: the tumble / slide / get-up sequence ('!' '"' '#' '$' '%' 0x1c..0x20, AnimSlotWithFallback = queue after the current one).
@@ -1490,11 +1497,11 @@ void __fastcall rr_RiderCameraAnimStep(int r)
                 if (d < 5000) {
                     if (I32(r, 0x324) != 0)
                         goto state;
-                    RaceStateSet(4, 0xb4);
+                    { int rr_PlayerGhost(void); if (!rr_PlayerGhost()) RaceStateSet(4, 0xb4); }   /* (the AI drive: never busted) */
                 }
             }
         }
-        if (I32(r, 0x324) == 0 && (g_raceTime_as_unsigned & 0xfff) == 0 && g_copRider == 0) {
+        if (I32(r, 0x324) == 0 && g_copRider == 0 && ((g_raceTime_as_unsigned & 0xfff) == 0 || CopRampDue())) {
             ChaserSpawn(RoadChainStep(I32(g_playerRider, 0x2c), -0x2700), (int)0xffffd900);
             if (g_copRider != 0)
                 I32(g_copRider, 0xec) = 0;

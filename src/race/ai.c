@@ -485,6 +485,8 @@ static int AiForkAheadLane(int obj, int *dist)   /* the section to count the goa
     if (!s || i > CE_AIFORKLEAD || !rr_CeForkSplit(I32(I32(s, 0x28), 8), &sx, &ss)) return 0;   /* (the piece's road position - the section's +4 counts from its course block's start) */
     *dist = i; blk = I32(s, 0x28); a = I32(blk, 0xc);
     if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"); init = 1; pick = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_ForkPick") : 0; }
+    {   static int fb = -1; if (fb < 0) { char e[4]; fb = GetEnvironmentVariableA("RR_TESTFORKB", e, sizeof e) > 0; }   /* (test switch RR_TESTFORKB=1: the player's bike (an AI drive) takes every fork's B) */
+        if (fb && obj == g_playerRider && !(pick && pick() == 1)) return I32(blk, 0x10); }
     if ((pick && pick() == 1) || (I32(obj, 0x28) >> 8) < I32(a, 0xe4)) return a;
     return I32(blk, 0x10); }
 
@@ -715,6 +717,7 @@ void __fastcall rr_AiAttackResolve(int a)
         AnimSlotWithFallback(bAnim, 2);
         return;
     }
+    { int rr_PlayerGhost(void); if (b == g_playerRider && rr_PlayerGhost()) return; }   /* (the AI drive: the player is never hit) */
     bHit = (char)RiderInLaneSlotsB(a);
     if (*(unsigned *)(*(int *)(b + 0x2fc) + 0x1d0) < (*(unsigned *)&rec_featureAccum1.g_raceTime)) {
         int r;

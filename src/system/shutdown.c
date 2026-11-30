@@ -119,6 +119,16 @@ static int TestDriveMode(void)
     if (!AutoRaceTrack() || GetEnvironmentVariableA("RR_TESTDRIVE", e, sizeof e) == 0) return 0;
     return (e[0] == 'a' || e[0] == 'A') ? 2 : 1;
 }
+/* the Course Editor's AI drive (user, 2026-11-29: "in the ai test drive mode from the editor can you just make the player test agent cant hit it into anything and go thru
+   obstacles and cars etc and cant get pulled over by the cops - also basically immune"): RR_TESTGHOST=1 (the editor sets it) in an AI drive - the player's bike rides through
+   traffic, riders and the course's obstacles, is never knocked off, damaged, hit, busted, nor lost in water (raceider.c, ai.c, collision.c, player_control.c).  Not the
+   tests' AI races (no RR_TESTGHOST) */
+int rr_PlayerGhost(void)
+{
+    static int on = -1; char e[8];
+    if (on < 0) on = TestDriveMode() == 2 && GetEnvironmentVariableA("RR_TESTGHOST", e, sizeof e) > 0 && e[0] == '1';
+    return on;
+}
 
 /* Test switch RR_START_MENU=<mode>: the first menu screen instead of 7 (the credits, a wall-clock animation that ends in a demo race).  9 = Game Mode. */
 static int StartMenu(void)

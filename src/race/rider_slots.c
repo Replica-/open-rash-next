@@ -9,7 +9,7 @@
  *                       slots 15 and up are this file's (RrRiders / RrRankRiders, RrKindParams, RrRecord); an extra rider borrows a computer
  *                       rider's character (RrSlotChar: specs, sprites, bike, record values) but gets a name of its own (RrRiderName) and a random
  *                       colour scheme of the 15 (RrSlotColour).  The original data is never written then, so 14 opponents is the original exactly.
- * The count comes from the shim (Game Options, RR_Opponents) or the test switch RR_OPPONENTS=<n>. */
+ * The count comes from the level (Wanted: 14 at level 1 up to 49 at level 5) or the test switch RR_OPPONENTS=<n>. */
 #include "../rr.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
@@ -29,7 +29,9 @@ static int Wanted(void)
 {
     char e[8]; int n = -1, i;
     if (GetEnvironmentVariableA("RR_OPPONENTS", e, sizeof e) > 0) { n = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) n = n * 10 + (e[i] - '0'); }
-    else { HMODULE sh = GetModuleHandleA("rrddraw.dll"); int (__stdcall *f)(void) = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_Opponents") : 0; if (f) n = f(); }
+    else {   /* by level (user, 2026-11-30: "the opposing riders they should increase per level - remove the option from the game to override it. it should start by default i
+                think 14, and it should do 49 bikers by the end of it. evenly distribute the bikers per level"): 14, 23, 32, 40, 49 - level 5 fifty bikes with the player */
+        static const int perLevel[5] = { 14, 23, 32, 40, 49 }; int lv = rec_playerRecord.g_playerLevel; n = perLevel[lv < 0 ? 0 : lv > 4 ? 4 : lv]; }
     if (n < 1 || n > RR_SLOTS_MAX - 2) n = 14;
     return n;
 }
@@ -91,6 +93,8 @@ void RrSlotsBegin(void)
     int s; unsigned r;
     rr_opponents = Wanted();
     rr_slots = rr_opponents > 14 ? rr_opponents + 2 : 16;
+    { char b[80]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
+      wsprintfA(b, "riders: level %d, %d opponents, %d slots", rec_playerRecord.g_playerLevel + 1, rr_opponents, rr_slots); if (dl) dl(b); }
     if (!RrExtended()) return;
     memset(g_riders, 0, sizeof g_riders); memset(g_rank, 0, sizeof g_rank);
     r = GetTickCount() * 2654435761u;

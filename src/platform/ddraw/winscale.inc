@@ -76,7 +76,8 @@ static void VidLoad(void)
     int iniDeck=-1;   /* (video.ini's gfx_device: the machine its True 3D detail settings were made on - 0 a PC, 1 a Steam Deck) */
     VidGfxPreset(VidOnDeck());   /* (the detail defaults; video.ini overrides them) */
     g_vidPersist = !(getenv("RR_HEADLESS") || getenv("RR_SCRIPT"));
-    if(!g_vidPersist || !(f=fopen("video.ini","r"))) return;
+    if(getenv("RR_VIDEOINI")) { g_vidPersist=0; if(!(f=fopen(getenv("RR_VIDEOINI"),"r"))) return; }   /* (test switch RR_VIDEOINI: read, never written) */
+    else if(!g_vidPersist || !(f=fopen("video.ini","r"))) return;
     while(fgets(line,sizeof line,f)){ char *eq,*k=line,*e; int v; if(line[0]=='#'||line[0]==';') continue; eq=strchr(line,'='); if(!eq) continue; *eq=0; v=atoi(eq+1);
         while(*k==' '||*k=='\t') k++; e=k+strlen(k); while(e>k && (e[-1]==' '||e[-1]=='\t')) *--e=0;
         if(!_stricmp(k,"mode")) g_vid.mode=v; else if(!_stricmp(k,"window_width")) g_vid.winW=v; else if(!_stricmp(k,"window_height")) g_vid.winH=v;
@@ -122,7 +123,7 @@ static const char *const g_trafficName[4] = { "Default", "More", "Heavy", "Rush 
 static const int g_policeSecs[4] = { 0, 90, 45, 20 };
 static const char *const g_policeName[4] = { "Default", "Sometimes", "Often", "Relentless" };
 __declspec(dllexport) int __stdcall RR_Police(void){ static int env=-2; if(env==-2){ const char *e=getenv("RR_POLICE"); env=(e && *e)?VidClamp(atoi(e),0,3):-1; } return g_policeSecs[env>=0?env:VidClamp(g_vid.police,0,3)]; }
-__declspec(dllexport) int __stdcall RR_Traffic(void){ static int env=-2; if(env==-2){ const char *e=getenv("RR_TRAFFIC"); env=(e && *e)?VidClamp(atoi(e),0,3):-1; } return g_trafficPct[env>=0?env:VidClamp(g_vid.traffic,0,3)]; }
+__declspec(dllexport) int __stdcall RR_Traffic(void){ static int env=-2; if(env==-2){ const char *e=getenv("RR_TRAFFIC"); env=(e && *e)?VidClamp(atoi(e),0,3):-1; } return g_trafficPct[env>=0?env:0]; }   /* (the Game Options row is gone, 2026-11-30: the original rate unless a test sets RR_TRAFFIC) */
 
 /* ---------------------------------------------------------------- window modes */
 static int VidMonitor(MONITORINFOEXA *mi)

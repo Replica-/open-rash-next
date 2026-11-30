@@ -133,7 +133,11 @@ static void EngVoiceMix(EngVoice *v,float *acc,int frames)
             else if(v->gear<v->gear0){ v->blip=0.12f; v->clunk=0.7f; v->click=0.8f; v->popT=0.45f; }
             v->gear0=v->gear; } }
     /* the original's pitch: playback rate revs x Doppler / 512 (engine_sound.c), one loop each len samples of it */
-    tgtF0=(float)v->revs*(v->dop>0?v->dop:256)/512.0f/g_engLen[src]*p->pitch*(v->blip>0?1.08f:1.0f);
+    {   float rv=(float)v->revs, top=0x2000+0.9f*(0xffff-0x2000);   /* near the redline the pitch climbs a third as fast, and dips a little on the limiter (user, 2026-11-30:
+                                                                     "when the bike is overreving it makes an annoying noise can you reduce the pitch or tone of it please") */
+        if(rv>top) rv=top+(rv-top)*0.33f;
+        if(v->rev01>0.985f) rv*=0.96f;
+        tgtF0=rv*(v->dop>0?v->dop:256)/512.0f/g_engLen[src]*p->pitch*(v->blip>0?1.08f:1.0f); }
     if(v->f0<=0) v->f0=tgtF0;
     for(i=0;i<frames;i++){
         float out, x, amp, lpHz, c, k=v->rev01;
@@ -152,7 +156,7 @@ static void EngVoiceMix(EngVoice *v,float *acc,int frames)
         amp=v->cycAmp*(0.55f+0.45f*v->load);
         if(v->cut>0) amp*=0.15f;
         else if(v->bark>0) amp*=1.25f;
-        if(k>0.985f && ((int)(v->thPh*18.0)&1)) amp*=0.25f;   /* the rev limiter */
+        if(k>0.985f && ((int)(v->thPh*18.0)&1)) amp*=0.55f;   /* the rev limiter (softer: was 0.25, a harsh chop) */
         v->thPh+=dt;
         x*=amp;
         /* a breath of exhaust noise, louder on the throttle; a pop */
@@ -161,6 +165,7 @@ static void EngVoiceMix(EngVoice *v,float *acc,int frames)
             if(v->pop>0.01f){ x+=n*v->pop*0.9f; v->pop*=0.9985f; } }
         /* darker off the throttle and low in the revs */
         lpHz=2500.0f+(p->bright-2500.0f)*(0.35f+0.65f*v->load)*(0.6f+0.4f*(k<1?k:1));
+        if(k>0.97f) lpHz*=0.6f;   /* (on the limiter: duller, not a shriek) */
         c=1.0f-(float)exp(-6.2831853*lpHz/OUT_RATE); v->lp+=(x-v->lp)*c; v->lp2+=(v->lp-v->lp2)*c;
         out=v->lp2;
         /* the gearbox's clunk: a low thump and a metallic click */

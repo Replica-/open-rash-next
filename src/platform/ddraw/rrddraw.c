@@ -204,6 +204,8 @@ static void ShotKey(void)
 /* Video Options > Segment tracker (video.ini segment_tracker, default off; RR_SHOW_POS=1 / 0 overrides): where the camera is on the course, top left during races (on top of everything; after the GPU dump, so dumps never show it):
    <TRUE 3D | GPU PSEUDO 3D> T<track> SEG <road position of the view start in segments, 1/100> X <lateral position>.  The game hands the three variables over at start-up (mainloop.c). */
 static volatile int *g_posRoad, *g_posLat, *g_posTrack;
+static volatile int *g_posFin;   /* (the game's rr_levelFinPos: every level's finish, road positions - index 1..5, 0 = not met) */
+__declspec(dllexport) void __stdcall RR_SetFinishPtr(volatile int *fin){ g_posFin=fin; }
 __declspec(dllexport) void __stdcall RR_SetRoadPosPtrs(volatile int *road, volatile int *lat, volatile int *track){ g_posRoad=road; g_posLat=lat; g_posTrack=track; }
 static unsigned **g_ringPP; static int *g_ringNP;   /* the game's road ring (src\road\road_ring.h rr_ring / rr_ringN): test switch RR_SHOT_LAYOUT */
 __declspec(dllexport) void __stdcall RR_SetRingPtrs(unsigned **ring, int *n){ g_ringPP=ring; g_ringNP=n; }
@@ -243,11 +245,12 @@ static void SpeedKey(void)
     if(d && !wd && g_speedIdx>0){ g_speedIdx--; LOG("demo speed %d%%",g_speedSteps[g_speedIdx]); }
     wu=u; wd=d; }
 static void ShowRoadPos(void)
-{   static int want=-1; char t[112]; SDL_FRect bg; SDL_BlendMode bm; int r;
+{   static int want=-1; char t[160]; SDL_FRect bg; SDL_BlendMode bm; int r;
     if(want<0){ char *e=getenv("RR_SHOW_POS"); want=(e && *e) ? (*e=='1') : 2; }   /* 2 = no switch: Video Options > Segment tracker decides (it can change at any time) */
     if(!(want==2 ? (g_vid.segpos || SpeedOn()) : (want || SpeedOn())) || !g_posRoad || !g_posLat || !g_posTrack || !g_lastSceneTick || (int)(GetTickCount()-g_lastSceneTick)>500) return;   /* races only: a 3D scene was drawn just now */
     r=*g_posRoad; _snprintf(t,sizeof t,"%s  T%d SEG %d.%02d X %d",g_w3On?"TRUE 3D":"GPU PSEUDO 3D",*g_posTrack,r>>8,(r&255)*100/256,*g_posLat); t[sizeof t-1]=0;
     { const char *mt=g_w3On?W3MeshTag():NULL; if(mt){ size_t l=strlen(t); _snprintf(t+l,sizeof t-l,"  %s",mt); t[sizeof t-1]=0; } }   /* (FIXED / DYNAMIC MESH: a compiled race or built on the fly, world3d.inc) */
+    if(g_posFin){ int l, np=0; for(l=1;l<=5;l++) if(g_posFin[l]>0 && r>=g_posFin[l]){ size_t n=strlen(t); _snprintf(t+n,sizeof t-n,"%sL%d",np++?",":"  FINISH PASSED: ",l); } t[sizeof t-1]=0; { static int lastNp=-1; if(np!=lastNp){ lastNp=np; LOG("segment tracker: %s (finishes %d %d %d %d %d)",t,g_posFin[1]>>8,g_posFin[2]>>8,g_posFin[3]>>8,g_posFin[4]>>8,g_posFin[5]>>8); } } }   /* (the levels' finish lines behind the player - user, 2026-11-30) */
     if(SpeedOn()){ int sp=RR_GameSpeed(); size_t l=strlen(t); _snprintf(t+l,sizeof t-l,"  SPEED x%d.%d (Up/Down, Q quit)",sp/100,sp%100/10); t[sizeof t-1]=0; }
     bg.x=4; bg.y=4; bg.w=(float)strlen(t)*8+8; bg.h=14;
     SDL_GetRenderDrawBlendMode(g_ren,&bm); SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_BLEND);
@@ -335,7 +338,7 @@ static void InitVideo(void)
         if ((e=getenv("RR_QUIET_SIZE"))) { int qw=0, qh=0; if (sscanf(e,"%dx%d",&qw,&qh)==2 && qw>=320 && qh>=240 && qw<=7680 && qh<=4320) SetWindowPos(g_hwnd,HWND_BOTTOM,0,0,qw,qh,SWP_NOACTIVATE); } }   /* test switch: the renderer's output size (e.g. 1920x1080 to check the GPU renderer at a high resolution) */
     else if (g_headless || !g_hwnd) { PcAfterVidLoad(); return; }
     VidGfxPreset(VidOnDeck());   /* the True 3D detail defaults (High, or Steam Deck on a Deck) - quiet / test runs too, which read no video.ini */
-    { char *wm=getenv("RR_WINDOW"); g_vidLegacy=(wm && *wm); if(g_quiet || g_vidLegacy) g_vidPersist=0; else { VidLoad(); VidApply(); } PcAfterVidLoad(); if((e=getenv("RR_MENUSCALE")) && *e) g_vid.scale=VidClamp(atoi(e),VS_ASPECT,VS_WIDE); if((e=getenv("RR_FILTER")) && *e) g_vid.filter=*e==49; }   /* RR_MENUSCALE / RR_FILTER: tests; video.ini + Restroom > Video Options (winscale.inc); RR_WINDOW keeps the plain fixed window below */
+    { char *wm=getenv("RR_WINDOW"); g_vidLegacy=(wm && *wm); if(g_quiet || g_vidLegacy) { g_vidPersist=0; if(getenv("RR_VIDEOINI")) { int sc0=g_vid.scale; VidLoad(); g_vid.scale=sc0; } } else { VidLoad(); VidApply(); }   /* (test switch RR_VIDEOINI=<file>: a headless run with those detail settings - a player's video.ini; window and menu scale left as the test has them) */ PcAfterVidLoad(); if((e=getenv("RR_MENUSCALE")) && *e) g_vid.scale=VidClamp(atoi(e),VS_ASPECT,VS_WIDE); if((e=getenv("RR_FILTER")) && *e) g_vid.filter=*e==49; }   /* RR_MENUSCALE / RR_FILTER: tests; video.ini + Restroom > Video Options (winscale.inc); RR_WINDOW keeps the plain fixed window below */
     if (!g_quiet && g_vidLegacy) {   /* make the game window a normal 640x480 client-area window */
         char *wm=getenv("RR_WINDOW"); int popup=(wm && !_stricmp(wm,"popup")); RECT r; DWORD st=popup ? (WS_POPUP|WS_VISIBLE|WS_CLIPCHILDREN|WS_CLIPSIBLINGS) : (WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_THICKFRAME|WS_VISIBLE|WS_CLIPCHILDREN|WS_CLIPSIBLINGS);   /* default: a normal movable window (GetWindowRect is translated, see inject.inc); RR_WINDOW=popup: borderless at (0,0) */
         r.left=0; r.top=0; r.right=g_w; r.bottom=g_h;

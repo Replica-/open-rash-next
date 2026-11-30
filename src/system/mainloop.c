@@ -72,6 +72,7 @@ void __stdcall rr_MainLoop(void)
     rr_RoadViewInit();   /* src\game\roadview.c: view distance tables */
     { HMODULE sh = GetModuleHandleA("rrddraw.dll"); if (sh) { void (__stdcall *sp)(volatile int *) = (void (__stdcall *)(volatile int *))GetProcAddress(sh, "RR_SetFramePtr"); if (sp) sp((volatile int *)&g_frameCounter); }
       if (sh) { void (__stdcall *rp)(volatile int *, volatile int *, volatile int *) = (void (__stdcall *)(volatile int *, volatile int *, volatile int *))GetProcAddress(sh, "RR_SetRoadPosPtrs"); if (rp) rp((volatile int *)&rec_stepSaved.g_camRoadPos, (volatile int *)&rec_stepSaved.g_camLateral, (volatile int *)&(*(int *)&rec_demoPage.g_raceTrack)); }   /* RR_SHOW_POS overlay */
+      if (sh) { extern volatile int rr_levelFinPos[6]; void (__stdcall *fp)(volatile int *) = (void (__stdcall *)(volatile int *))GetProcAddress(sh, "RR_SetFinishPtr"); if (fp) fp(rr_levelFinPos); }   /* every level's finish (road_build.c): the segment tracker's "FINISH PASSED" */
       if (sh) { void (__stdcall *rg)(unsigned **, int *) = (void (__stdcall *)(unsigned **, int *))GetProcAddress(sh, "RR_SetRingPtrs"); if (rg) rg(&rr_ring, &rr_ringN); }   /* the road ring (shim test switch RR_SHOT_LAYOUT: pictures at forks / joins) */
       g_shimScene = sh ? (void (__stdcall *)(void))GetProcAddress(sh, "RR_NoteSceneFrame") : 0; g_shimDet = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_DetOn") : 0; }
     (*(int *)&rec_Controls.g_mainLoopRunning) = 1;

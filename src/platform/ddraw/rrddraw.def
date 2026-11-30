@@ -7,6 +7,7 @@ RR_DecodeJpeg=_RR_DecodeJpeg@16
 RR_FreeImage=_RR_FreeImage@4
 RR_SetFramePtr=_RR_SetFramePtr@4
 RR_SetRoadPosPtrs=_RR_SetRoadPosPtrs@12
+RR_SetFinishPtr=_RR_SetFinishPtr@4
 RR_GameSpeed=_RR_GameSpeed@0
 RR_DbgLog=_RR_DbgLog@4
 RR_SetModePtr=_RR_SetModePtr@4
