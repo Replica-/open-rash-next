@@ -5233,6 +5233,36 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             else if ((k < ks || k >= kj) && p->layout == 1) { CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 512, 500); n++; } }
 #undef CE_SIDESET
         for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("fork4: %d pieces (%d..%d, split %d, join %d): saved as %s: %d", n, k0, k1, ks, kj, out, SaveRrcTo(out)); }
+    if (getenv("CE_TRAMLANE") && g_open && g_ra.ext) {   /* "<k0> <k1> <path>": a tram line in a lane of its own (user, 2026-12-01 City: "i want trams you made in the city please around level 4
+                                             or 5. you might have to make another lane all the way to account for them. only a single lane"): pieces k0 .. k1 (half A, single road, none within
+                                             14 pieces of a fork) get one lane more on the right - easing in / out over CE_TRAMEASE pieces, as the original widens (City 157 .. 168 on the left) -
+                                             the right edge, lane edge, extents, verge, profile points and wall moved out with it, the right side's sprites and rows too; the new outermost lane
+                                             painted TRAM where it is whole (world3d.inc W3TramScan runs the trams on it, going the riders' way) */
+#define CE_TRAMEASE 10
+        int k0 = 0, k1 = -1, k, n = 0, nt = 0, nrun = 0; char out[512] = ""; float *w; unsigned tram = RRC_BAND | RRC_GEN | 2u;   /* (k_c3Road[2] = TRAM) */
+        sscanf(getenv("CE_TRAMLANE"), "%d %d %511[^\n]", &k0, &k1, out);
+        if (k0 < 0) k0 = 0; if (k1 > g_c.n - 1) k1 = g_c.n - 1; if (k1 > g_ra.next - 1) k1 = g_ra.next - 1;
+        w = (float *)calloc((size_t)g_c.n + 1, sizeof(float));
+        if (w && k1 > k0) { int a = -1;
+            for (k = k0; k <= k1 + 1; k++) { int ok = k <= k1, j;   /* (the runs of pieces it can go on) */
+                if (ok) for (j = k - 14; j <= k + 14 && ok; j++) if (j >= 0 && j < g_c.n && g_c.piece[j].layout == 2) ok = 0;
+                if (ok && a < 0) a = k;
+                if (!ok && a >= 0) { int b = k - 1;
+                    if (b - a + 1 >= 4 * CE_TRAMEASE) { nrun++; for (j = a; j <= b; j++) { int d = j - a < b - j ? j - a : b - j; double t = d >= CE_TRAMEASE ? 1.0 : (d + 0.5) / CE_TRAMEASE; w[j] = (float)(t * t * (3 - 2 * t)); } }
+                    a = -1; } } }
+        if (w) for (k = k0; k <= k1; k++) { RoadSection *q = &g_c.piece[k].halfA; int d = (int)floor(250.0 * w[k] + 0.5), dl = (int)floor(256.0 * w[k] + 0.5), e0 = q->edgeR, i, j;
+            if (!d) continue;
+            q->laneR += dl; q->lanesR = (unsigned char)((q->laneR + 255) >> 8); q->edgeR += d; q->laneEdgeR += d; q->extR += d; q->outerR += d;
+            q->profile[2] += d; q->profile[6] += d; q->profile[10] += d; q->wall[3] += d; q->wall[4] += d; q->width = q->laneEdgeR - q->laneEdgeL;
+            for (i = 0; i < q->spriteN && i < 2; i++) if (q->sprite[i].x > e0 - 30) q->sprite[i].x += d;   /* (the right side's roadside things: out with the edge) */
+            for (i = 0; i < q->rowN && i < 8; i++) if (q->rowX[i] > e0 - 30) q->rowX[i] += d;
+            n++;
+            if (w[k] >= 1.0f && (j = (int)q->lanesL + (int)q->lanesR - 1) >= 0 && j < 8) { g_ra.ext[k].lane[0][j] = (unsigned short)tram; nt++; } }
+        free(w);
+        for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
+        LOG("tramlane: %d pieces widened in %d run(s), %d painted TRAM (%d..%d): saved as %s: %d", n, nrun, nt, k0, k1, out, out[0] ? SaveRrcTo(out) : -1);
+#undef CE_TRAMEASE
+    }
     if (getenv("CE_NOWALK") && g_open && g_ra.ext) {   /* "<k0> <k1> <side 0 L / 1 R> <path>": no footpath on that side of pieces k0..k1 (half A) - user, 2026-11-30 "Get rid of the asphalt on the right hand side" */
         int k0 = 0, k1 = -1, sd = 1, k, n = 0; char out[512] = ""; sscanf(getenv("CE_NOWALK"), "%d %d %d %511[^\n]", &k0, &k1, &sd, out);
         for (k = k0; k <= k1 && k < g_ra.next && k < g_c.n; k++) if (g_ra.ext[k].walk[0][sd & 1]) { g_ra.ext[k].walk[0][sd & 1] = 0; n++; }

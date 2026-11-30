@@ -2106,6 +2106,11 @@ static float C3_Hu(double x, double y)
 static int C3_BldgStart(int k, int h, int side)
 {   int j; for (j = k; j > k - 5; j--) if (C3_Hu(j, side * 7 + h * 3 + 0.5) < 0.36) return j; return j; }
 #define C3_CITYSKY0 3863   /* (the City: level 3's finish - the skyscrapers rise from here ...) */
+#define C3_CITYIND0 1821   /* (the City's level 2 - level 1's finish .. level 2's: the docks and warehouses, C3_FacadeVary - user, 2026-12-01 "level 2 put more warehouse / industrial */
+#define C3_CITYIND1 2840   /*  type buildings please. texture them too") */
+static int C3_FacIndustrial(const RxAssets *ra, int fac)   /* 1 = facade texture fac is one of the City set's industrial fronts (hd\city\FAC40 .. FAC63: corrugated sheds, brick factories, depots) */
+{   const char *nm; if (!ra || fac < ra->gen0 || fac >= ra->gen0 + ra->ngen) return 0;
+    nm = ra->tex[fac].name; return !strncmp(nm, "CITYFC", 6) && atoi(nm + 6) >= 40; }
 #define C3_CITYSKY1 5417   /* (... to level 5's) */
 static void C3_FacadeVary(const RxAssets *ra, int k, int h, int side, int *fac, double *fh)
 {   unsigned u = (unsigned)((k + side * 3) / 8) * 2654435761u ^ (unsigned)(side * 40503 + h * 977 + 12345);
@@ -2114,8 +2119,16 @@ static void C3_FacadeVary(const RxAssets *ra, int k, int h, int side, int *fac, 
         int b = C3_BldgStart(k, h, side), pb = C3_BldgStart(b - 1, h, side); unsigned v = (unsigned)b * 2654435761u ^ (unsigned)(side * 40503 + h * 977 + 777), w;
         v ^= v >> 15; v *= 2246822519u; v ^= v >> 13;
         w = (unsigned)pb * 2654435761u ^ (unsigned)(side * 40503 + h * 977 + 777); w ^= w >> 15; w *= 2246822519u; w ^= w >> 13;
-        { int f = (int)((v >> 8) % (unsigned)ra->ngen); if (f == (int)((w >> 8) % (unsigned)ra->ngen)) f = (f + 1) % ra->ngen;   /* (not the one before) */
-          *fac = ra->gen0 + f; }
+        {   static const RxAssets *at; static int g0 = -1, ng = -1, ind[96], nind, oth[96], noth;   /* (the industrial fronts and the others: once per set) */
+            int f, ia, want;
+            if (at != ra || g0 != ra->gen0 || ng != ra->ngen) { int i; at = ra; g0 = ra->gen0; ng = ra->ngen; nind = noth = 0;
+                for (i = 0; i < ra->ngen && i < 96; i++) { if (C3_FacIndustrial(ra, ra->gen0 + i)) ind[nind++] = i; else oth[noth++] = i; } }
+            ia = g_c3GroundTrack == 1 && k >= C3_CITYIND0 && k <= C3_CITYIND1 && nind > 0;   /* (level 2: four buildings in five industrial; elsewhere none) */
+            want = ia && ((v >> 3) % 5) != 0;
+            if (want || !noth) { f = ind[(v >> 8) % (unsigned)nind]; if (nind > 1 && f == ind[(w >> 8) % (unsigned)nind]) f = ind[((v >> 8) + 1) % (unsigned)nind]; }
+            else { f = oth[(v >> 8) % (unsigned)noth]; if (noth > 1 && f == oth[(w >> 8) % (unsigned)noth]) f = oth[((v >> 8) + 1) % (unsigned)noth]; }   /* (not the one before) */
+            *fac = ra->gen0 + f;
+            if (C3_FacIndustrial(ra, *fac)) { *fh *= 0.55 + ((v >> 20) % 41) / 100.0; return; } }   /* (a warehouse: low - 0.55 .. 0.95 of the course's height) */
         *fh *= 0.85 + ((v >> 20) % 106) / 100.0;
         if (g_c3GroundTrack == 1 && k > C3_CITYSKY0) {   /* downtown: the buildings taller and taller from level 3's finish on to level 5's - one in four a skyscraper (user note
                                                             2026-11-29: "Between L3 and L5 can you maek the building skycrapers larger please") */
@@ -2549,7 +2562,7 @@ static void C3_Awning(C3Course *c, int k, int h, int side, double pa, double pb,
                                         { 0xff1c5ab4u, 0xffe8f0f0u }, { 0xff6a2a7au, 0xffd8d8e0u } };
     int b = C3_BldgStart(k, h, side), e = C3_BldgStart(k + 1, h, side) != b, s0 = b == k, n, j; unsigned ca, cb;
     double sg = side ? 1 : -1, out = -sg, top = sl * 0.70, low = sl * 0.56, val = 34, dep = 125, p0 = pa, p1 = pb;
-    if (fi == 0 || fi == 6 || fi == 26 || fi == 28 || fi == 30 || C3_Hu(b * 7 + 3, side * 5 + h * 3 + 1.5) >= 0.42) return;
+    if (fi == 0 || fi == 6 || fi == 26 || fi == 28 || fi == 30 || C3_Hu(b * 7 + 3, side * 5 + h * 3 + 1.5) >= 0.42 || (c->skRa && C3_FacIndustrial(c->skRa, c->skRa->gen0 + fi))) return;   /* (no awning on a warehouse) */
     { int ci = (int)(C3_Hu(b * 3 + 11, side + h * 2 + 4.5) * 6) % 6; ca = col[ci][0]; cb = col[ci][1]; }
     if (s0) p0 = pa + 40.0 / c->L; if (e) p1 = pb - 40.0 / c->L;
     if (p1 - p0 < 1e-3) return;

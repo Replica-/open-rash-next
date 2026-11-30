@@ -1544,34 +1544,47 @@ typedef struct W3TramRun { int k0, k1, j, dir; } W3TramRun;
 static W3TramRun g_w3tr[64]; static int g_w3ntr = -1; static const void *g_w3trExt; static int g_w3trN;
 static struct { double mid, u; int dir; } g_w3tm[256]; static int g_w3ntm;   /* (every tram this frame: its middle (piece position) and lateral - RR_TramAt) */
 static int W3TramTex(void)   /* the atlas: side (v 0 .. 0.5), front (u 0 .. 0.25, v 0.5 .. 1), roof grey (u 0.25 .. 1, v 0.5 .. 1) */
-{   static int tex = -1, gen = -1; unsigned *a, *sd = NULL, *fr = NULL; int x, y, d;
+{   static int tex = -1, gen = -1; unsigned *a, *sd = NULL, *fr = NULL, *rf = NULL; int x, y, d;   /* (rf: <mod>\hd\tram\ROOF.png, 768 x 256 - the roof's steel, vents, pole base: analysis\tram\tram.py) */
     if (tex >= 0 && gen == g_w3texGen) return tex;
     if (!(a = (unsigned *)malloc(1024 * 512 * 4))) return -1;
     if (g_mwNDir < 0) MwDirs();
     for (d = 0; d < g_mwNDir && !sd; d++) { char p[MAX_PATH]; _snprintf(p, sizeof p - 1, "%s\\hd\\tram\\SIDE.png", g_mwDir[d]); p[sizeof p - 1] = 0; if ((sd = C3G_LoadPng(p, 1024, 256)) != NULL) {
-        _snprintf(p, sizeof p - 1, "%s\\hd\\tram\\FRONT.png", g_mwDir[d]); p[sizeof p - 1] = 0; fr = C3G_LoadPng(p, 256, 256); } }
+        _snprintf(p, sizeof p - 1, "%s\\hd\\tram\\FRONT.png", g_mwDir[d]); p[sizeof p - 1] = 0; fr = C3G_LoadPng(p, 256, 256);
+        _snprintf(p, sizeof p - 1, "%s\\hd\\tram\\ROOF.png", g_mwDir[d]); p[sizeof p - 1] = 0; rf = C3G_LoadPng(p, 768, 256); } }
     for (y = 0; y < 512; y++) for (x = 0; x < 1024; x++) { unsigned c;
         if (y < 256) c = sd ? sd[y * 1024 + x] : (y < 40 ? 0xff3a3a3eu : y < 130 ? ((x % 92) < 70 && y > 60 ? 0xff3a2c24u : 0xffc4dee8u) : y > 226 ? 0xff202022u : 0xff2428c8u);   /* (drawn: cream band, windows, red body - ABGR) */
         else if (x < 256) c = fr ? fr[(y - 256) * 256 + x] : (y < 400 && y > 290 && x > 30 && x < 226 ? 0xff3a2c24u : 0xff2428c8u);
-        else c = 0xff6a6a6eu;
+        else c = rf ? rf[(y - 256) * 768 + (x - 256)] : 0xff6a6a6eu;
         a[y * 1024 + x] = c; }
-    free(sd); free(fr);
+    free(sd); free(fr); free(rf);
     tex = R3_Texture(&g_w3r, a, 1024, 512); gen = g_w3texGen; free(a); return tex; }
-static void W3TramScan(void)   /* the course's tram lines (again when the course or its edits change) */
-{   int k, j, tram = -1, i;
+#define W3_TRAMOUTER 100   /* (W3TramRun.j: the road's outermost right lane, whatever its number - CE_TRAMLANE's line, the left's lanes changing under it) */
+static int W3TramOn(int k, int j, int tram)   /* 1 = lane j of piece k is painted TRAM */
+{   const RoadSection *s = &g_w3c.piece[k].halfA; unsigned rv;
+    if (j < 0 || j >= 8 || j >= (int)s->lanesL + (int)s->lanesR) return 0;
+    rv = g_w3a.ext[k].lane[0][j] ? g_w3a.ext[k].lane[0][j] : g_w3a.ext[k].road[0][j < (int)s->lanesL ? 0 : 1];
+    return (rv & (RRC_BAND | RRC_GEN | RRC_TEXG)) == (RRC_BAND | RRC_GEN) && (int)(rv & 0xff) == tram; }
+static int W3TramOuter(int k) { const RoadSection *s = &g_w3c.piece[k].halfA; return (int)s->lanesL + (int)s->lanesR - 1; }
+static void W3TramScan(void)   /* the course's tram lines (again when the course or its edits change): first the outermost right lane's runs - one line however the lanes
+                                  on its left change (they split the City's L4 .. L5 line into nine, the trams starting again at each), then any other lane's */
+{   int k, j, tram = -1, i, run = -1, lim = g_w3c.n < g_w3a.next ? g_w3c.n : g_w3a.next;
     g_w3ntr = 0; g_w3trExt = g_w3a.ext; g_w3trN = g_w3c.n;
     for (i = 0; i < g_w3a.nroad; i++) if (!strcmp(g_w3a.tex[g_w3a.road0 + i].name, "TRAM")) tram = i;
     if (tram < 0 || !g_w3a.ext) return;
-    for (j = 0; j < 8; j++) { int run = -1;
-        for (k = 0; k <= g_w3c.n && k < g_w3a.next; k++) { int on = 0;
-            if (k < g_w3c.n) { const RoadSection *s = &g_w3c.piece[k].halfA; unsigned rv;
-                if (j < (int)s->lanesL + (int)s->lanesR) { rv = g_w3a.ext[k].lane[0][j] ? g_w3a.ext[k].lane[0][j] : g_w3a.ext[k].road[0][j < (int)s->lanesL ? 0 : 1];
-                    on = (rv & (RRC_BAND | RRC_GEN | RRC_TEXG)) == (RRC_BAND | RRC_GEN) && (int)(rv & 0xff) == tram; } }
+#define W3_OUTERON(q) ((q) < lim && W3TramOuter(q) >= (int)g_w3c.piece[q].halfA.lanesL && W3TramOn((q), W3TramOuter(q), tram))
+    for (k = 0; k <= lim; k++) { int on = W3_OUTERON(k);
+        if (!on && run >= 0) { int g; for (g = 1; g <= 3 && !on; g++) on = W3_OUTERON(k + g); }   /* (a gap of a piece or three - where the original's lanes step - bridged: one line) */
+        if (on && run < 0) run = k;
+        if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = W3_TRAMOUTER; r->dir = 1; } run = -1; } }
+#undef W3_OUTERON
+    for (j = 0; j < 8; j++) { run = -1;
+        for (k = 0; k <= lim; k++) { int on = k < lim && W3TramOn(k, j, tram) && !(j == W3TramOuter(k) && j >= (int)g_w3c.piece[k].halfA.lanesL);   /* (not the outer lane's: above) */
             if (on && run < 0) run = k;
             if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = j; r->dir = j < (int)g_w3c.piece[run].halfA.lanesL ? -1 : 1; } run = -1; } } }
-    LOG("world3d: %d tram line(s)", g_w3ntr); }
-static double W3LaneMid(int k, int j)   /* lane j's middle across piece k (C3_Lanes' grid) */
+    LOG("world3d: %d tram line(s)", g_w3ntr); { int q; for (q = 0; q < g_w3ntr; q++) LOG("world3d: tram line %d: pieces %d .. %d, lane %d, going %+d", q, g_w3tr[q].k0, g_w3tr[q].k1, g_w3tr[q].j, g_w3tr[q].dir); } }
+static double W3LaneMid(int k, int j)   /* lane j's middle across piece k (C3_Lanes' grid; W3_TRAMOUTER: the outermost right lane there) */
 {   const RoadSection *s = &g_w3c.piece[k < 0 ? 0 : k >= g_w3c.n ? g_w3c.n - 1 : k].halfA;
+    if (j == W3_TRAMOUTER) j = (int)s->lanesL + (int)s->lanesR - 1;
     return -250.0 * s->lanesL + s->laneEdgeL + s->laneL * (250.0 / 256) + (j + 0.5) * 250; }
 /* traffic lights that change (user, 2026-11-24 "can we make cars just automatically obey traffic lights" - "yes do the light cycles"): every Course Editor junction
    (a run of pieces whose road is the Junction block's - course3d.h C3_JctAt) has one light cycle, on the game's race clock (g_w3cam.raceTime: the same in the
@@ -1707,7 +1720,7 @@ static int W3Trams(R3Vert *v, int cap, double vp)   /* this frame's trams into v
                     for (k = 0; k + 1 < np / 2; k++) { int l0 = np - 1 - k, l1 = np - 2 - k; float P0[3], P1[3], P2[3], P3[3], f0[2], f1[2], f2[2], f3[2];   /* (right k, k + 1 and their mirrors on the left: a band of the face) */
                         P0[0] = ring[1][l0][0]; P0[1] = ring[1][l0][1]; P1[0] = ring[1][k][0]; P1[1] = ring[1][k][1]; P2[0] = ring[1][k + 1][0]; P2[1] = ring[1][k + 1][1]; P3[0] = ring[1][l1][0]; P3[1] = ring[1][l1][1];
                         P0[2] = P1[2] = P2[2] = P3[2] = z;
-#define W3_FUV(t, P) { t[0] = uvr[1][0] + (uvr[1][2] - uvr[1][0]) * (e ? (P[0] + hx) / (2 * hx) : (hx - P[0]) / (2 * hx)); t[1] = uvr[1][3] + (uvr[1][1] - uvr[1][3]) * (P[1] - y0) / (yt - y0); }
+#define W3_FUV(t, P) { t[0] = uvr[1][0] + (uvr[1][2] - uvr[1][0]) * (e ? (hx - P[0]) / (2 * hx) : (P[0] + hx) / (2 * hx)); t[1] = uvr[1][3] + (uvr[1][1] - uvr[1][3]) * (P[1] - y0) / (yt - y0); }   /* (u reversed: the ends read the right way round seen from outside - the destination sign was mirrored, 2026-12-01) */
                         W3_FUV(f0, P0); W3_FUV(f1, P1); W3_FUV(f2, P2); W3_FUV(f3, P3);
 #undef W3_FUV
                         Mesh3D_Quad(&o, P0, P1, P2, P3, f0, f1, f2, f3, nz); } } } } }
