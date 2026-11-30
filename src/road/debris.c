@@ -27,11 +27,76 @@ int * __fastcall rr_ObjectNeighbourSearch(int *obj, unsigned mask, char ahead, i
 RR_REPLACE_STD(RoadObjectListFirst, rr_RoadObjectListFirst, 0);
 unsigned __stdcall rr_RoadObjectListFirst(void) { return WheelMarksEnable(1); }
 
+/* the towns' pedestrians (render\anim_cursor.c TownPeds): each one's picture code names a set slot (bits 6..7 - assets\banks.c BankEntry2); the slots are reloaded as the
+   course streams in, and one spawned after the course data's own could still be about when its slot held another set - its cached pictures freed: StripCellPick / EntrySelect
+   read freed memory (the Peninsula).  Each remembers its slot's set; once that is gone it is left alone - not drawn, moved or hit (given another code and its pictures built
+   again, RiderPartTablesBuild / StripCellPick crashed) */
+int g_tpTag = -1;   /* (TownPeds: the set id around its DebrisSpawn) */
+#define TP_MAX 64
+static struct { int p, slot, set, mem; } s_tp[TP_MAX]; static int s_tpN;
+/* the towns' pedestrians' OWN copies of their picture sets (user, 2026-11-30 "Yes, try it" - pedestrians in the Highway's later towns, where the course streams no
+   pedestrian set): each set a course pedestrian is spawned from is also loaded once into memory of its own (ResourceCopy into a fresh buffer, as SlotBind loads a slot),
+   never reloaded or freed (a few hundred KB a set; on a later race a set of the same id from another file is told apart by its file entry).  A town pedestrian whose set
+   has a copy is spawned, ticked, drawn and hit with its code's slot pointing at that copy for the call (TpIn / TpOut) - its pictures never go stale, whatever the slot holds */
+RR_DATA(unsigned char *, tbl_waveSets);  RR_DATA(unsigned, tbl_waveSetBusy);  RR_DATA(unsigned, g_loaderBusy);
+static void TpLog(const char *f, int a, int b, int c);
+#define TP_PRIV 16
+static struct { int set, off, size, mem; } s_priv[TP_PRIV]; static int s_privN;
+int TpPrivMem(int set, int load)   /* the copy of set `set` (loaded now if `load` and the loader is idle), or 0 */
+{   int i, outer, inner, e, mem = 0;
+    if (set <= 0) return 0;
+    e = (int)ResourceFind(0x46414d20, set, (int)&outer, (int)&inner);
+    if (!e) return 0;
+    for (i = 0; i < TP_PRIV; i++) if (s_priv[i].mem && s_priv[i].set == set && s_priv[i].off == I32(e, 8) && s_priv[i].size == I32(e, 0xc)) return s_priv[i].mem;
+    if (!load || SetIfChanged((int)&g_loaderBusy, 1) != 1) return 0;   /* (the loader thread reading a set - another time) */
+    TpLog("town ped: copying set %d (entry size %d) pool %d", set, I32(e, 0xc), StaticPoolGet() & 0xff);
+    {   unsigned char pool = (unsigned char)StaticPoolGet(); StaticPoolSet(0);   /* (from the heap: ResourceDecode grows the buffer with realloc - a bump-pool buffer hung there) */
+        FrameResourceCopy(set, (int)&mem);
+        StaticPoolSet(pool); }
+    GlobalGet((int)&g_loaderBusy);
+    TpLog("town ped: copied set %d -> %x", set, mem, 0);
+    if (!mem) return 0;
+    ResourceTreeNode(mem);
+    TpLog("town ped: set %d ready", set, 0, 0);
+    i = s_privN++ % TP_PRIV;   /* (one pushed out stays allocated: town pedestrians may still draw from it) */
+    s_priv[i].set = set; s_priv[i].off = I32(e, 8); s_priv[i].size = I32(e, 0xc); s_priv[i].mem = mem;
+    return mem; }
+static int TpIn(int p, unsigned *save)   /* a town pedestrian with its own set copy: its slot pointed at the copy (the slot index; -1 none, -2 the slot being loaded - skip) */
+{   int i, sl; if (!s_tpN) return -1;
+    for (i = 0; i < TP_MAX; i++) if (s_tp[i].p == p) break;
+    if (i == TP_MAX || !s_tp[i].mem) return -1;
+    sl = s_tp[i].slot;
+    if ((&tbl_waveSetBusy)[sl]) return -2;
+    *save = (unsigned)(&tbl_waveSets)[sl]; (&tbl_waveSets)[sl] = (unsigned char *)s_tp[i].mem;
+    return sl; }
+static void TpOut(int sl, unsigned save) { if (sl >= 0) (&tbl_waveSets)[sl] = (unsigned char *)save; }
+static int TpStale(int p)
+{   int i; if (!s_tpN) return 0;
+    for (i = 0; i < TP_MAX; i++) if (s_tp[i].p == p) return !s_tp[i].mem && (&(*(int *)&rec_featureAccum1.tbl_spriteSetIds))[s_tp[i].slot] != s_tp[i].set;
+    return 0; }
+static void TpLog(const char *f, int a, int b, int c)
+{   static int on = -1, nl; char e[4], s[120]; void (__stdcall *dl)(const char *); if (on < 0) on = GetEnvironmentVariableA("RR_PEDLOG", e, sizeof e) > 0;   /* (RR_PEDLOG=1) */
+    if (on && nl < 3000 && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) { nl++; wsprintfA(s, f, a, b, c); dl(s); } }
+static void TpNote(int r, int code)
+{   int i, fr = -1;
+    for (i = 0; i < TP_MAX; i++) if (s_tp[i].p == r) s_tp[i].p = 0;   /* (the pool's record used again) */
+    if (g_tpTag >= 0) TpLog("town ped spawned %x code %d set %d", r, code, g_tpTag);
+    if (g_tpTag < 0 || !r) return;
+    for (i = 0; i < TP_MAX && fr < 0; i++) if (!s_tp[i].p) fr = i;
+    if (fr < 0) fr = s_tpN % TP_MAX;
+    s_tp[fr].p = r; s_tp[fr].slot = (code >> 6) & 3; s_tp[fr].set = g_tpTag; s_tp[fr].mem = TpPrivMem(g_tpTag, 0); s_tpN++; }
+static void RoadsideObjectDrawBody(int p, int q);
 RR_REPLACE_FAST(RoadsideObjectDraw, rr_RoadsideObjectDraw, 8);
 void __fastcall rr_RoadsideObjectDraw(int p, int q)
+{   unsigned sv; int sl = TpIn(p, &sv);
+    if (sl == -2) return;
+    RoadsideObjectDrawBody(p, q); TpOut(sl, sv); }
+static void RoadsideObjectDrawBody(int p, int q)
 {
     bool b = false;
+    if (TpStale(p)) { static int ns; if (ns++ % 100 == 0) TpLog("town ped stale %x (%d) pieces ahead %d", p, ns, g_playerRider ? (I32(p, 0x1c) - I32(g_playerRider, 0x1c)) >> 8 : 0); return; }
     if (BankEntry2(I32(p, 0x1dc), 2, 0) && BankEntry2(I32(p, 0x1dc), 2, 1)) b = true;
+    {   int i; static int nd; for (i = 0; i < TP_MAX; i++) if (s_tp[i].p == p) { if (nd++ % 300 == 0) TpLog("town ped drawn %x b %d vis %d", p, b, I8(p, 0x1e0)); break; } }
     if (I8(p, 0x1e0) == 0) {
         if (!b) return;
         RiderPartTablesBuild(p);
@@ -53,11 +118,16 @@ unsigned __fastcall rr_ByteSwap32(unsigned v)
     return (v << 24) | ((v & 0xff00) << 8) | ((v >> 8) & 0xff00) | (v >> 24);
 }
 
+static void RoadsideObjectHitBody(int p);
 RR_REPLACE_FAST(RoadsideObjectHit, rr_RoadsideObjectHit, 4);
 void __fastcall rr_RoadsideObjectHit(int p)
+{   unsigned sv; int sl = TpIn(p, &sv);
+    if (sl == -2) return;
+    RoadsideObjectHitBody(p); TpOut(sl, sv); }
+static void RoadsideObjectHitBody(int p)
 {
     int other, v, local;
-    if (I8(p, 0x1e0) == 0) return;
+    if (I8(p, 0x1e0) == 0 || TpStale(p)) return;
     if (I32(p, 0x1e8) != 2) {
         other = I32(p, 0x1a0);
         if ((I32(other, 0xc4) == 4 && (char)RiderInLaneSlots(other) != 0) ||
@@ -118,8 +188,14 @@ void __fastcall rr_DebrisSpawn(int kind, int a2, int a3, int a4, int a5)
     int base;
     if (g_playerRider == 0) base = 0;
     else                   base = I32(I32(g_playerRider, 0x2fc), 0x1c);
+    {   static int on = -1; char e[4], b[160]; void (__stdcall *dl)(const char *); if (on < 0) on = GetEnvironmentVariableA("RR_DEBRISLOG", e, sizeof e) > 0;   /* (test switch RR_DEBRISLOG=1: each spawn) */
+        if (on && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
+            wsprintfA(b, "debris spawn kind %d id %d lat %d a4 %d piece %d", kind, a2, a3 >> 8, a4, a5 && I32(a5, 0x28) ? I32(I32(a5, 0x28), 8) >> 8 : -1); dl(b); } }
     if (kind < 0xb) {
-        int *r = (int *)SpawnFromTemplate((int)g_debrisPool, (int)&tbl_debrisSpec, a3, a4, a5);
+        extern int *g_tpPool;   /* (system\core_helpers.c: a town pedestrian's record from its own pool) */
+        int *r = (int *)SpawnFromTemplate((int)(g_tpTag >= 0 && g_tpPool ? g_tpPool : g_debrisPool), (int)&tbl_debrisSpec, a3, a4, a5);
+        if (g_tpTag >= 0 && !r) TpLog("town ped: no record (pool %x, the course's %x) kind %d", (int)g_tpPool, (int)g_debrisPool, kind);
+        TpNote((int)r, a2);
         if (r != NULL) {
             int *s = r + 7;
             int *d = r + 0x72;
@@ -165,14 +241,20 @@ void __fastcall rr_DebrisSpawn(int kind, int a2, int a3, int a4, int a5)
     }
 }
 
+static void PedestrianTickBody(int *t);
 RR_REPLACE_FAST(PedestrianTick, rr_PedestrianTick, 4);
 void __fastcall rr_PedestrianTick(int *t)
+{   unsigned sv; int sl = TpIn((int)t, &sv);
+    if (sl == -2) return;
+    PedestrianTickBody(t); TpOut(sl, sv); }
+static void PedestrianTickBody(int *t)
 {
 #define B(off) (*((unsigned char *)t + (off)))
     int *anim = t + 0x70 / 4;
     int maxPos = g_playerRider ? *(int *)(*(int *)(g_playerRider + 0x2fc) + 0x1c) : 0;
     int r, has, st, tmp = 0;
     unsigned char bv = 0;
+    if (TpStale((int)t)) return;   /* (a town pedestrian whose pictures are gone - TpStale) */
     r = (int)AiNearestOvertakeTarget((int)t);
     has = (r != -1);
     t[0x1f4 / 4] = 0;

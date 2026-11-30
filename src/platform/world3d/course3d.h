@@ -2542,9 +2542,22 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
             float v = (float)tx->shopV; uv[1] = 1; uv[3] = v; uv[5] = v; uv[7] = 1;
             C3_Point(c, pa, x0, t0, a); C3_Point(c, pa, x0, t0 + sl, b); C3_Point(c, pb, x1, t1 + sl, cc); C3_Point(c, pb, x1, t1, d);
             C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu);
-            uv[1] = v; uv[3] = 0; uv[5] = 0; uv[7] = v;
-            C3_Point(c, pa, x0, t0 + sl, a); C3_Point(c, pa, x0, t0 + fh, b); C3_Point(c, pb, x1, t1 + fh, cc); C3_Point(c, pb, x1, t1 + sl, d);
-            C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu);
+            {   /* the floors above, at the shop floor's scale (user, 2026-11-30: "the first level windows on this textures dont make any sense on this building ... they should be
+                   tall enough for people to enter them" - a tall building's upper floors were stretched over its whole height, each storey far taller than its shop floor): on a
+                   building taller than the picture at that scale, its band of whole storeys (storyV .. shopV, ground_art.h C3_StoryBand) stacked as often as fits, its top
+                   (0 .. storyV) once above, all fitted to the height exactly; else the picture's upper floors fitted as before */
+                double U = sl / (1 - v), r0 = tx->storyV, A = fh - sl, cap = U * r0, bnd = U * (v - r0), y = sl, f; int m = 1, j;
+                if (r0 > 0.02 && r0 < v - 0.05 && A > U * v * 1.15) {
+                    m = (int)floor((A - cap) / bnd + 0.5); if (m < 1) m = 1; if (m > 40) m = 40;
+                    f = A / (cap + m * bnd);
+                    uv[1] = v; uv[3] = (float)r0; uv[5] = (float)r0; uv[7] = v;
+                    for (j = 0; j < m; j++, y += bnd * f) {
+                        C3_Point(c, pa, x0, t0 + y, a); C3_Point(c, pa, x0, t0 + y + bnd * f, b); C3_Point(c, pb, x1, t1 + y + bnd * f, cc); C3_Point(c, pb, x1, t1 + y, d);
+                        C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu); }
+                    uv[1] = (float)r0; uv[3] = 0; uv[5] = 0; uv[7] = (float)r0; }
+                else { uv[1] = v; uv[3] = 0; uv[5] = 0; uv[7] = v; }
+                C3_Point(c, pa, x0, t0 + y, a); C3_Point(c, pa, x0, t0 + fh, b); C3_Point(c, pb, x1, t1 + fh, cc); C3_Point(c, pb, x1, t1 + y, d);
+                C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu); }
             uv[1] = 1; uv[3] = 0; uv[5] = 0; uv[7] = 1;
             if (fac >= ra->gen0 && fac < ra->gen0 + ra->ngen) C3_Awning(c, k, h, side, pa, pb, x0, x1, t0, t1, sl, fac - ra->gen0); }
         else {

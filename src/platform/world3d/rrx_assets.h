@@ -26,6 +26,8 @@ typedef struct RxTex {                         /* one texture object */
     int facade;                                /* used as a building facade (course3d.h C3_Building): its windows light up at night */
     int gkind;                                 /* as ground (course3d.h C3_TexDirt): 0 not looked at yet, 1 dirt, 2 something else */
     float shopV;                               /* a facade picture of the City set (world3d.inc W3LoadCityArt): its shop line, v from the top (0 = not one) */
+    float storyV;                              /* (the City set) the top of its repeatable band of storeys, v from the top - the band runs to shopV, a whole number of
+                                                  storeys (ground_art.h C3_StoryBand; course3d.h C3_Building stacks it on a tall building); 0 = none found */
     int baked;                                 /* (course3d.h C3_TexBaked) 0 not looked at, 1 a band painted in at its road side (DARK4's tarmac), 2 none */
     int edgeOf, edgeDir;                       /* the ragged edge of texture edgeOf - 1 (course3d.h C3_Blend): its pixels cut from that one's (RX_EdgeCut) as it is
                                                   drawn (the HD picture where there is one); edgeDir 0 across (its first quarter), 1 along (all of it), 2..5 across 1..4 copies of it */

@@ -448,12 +448,91 @@ int * __fastcall rr_ImageCursorNew(int *p, int arg)
 /* ---- script playback ---- */
 /* emit the actions of the current script row (entries { key, value } with key bits 16..30 = row): up to two "sprite" entries into the object's slots at +0x40 (16 bytes each), or fire DebrisSpawn for the others */
 extern int rr_shadowGen;   /* src\road\road_build.c */
+/* the towns' pedestrians (user, 2026-11-30: "in pacific coast highway; in the beach town can you put some pedestrians around the houses ... and roads", "use the sprites. the ones
+   found from city", "can you also put those same sprites in the suburbs / city in pensiula map"): as each single-road piece is laid, each side the shim calls a town (its beach
+   houses, the suburbs' houses, the Peninsula's city - platform\ddraw\world3d.inc RR_PedSpot, which also gives the pavement's lateral) has, one piece-side in TP_RATE, one of the
+   course's own pedestrians spawned there as the course data spawns them (DebrisSpawn: its sprites, its walk, crossing, knocked over) - the kinds and ids that course's data
+   uses.  By a hash of the piece (no Random() drawn here).  Test switches: RR_NOTOWNPEDS=1 none, RR_TOWNPEDS=<1 in n> the rate */
+#define TP_RATE 3
+#define TP_REC 64
+static struct { int src, pos, set; unsigned char kind, code, a4; } g_tpRec[TP_REC]; static int g_tpRecN;   /* the course data's own pedestrians as they were spawned (rr_ScriptRowEmit): their codes,
+                                                                     the set their slot held then */
+#define TP_SETS (&(*(int *)&rec_featureAccum1.tbl_spriteSetIds))
+extern int g_tpTag;   /* road\debris.c: the set id a town pedestrian's pictures belong to (TpNote / TpStale) */
+int TpPrivMem(int set, int load);   /* road\debris.c: a set's own copy for the towns' pedestrians */
+static int s_slotSet[4], s_slotAge[4], s_slotClock;   /* (when each slot last took a new set: the youngest are the last to be reloaded) */
+static void TownPedsAge(void)
+{   int s; for (s = 0; s < 4; s++) if (TP_SETS[s] != s_slotSet[s]) { s_slotSet[s] = TP_SETS[s]; s_slotAge[s] = ++s_slotClock; } }
+static int TownPedsYoung(int slot)   /* slot the most lately loaded (the two youngest: a fifth of their copies' time ahead of the rider hidden, the slot reloaded) */
+{   int s, older = 0; for (s = 0; s < 4; s++) if (s != slot && s_slotAge[s] > s_slotAge[slot]) older++; return older < 1; }
+static void TownPedsNote(int src, int pos, unsigned e0, unsigned e1)
+{   int i = g_tpRecN++ % TP_REC; g_tpRec[i].src = src; g_tpRec[i].pos = pos; g_tpRec[i].kind = (unsigned char)(e0 & 0xf); g_tpRec[i].code = (unsigned char)(e0 >> 8); g_tpRec[i].a4 = (unsigned char)(e1 >> 24);
+    g_tpRec[i].set = TP_SETS[(e0 >> 14) & 3];
+    if (g_tpRec[i].set > 0 && (e0 & 0xf) < 0xb) TpPrivMem(g_tpRec[i].set, 1); }   /* (its set's own copy - road\debris.c) */
+#define TP_Q 96
+#define TP_NEAR (24 * 0x100)
+static struct { int obj, pos, ab, lat; unsigned h; } s_tq[TP_Q];   /* the towns' spots as their pieces are laid, waiting for the rider to come within TP_NEAR (spawned at the far end of the
+                                                                     road laid they lived long - their slots reloaded under them ahead of the rider: hidden, TpStale) */
+RR_DATA(int, g_playerRider);
+static int TownPedsCodes(unsigned char *kk, unsigned char *kid, unsigned char *ka4, int *kset)   /* the codes usable now, newest first: those whose set has its own copy (any
+                                                                     stretch of the course - the Highway's later towns stream none); else slots still holding the set they were noted
+                                                                     with, the most lately loaded first */
+{   int pass, nk = 0, cnt, i;
+    TownPedsAge();
+    for (pass = 0; pass < 3 && !nk; pass++)
+        for (cnt = g_tpRecN - 1; cnt >= 0 && cnt >= g_tpRecN - TP_REC && nk < 16; cnt--) { int j, sl; i = cnt % TP_REC; sl = (g_tpRec[i].code >> 6) & 3;
+            if (g_tpRec[i].set <= 0) continue;
+            if (pass == 0 ? !TpPrivMem(g_tpRec[i].set, 1) : (TP_SETS[sl] != g_tpRec[i].set || (pass == 1 && !TownPedsYoung(sl)))) continue;
+            for (j = 0; j < nk && !(kk[j] == g_tpRec[i].kind && kid[j] == g_tpRec[i].code && kset[j] == g_tpRec[i].set); j++) ;
+            if (j == nk) { kk[nk] = g_tpRec[i].kind; kid[nk] = g_tpRec[i].code; ka4[nk] = g_tpRec[i].a4; kset[nk] = g_tpRec[i].set; nk++; } }
+    return nk; }
+static void TownPedsFire(void)   /* the queued spots the rider has come near: spawned now */
+{   int i, me = g_playerRider ? I32(g_playerRider, 0x1c) : 0, nk = -1, kset[16]; unsigned char kk[16], kid[16], ka4[16];
+    if (!g_playerRider) return;
+    for (i = 0; i < TP_Q; i++) { int q, j; unsigned h = s_tq[i].h;
+        if (!s_tq[i].obj) continue;
+        if (I32(s_tq[i].obj, 4) != s_tq[i].pos || s_tq[i].ab < me + 6 * 0x100) { s_tq[i].obj = 0; continue; }   /* (its piece gone from the road laid, or passed / too near to appear) */
+        if (s_tq[i].ab - me > TP_NEAR) continue;
+        if (nk < 0) nk = TownPedsCodes(kk, kid, ka4, kset);
+        {   static int on = -1, nl; char e[4], t[96]; void (__stdcall *dl)(const char *);   /* (RR_PEDLOG=1: each town spot fired - road position, codes usable) */
+            if (on < 0) on = GetEnvironmentVariableA("RR_PEDLOG", e, sizeof e) > 0;
+            if (on && nl < 3000 && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
+                nl++; wsprintfA(t, "town spot fired at road %d codes %d set %d", s_tq[i].ab >> 8, nk, nk > 0 ? kset[(h >> 8) % (unsigned)nk] : -1); dl(t); } }
+        if (nk > 0) { q = (int)((h >> 8) % (unsigned)nk); j = (int)((h >> 20) % 61) - 30;
+            g_tpTag = kset[q]; DebrisSpawn(kk[q], kid[q], (s_tq[i].lat + j) * 0x100, ka4[q], s_tq[i].obj); g_tpTag = -1; }
+        s_tq[i].obj = 0; } }
+static void TownPeds(const int *cur, int obj)
+{   static int (__stdcall *spot)(int, int, int *); static int looked, rate = -1, last = -0x7fffffff; int pos = I32(obj, 4), ab, sd, lat, i;   /* (pos: the section's, from its block's start; ab: the course's -
+                                                                     the rider's I32(rider, 0x1c), the True 3D course's pieces) */
+    if (rate < 0) { char e[12]; rate = TP_RATE;
+        if (GetEnvironmentVariableA("RR_NOTOWNPEDS", e, sizeof e) > 0) rate = 0;
+        else if (GetEnvironmentVariableA("RR_TOWNPEDS", e, sizeof e) > 0) for (rate = 0, i = 0; e[i] >= '0' && e[i] <= '9'; i++) rate = rate * 10 + e[i] - '0'; }
+    if (!rate || rr_shadowGen) return;
+    TownPedsFire();
+    if ((*(unsigned char *)(obj + 0x36)) != 7 || !cur[0]) return;
+    if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); spot = sh ? (int (__stdcall *)(int, int, int *))GetProcAddress(sh, "RR_PedSpot") : 0; looked = 1; }
+    if (!spot) return;
+    ab = I32(I32(obj, 0x28), 8);
+    if (ab <= last && ab > last - 0x4000) return;   /* (each piece once - a piece laid again; a new race starts back at the course's start) */
+    if (ab < last) for (i = 0; i < TP_Q; i++) s_tq[i].obj = 0;   /* (a new race) */
+    last = ab;
+    for (sd = 0; sd < 2; sd++) {
+        unsigned h = (unsigned)(ab >> 8) * 2654435761u ^ (unsigned)sd * 0x27d4eb2du ^ 0x51ed270bu; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+        if (h % (unsigned)rate) continue;
+        if (spot(ab, sd, &lat) <= 0) continue;
+        for (i = 0; i < TP_Q && s_tq[i].obj; i++) ;
+        if (i < TP_Q) { s_tq[i].obj = obj; s_tq[i].pos = pos; s_tq[i].ab = ab; s_tq[i].lat = lat; s_tq[i].h = h; }
+        {   static int on = -1, nl; char e[4], t[120]; void (__stdcall *dl)(const char *);
+            if (on < 0) on = GetEnvironmentVariableA("RR_PEDLOG", e, sizeof e) > 0;
+            if (on && nl++ % 5 == 0 && nl < 3000 && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
+                wsprintfA(t, "town spot queued road %d sec %d rider %d slot %d", pos >> 8, I32(I32(obj, 0x28), 8) >> 8, g_playerRider ? I32(g_playerRider, 0x1c) >> 8 : -1, i); dl(t); } } } }
 RR_REPLACE_FAST(ScriptRowEmit, rr_ScriptRowEmit, 8);
 void __fastcall rr_ScriptRowEmit(int *cur, int obj)
 {
     int src, pos, idx;
     unsigned *e;
     *(unsigned char *)(obj + 0x3d) = 0;
+    TownPeds(cur, obj);
     src = cur[0];
     if (src == 0) return;
     pos = cur[1];
@@ -495,6 +574,7 @@ void __fastcall rr_ScriptRowEmit(int *cur, int obj)
                                                                                      left?"); left unused, so the other road can still place it on its outer side */
                         if (*(char *)(I32(obj, 0x28) + 0x1c) == 2 && rr_CeForkSplit(I32(I32(obj, 0x28), 8), &sx_, &ss_) && ((h == 1 && x > I32(obj, 0xe4)) || (h == 2 && x < I32(obj, 0xe0)))) continue; }
                     rnd = Random();
+                    if ((e[0] & 0xf) < 0xb) TownPedsNote(src, I32(obj, 4), e[0], e[1]);   /* (its code for the towns' pedestrians - TownPeds) */
                     DebrisSpawn((int)(e[0] & 0xf), (int)(e[0] >> 8 & 0xff),
                                  (int)((base + ofs) * 0x100 + spread * (unsigned)-2 + rnd % (spread * 4 + 1)),
                                  (int)(e[1] >> 24), obj);
@@ -576,6 +656,12 @@ void __fastcall rr_SpriteSlotsSwitch(int *s, char forward)
     if (img == 0)
         return;
     if (rr_shadowGen) return;   /* shadow generation of the long view (road_build.c): it must not load sprite sets */
+    {   static int on = -1, lastImg; char e[4];   /* RR_SLOTLOG=1: the image's set-switch markers, once per image */
+        if (on < 0) on = GetEnvironmentVariableA("RR_SLOTLOG", e, sizeof e) > 0;
+        if (on && img != lastImg) { void (__stdcall *dl)(const char *) = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog"); int k;
+            lastImg = img;
+            if (dl) for (k = 0; k < I32(img, 8); k++) { int *mk = (int *)(img + 0x18 + k * 0xc); char t[96];
+                wsprintfA(t, "slotmark img %x orient %d #%d pos %d state %d slot %d id %d", img, (int)(char)s[4], k, mk[0], (int)(char)mk[1], (int)*((unsigned char *)mk + 5), mk[2] & 0xffff); dl(t); } } }
     whole = s[3];
     orient = (char)s[4];
     if (orient == 0) {

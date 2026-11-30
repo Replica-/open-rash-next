@@ -40,10 +40,11 @@ RR_REPLACE_FAST(TableEntryN, rr_TableEntryN, 12);
 unsigned __fastcall rr_TableEntryN(int *obj, int sel, int n) { int tbl = (int)TableRecordAt(obj, sel); return I32(tbl, 4 + n * 4); }
 
 RR_REPLACE_STD(DebrisPoolAlloc, rr_DebrisPoolAlloc, 0);
-void __stdcall rr_DebrisPoolAlloc(void) { g_debrisPool = ListPoolAlloc(0x468, 0xf, 0); }
+int *g_tpPool;   /* the towns' pedestrians' own records (road\debris.c, render\anim_cursor.c TownPeds): the course data's fifteen left as they were */
+void __stdcall rr_DebrisPoolAlloc(void) { g_debrisPool = ListPoolAlloc(0x468, 0xf, 0); g_tpPool = ListPoolAlloc(0x468, 32, 0); }
 
 RR_REPLACE_STD(DebrisPoolFree, rr_DebrisPoolFree, 0);
-void __stdcall rr_DebrisPoolFree(void) { if (g_debrisPool) { ListPoolFree(g_debrisPool); g_debrisPool = 0; } }
+void __stdcall rr_DebrisPoolFree(void) { if (g_debrisPool) { ListPoolFree(g_debrisPool); g_debrisPool = 0; } if (g_tpPool) { ListPoolFree(g_tpPool); g_tpPool = 0; } }
 
 /* destructor chain: release contents, then the owned block */
 RR_REPLACE_FAST(ListPoolFree, rr_ListPoolFree, 4);

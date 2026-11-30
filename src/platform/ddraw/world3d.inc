@@ -1109,7 +1109,7 @@ static unsigned long long W3MeshKey(const char *path)
     W3K(v, strlen(v));
     if (GetFileAttributesExA(path, GetFileExInfoStandard, &fa)) { W3K(&fa.nFileSizeLow, 4); W3K(&fa.ftLastWriteTime, 8); }
     W3K(&g_w3a.ntex, 4);
-    for (i = 0; i < g_w3a.ntex; i++) { const RxTex *x = &g_w3a.tex[i]; W3K(x->name, 8); W3K(&x->w, 4); W3K(&x->h, 4); W3K(&x->facade, 4); W3K(&x->shopV, 4); W3K(&x->key, 4); W3K(&x->alpha, 4); }
+    for (i = 0; i < g_w3a.ntex; i++) { const RxTex *x = &g_w3a.tex[i]; W3K(x->name, 8); W3K(&x->w, 4); W3K(&x->h, 4); W3K(&x->facade, 4); W3K(&x->shopV, 4); W3K(&x->storyV, 4); W3K(&x->key, 4); W3K(&x->alpha, 4); }
     W3K(&g_w3c.n, 4); W3K(&g_w3c.noGround, 4); W3K(&g_w3c.forkPick, 4);
 #undef W3K
     return h; }
@@ -1898,6 +1898,35 @@ static int W3Birds(R3Vert *v, int cap, double vp)   /* this frame's seagulls int
             else { double t = d * 0.9; if (t > 9) continue; up = 260 * t + 60 * t * t; yaw = (e[1] < 0 ? -1.2 : 1.2) + ((h >> 12) % 60) / 100.0 - 0.3;
                 W3GullMesh(&o, sin(yaw) * 380 * t, e[2] + 9 + up, cos(yaw) * 380 * t, yaw, 0.6 * sin(T * 13.0 + yaw * 7), 0, -0.35, h); } } }
     return o.n; }
+/* ---- the towns' pedestrians (user, 2026-11-30: "in pacific coast highway; in the beach town can you put some pedestrians around the houses ... and roads", "use the sprites. the
+   ones found from city", "can you also put those same sprites in the suburbs / city in pensiula map"): the game's own pedestrians (road\debris.c DebrisSpawn - their sprites, their
+   walk, crossing the road, knocked over when hit), the game asking for each piece it lays (render\anim_cursor.c rr_ScriptRowEmit): RR_PedSpot(piece, side, &lateral) = 1 where that
+   side is a town - the beach houses and the suburbs' houses (any course but the City, which has its own), the city's buildings on the Peninsula - with *lateral the pavement
+   between the road's edge and the buildings' front line */
+static int W3PedTown(int k, int sd)   /* piece k's side sd is a town */
+{   int cc; const RoadSection *s0;
+    if (k < 0 || k + 1 >= g_w3c.n || g_w3c.piece[k].layout == 2 || g_w3c.piece[k + 1].layout == 2 || !g_w3a.ext) return 0;
+    s0 = &g_w3c.piece[k].halfA; if (!C3_SideBld(&g_w3a, s0, k, 0, sd)) return 0;
+    cc = g_w3a.ncab >= C3_NCABCODE ? C3_CabCode(&g_w3a, k, 0, sd) : -1;
+    if (cc >= 0) return cc == C3_CAB_BEACHMIX || cc == C3_CAB_BEACH || cc == C3_CAB_SHACK || cc == C3_CAB_SUBURB || cc == C3_CAB_HOUSE || cc == C3_CAB_HOUSE2;
+    return g_c3GroundTrack == 3; }   /* (the Peninsula's city: its facades) */
+static double W3PedLane(int k, int sd)   /* the pavement's lateral on piece k's side sd: between the road's edge and the buildings' front line; 1e9 = no room */
+{   C3Row row; const RoadSection *s0 = &g_w3c.piece[k].halfA; double sg = sd ? 1 : -1, ue, uf, w; int fb, pt;
+    C3_SectionAt(&g_w3a, s0, k, 0, 0, &row); ue = row.u[sd ? 8 : 6];
+    fb = C3_SideBld(&g_w3a, s0, k, 0, sd); if (!fb) return 1e9;
+    pt = fb == 4 ? 2 : 2 + fb; uf = row.u[sd ? 8 + pt : 6 - pt]; w = (uf - ue) * sg;
+    if (w < 90) return 1e9;
+    return ue + sg * (w * 0.55 > 70 ? w * 0.55 : 70); }
+__declspec(dllexport) int __stdcall RR_PedSpot(int pos, int sd, int *lat)   /* (pos: the piece's road position, 24.8) */
+{   double u; static int lg = -1, nlog; int k;
+    if (lg < 0) lg = getenv("RR_PEDLOG") != NULL;
+    if (!g_w3On || !lat || g_w3c.n < 2) return 0;
+    k = (int)floor(((double)pos - g_w3Piece0) / 256.0 + 0.01);
+    if (!W3PedTown(k, sd & 1)) return 0;
+    u = W3PedLane(k, sd & 1); if (u > 1e8) return 0;
+    *lat = (int)u;
+    if (lg && nlog++ % 10 == 0 && nlog < 4000) LOG("ped spot piece %d side %d lateral %d (1 in 10)", k, sd & 1, *lat);
+    return g_c3GroundTrack > 0 ? g_c3GroundTrack : 1; }   /* (the course's track: which of its pedestrians - anim_cursor.c TownPeds) */
 /* a speed bump crossed (race\player_control.c, rr_CourseEditBump): RR_Bump(strength 0..1) - the camera jolted up and down, dying away in ~14 game frames */
 static float g_w3bumpS; static unsigned long g_w3bumpF;
 __declspec(dllexport) void __stdcall RR_Bump(float s) { g_w3bumpS = 0.3f + 0.7f * (s < 0 ? 0 : s > 1 ? 1 : s); g_w3bumpF = (unsigned long)g_frame; LOG("world3d: a speed bump crossed (%.2f)", s); }

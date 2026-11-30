@@ -545,8 +545,32 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
 /* the City set (CITY_SCENERY.md): <cityDir>\FAC<nn>.png (512 x 1024 facades) and SGN<nn>.png (256 x 768 projecting signs) into ra's textures as its generated
    facades (gen0 / ngen) and signs (sign0 / nsign) - the game's urban tracks (world3d.inc W3GenFacades) and the Course Editor (user, 2026-11-20: "for the building
    textures can you show the HD texture instead of the low res one ... i dont need both versions").  The pictures are read once per folder and shared.  Returns ngen */
+/* a City facade's storeys (user, 2026-11-30: "the first level windows on this textures dont make any sense on this building ... they should be tall enough for people
+   to enter them"): the period of its rows of windows between 0.2 of its height and its shop line - the autocorrelation of two row profiles (mean brightness, and the
+   share of texels in the darkest third: windows), the shortest lag nearly as good as the best, the profile that correlates better.  Returns the top of the band of whole
+   periods ending at the shop line and starting below its top tenth (v), 0 when no clear period */
+static float C3_StoryBand(const unsigned *px, int w, int h, float shopV)
+{   int y, x, P, pr, ys = (int)(shopV * h), y0 = (int)(0.20 * h), n = ys - y0, bestP = 0, P0 = (int)(h * 0.035), P1 = (int)(h * 0.28); double bestS = -2;
+    double *prof; static int hist[2551];
+    if (n < 2 * P0 + 2 || !(prof = (double *)malloc(sizeof(double) * 2 * h))) return 0;
+    {   int tot = 0, cut, thr = 0; memset(hist, 0, sizeof hist);
+        for (y = y0; y < ys; y++) for (x = 0; x < w; x += 2) { unsigned q = px[y * w + x]; hist[(q & 255) * 3 + ((q >> 8) & 255) * 6 + ((q >> 16) & 255)]++; tot++; }
+        for (cut = 0; thr < 2550 && cut + hist[thr] < tot / 3; thr++) cut += hist[thr];
+        for (y = 0; y < h; y++) { double s = 0, dk = 0; int c = 0;
+            for (x = 0; x < w; x += 2) { unsigned q = px[y * w + x]; int l = (q & 255) * 3 + ((q >> 8) & 255) * 6 + ((q >> 16) & 255); s += l; dk += l < thr; c++; }
+            prof[y] = s / c; prof[h + y] = dk / c; } }
+    for (pr = 0; pr < 2; pr++) { const double *sg = prof + pr * h + y0; double m = 0, cs[1024], best = -2; int i, bp = 0;
+        for (i = 0; i < n; i++) m += sg[i]; m /= n;
+        for (P = P0; P <= P1 && P < n - 8 && P < 1024; P++) { double nu = 0, d1 = 0, d2 = 0;
+            for (i = 0; i + P < n; i++) { double a = sg[i] - m, b = sg[i + P] - m; nu += a * b; d1 += a * a; d2 += b * b; }
+            cs[P] = nu / (sqrt(d1 * d2) + 1e-9); if (cs[P] > best) best = cs[P]; }
+        for (P = P0; P <= P1 && P < n - 8 && P < 1024; P++) if (cs[P] >= best - 0.06) { bp = P; break; }
+        if (bp && cs[bp] > bestS) { bestS = cs[bp]; bestP = bp; } }
+    free(prof);
+    if (bestS < 0.45 || !bestP) return 0;
+    {   int k = (ys - (int)(0.10 * h)) / bestP; if (k < 1) return 0; return (float)(ys - k * bestP) / h; } }
 static int C3_CityArt(RxAssets *ra, const char *cityDir)
-{   static unsigned *px[96]; static int pk[96], n = -1; static char at[520]; char p[520]; int k, i;
+{   static unsigned *px[96]; static int pk[96], n = -1; static float sv[96]; static char at[520]; char p[520]; int k, i;
     ra->gen0 = ra->sign0 = ra->ntex; ra->ngen = ra->nsign = 0;
     if (!cityDir || !cityDir[0]) return 0;
     if (n < 0 || strcmp(at, cityDir)) {
@@ -555,13 +579,13 @@ static int C3_CityArt(RxAssets *ra, const char *cityDir)
             if (kind && j >= 32) break;
             _snprintf(p, sizeof p - 1, "%s\\%s%02d.png", cityDir, kind ? "SGN" : "FAC", j); p[sizeof p - 1] = 0;
             if (!(q = C3G_LoadPng(p, kind ? 256 : 512, kind ? 768 : 1024))) continue;
-            px[n] = q; pk[n++] = k; } }
+            px[n] = q; sv[n] = kind || (q[1] >> 24) != 0xFE ? 0 : C3_StoryBand(q, 512, 1024, (q[1] & 0xff) / 255.0f); pk[n++] = k; } }
     for (i = 0; i < n && ra->ntex < 8192; i++) { int kind = pk[i] >= 64; RxTex *x;
         if (kind && !ra->nsign) ra->sign0 = ra->ntex;
         x = &ra->tex[ra->ntex++]; memset(x, 0, sizeof *x);
         _snprintf(x->name, sizeof x->name, "%s%02d", kind ? "CITYSG" : "CITYFC", kind ? pk[i] - 64 : pk[i]); x->name[8] = 0; x->w = kind ? 256 : 512; x->h = kind ? 768 : 1024; x->gen = px[i]; x->gpu = -1;
         if (kind) { x->key = 1; ra->nsign++; }
-        else { x->facade = 1; x->shopV = (px[i][1] >> 24) == 0xFE ? (px[i][1] & 0xff) / 255.0f : 0.8f; ra->ngen++; } }
+        else { x->facade = 1; x->shopV = (px[i][1] >> 24) == 0xFE ? (px[i][1] & 0xff) / 255.0f : 0.8f; x->storyV = sv[i]; ra->ngen++; } }
     if (!ra->nsign) ra->sign0 = ra->ntex;
     return ra->ngen; }
 #endif
