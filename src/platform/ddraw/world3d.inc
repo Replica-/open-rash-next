@@ -1526,7 +1526,7 @@ static void W3RoadXf(void *ctx, const float *l, float *out)
 /* ---- trams (user, 2026-11-20: "for the road, can we add tram tracks please, which a tram can spawn on. the tram probably should be 3d because it will be long.
    also when its near the player it should make a ding ding noise") ----
    A lane painted TRAM in the Course Editor (ground_art.h k_c3Road; RrcExtra.road / lane) is a tram line: each run of pieces with it, lane by lane, has a tram every
-   W3_TRAMGAP pieces going the lane's way (left of the centre line oncoming), W3_TRAMV pieces a game frame, back to the run's start at its end.  The tram: a box
+   W3_TRAMGAP pieces going the lane's way (left of the centre line oncoming), W3_TRAMV pieces a game frame, stopping at its end - the ones behind it queued nose to tail (user, 2026-12-01 "if a tram reaches the end of the line just make it stop. dont make it disspear"; it went back to the start).  The tram: a box
    W3_TRAML long bent along the road (W3RoadXf), its sides / ends from <mod>\hd\tram\SIDE.png (1024 x 256) / FRONT.png (256 x 256) - drawn ones
    without them.  Nearer than W3_TRAMDING pieces to the player: its bell (rrdsound.dll RR_Ding), once each time one comes near.  Not solid: the riders go through */
 #define W3_TRAML 2600.0
@@ -1677,7 +1677,7 @@ static int W3Trams(R3Vert *v, int cap, double vp)   /* this frame's trams into v
         if (len < TL + 2) continue;   /* (a run shorter than a tram: none) */
         for (t = 0; t < nt && t < 16; t++) {   /* (each tram wholly on its run - from it entering at the start to it leaving at the end; at the race start half a gap in:
                                                   not on the start line - user's test, 2026-11-20: one crashed the player on the grid) */
-            double span = len - TL, ph = fmod(t * span / nt + span / nt * 0.5 + g_w3cam.raceTime * W3_TRAMV, span), q = R->dir > 0 ? R->k0 + TL + ph : R->k1 + 1 - TL - ph, mid = q - R->dir * TL * 0.5, d = fabs(mid - pl);
+            double span = len - TL, ph = t * span / nt + span / nt * 0.5 + g_w3cam.raceTime * W3_TRAMV, stop = span - (nt - 1 - t) * TL * 1.12, q = (ph = ph < (stop > 0 ? stop : 0) ? ph : (stop > 0 ? stop : 0), R->dir > 0) ? R->k0 + TL + ph : R->k1 + 1 - TL - ph, mid = q - R->dir * TL * 0.5, d = fabs(mid - pl);
             W3RoadPose pose; int s, NS = 8; static const float uvr[3][4] = { { 0, 0, 1, 0.5f }, { 0, 0.5f, 0.25f, 1 }, { 0.25f, 0.5f, 1, 1 } };
             if (d < W3_TRAMDING && !near_[r][t]) { static void (__stdcall *ding)(float, float); near_[r][t] = 1;   /* the bell, once as it comes near */
                 if (!ding) { HMODULE m = GetModuleHandleA("rrdsound.dll"); ding = m ? (void (__stdcall *)(float, float))GetProcAddress(m, "RR_Ding") : 0; }
