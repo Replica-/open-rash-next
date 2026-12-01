@@ -232,17 +232,20 @@ static void C3G_SgLineC(unsigned *px, double x0, double y0, double x1, double y1
         if (x < 0 || x >= 128 || y < 0 || y >= 128) continue;
         t = l2 > 0 ? ((x + 0.5 - x0) * dx + (y + 0.5 - y0) * dy) / l2 : 0; if (t < 0) t = 0; if (t > 1) t = 1;
         ex = x + 0.5 - (x0 + dx * t); ey = y + 0.5 - (y0 + dy * t); if (ex * ex + ey * ey <= w * w * 0.25) px[y * 128 + x] = col; } }
-static void C3G_SgArrow(unsigned *px, double x, double y, double dx, double dy)   /* an arrowhead, its tip at x, y pointing along dx, dy */
-{   double l = sqrt(dx * dx + dy * dy), ux = dx / l, uy = dy / l, bx = x - ux * 24, by = y - uy * 24; int X, Y;
+static void C3G_SgArrowLW(unsigned *px, double x, double y, double dx, double dy, double L, double W)   /* an arrowhead L long, 2 W wide at its base, its tip at x, y pointing along dx, dy */
+{   double l = sqrt(dx * dx + dy * dy), ux = dx / l, uy = dy / l, bx = x - ux * L, by = y - uy * L; int X, Y;
     for (Y = 0; Y < 128; Y++) for (X = 0; X < 128; X++) { double px_ = X + 0.5 - bx, py_ = Y + 0.5 - by, a = px_ * ux + py_ * uy, b = -px_ * uy + py_ * ux;
-        if (a >= 0 && a <= 24 && fabs(b) <= 15 * (1 - a / 24.0)) px[Y * 128 + X] = C3G_Pa(16, 16, 16, 255); } }
-static void C3G_SgCurve(unsigned *px, const double *P, int n, int arrow)   /* a Bezier (n = 3 quadratic, 4 cubic) of thick line, an arrowhead at its end */
-{   int i; double lx = P[0], ly = P[1], x = lx, y = ly, px0 = lx, py0 = ly;
-    for (i = 1; i <= 40; i++) { double t = i / 40.0, u = 1 - t;
+        if (a >= 0 && a <= L && fabs(b) <= W * (1 - a / L)) px[Y * 128 + X] = C3G_Pa(16, 16, 16, 255); } }
+static void C3G_SgArrow(unsigned *px, double x, double y, double dx, double dy) { C3G_SgArrowLW(px, x, y, dx, dy, 20, 14); }
+static void C3G_SgHead(unsigned *px, double x, double y, double dx, double dy)   /* an arrowhead whose base sits on a line's end x, y (the line stops there: no stub past the head) */
+{   double l = sqrt(dx * dx + dy * dy); C3G_SgArrow(px, x + dx / l * 20, y + dy / l * 20, dx, dy); }
+static void C3G_SgCurve(unsigned *px, const double *P, int n, int arrow)   /* a Bezier (n = 3 quadratic, 4 cubic) of thick line, an arrowhead on its end along its end tangent */
+{   int i; double lx = P[0], ly = P[1], x, y;
+    for (i = 1; i <= 60; i++) { double t = i / 60.0, u = 1 - t;
         if (n == 3) { x = u * u * P[0] + 2 * u * t * P[2] + t * t * P[4]; y = u * u * P[1] + 2 * u * t * P[3] + t * t * P[5]; }
         else { x = u * u * u * P[0] + 3 * u * u * t * P[2] + 3 * u * t * t * P[4] + t * t * t * P[6]; y = u * u * u * P[1] + 3 * u * u * t * P[3] + 3 * u * t * t * P[5] + t * t * t * P[7]; }
-        if (i < 40 || !arrow) C3G_SgLine(px, lx, ly, x, y, 11); px0 = lx; py0 = ly; lx = x; ly = y; }
-    if (arrow) C3G_SgArrow(px, x, y, x - px0, y - py0); }
+        C3G_SgLine(px, lx, ly, x, y, 11); lx = x; ly = y; }
+    if (arrow) C3G_SgHead(px, lx, ly, P[2 * n - 2] - P[2 * n - 4], P[2 * n - 1] - P[2 * n - 3]); }
 static void C3G_SignFace(unsigned *px, int kind)
 {   int x, y, m = kind == C3_SG_CURVEL || kind == C3_SG_SHARPL || kind == C3_SG_SLR;   /* (m: the right-hand symbol mirrored) */
     for (y = 0; y < 128; y++) for (x = 0; x < 128; x++) { int d = abs(x - 64) + abs(y - 64); unsigned h = C3G_H((unsigned)x, (unsigned)y, 163) % 9;
@@ -266,13 +269,17 @@ static void C3G_SignFace(unsigned *px, int kind)
                 C3G_SgLineC(px, ox + 4 * sx, oy + 5 * sy, ox + 3 * sx, oy + 6 * sy, 6.5, wc); C3G_SgLineC(px, ox + 3 * sx, oy + 6 * sy, ox + 1 * sx, oy + 6 * sy, 6.5, wc); C3G_SgLineC(px, ox + 1 * sx, oy + 6 * sy, ox, oy + 5 * sy, 6.5, wc); }
             if (li == 2) { C3G_SgLineC(px, ox, oy + 5 * sy, ox, oy + 1 * sy, 6.5, wc); C3G_SgLineC(px, ox, oy + 1 * sy, ox + 1 * sx, oy, 6.5, wc); } }
         return; }
-    if (kind == C3_SG_CURVER || kind == C3_SG_CURVEL) { double P[6] = { 54, 98, 54, 46, 86, 44 }; C3G_SgCurve(px, P, 3, 1); }
-    else if (kind == C3_SG_SHARPR || kind == C3_SG_SHARPL) { C3G_SgLine(px, 52, 98, 52, 46, 11); C3G_SgLine(px, 52, 46, 70, 46, 11); C3G_SgArrow(px, 90, 46, 1, 0); }
-    else if (kind == C3_SG_SRL || kind == C3_SG_SLR) { double P[8] = { 52, 100, 92, 80, 34, 60, 70, 32 }; C3G_SgCurve(px, P, 4, 1); }   /* (right, then left) */
-    else if (kind == C3_SG_FORK) { C3G_SgLine(px, 64, 102, 64, 70, 12); C3G_SgLine(px, 64, 72, 46, 48, 11); C3G_SgLine(px, 64, 72, 82, 48, 11); C3G_SgArrow(px, 38, 36, -0.6, -0.8); C3G_SgArrow(px, 90, 36, 0.6, -0.8); }
+    /* (the symbols redrawn, user 2026-12-01 "This sign makes no sense": the S-bend was a cramped squiggle with its head pointing sideways and the line running on
+       past it, the curves' lines poked out beyond their heads.  Now as real warning signs: each line ends at its head's base, the head along the line's end) */
+    if (kind == C3_SG_CURVER || kind == C3_SG_CURVEL) { double P[6] = { 53, 100, 53, 62, 68, 48 }; C3G_SgCurve(px, P, 3, 1); }   /* (up, bending right) */
+    else if (kind == C3_SG_SHARPR || kind == C3_SG_SHARPL) { C3G_SgLine(px, 54, 100, 54, 50, 11); C3G_SgLine(px, 54, 50, 70, 50, 11); C3G_SgHead(px, 70, 50, 1, 0); }   /* (up, a right angle right) */
+    else if (kind == C3_SG_SRL || kind == C3_SG_SLR) { double A[8] = { 56, 102, 56, 88, 72, 86, 72, 70 }, B[8] = { 72, 70, 72, 56, 56, 54, 56, 42 };   /* (a reverse curve: right, then left, on up) */
+        C3G_SgCurve(px, A, 4, 0); C3G_SgCurve(px, B, 4, 1); }
+    else if (kind == C3_SG_FORK) { C3G_SgLine(px, 64, 100, 64, 74, 12); C3G_SgLine(px, 64, 76, 50, 62, 11); C3G_SgLine(px, 64, 76, 78, 62, 11);   /* (a Y: two heads clear of each other) */
+        C3G_SgArrowLW(px, 37.3, 49.3, -1, -1, 18, 12); C3G_SgArrowLW(px, 90.7, 49.3, 1, -1, 18, 12); }
     else if (kind == C3_SG_HILL) { for (y = 40; y < 94; y++) for (x = 30; x < 98; x++) if (y >= 94 - (x - 30) * 54 / 68 && abs(x - 64) + abs(y - 64) < 50) px[y * 128 + x] = C3G_Pa(16, 16, 16, 255); }   /* (a steep grade: a wedge) */
     else if (kind == C3_SG_DIP) { C3G_SgLine(px, 26, 60, 48, 60, 10); C3G_SgLine(px, 48, 60, 64, 86, 10); C3G_SgLine(px, 64, 86, 80, 60, 10); C3G_SgLine(px, 80, 60, 102, 60, 10); }
-    else { C3G_SgLine(px, 26, 84, 48, 84, 10); C3G_SgLine(px, 48, 84, 64, 54, 10); C3G_SgLine(px, 64, 54, 80, 84, 10); C3G_SgLine(px, 80, 84, 102, 84, 10); }   /* (a crest) */
+    else { C3G_SgLine(px, 32, 80, 48, 80, 10); C3G_SgLine(px, 48, 80, 64, 52, 10); C3G_SgLine(px, 64, 52, 80, 80, 10); C3G_SgLine(px, 80, 80, 96, 80, 10); }   /* (a crest - inside the rim) */
     if (m) for (y = 0; y < 128; y++) for (x = 0; x < 64; x++) { unsigned q = px[y * 128 + x]; px[y * 128 + x] = px[y * 128 + 127 - x]; px[y * 128 + 127 - x] = q; } }
 static double C3G_VN(double x, double y, int P, unsigned sd)   /* value noise wrapping every P cells */
 {   int xi = (int)floor(x), yi = (int)floor(y), k; double fx = x - xi, fy = y - yi, v[4];
