@@ -96,8 +96,10 @@ static void W3FreeSoft(void)   /* the live copy's own arrays (forks on) */
     else { if (g_w3l.frame != g_w3c.frame) free(g_w3l.frame); if (g_w3l.frameB != g_w3c.frameB) free(g_w3l.frameB); if (g_w3l.pairA != g_w3c.pairA) free(g_w3l.pairA); if (g_w3l.pairB != g_w3c.pairB) free(g_w3l.pairB); }
     free(g_w3l.other); free(g_w3ring); g_w3ring = NULL;
     g_w3l.frame = g_w3l.frameB = NULL; g_w3l.pairA = g_w3l.pairB = NULL; g_w3l.other = NULL; g_w3l.soft = 0; }
+static int g_w3livePend, g_w3pendLo, g_w3pendHi, g_w3pendNb;   /* a step spread over three frames (W3Live): 1 = the stretch put together in g_w3l, the GPU still drawing the old one;
+                                                                    2 = handed to the GPU, the grass still the old stretch's */
 static void W3Free(void)
-{   W3FreeSoft(); free(g_w3l.piece); free(g_w3l.v); free(g_w3l.vpiece); memset(&g_w3l, 0, sizeof g_w3l); g_w3lnb = 0; g_w3lo = g_w3hi = -1;   /* (its frames / frameB are g_w3c's) */
+{   W3FreeSoft(); free(g_w3l.piece); free(g_w3l.v); free(g_w3l.vpiece); memset(&g_w3l, 0, sizeof g_w3l); g_w3lnb = 0; g_w3lo = g_w3hi = -1; g_w3livePend = 0;   /* (its frames / frameB are g_w3c's) */
     free(g_w3c.piece); free(g_w3c.frame); free(g_w3c.frameB); free(g_w3c.v); free(g_w3c.vpiece); free(g_w3c.bdead); free(g_w3c.bfit); free(g_w3c.pairA); free(g_w3c.pairB); free(g_w3c.bldg); memset(&g_w3c, 0, sizeof g_w3c);
     free(g_w3a.file); free(g_w3a.bind); free(g_w3a.ext); memset(&g_w3a, 0, sizeof g_w3a); }
 
@@ -494,7 +496,18 @@ static void W3Live(void)
                 if (k >= 0 && k < g_w3c.n) { const RoadSection *a = &g_w3l.piece[k].halfA, *b = &g_w3l.piece[k].halfB, *fa = &g_w3c.piece[k].halfA;
                     LOG("w3soft  A edges %d %d lanes %d %d outer %d %d kind %d (file %d %d / %d %d) B edges %d %d outer %d %d kind %d; y A %.0f B %.0f", a->edgeL, a->edgeR, a->laneEdgeL, a->laneEdgeR, a->outerL, a->outerR, a->kind,
                         fa->edgeL, fa->edgeR, fa->outerL, fa->outerR, b->edgeL, b->edgeR, b->outerL, b->outerR, b->kind, g_w3l.frame[k].y, g_w3l.frameB[k].y); } } } } }
+    if (g_w3livePend == 1) {   /* the step's second frame: the new stretch to the GPU (user, 2026-12-01 "make fps more stable": the step's 8 ms in one frame - now ~4, ~2, ~2.5) */
+        W3GpuBatches(lb, g_w3pendNb, g_w3lb); g_w3lnb = g_w3pendNb; W3HydHideLive(); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv); g_w3livePend = 2; return; }
+    if (g_w3livePend == 2) { g_w3lo = g_w3pendLo; g_w3hi = g_w3pendHi; W3GrassLive(); g_w3livePend = 0; return; }   /* (the third: its grass) */
+    if (!changed && g_w3lo >= 0 && W3LiveCached() && !getenv("RR_W3ONESTEP") && (lo != g_w3lo || hiNeed + 2 > g_w3hi)) {   /* a plain step: spread (test switch RR_W3ONESTEP=1: all in one frame) -
+                                                                    two pieces' margin at the far end for the two frames it waits */
+        g_w3l.skirtCapFrom = lo + RRW_LIVE + q; { int kc = (g_w3cam.viewPos - g_w3Piece0) >> 8; if (kc < 0) kc = 0; if (kc > g_w3c.n - 1) kc = g_w3c.n - 1; g_w3l.skirtTop = (g_w3l.frame ? g_w3l.frame[kc].y : 0) + 2500; }
+        g_w3l.skirtEnd = getenv("RR_W3SHORTSKIRT") ? lo + RRW_LIVE + q : hi + 2; g_w3l.detailEnd = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q;
+        g_w3pendNb = W3LiveBuild(lo, hi, 0, lb, 4096); g_w3pendLo = lo; g_w3pendHi = hi; g_w3livePend = 1; g_w3snb = 0;
+        {   static int pr = -1; if (pr < 0) pr = getenv("RR_LIVEPROF") != NULL; if (pr) LOG("liveprof %d..%d: spread step, %d vertices", lo, hi, g_w3l.nv); }
+        return; }
     if (changed || lo != g_w3lo || hiNeed > g_w3hi || g_w3lo < 0) {
+        g_w3livePend = 0;
         int nb; LARGE_INTEGER t0, t1, fq; static double sum; static int nr, nch;
         QueryPerformanceCounter(&t0);
         {   int kc = vwk >= 0 ? vwk : (g_w3cam.viewPos - g_w3Piece0) >> 8; if (kc < 0) kc = 0; if (kc > g_w3c.n - 1) kc = g_w3c.n - 1;   /* the skirts: the whole stretch (they stopped RRW_LIVE pieces on -
@@ -856,6 +869,7 @@ static float W3GrSide(float lat)   /* how thick the grass is by its distance fro
 {   float f = lat < g_grFull ? 4.0f : 4.0f * expf(-(lat - g_grFull) / (g_grFall > 1 ? g_grFall : 1)); return f < 0.03f ? 0 : f; }   /* (g_grFull, g_grFall: 1400, 550) */
 static int W3Grass(R3Vert *o, int cap, const float *eye)
 #define W3_GRNB 9   /* (distance bands, nearest first: what the cap leaves out is always the furthest) */
+#define W3_GRNEW 40   /* (triangles whose tufts are worked out a frame, past 1300 - below) */
 {   static const int o6[6] = { 0, 3, 1, 1, 3, 2 }; const float share = g_grShare; static float rThin = 1e9f;
     /* rThin: past it the tufts thin out as rThin / distance - only while the cap is reached (user, 2026-11-15: "it should reduce the tuffs from a
        distance if it goes beyond the cap"): it comes in a little each frame that fills the cap and goes out again once well under it (a dead band
@@ -866,7 +880,7 @@ static int W3Grass(R3Vert *o, int cap, const float *eye)
        2026-11-15: "why are they changing as im driving").  The cap (grMax) is a safety net only: the bands nearest first, the furthest cut */
     float D = (float)(W3FxDist() * g_grReach * (0.5f + 0.5f * lowF)); static const float band[W3_GRNB + 1] = { -1e9f, 600, 1300, 2400, 4000, 7000, 12000, 20000, 35000, 1e9f };   /* (filled nearest first: the cap never starves the ground at the camera's feet) */
     int grMax = (int)(g_grCap * lowF); if (grMax > W3_GRMAX) grMax = W3_GRMAX; if (!g_vid.grass) return 0;   /* (True 3D detail > Grass: off / low - 40 % of the tufts / high) */
-    int bandN[W3_GRNB][2], nCand = 0, nTri = 0; memset(bandN, 0, sizeof bandN);
+    int bandN[W3_GRNB][2], nCand = 0, nTri = 0, newLeft = getenv("RR_W3GRNEW") ? atoi(getenv("RR_W3GRNEW")) : W3_GRNEW; memset(bandN, 0, sizeof bandN);   /* (test switch RR_W3GRNEW=<n>) */
     {   float key = lowF * 1.7f + share * 3.1f + g_grStrip * 7.3f + g_grStripW * 0.0011f + g_grSize * 13.1f + g_grFull * 0.0017f + g_grFall * 0.0019f + (float)g_vid.ground * 17.3f;
         if (key != g_grSpKey) { W3GrSpFlush(0); W3GrSpFlush(1); g_grSpKey = key; } }   /* (a grass setting changed: the tufts worked out again) */
     if (g_w3grStart) { int kc = (g_w3cam.viewPos - g_w3Piece0) >> 8, lo = kc - 8, hi = kc + (int)(D / W3_L) + 4, a, b, k;   /* (the file's triangles in reach - as below; the ones that left it freed) */
@@ -905,7 +919,10 @@ static int W3Grass(R3Vert *o, int cap, const float *eye)
         {   /* the tufts: spots on a fixed world grid - W3_GRCELL square cells, W3_GRK spots each at hashed places with hashed thresholds - those inside this
                triangle, at its ground's height there (W3GrSpots: worked out once).  A spot belongs to the ground, not to a triangle: the live stretch's and the
                file's triangles, a big one split or whole, all give the same tufts (user, 2026-11-15: "the polygons are changing somehow between far and close") */
-            const W3GrSp *S; int ns = W3GrSpots(set, i, T, lowF, share, &S), q;
+            const W3GrSp *S; int ns, q;
+            if (pass >= 2 && !(i < g_grSpCap[set] && g_grSpN[set] && g_grSpN[set][i] >= 0) && newLeft-- <= 0) continue;   /* (tufts not worked out yet: past the near bands at most
+                                                                    W3_GRNEW triangles a frame - a new stretch's all at once was a 4 ms spike, Napa; the rest the next frames, at the reach's end) */
+            ns = W3GrSpots(set, i, T, lowF, share, &S);
             for (q = 0; q < ns && tufts < grMax && n + 6 <= cap; q++) { const W3GrSp *P = &S[q]; float d, dens, sz, ht; int j;
                 d = sqrtf((P->x - eye[0]) * (P->x - eye[0]) + (P->z - eye[2]) * (P->z - eye[2]));
                 if (d > D) continue;
@@ -1287,7 +1304,7 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
             for (i = 0; i < n1; i++) g_w3l.pairA[i] = g_w3l.pairB[i] = i;
             g_w3l.fr = g_w3l.frame; g_w3l.soft = 1; }
         else { W3FreeSoft(); g_w3l.frame = g_w3c.frame; g_w3l.frameB = g_w3c.frameB; g_w3l.pairA = g_w3c.pairA; g_w3l.pairB = g_w3c.pairB; } }
-    g_w3lo = g_w3hi = -1; g_w3lnb = 0; g_w3snb = 0; R3_SetLive(&g_w3r, NULL, 0);
+    g_w3lo = g_w3hi = -1; g_w3lnb = 0; g_w3snb = 0; g_w3livePend = 0; R3_SetLive(&g_w3r, NULL, 0);
     LsStep(900, "Lights, grass and shadows");
     W3Names(); W3Lamps(); W3Casters(); W3GrassInit(); W3Hydrants();
     LsStep(970, NULL);
@@ -2304,7 +2321,7 @@ static void W3HydHideLive(void) { int i; for (i = 0; i < g_w3nhyd; i++) if (g_w3
 static void W3HydBreak(W3Hyd *H)
 {   H->broken = 1; H->t0 = GetTickCount() / 1000.0;
     if (W3HideHyd(&g_w3c, H)) R3_SetStatic(&g_w3r, (const R3Vert *)g_w3c.v, g_w3c.nv);
-    if (g_w3lo >= 0 && W3HideHyd(&g_w3l, H)) R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv);
+    if (g_w3lo >= 0 && W3HideHyd(&g_w3l, H) && g_w3livePend != 1) R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv);   /* (mid-step: the step's upload has it) */
     LOG("world3d: hydrant at %.0f %.0f %.0f broken", H->x, H->y, H->z); }
 static void W3HydCheck(double p)   /* the riders where the 3D world puts them: one on a hydrant breaks it */
 {   int i, k;
