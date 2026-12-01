@@ -22,7 +22,7 @@
 #include <string.h>
 #include <SDL3/SDL.h>
 
-typedef struct Pal  { IDirectDrawPalette itf; LONG ref; PALETTEENTRY e[256]; } Pal;
+typedef struct Pal  { IDirectDrawPalette itf; LONG ref; PALETTEENTRY e[256], g[256]; } Pal;   /* e: shown; g: as the game set it (GetEntries) - they differ only while a race fades in (world3d.inc W3StartPal) */
 typedef struct Surf { IDirectDrawSurface itf; LONG ref; int w,h,pitch,bpp,bytes; BYTE *bits; HBITMAP dib; HDC dc; HGDIOBJ oldBmp;
                       int isPrimary, nBack; struct Surf *back[4]; struct Surf *front; Pal *pal; int hasCK; DWORD ckLo,ckHi; } Surf;
 typedef struct DD   { IDirectDraw itf; LONG ref; } DD;
@@ -262,7 +262,7 @@ static void Present(Surf *s)
 {
     if (g_vpPlaying) return;
     PfStart(); PF_T0(pfT);   /* (RR_PROFILE: the frame's stages) */
-    DWORD *px; char path[MAX_PATH+16]; int gpuDump=0; if(g_modalSurf && s!=g_modalSurf) return; g_frame++; g_lastPresentTick=GetTickCount(); g_lastShown=s;
+    DWORD *px; char path[MAX_PATH+16]; int gpuDump=0, hold; if(g_modalSurf && s!=g_modalSurf) return; g_frame++; g_lastPresentTick=GetTickCount(); g_lastShown=s;
     { static int on=-1; static DWORD t0; static unsigned long f0; if(on<0) on=getenv("RR_PRESENT_RATE")!=NULL;   /* test switch RR_PRESENT_RATE=1: presents per second in the log (speed checks) */
       if(on){ DWORD t=GetTickCount(); if(!t0){ t0=t; f0=g_frame; } else if(t-t0>=1000){ LOG("presents: %lu per s",g_frame-f0); t0=t; f0=g_frame; } } }
     { static char *tkp; static int tkinit; if(!tkinit){ tkinit=1; tkp=getenv("RR_TRACK"); } if(tkp && *tkp && !IsBadWritePtr((void*)0x4a603f,1)) *(volatile BYTE*)0x4a603f=(BYTE)atoi(tkp); }
@@ -300,6 +300,7 @@ static void Present(Surf *s)
     if (g_dumpDir[0] && g_dumpEvery>0 && g_frame % g_dumpEvery == 0){ sprintf(path,"%s\\f%06lu.bmp",g_dumpDir,g_frame); DumpBmp(s,path); }
     if (g_dumpOnFile[0] && GetFileAttributesA(g_dumpOnFile)!=INVALID_FILE_ATTRIBUTES){ sprintf(path,"%s.bmp",g_dumpOnFile); DumpBmp(s,path); DeleteFileA(g_dumpOnFile); }
     if (g_headless || !g_ren || !g_tex) return;
+    hold=W3StartHold();   /* a race about to fade in: drawn (the HD sky's first picture has holes) but not shown - the loading screen stays up (world3d.inc) */
     WinFit();
     if (!GpuCompose(s)) {   /* GPU race: background + GPU world + overlay (gpuscene.inc) */
     px=(DWORD*)malloc((size_t)s->w*s->h*4); if(!px) return; { Surf *v=TxClean(s); ToRGB32(v?v:s,px); }   /* (the shown copy without the text TxDraw draws sharp) */
@@ -317,7 +318,7 @@ static void Present(Surf *s)
         static int mark=-1; if(mark<0){ char *e=getenv("RR_SYNC_MARK"); mark=(e && *e=='1'); }
         if(mark){ FILETIME ft; unsigned long long ms; GetSystemTimePreciseAsFileTime(&ft); ms=((((unsigned long long)ft.dwHighDateTime<<32)|ft.dwLowDateTime)/10000ULL)%2000ULL;
             if(ms<100){ SDL_SetRenderDrawColor(g_ren,255,255,255,255); SDL_RenderFillRect(g_ren,NULL); } } }
-    { PF_T0(pfF); SDL_RenderPresent(g_ren); PF_ADD(PF_FLIP, pfF); } PF_ADD(PF_PRESENT, pfT); PfEnd();
+    { PF_T0(pfF); if(!hold) SDL_RenderPresent(g_ren); PF_ADD(PF_FLIP, pfF); } PF_ADD(PF_PRESENT, pfT); PfEnd();
     /* no SDL_PollEvent here: SDL's pump steals the game's WM_KEYDOWN messages (it polls them with PeekMessage) */
 }
 static void InstallTrace(void);
@@ -371,9 +372,11 @@ static HRESULT __stdcall P_QI(IDirectDrawPalette *t, REFIID i, LPVOID *o){ *o=NU
 static ULONG __stdcall P_AddRef(IDirectDrawPalette *t){ return InterlockedIncrement(&((Pal*)t)->ref); }
 static ULONG __stdcall P_Release(IDirectDrawPalette *t){ Pal *p=(Pal*)t; LONG r=InterlockedDecrement(&p->ref); if(!r){ free(p); } return r; }
 static HRESULT __stdcall P_GetCaps(IDirectDrawPalette *t, LPDWORD c){ *c=DDPCAPS_8BIT|DDPCAPS_ALLOW256; return DD_OK; }
-static HRESULT __stdcall P_GetEntries(IDirectDrawPalette *t, DWORD f, DWORD s, DWORD n, LPPALETTEENTRY e){ Pal*p=(Pal*)t; if(s+n>256) return DDERR_INVALIDPARAMS; memcpy(e,p->e+s,n*sizeof *e); return DD_OK; }
+static HRESULT __stdcall P_GetEntries(IDirectDrawPalette *t, DWORD f, DWORD s, DWORD n, LPPALETTEENTRY e){ Pal*p=(Pal*)t; if(s+n>256) return DDERR_INVALIDPARAMS; memcpy(e,p->g+s,n*sizeof *e); return DD_OK; }
 static HRESULT __stdcall P_Init(IDirectDrawPalette *t, LPDIRECTDRAW d, DWORD f, LPPALETTEENTRY e){ return DDERR_ALREADYINITIALIZED; }
-static HRESULT __stdcall P_SetEntries(IDirectDrawPalette *t, DWORD f, DWORD s, DWORD n, LPPALETTEENTRY e){ Pal*p=(Pal*)t; if(s+n>256) return DDERR_INVALIDPARAMS; memcpy(p->e+s,e,n*sizeof *e); return DD_OK; }
+static HRESULT __stdcall P_SetEntries(IDirectDrawPalette *t, DWORD f, DWORD s, DWORD n, LPPALETTEENTRY e){ Pal*p=(Pal*)t; if(s+n>256) return DDERR_INVALIDPARAMS; memcpy(p->g+s,e,n*sizeof *e); memcpy(p->e+s,e,n*sizeof *e);
+    if(g_primary && p==g_primary->pal) W3StartPal(p);   /* a race fading in: shown at full brightness at once (user 2026-12-01) */
+    return DD_OK; }
 
 /* ---------- surfaces ---------- */
 static HBITMAP MakeDib(int w,int h,int bpp,BYTE **bits)
@@ -513,7 +516,7 @@ static HRESULT __stdcall D_QI(IDirectDraw *t, REFIID i, LPVOID *o){ *o=NULL; ret
 static ULONG __stdcall D_AddRef(IDirectDraw *t){ return InterlockedIncrement(&((DD*)t)->ref); }
 static ULONG __stdcall D_Release(IDirectDraw *t){LOG("IDirectDraw Release");  DD *d=(DD*)t; LONG r=InterlockedDecrement(&d->ref); if(!r) free(d); return r; }
 static HRESULT __stdcall D_CreatePalette(IDirectDraw *t, DWORD f, LPPALETTEENTRY e, LPDIRECTDRAWPALETTE *o, IUnknown *u)
-{   LOG("CreatePalette flags=%lx",f); Pal *p=(Pal*)calloc(1,sizeof *p); if(!p) return DDERR_OUTOFMEMORY; p->itf.lpVtbl=&pvt; p->ref=1; if(e) memcpy(p->e,e,256*sizeof *e); *o=&p->itf; return DD_OK; }
+{   LOG("CreatePalette flags=%lx",f); Pal *p=(Pal*)calloc(1,sizeof *p); if(!p) return DDERR_OUTOFMEMORY; p->itf.lpVtbl=&pvt; p->ref=1; if(e){ memcpy(p->e,e,256*sizeof *e); memcpy(p->g,e,256*sizeof *e); } *o=&p->itf; return DD_OK; }
 static HRESULT __stdcall D_CreateSurface(IDirectDraw *t, LPDDSURFACEDESC d, LPDIRECTDRAWSURFACE *o, IUnknown *u)
 {   Surf *s; *o=NULL; LOG("CreateSurface flags=%lx caps=%lx w=%lu h=%lu nb=%lu",d->dwFlags,d->ddsCaps.dwCaps,d->dwWidth,d->dwHeight,d->dwBackBufferCount);
     if(d->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE){

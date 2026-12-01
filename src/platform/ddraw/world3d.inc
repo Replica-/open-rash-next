@@ -30,7 +30,7 @@ static char g_w3meshTag[24];   /* on the segment tracker line (W3MeshTag) */
 static int g_w3compiled;   /* this race: 1 = the compiled mesh (cut each frame: W3StaticCut), 0 = built on the fly (the static mesh + the live stretch, W3Live) */
 /* g_w3fork (declared in gpuscene.inc): 1 = forks off, every split is the left road A only (True 3D, a course without the Course Editor's forks), 0 = both roads */
 static int g_w3off, g_w3offB, g_w3camB;   /* g_w3camB: the camera follows B (W3Track; the game keeps its half flag on B long after B has rejoined A); the game's road position + g_w3off pieces = the file's piece on road A (g_w3offB: on road B) (W3Track) */
-static int g_w3On, g_w3Init; static int g_w3Piece0;
+static int g_w3On, g_w3Init, g_w3FadeIn; static void W3StartPal(Pal *p); static int g_w3Piece0;
 /* the game asks which carriageway every rider must take at a split (race/physics.c): 1 = A, 0 = their own choice (the original) */
 __declspec(dllexport) int __stdcall RR_ForkPick(void) { return g_w3On ? g_w3fork : 0; }
 static int g_w3forkWant;   /* (the course has the Course Editor's forks: True 3D with forks on - road\course_edit.c CeForksTell, before RR_World3DLoad) */
@@ -1258,7 +1258,7 @@ static void W3StaticCut(void)
 static void W3BuildProgress(int done, int all) { LsStep(500 + (int)(400.0 * done / (all > 0 ? all : 1)), NULL); }   /* (the loading screen: the course's mesh 50-90 %) */
 __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWorld3DLive *live)
 {   unsigned hdr[16]; FILE *f; int i, bad = 0;
-    g_w3On = 0; g_w3HaveCam = 0; g_w3off = g_w3offB = g_w3camB = 0;
+    g_w3On = 0; g_w3HaveCam = 0; g_w3off = g_w3offB = g_w3camB = 0; g_w3FadeIn = 0;
     if (!path || !live) return 0;
     LsStep(450, "Reading the course");   /* (the loading screen, loadscreen.inc) */
     W3Free();
@@ -1342,8 +1342,28 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
     W3Names(); W3Lamps(); W3Casters(); W3GrassInit(); W3Hydrants();
     LsStep(970, NULL);
     LOG("world3d: %s: %d pieces, %d vertices, %d batches, %d textures", path, g_w3c.n, g_w3c.nv, g_w3nb, g_w3a.ntex);
-    g_w3On = 1;
+    g_w3On = 1; g_w3FadeIn = !getenv("RR_W3FADEIN");   /* (test switch RR_W3FADEIN=1: the game's own fade-in from black, as before) */
     return 1; }
+
+/* the race's fade-in from black: the game brightens its palette over its first frames (from black, after the loading screen), and the 3D ground
+   followed it (its textures rebuilt at every step: long frames) while the HD sky did not - black ground under a lit sky (user 2026-12-01 "possible to
+   show everything up front").  From the load until the game first sets the course's full palette (or 1000 calls), the course file's full palette is
+   shown whatever the game has set (p->e); the game itself still reads back its own (p->g).  The fade-out at the race's end is left alone.
+   Called from rrddraw.c P_SetEntries (the primary's palette) and at every scene (GpuSceneBegin). */
+static int W3StartHold(void)   /* rrddraw.c Present: the race is up but the game's palette is still all black - it shows nothing yet (its own first frames are
+                                   unfinished: no HUD, the clouds' holes black), so the loading screen stays up until its fade-in starts */
+{   int i; Pal *p = g_primary ? g_primary->pal : NULL; static int lit;   /* (lit: presents since the palette left black - the first one still has the HD clouds' holes black) */
+    if (!p || !g_w3On || !g_w3FadeIn) { lit = 0; return 0; }
+    for (i = 0; i < 256; i++) if (p->g[i].peRed | p->g[i].peGreen | p->g[i].peBlue) return ++lit <= 1;
+    lit = 0; return 1; }
+static void W3StartPal(Pal *p)
+{   int i, full = 1; static int calls;
+    if (!p || !g_w3On || !g_w3FadeIn || !g_w3a.ntex) { calls = 0; return; }
+    for (i = 0; i < 256 && full; i++) { int r = g_w3a.pal[i] & 0xff, g = (g_w3a.pal[i] >> 8) & 0xff, b = (g_w3a.pal[i] >> 16) & 0xff;
+        full = abs(p->g[i].peRed - r) <= 2 && abs(p->g[i].peGreen - g) <= 2 && abs(p->g[i].peBlue - b) <= 2; }
+    if (getenv("RR_PALLOG")) LOG("W3StartPal: game's entry 100 %d,%d,%d%s", p->g[100].peRed, p->g[100].peGreen, p->g[100].peBlue, full ? " - full, done" : "");
+    if (full || ++calls > 1000) { g_w3FadeIn = 0; calls = 0; memcpy(p->e, p->g, sizeof p->e); return; }   /* the fade is over: the game's own from now */
+    for (i = 0; i < 256; i++) { p->e[i].peRed = (BYTE)(g_w3a.pal[i] & 0xff); p->e[i].peGreen = (BYTE)((g_w3a.pal[i] >> 8) & 0xff); p->e[i].peBlue = (BYTE)((g_w3a.pal[i] >> 16) & 0xff); } }
 
 /* where the game really is in the course file.  The file numbers the pieces along A; a rider who takes B travels B's own length (Sierra 20 pieces
    shorter, Peninsula 16, Pacific Highway 20 longer), so after the join (Highway: already on B) the game's road positions are off from the file's
@@ -2960,8 +2980,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     if (g_primary && g_primary->pal) { int i; double a = 0, b = 0;
         for (i = 0; i < 256; i++) { a += g_primary->pal->e[i].peRed + g_primary->pal->e[i].peGreen + g_primary->pal->e[i].peBlue; b += (g_w3a.pal[i] & 0xff) + ((g_w3a.pal[i] >> 8) & 0xff) + ((g_w3a.pal[i] >> 16) & 0xff); }
         if (b > 0) { f.bright = (float)(a / b); if (f.bright > 1.0f) f.bright = 1.0f; if (f.bright < 0.0f) f.bright = 0.0f; } }
-    if (g_cdPal || g_vwHold) f.bright = 1.0f;   /* (the start countdown, the editor's viewer: undimmed) */
-    f.target = t; f.w = tw; f.h = th; f.doClear = 1;   /* transparent: the background (sky) shows through */
+    if (g_cdPal || g_vwHold) f.bright = 1.0f;   /* (the start countdown, the editor's viewer: undimmed) */    f.target = t; f.w = tw; f.h = th; f.doClear = 1;   /* transparent: the background (sky) shows through */
     f.crisp = getenv("RR_W3SOFT") == NULL;   /* the ground's grain as the game's (unfiltered near texels); test switch RR_W3SOFT=1: filtered */
     { PF_T0(pfL); W3Live(); PF_ADD(PF_LIVE, pfL); }
     if (g_w3lo >= 0) { f.staticBatches = g_w3sb; f.nStatic = g_w3snb; f.liveBatches = g_w3lb; f.nLive = g_w3lnb; }
