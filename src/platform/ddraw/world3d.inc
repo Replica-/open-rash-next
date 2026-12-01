@@ -1644,6 +1644,8 @@ static int W3TramTex(void)   /* the atlas: side (v 0 .. 0.5), front (u 0 .. 0.25
         a[y * 1024 + x] = c; }
     free(sd); free(fr); free(rf);
     tex = R3_Texture(&g_w3r, a, 1024, 512); gen = g_w3texGen; free(a); return tex; }
+#define W3_TRAMCR 102   /* (W3TramRun.j: the second lane right of the centre line - CE_TRAM3) */
+#define W3_TRAMCL 103   /* (... left of it, oncoming) */
 #define W3_TRAMSECOND 101   /* (W3TramRun.j: the second lane from the right, whatever its number - CE_TRAM2's right-hand turns) */
 #define W3_TRAMOUTER 100   /* (W3TramRun.j: the road's outermost right lane, whatever its number - CE_TRAMLANE's line, the left's lanes changing under it) */
 static int W3TramOn(int k, int j, int tram)   /* 1 = lane j of piece k is painted TRAM */
@@ -1652,28 +1654,39 @@ static int W3TramOn(int k, int j, int tram)   /* 1 = lane j of piece k is painte
     rv = g_w3a.ext[k].lane[0][j] ? g_w3a.ext[k].lane[0][j] : g_w3a.ext[k].road[0][j < (int)s->lanesL ? 0 : 1];
     return (rv & (RRC_BAND | RRC_GEN | RRC_TEXG)) == (RRC_BAND | RRC_GEN) && (int)(rv & 0xff) == tram; }
 static int W3TramOuter(int k) { const RoadSection *s = &g_w3c.piece[k].halfA; return (int)s->lanesL + (int)s->lanesR - 1; }
-static void W3TramScan(void)   /* the course's tram lines (again when the course or its edits change): first the outermost right lane's runs - one line however the lanes
-                                  on its left change (they split the City's L4 .. L5 line into nine, the trams starting again at each), then any other lane's */
-{   int k, j, tram = -1, i, run = -1, lim = g_w3c.n < g_w3a.next ? g_w3c.n : g_w3a.next;
+/* a tram line's lane at piece k: a fixed lane number, or one of the named places - W3_TRAMOUTER the outermost right lane, W3_TRAMSECOND the one inside it,
+   W3_TRAMCR the second lane right of the centre line, W3_TRAMCL the second left of it (CE_TRAM3: the same place across the road however many lanes the outer
+   sides have - user, 2026-12-02 "make it the same lane please"); -1 = none there */
+static int W3TramLane(int k, int j)
+{   const RoadSection *s = &g_w3c.piece[k < 0 ? 0 : k >= g_w3c.n ? g_w3c.n - 1 : k].halfA; int L = s->lanesL, R = s->lanesR;
+    if (j == W3_TRAMOUTER) return R >= 1 ? L + R - 1 : -1;
+    if (j == W3_TRAMSECOND) return R >= 2 ? L + R - 2 : -1;
+    if (j == W3_TRAMCR) return R >= 2 ? L + 1 : -1;
+    if (j == W3_TRAMCL) return L >= 2 ? L - 2 : -1;
+    return j; }
+static void W3TramScan(void)   /* the course's tram lines (again when the course or its edits change): first the runs of the named places (W3TramLane) - one line however the
+                                  lanes change beside it (a gap of up to three pieces bridged) - then any other lane's */
+{   static const int named[4] = { W3_TRAMOUTER, W3_TRAMSECOND, W3_TRAMCR, W3_TRAMCL };
+    int k, j, tram = -1, i, run = -1, lim = g_w3c.n < g_w3a.next ? g_w3c.n : g_w3a.next, b;
     g_w3ntr = 0; g_w3trExt = g_w3a.ext; g_w3trN = g_w3c.n;
     for (i = 0; i < g_w3a.nroad; i++) if (!strcmp(g_w3a.tex[g_w3a.road0 + i].name, "TRAM")) tram = i;
     if (tram < 0 || !g_w3a.ext) return;
-#define W3_OUTERON(q, b) ((q) < lim && W3TramOuter(q) - (b) >= (int)g_w3c.piece[q].halfA.lanesL && W3TramOn((q), W3TramOuter(q) - (b), tram))
-    {   int b; for (b = 0; b < 2; b++) { run = -1;   /* (b 0: the outermost right lane; 1: the one inside it - the second from the right, user 2026-12-02 - counted from the right edge too) */
-        for (k = 0; k <= lim; k++) { int on = W3_OUTERON(k, b);
-            if (!on && run >= 0) { int g; for (g = 1; g <= 3 && !on; g++) on = W3_OUTERON(k + g, b); }   /* (a gap of a piece or three - where the original's lanes step - bridged: one line) */
+#define W3_NAMEDON(q, n) ((q) < lim && W3TramLane((q), (n)) >= 0 && W3TramOn((q), W3TramLane((q), (n)), tram))
+    for (b = 0; b < 4; b++) { run = -1;
+        for (k = 0; k <= lim; k++) { int on = W3_NAMEDON(k, named[b]);
+            if (!on && run >= 0) { int g; for (g = 1; g <= 3 && !on; g++) on = W3_NAMEDON(k + g, named[b]); }
             if (on && run < 0) run = k;
-            if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = b ? W3_TRAMSECOND : W3_TRAMOUTER; r->dir = 1; } run = -1; } } } }
-#undef W3_OUTERON
+            if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = named[b]; r->dir = named[b] == W3_TRAMCL ? -1 : 1; } run = -1; } } }
+#undef W3_NAMEDON
     for (j = 0; j < 8; j++) { run = -1;
-        for (k = 0; k <= lim; k++) { int on = k < lim && W3TramOn(k, j, tram) && !(j >= W3TramOuter(k) - 1 && j >= (int)g_w3c.piece[k].halfA.lanesL);   /* (not the right's outer two: above) */
+        for (k = 0; k <= lim; k++) { int on = k < lim && W3TramOn(k, j, tram);
+            for (b = 0; b < 4 && on; b++) if (W3TramLane(k, named[b]) == j) on = 0;   /* (a named place's: above) */
             if (on && run < 0) run = k;
             if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = j; r->dir = j < (int)g_w3c.piece[run].halfA.lanesL ? -1 : 1; } run = -1; } } }
     LOG("world3d: %d tram line(s)", g_w3ntr); { int q; for (q = 0; q < g_w3ntr; q++) LOG("world3d: tram line %d: pieces %d .. %d, lane %d, going %+d", q, g_w3tr[q].k0, g_w3tr[q].k1, g_w3tr[q].j, g_w3tr[q].dir); } }
 static double W3LaneMid(int k, int j)   /* lane j's middle across piece k (C3_Lanes' grid; W3_TRAMOUTER: the outermost right lane there) */
 {   const RoadSection *s = &g_w3c.piece[k < 0 ? 0 : k >= g_w3c.n ? g_w3c.n - 1 : k].halfA;
-    if (j == W3_TRAMOUTER) j = (int)s->lanesL + (int)s->lanesR - 1;
-    else if (j == W3_TRAMSECOND) j = (int)s->lanesL + (int)s->lanesR - 2;
+    if (j >= W3_TRAMOUTER) { j = W3TramLane(k, j); if (j < 0) j = (int)s->lanesL; }   /* (a named place: W3TramLane) */
     return -250.0 * s->lanesL + s->laneEdgeL + s->laneL * (250.0 / 256) + (j + 0.5) * 250; }
 /* traffic lights that change (user, 2026-11-24 "can we make cars just automatically obey traffic lights" - "yes do the light cycles"): every Course Editor junction
    (a run of pieces whose road is the Junction block's - course3d.h C3_JctAt) has one light cycle, on the game's race clock (g_w3cam.raceTime: the same in the
@@ -2844,41 +2857,53 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
    drawn as short streaks).  The posts within W3_FLARENEAR pieces ahead of the camera burn; in the blood's particles (W3Drop kinds 6 spark, 7 glow, 8 smoke).  Drawing only;
    RR_NOFLARES=1 off, RR_FLARETEST=1 every piece from the start on is a finish's ---- */
 static volatile int *g_posFin;   /* (rrddraw.c: the game's rr_levelFinPos) */
-#define W3_FLAREK 160   /* (pieces before the finish: was 70 - over in two seconds at speed) */
-#define W3_FLARENEAR 22.0
+#define W3_FLAREK 15    /* (pieces before the finish: at the line itself - user, 2026-12-02 "the flares and fireworks are way too far out from the finish line they should be at the finish line and much larger and higher"; it had been 160) */
+#define W3_FLARENEAR 70.0   /* (seen burning from this far: the line is seen coming) */
 static void W3Flares(double vp)
 {   static double last = -1; static unsigned s = 0x51a2e; static float acc[64]; double now = WxSeconds(), dt = last < 0 ? 0 : now - last; int kf, k, sd, test;
     static int off = -1; if (off < 0) off = getenv("RR_NOFLARES") != NULL;
     last = now; if (off || dt <= 0 || dt > 0.1 || !g_w3c.n || !g_w3c.piece) return;
     test = getenv("RR_FLARETEST") != NULL;
-    kf = test ? (int)vp + W3_FLAREK / 2 : g_posFin && g_posFin[0] > 0 ? g_posFin[0] >> 8 : -1;
+    kf = test ? (int)vp + W3_FLAREK / 2 : g_posFin && g_posFin[0] > 0 ? g_posFin[0] >> 8 : g_posFin && g_posFin[5] > 0 ? g_posFin[5] >> 8 : -1;   /* (no race finish of its own: a level 5 race, whose finish is the course's last - its level 5 marker, once laid) */
     {   static int said = -2; if (kf != said && !test) { said = kf; LOG("world3d: finish flares before piece %d", kf); } }
     if (kf < 0 || kf >= g_w3c.n || vp < kf - W3_FLAREK - W3_FLARENEAR || vp > kf + 1) return;
+    {   /* fireworks over the finish line (user, 2026-12-02 "... much larger and higher"): a burst every 0.3 .. 0.7 s, 3500 .. 5500 over the line, somewhere across the road -
+           a sphere of sparks in one colour (of six), a flash at its heart */
+        static double next = 0; static const float fc[6][3] = { { 1, 0.3f, 0.3f }, { 0.4f, 1, 0.4f }, { 0.4f, 0.6f, 1 }, { 1, 0.85f, 0.3f }, { 1, 0.4f, 1 }, { 0.9f, 0.95f, 1 } };
+        if (now >= next && kf - vp < W3_FLARENEAR && g_blN < BL_N - 400) { float P[3]; int i, c = (int)(GfRnd(&s) * 6) % 6; W3Drop *d;
+            next = now + 0.3 + 0.4 * GfRnd(&s);
+            C3_PointF(&g_w3c, W3Fr(), kf + 0.5 + (GfRnd(&s) - 0.5) * 4, (GfRnd(&s) - 0.5) * 2400, 3500 + 2000 * GfRnd(&s), P);
+            d = &g_bl[g_blN++]; d->p[0] = P[0]; d->p[1] = P[1]; d->p[2] = P[2]; d->v[0] = d->v[1] = d->v[2] = 0; d->max = d->life = 0.12f; d->size = 700; d->water = 7;
+            d->col[0] = fc[c][0]; d->col[1] = fc[c][1]; d->col[2] = fc[c][2];
+            for (i = 0; i < 130 && g_blN < BL_N; i++) { W3Drop *e = &g_bl[g_blN++]; float z = GfRnd(&s) * 2 - 1, a = GfRnd(&s) * 6.2832f, r = sqrtf(1 - z * z), sp = 700 + 250 * GfRnd(&s);
+                e->p[0] = P[0]; e->p[1] = P[1]; e->p[2] = P[2]; e->v[0] = r * cosf(a) * sp; e->v[1] = z * sp; e->v[2] = r * sinf(a) * sp;
+                e->max = e->life = 1.1f + 0.6f * GfRnd(&s); e->size = 16 + 8 * GfRnd(&s); e->water = 6;
+                e->col[0] = fc[c][0]; e->col[1] = fc[c][1]; e->col[2] = fc[c][2]; } } }
     for (k = (int)floor(vp); k <= kf && k < vp + W3_FLARENEAR; k++) {
-        const RoadSection *s0; if (k < 0 || k < kf - W3_FLAREK || (kf - k) % 3) continue;
+        const RoadSection *s0; if (k < 0 || k < kf - W3_FLAREK || (kf - k) % 2) continue;   /* (a post every other piece) */
         s0 = &g_w3c.piece[k].halfA;
         for (sd = 0; sd < 2; sd++) { float P[3]; int kind = ((kf - k) / 3 + sd) & 1, slot = ((k / 3) * 2 + sd) & 63, n, i; double u = sd ? s0->laneEdgeR + 170 : s0->laneEdgeL - 170, near1 = 1 - (k - vp) / W3_FLARENEAR;
             if (g_blN >= BL_N - 200) return;   /* (room for blood / spray first) */
-            C3_PointF(&g_w3c, W3Fr(), k + 0.5, u, kind ? 18 : 60, P);
+            C3_PointF(&g_w3c, W3Fr(), k + 0.5, u, kind ? 30 : 110, P);
             if (!kind) {   /* a road flare: its glow each frame (flickering), sparks, smoke */
                 W3Drop *d = &g_bl[g_blN++]; float fl = 0.75f + 0.25f * GfRnd(&s);
-                d->p[0] = P[0]; d->p[1] = P[1]; d->p[2] = P[2]; d->v[0] = d->v[1] = d->v[2] = 0; d->max = d->life = 0.03f; d->size = 70 * fl; d->water = 7;
+                d->p[0] = P[0]; d->p[1] = P[1]; d->p[2] = P[2]; d->v[0] = d->v[1] = d->v[2] = 0; d->max = d->life = 0.03f; d->size = 170 * fl; d->water = 7;
                 d->col[0] = 1.0f; d->col[1] = 0.20f + 0.12f * fl; d->col[2] = 0.08f;
-                acc[slot] += (float)(dt * 70); n = (int)acc[slot]; acc[slot] -= n;
+                acc[slot] += (float)(dt * 160); n = (int)acc[slot]; acc[slot] -= n;
                 for (i = 0; i < n && g_blN < BL_N; i++) { W3Drop *e = &g_bl[g_blN++]; float a = GfRnd(&s) * 6.2832f, sp = 60 + 140 * GfRnd(&s);
-                    e->p[0] = P[0]; e->p[1] = P[1] - 8; e->p[2] = P[2]; e->v[0] = cosf(a) * sp; e->v[2] = sinf(a) * sp; e->v[1] = 120 + 260 * GfRnd(&s);
-                    e->max = e->life = 0.3f + 0.35f * GfRnd(&s); e->size = 4.0f + 3.0f * GfRnd(&s); e->water = 6; e->col[0] = 1.0f; e->col[1] = 0.45f + 0.3f * GfRnd(&s); e->col[2] = 0.25f; }
+                    e->p[0] = P[0]; e->p[1] = P[1] - 8; e->p[2] = P[2]; e->v[0] = cosf(a) * sp * 1.8f; e->v[2] = sinf(a) * sp * 1.8f; e->v[1] = 300 + 700 * GfRnd(&s);
+                    e->max = e->life = 0.45f + 0.5f * GfRnd(&s); e->size = 9.0f + 6.0f * GfRnd(&s); e->water = 6; e->col[0] = 1.0f; e->col[1] = 0.45f + 0.3f * GfRnd(&s); e->col[2] = 0.25f; }
                 if (GfRnd(&s) < dt * 6 && g_blN < BL_N) { W3Drop *e = &g_bl[g_blN++];   /* (a wisp of red-lit smoke) */
                     e->p[0] = P[0]; e->p[1] = P[1] + 20; e->p[2] = P[2]; e->v[0] = (GfRnd(&s) - 0.5f) * 30; e->v[2] = (GfRnd(&s) - 0.5f) * 30; e->v[1] = 90 + 60 * GfRnd(&s);
-                    e->max = e->life = 1.2f + 0.6f * GfRnd(&s); e->size = 18 + 10 * GfRnd(&s); e->water = 8; e->col[0] = 0.75f; e->col[1] = 0.55f; e->col[2] = 0.52f; } }
+                    e->max = e->life = 1.6f + 0.8f * GfRnd(&s); e->size = 45 + 25 * GfRnd(&s); e->water = 8; e->col[0] = 0.75f; e->col[1] = 0.55f; e->col[2] = 0.52f; } }
             else {   /* a sparkler fountain: gold sparks up in a cone, falling; a little white glow at its foot */
                 W3Drop *d = &g_bl[g_blN++];
-                d->p[0] = P[0]; d->p[1] = P[1]; d->p[2] = P[2]; d->v[0] = d->v[1] = d->v[2] = 0; d->max = d->life = 0.03f; d->size = 46 + 14 * GfRnd(&s); d->water = 7;
+                d->p[0] = P[0]; d->p[1] = P[1]; d->p[2] = P[2]; d->v[0] = d->v[1] = d->v[2] = 0; d->max = d->life = 0.03f; d->size = 120 + 30 * GfRnd(&s); d->water = 7;
                 d->col[0] = 1.0f; d->col[1] = 0.85f; d->col[2] = 0.55f;
-                acc[slot] += (float)(dt * (50 + 210 * near1 * near1)); n = (int)acc[slot]; acc[slot] -= n;
-                for (i = 0; i < n && g_blN < BL_N; i++) { W3Drop *e = &g_bl[g_blN++]; float a = GfRnd(&s) * 6.2832f, sp = 40 + 150 * GfRnd(&s), w = GfRnd(&s);
-                    e->p[0] = P[0]; e->p[1] = P[1]; e->p[2] = P[2]; e->v[0] = cosf(a) * sp; e->v[2] = sinf(a) * sp; e->v[1] = 600 + 500 * GfRnd(&s);
-                    e->max = e->life = 0.55f + 0.45f * GfRnd(&s); e->size = 4.5f + 3.5f * GfRnd(&s); e->water = 6;
+                acc[slot] += (float)(dt * (140 + 260 * near1 * near1)); n = (int)acc[slot]; acc[slot] -= n;
+                for (i = 0; i < n && g_blN < BL_N; i++) { W3Drop *e = &g_bl[g_blN++]; float a = GfRnd(&s) * 6.2832f, sp = 80 + 260 * GfRnd(&s), w = GfRnd(&s);
+                    e->p[0] = P[0]; e->p[1] = P[1]; e->p[2] = P[2]; e->v[0] = cosf(a) * sp; e->v[2] = sinf(a) * sp; e->v[1] = 1500 + 1100 * GfRnd(&s);
+                    e->max = e->life = 1.0f + 0.7f * GfRnd(&s); e->size = 10.0f + 7.0f * GfRnd(&s); e->water = 6;
                     e->col[0] = 1.0f; e->col[1] = 0.72f + 0.25f * w; e->col[2] = 0.30f + 0.5f * w * w; } } } } }
 static void W3Blood(int fw, int fh)
 {   static double last = -1; static SDL_Vertex v[BL_N * 4]; static int ix[BL_N * 6]; double now = WxSeconds(); float dt = last < 0 ? 0 : (float)(now - last), F, cx, hy; int i, n = 0;

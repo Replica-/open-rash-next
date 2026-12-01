@@ -5254,10 +5254,34 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             else { q_->laneL = (ln); q_->lanesL = (unsigned char)(((ln) + 255) >> 8); q_->edgeL += d_; q_->laneEdgeL += d_; q_->extL += d_; q_->outerL += d_; q_->profile[0] += d_; q_->profile[4] += d_; q_->profile[8] += d_; q_->wall[0] += d_; q_->wall[1] += d_; } \
             q_->width = q_->laneEdgeR - q_->laneEdgeL; } while (0)
         for (k = k0; k < k1 && k < g_c.n; k++) { RoadPiece *p = &g_c.piece[k];
-            if (k >= ks && k < kj && p->layout == 2) { CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 0, 0); CE_SIDESET(&p->halfB, 0, 0, 0); CE_SIDESET(&p->halfB, 1, 512, 500); n++; }
+            if (k >= ks && k < kj && p->layout == 2) { CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 0, 0); CE_SIDESET(&p->halfB, 0, 0, 0); CE_SIDESET(&p->halfB, 1, 512, 500); n++;
+                if (p->halfA.kind == SEC_OPEN && k < g_ra.next) { RrcExtra *x = &g_ra.ext[k];   /* (a street fork, the City's: no buildings between the carriageways - user note 2026-12-02
+                                                                       "there seems to be a building in the way" - the inner sides open ground, flat at the kerb) */
+                    x->sideKind[0][1] = x->sideKind[1][0] = 2; x->bld[0][1] = x->bld[1][0] = 0; x->walk[0][1] = x->walk[1][0] = 0;
+                    {   int i2; for (i2 = 0; i2 < 3; i2++) { p->halfA.profile[(i2 * 2 + 1) * 2] = p->halfA.outerR + 500 + 1500 * i2; p->halfA.profile[(i2 * 2 + 1) * 2 + 1] = 0;
+                            p->halfB.profile[(i2 * 2) * 2] = p->halfB.outerL - 500 - 1500 * i2; p->halfB.profile[(i2 * 2) * 2 + 1] = 0; } } } }
             else if ((k < ks || k >= kj) && p->layout == 1) { CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 512, 500); n++; } }
 #undef CE_SIDESET
+        if (ks < kj && g_c.piece[ks].halfA.kind == SEC_OPEN) { SampleCells(2, "LAWN", ks, kj - ks, 0, 1, 0, 4); SampleCells(2, "LAWN", ks, kj - ks, 1, 0, 0, 4); g_half = 0; }   /* (the street fork's
+                                                         ground between the carriageways: a lawn - it was bare, black) */
         for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("fork4: %d pieces (%d..%d, split %d, join %d): saved as %s: %d", n, k0, k1, ks, kj, out, SaveRrcTo(out)); }
+    if (getenv("CE_TRAM3") && g_open && g_ra.ext) {   /* "<k0> <k1> <path>": the tram line again (user, 2026-12-02 "make it the same lane please. it looks odd when it changes lanes when theres
+                                         more lanes or less lanes. only alternate sides after each intersection"): pieces k0 .. k1 cleared of TRAM, then painted in the second lane from the
+                                         centre line (on the right lane L + 1, the riders' way; on the left lane L - 2, oncoming) - the same place across the road whatever the outer lanes do -
+                                         changing sides at each junction (C3_JctAt), the rails stopping 3 pieces short of it and starting 3 past it */
+        int k0 = 0, k1 = -1, k, j, side = 0, inJ = 0, nc = 0, np = 0, nj = 0; char out[512] = ""; unsigned tram = RRC_BAND | RRC_GEN | 2u;
+        sscanf(getenv("CE_TRAM3"), "%d %d %511[^\n]", &k0, &k1, out);
+        if (k0 < 0) k0 = 0; if (k1 > g_c.n - 1) k1 = g_c.n - 1; if (k1 > g_ra.next - 1) k1 = g_ra.next - 1;
+        for (k = k0; k <= k1; k++) for (j = 0; j < 8; j++) if (g_ra.ext[k].lane[0][j] == tram) { g_ra.ext[k].lane[0][j] = 0; nc++; }
+        for (k = k0; k <= k1; k++) { const RoadSection *q = &g_c.piece[k].halfA; int L = q->lanesL, R = q->lanesR, nearJ = 0, d;
+            if (C3_JctAt(&g_ra, k) || (q->kind == SEC_OPEN && (q->kindFlags & 0x20))) { if (!inJ) { nj++; side ^= 1; } inJ = 1; continue; }   /* (a junction, or the original's cross street) */
+            inJ = 0;
+            for (d = -3; d <= 3 && !nearJ; d++) if (k + d >= 0 && k + d < g_c.n && (C3_JctAt(&g_ra, k + d) || (g_c.piece[k + d].halfA.kind == SEC_OPEN && (g_c.piece[k + d].halfA.kindFlags & 0x20)))) nearJ = 1;
+            if (nearJ || g_c.piece[k].layout == 2) continue;
+            j = side ? (L >= 2 ? L - 2 : -1) : (R >= 2 ? L + 1 : -1);
+            if (j >= 0 && j < 8) { g_ra.ext[k].lane[0][j] = (unsigned short)tram; np++; } }
+        for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
+        LOG("tram3: %d TRAM lanes cleared (%d..%d), %d painted, sides changed at %d junctions: saved as %s: %d", nc, k0, k1, np, nj, out, out[0] ? SaveRrcTo(out) : -1); }
     if (getenv("CE_TRAM2") && g_open && g_ra.ext) {   /* "<period> <path>": the tram line moved (user, 2026-12-02 City "the tram needs to be on the 2nd lane to the right, alternate sides every
                                          so often so 2nd lane from the left or 2nd lane from the right. make it abruptly end dont try to merge it into nothing"): over the pieces now painted
                                          TRAM (CE_TRAMLANE's line), in turns of <period> pieces - the second lane from the right (the riders' way), then the second from the left (the oncoming
