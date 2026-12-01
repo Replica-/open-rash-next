@@ -1387,6 +1387,52 @@ static void C3_SBDocks(C3Course *c, int k, int sd, double e0, double e1, double 
         C3_PBox(c, k + 3.4, x, w0 + 600, 160, 400, 700, 0xffe0e0e0u); }
     if (!(k & 1)) C3_Lamp(c, k + 0.5, um - sg * 60, qm, qm + 650, 1);   /* the dock lights along the edge */
 }
+/* the City's second bridge (user, 2026-12-02 "in L4 can you put another bridge please but make it a fancy nice city bridge"): a bridge run (as C3_SuspBridge's) past level 3's
+   finish is cable-stayed - one white H pylon at mid span (two tapering legs outside the railings from the water, two cross beams, its top lit), a fan of stay cables each side
+   from the deck's edge every piece up to the pylon, a white girder under each deck edge, ornate lamp posts (a dark green column, two arms, two globes - C3_Lamp) every
+   C3_SBLAMP pieces, the railing lights, the water under the deck and the bay's far shore as the other bridge's */
+#define C3_STAYFROM 3800   /* (the City: runs from here on - level 3's finish 3863) */
+#define C3_STAYTOP 11500.0  /* (the pylon's top above the deck) */
+static void C3_StayBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, const RxAssets *ra, int a, int b)
+{   int sd; double N = b - a, t = a + 0.5 * N, half = N * 0.5, cu[2][2], dh[2][2];
+    const unsigned wht = 0xffeef0f2u, whtD = 0xffc4c8ccu, green = 0xff2c4a24u, globe = 0xffd8f4ffu, under = 0xff50565cu, lens = 0xff8ce0ffu;   /* (ABGR) */
+    for (sd = 0; sd < 2; sd++) { double sg = sd ? 1 : -1; int j = sd ? 10 : 4;
+        cu[sd][0] = r0->u[j] + sg * 160; cu[sd][1] = r1->u[j] + sg * 160; dh[sd][0] = r0->h[j]; dh[sd][1] = r1->h[j];
+        {   float A[3], B[3], C[3], D[3];   /* the girder along the deck's edge, under it */
+            C3_Point(c, k, r0->u[j] + sg * 30, r0->h[j] - 620, A); C3_Point(c, k + 1, r1->u[j] + sg * 30, r1->h[j] - 620, B); C3_Point(c, k + 1, r1->u[j] + sg * 30, r1->h[j] - 10, C); C3_Point(c, k, r0->u[j] + sg * 30, r0->h[j] - 10, D);
+            C3_Quad(c, A, B, C, D, whtD); C3_Quad(c, D, C, B, A, whtD); }
+        if (!g_c3Editor) C3_SBDocks(c, k, sd, r0->u[j], r1->u[j], r0->h[j], r1->h[j]);
+        if (fabs(k + 0.5 - t) > 1.5) {   /* a stay cable: the deck's edge here up to the pylon - the farther out, the higher it meets it (a fan) */
+            double f = fabs(k + 0.5 - t) / half, hp = (dh[sd][0] + dh[sd][1]) * 0.5; if (f > 1) f = 1;
+            C3_SBBeam(c, k + 0.5, (cu[sd][0] + cu[sd][1]) * 0.5, hp + C3_RAILH, t, (cu[sd][0] + cu[sd][1]) * 0.5, hp + 4200 + (C3_STAYTOP - 4800) * f, 16, wht); }
+        if ((k - a + sd * (C3_SBLAMP / 2)) % C3_SBLAMP == 0 && fabs(k + 0.5 - t) > 2.0) {   /* an ornate lamp post on the railing: a column, a crossbar, a globe each way */
+            double u = (r0->u[j] + r1->u[j]) * 0.5 - sg * 40, h = (dh[sd][0] + dh[sd][1]) * 0.5;
+            C3_PBox(c, k + 0.5, u, h, 22, 22, 90, green); C3_PBox(c, k + 0.5, u, h + 90, 11, 11, 860, green); C3_PBox(c, k + 0.5, u, h + 950, 16, 16, 40, green);
+            C3_PBox(c, k + 0.5, u, h + 900, 9, 120, 12, green);
+            C3_PBox(c, k + 0.5, u - 110, h + 912, 26, 26, 52, globe); C3_PBox(c, k + 0.5, u + 110, h + 912, 26, 26, 52, globe); C3_PBox(c, k + 0.5, u, h + 990, 18, 18, 40, globe);
+            C3_Obst(c, k + 0.5, u, 24); C3_Lamp(c, k + 0.5, u - 110, h, h + 930, 0); C3_Lamp(c, k + 0.5, u + 110, h, h + 930, 1); }
+        if (fabs(k + 0.5 - t) > 1.0) {   /* a railing light */
+            double u = (r0->u[j] + r1->u[j]) * 0.5 - sg * 14, h = (dh[sd][0] + dh[sd][1]) * 0.5;
+            C3_PBox(c, k + 0.5, u, h + C3_RAILH - 4, 10, 6, 16, lens); C3_Lamp(c, k + 0.5, u - sg * 6, h, h + C3_RAILH + 4, 1); } }
+    if (r0->hm[0] && r0->hm[1]) {   /* the water under the deck */
+        float A[3], B[3], C[3], D[3], uv[8] = { 0, 1, 8, 1, 8, 0, 0, 0 }; const C3Row *R1 = r1->hm[0] && r1->hm[1] ? r1 : r0;
+        C3_Point(c, k, r0->u[3], r0->hl[0], A); C3_Point(c, k, r0->u[C3_NP - 4], r0->hl[1], B); C3_Point(c, k + 1, r1->u[C3_NP - 4], R1->hl[1], C); C3_Point(c, k + 1, r1->u[3], R1->hl[0], D);
+        C3_QuadTint(c, A, B, C, D, 0xfd8a5a2au, ra ? ra->ground0 + C3_GWATER : -1, uv, 0xfdffffffu); }
+    {   float A[3], B[3], C[3], D[3];   /* the deck's underside */
+        C3_Point(c, k, r0->u[4] - 30, r0->h[4] - 620, A); C3_Point(c, k, r0->u[10] + 30, r0->h[10] - 620, B); C3_Point(c, k + 1, r1->u[10] + 30, r1->h[10] - 620, C); C3_Point(c, k + 1, r1->u[4] - 30, r1->h[4] - 620, D);
+        C3_Quad(c, A, B, C, D, under); C3_Quad(c, D, C, B, A, under); }
+    if (t >= k && t < k + 1) {   /* the pylon */
+        double f = t - k, uL = cu[0][0] + (cu[0][1] - cu[0][0]) * f, uR = cu[1][0] + (cu[1][1] - cu[1][0]) * f, hd = (dh[0][0] + dh[1][0]) * 0.5 + ((dh[0][1] + dh[1][1]) - (dh[0][0] + dh[1][0])) * 0.5 * f;
+        int s2, q;
+        for (sd = 0; sd < 2; sd++) { double u = sd ? uR : uL;
+            for (s2 = 0; s2 < 6; s2++) {   /* the leg in six tapering storeys, from the water to the top */
+                double z0 = -3000 + (C3_STAYTOP + 3400) * s2 / 6.0, z1 = -3000 + (C3_STAYTOP + 3400) * (s2 + 1) / 6.0, w = 300 - 28 * s2;
+                C3_PBox(c, t, u, hd + z0, w, w * 0.8, z1 - z0, s2 & 1 ? wht : 0xffe4e8ecu); }
+            C3_PBox(c, t, u, hd + C3_STAYTOP + 380, 90, 90, 500, wht);   /* its spire */
+            C3_Lamp(c, t, u, hd, hd + C3_STAYTOP + 900, 1);              /* (a light on top) */
+            C3_Obst(c, t, u, 330); }
+        for (q = 0; q < 2; q++) C3_PBox(c, t, (uL + uR) * 0.5, hd + (q ? C3_STAYTOP - 700 : 6400), 230, (uR - uL) * 0.5, q ? 600 : 420, q ? wht : whtD); }   /* the cross beams over the road */
+}
 static void C3_SuspBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, const RxAssets *ra)
 {   int a = k, b = k + 1, sd, q, i; double N, t[2], cu[2][2], dh[2][2];
     const unsigned org = 0xff2c40c8u, orgD = 0xff1e2c8cu, pole = 0xff2a3038u, lens = 0xff8ce0ffu, under = 0xff3a4048u;   /* (ABGR: International Orange, its shade, the lamp posts, the sodium lens, the deck's underside) */
@@ -1394,6 +1440,7 @@ static void C3_SuspBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
     while (a > 0 && k - a < 800 && C3_SBPiece(ra, c, a - 1)) a--;
     while (b < c->n && b - k < 800 && C3_SBPiece(ra, c, b)) b++;   /* (the run: pieces a .. b - 1) */
     if (b - a < C3_SBMIN) return;
+    if (g_c3GroundTrack == 1 && a >= C3_STAYFROM) { C3_StayBridge(c, k, r0, r1, ra, a, b); return; }
     N = b - a; t[0] = a + 0.25 * N; t[1] = a + 0.75 * N;
     for (sd = 0; sd < 2; sd++) { double sg = sd ? 1 : -1; int j = sd ? 10 : 4;
         cu[sd][0] = r0->u[j] + sg * 160; cu[sd][1] = r1->u[j] + sg * 160; dh[sd][0] = r0->h[j]; dh[sd][1] = r1->h[j];   /* (the cable's line: just outside the railing; the deck's height) */
@@ -2134,7 +2181,12 @@ static int C3_BldgStart(int k, int h, int side)
 #define C3_CITYIND1 2840   /*  type buildings please. texture them too") */
 static int C3_FacIndustrial(const RxAssets *ra, int fac)   /* 1 = facade texture fac is one of the City set's industrial fronts (hd\city\FAC40 .. FAC63: corrugated sheds, brick factories, depots) */
 {   const char *nm; if (!ra || fac < ra->gen0 || fac >= ra->gen0 + ra->ngen) return 0;
-    nm = ra->tex[fac].name; return !strncmp(nm, "CITYFC", 6) && atoi(nm + 6) >= 40; }
+    nm = ra->tex[fac].name; return !strncmp(nm, "CITYFC", 6) && atoi(nm + 6) >= 40 && atoi(nm + 6) < 52; }
+static int C3_FacTower(const RxAssets *ra, int fac)   /* 1 = a skyscraper's front (hd\city\FAC52 .. FAC63: glass curtain walls, steel, concrete grids, art deco) */
+{   const char *nm; if (!ra || fac < ra->gen0 || fac >= ra->gen0 + ra->ngen) return 0;
+    nm = ra->tex[fac].name; return !strncmp(nm, "CITYFC", 6) && atoi(nm + 6) >= 52; }
+#define C3_CITYTOW0 4508   /* (the City's level 5 - level 4's finish .. level 5's: skyscrapers only, C3_FacadeVary - user, 2026-12-02 "In L5 there should be skyscrapers as buildings
+                              instead of just buildings") */
 #define C3_CITYSKY1 5417   /* (... to level 5's) */
 static void C3_FacadeVary(const RxAssets *ra, int k, int h, int side, int *fac, double *fh)
 {   unsigned u = (unsigned)((k + side * 3) / 8) * 2654435761u ^ (unsigned)(side * 40503 + h * 977 + 12345);
@@ -2143,10 +2195,14 @@ static void C3_FacadeVary(const RxAssets *ra, int k, int h, int side, int *fac, 
         int b = C3_BldgStart(k, h, side), pb = C3_BldgStart(b - 1, h, side); unsigned v = (unsigned)b * 2654435761u ^ (unsigned)(side * 40503 + h * 977 + 777), w;
         v ^= v >> 15; v *= 2246822519u; v ^= v >> 13;
         w = (unsigned)pb * 2654435761u ^ (unsigned)(side * 40503 + h * 977 + 777); w ^= w >> 15; w *= 2246822519u; w ^= w >> 13;
-        {   static const RxAssets *at; static int g0 = -1, ng = -1, ind[96], nind, oth[96], noth;   /* (the industrial fronts and the others: once per set) */
+        {   static const RxAssets *at; static int g0 = -1, ng = -1, ind[96], nind, oth[96], noth, tow[96], ntow;   /* (the industrial fronts, the skyscrapers and the others: once per set) */
             int f, ia, want;
-            if (at != ra || g0 != ra->gen0 || ng != ra->ngen) { int i; at = ra; g0 = ra->gen0; ng = ra->ngen; nind = noth = 0;
-                for (i = 0; i < ra->ngen && i < 96; i++) { if (C3_FacIndustrial(ra, ra->gen0 + i)) ind[nind++] = i; else oth[noth++] = i; } }
+            if (at != ra || g0 != ra->gen0 || ng != ra->ngen) { int i; at = ra; g0 = ra->gen0; ng = ra->ngen; nind = noth = ntow = 0;
+                for (i = 0; i < ra->ngen && i < 96; i++) { if (C3_FacIndustrial(ra, ra->gen0 + i)) ind[nind++] = i; else if (C3_FacTower(ra, ra->gen0 + i)) tow[ntow++] = i; else oth[noth++] = i; } }
+            if (g_c3GroundTrack == 1 && k >= C3_CITYTOW0 && k <= C3_CITYSKY1 + 40 && ntow > 0) {   /* level 5: a skyscraper - 3 .. 5.2 times the course's height, the farther in the taller */
+                double t = (k - C3_CITYTOW0) / (double)(C3_CITYSKY1 - C3_CITYTOW0); if (t > 1) t = 1; if (t < 0) t = 0;
+                f = tow[(v >> 8) % (unsigned)ntow]; if (ntow > 1 && f == tow[(w >> 8) % (unsigned)ntow]) f = tow[((v >> 8) + 1) % (unsigned)ntow];
+                *fac = ra->gen0 + f; *fh *= 3.0 + 1.2 * t + ((v >> 20) % 100) / 100.0; return; }
             ia = g_c3GroundTrack == 1 && k >= C3_CITYIND0 && k <= C3_CITYIND1 && nind > 0;   /* (level 2: every building industrial - user, 2026-12-02 "for L2 i was expecting
                                                                                                 industrial type buildings only until L3"; elsewhere none) */
             want = ia;
@@ -2682,7 +2738,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
                     C3_Point(c, p, xf + (xb - xf) * tc, top + bump, g[ia][ic]); }
                 for (ia = 0; ia < NA; ia++) for (ic = 0; ic < NC; ic++) C3_Quad(c, g[ia][ic], g[ia][ic + 1], g[ia + 1][ic + 1], g[ia + 1][ic], 0xfaf2f4f8u); } }
     }
-    if (ra->nsign > 0 && tx->shopV > 0 && !C3_FacIndustrial(ra, fac) && pb - pa > 0.4 && C3_Hu(k * 3 + 1, side * 11 + h * 5 + 2) < 0.30) {
+    if (ra->nsign > 0 && tx->shopV > 0 && !C3_FacIndustrial(ra, fac) && !C3_FacTower(ra, fac) && pb - pa > 0.4 && C3_Hu(k * 3 + 1, side * 11 + h * 5 + 2) < 0.30) {
         /* a projecting (blade) sign on about every third piece of a City-set building (CITY_SCENERY.md): upright, square to the facade, from 14 to
            134 units out over the footpath, its foot 30 over the shop line; a dark bracket to the wall at its top.  Both faces (the back one mirrored so the
            lettering reads from either way); vertex alpha 254 like the walls (the shader: its neon tubes / lettering glow at night) */

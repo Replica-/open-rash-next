@@ -4511,6 +4511,20 @@ static void SampleCityBridge(const char *path)
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     LOG("citybridge: pieces %d..%d a bridge over the water (level 1's finish %d)", a, b - 1, g_lvFin[0]);
     if (path) LOG("citybridge: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the City's second bridge (user, 2026-12-02 "in L4 can you put another bridge please but make it a fancy nice city bridge"): pieces a .. b - 1 cleared to open ground
+   (ClearRange: the buildings off, the road kept), both verges BRIDGE, P0 .. past P2 HOLE - the game makes it cable-stayed past level 3's finish (course3d.h C3_StayBridge).
+   CE_CITYBRIDGE2="<a> <b> <path>"; refused on a fork or a junction */
+static void SampleCityBridge2(const char *arg)
+{   int a = 0, b = 0, k, sd; char path[512] = "";
+    sscanf(arg, "%d %d %511[^\n]", &a, &b, path);
+    if (!g_open || a < 1 || b > g_c.n - 1 || b - a < 40) { LOG("citybridge2: bad range %d..%d", a, b); return; }
+    for (k = a - 2; k < b + 2; k++) if (g_c.piece[k].layout == 2 || C3_JctAt(&g_ra, k)) { LOG("citybridge2: piece %d is a fork or a junction - not done", k); return; }
+    g_noRedraw = 1; ClearRange(a, b);
+    for (sd = 0; sd < 2; sd++) { SamplePaint(2, "BRIDGE", a, b - a, 0, sd, 0); SampleCells(2, "CLIFF HOLE", a, b - a, 0, sd, 1, 4); }
+    for (k = a; k < b; k++) BlockSync(k);
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("citybridge2: pieces %d..%d a bridge over the water (level 3's finish %d, level 4's %d)", a, b - 1, g_lvFin[2], g_lvFin[3]);
+    if (path[0]) LOG("citybridge2: saved as %s: %d", path, SaveRrcTo(path)); }
 static void SamplePch(const char *path)
 {   int S = g_c.start, F = g_lvFin[0] > S ? g_lvFin[0] : g_c.n - 1, N = 360, k, votes[2] = { 0, 0 }, sea, n = g_c.n, D = -1, i, f0[5];
     for (k = S; k < F && k < g_c.n; k++) { const RoadSection *s = &g_c.piece[k].halfA; int sd; if (s->kind >= SEC_WALL1 && s->kind <= SEC_WALL_SPLIT) for (sd = 0; sd < 2; sd++) if (s->wall[sd * 3 + 2] < 0) votes[sd]++; }
@@ -5329,6 +5343,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("forks apart: saved as %s: %d", getenv("CE_FORKSEP"), SaveRrcTo(getenv("CE_FORKSEP"))); }
     if (getenv("CE_PENINSULA") && g_open) SamplePeninsula(getenv("CE_PENINSULA"));   /* (the Peninsula built anew, saved there) */
     if (getenv("CE_PCH") && g_open) SamplePch(getenv("CE_PCH"));
+    if (getenv("CE_CITYBRIDGE2") && g_open) SampleCityBridge2(getenv("CE_CITYBRIDGE2"));   /* (the City's level 4: a cable-stayed bridge, saved there) */
     if (getenv("CE_CITYBRIDGE") && g_open) SampleCityBridge(getenv("CE_CITYBRIDGE"));   /* (the City: a bridge past level 1's finish, saved there) */   /* (Pacific Highway: its start a beach, saved there) */
     if (getenv("CE_PCHNOTES") && g_open) SamplePchNotes(getenv("CE_PCHNOTES"));   /* (Pacific Highway: the notes of 2026-11-29, saved there) */
     if (getenv("CE_SIERRA5") && g_open) { int k; SampleSierra5(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("sierra5: saved as %s: %d", getenv("CE_SIERRA5"), SaveRrcTo(getenv("CE_SIERRA5"))); }   /* (the notes of 2026-11-30 02:08 on - saved there) */
