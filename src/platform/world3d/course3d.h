@@ -42,6 +42,7 @@ typedef struct C3Course {
     RxAssets *skRa;             /* C3_BuildRange: the assets (their CEXT: the sides' kinds) for C3_GroundAt */
     int bldKind;                /* the buildings C3_Building is putting up: 0 a street's (C3_Roadside), 1 / 2 on a terrain side from that band (C3_BandBuildings) */
     int skirts;                 /* C3_BuildRange: build the skirts (C3_Skirt) - only the live stretch round the camera, never the whole course */
+    int camOn; double camX, camY, camZ;   /* (the live stretch: where the camera is - C3_Skirt leaves out a far skirt overhead) */
     int skirtCapFrom; double skirtTop;   /* (> 0: from piece skirtCapFrom on, a skirt only where it lies below skirtTop - the live stretch's far part: user, 2026-11-30 Napa "greenish hill terrains have huge holes") */
     int skirtEnd;               /* C3_BuildRange: > 0 = skirts only on the pieces before it (the game's ring: the far part of the one mesh has none, as the course file's had not) */
     int detailEnd;              /* C3_BuildRange: > 0 = small rocks (C3_Rock under 40: pebbles, stones) only on the pieces before it - the live stretch's far part has none (world3d.inc W3Live: the frame rate) */
@@ -1960,6 +1961,16 @@ static void C3_Skirt(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int k
         if (kind >= SEC_WALL1 && kind <= SEC_WALL_SPLIT && s0->wall[side * 3 + 2] < 0) continue;   /* (drop to the sea) */
         if (side) { C3_Point(c, k, r0->u[i], r0->h[i], a); C3_Point(c, k, r0->u[i] + C3_SKIRT, r0->h[i], b); C3_Point(c, k + 1, r1->u[i] + C3_SKIRT, r1->h[i], cc); C3_Point(c, k + 1, r1->u[i], r1->h[i], d); }
         else { C3_Point(c, k, r0->u[i] - C3_SKIRT, r0->h[i], a); C3_Point(c, k, r0->u[i], r0->h[i], b); C3_Point(c, k + 1, r1->u[i], r1->h[i], cc); C3_Point(c, k + 1, r1->u[i] - C3_SKIRT, r1->h[i], d); }
+        if (c->skirtCapFrom > 0 && k >= c->skirtCapFrom && c->camOn) {   /* (the far part, a skirt above the camera reaching back over it - seen from below, a flat sheet across the sky:
+                                                                       a climbing road that bends, its far field at that height out over the lower road behind - Sierra 1871, user 2026-12-01
+                                                                       "a large brown texture in the sky".  Left out where it rises above the eye more than a tenth of its distance) */
+            const float *Q[4] = { a, b, cc, d }; double lo = Q[0][1], dist = 1e30; int e, in = 1, sg = 0;
+            for (e = 0; e < 4; e++) { const float *P = Q[e], *N = Q[(e + 1) & 3]; double ex = N[0] - P[0], ez = N[2] - P[2], px = c->camX - P[0], pz = c->camZ - P[2], l2 = ex * ex + ez * ez, tt, cr, dx, dz;
+                if (P[1] < lo) lo = P[1];
+                cr = ex * pz - ez * px; if (cr != 0) { int s1 = cr > 0 ? 1 : -1; if (!sg) sg = s1; else if (s1 != sg) in = 0; }
+                tt = l2 > 0 ? (px * ex + pz * ez) / l2 : 0; if (tt < 0) tt = 0; if (tt > 1) tt = 1; dx = px - ex * tt; dz = pz - ez * tt; if (dx * dx + dz * dz < dist) dist = dx * dx + dz * dz; }
+            dist = in ? 0 : sqrt(dist);
+            if (lo - c->camY > 200 && lo - c->camY > 0.1 * dist) continue; }
         if (t >= 0 && ra && t < ra->ntex && ra->tex[t].w > 0 && ra->tex[t].h > 0) per = ra->tex[t].w * (c->L / C3_ALONG / ra->tex[t].h);
         q = C3_SKIRT / per;
         if (side) { uv[0] = 0; uv[1] = C3_ALONG; uv[2] = (float)q; uv[3] = C3_ALONG; uv[4] = (float)q; uv[5] = 0; uv[6] = 0; uv[7] = 0; }

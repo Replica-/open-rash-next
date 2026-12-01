@@ -423,6 +423,10 @@ static void W3LiveAhead(int q)
     if (g_w3lo < 0 || !g_w3pm || g_w3pmN != g_w3c.n || !W3LiveCached()) return;
     if (hi > g_w3c.n - 1) hi = g_w3c.n - 1;
     for (k = lo; k < hi && n < 2; k++) { W3PieceMesh *m = &g_w3pm[k]; int sk = W3PieceSk(k, skE, dE); if (!m->ok || m->sk != sk) { W3PieceBuild(k, sk); n++; } } }
+static void W3SkirtCam(int kc)   /* the live stretch's camera for C3_Skirt (a far skirt overhead is left out): the road's centre at the view piece, eye height above it */
+{   const C3Frame *F = g_w3l.frame ? g_w3l.frame : g_w3c.frame;
+    if (!F || kc < 0 || kc > g_w3c.n) { g_w3l.camOn = 0; return; }
+    g_w3l.camOn = 1; g_w3l.camX = F[kc].x; g_w3l.camY = F[kc].y + 150; g_w3l.camZ = F[kc].z; }
 static void W3Live(void)
 {   static C3Batch lb[4096]; static int q; int lo = (g_w3cam.ringBack - g_w3Piece0) >> 8, hi, hiNeed, i, changed = 0, half;
     int vwk = g_vwHold ? (int)ViewerPiece() : -1;   /* the Course Editor's viewer (viewer.inc): the stretch round the piece it looks at, the draw distance both ways - not the held race's ring */
@@ -501,7 +505,7 @@ static void W3Live(void)
     if (g_w3livePend == 2) { g_w3lo = g_w3pendLo; g_w3hi = g_w3pendHi; W3GrassLive(); g_w3livePend = 0; return; }   /* (the third: its grass) */
     if (!changed && g_w3lo >= 0 && W3LiveCached() && !getenv("RR_W3ONESTEP") && (lo != g_w3lo || hiNeed + 2 > g_w3hi)) {   /* a plain step: spread (test switch RR_W3ONESTEP=1: all in one frame) -
                                                                     two pieces' margin at the far end for the two frames it waits */
-        g_w3l.skirtCapFrom = lo + RRW_LIVE + q; { int kc = (g_w3cam.viewPos - g_w3Piece0) >> 8; if (kc < 0) kc = 0; if (kc > g_w3c.n - 1) kc = g_w3c.n - 1; g_w3l.skirtTop = (g_w3l.frame ? g_w3l.frame[kc].y : 0) + 2500; }
+        g_w3l.skirtCapFrom = lo + RRW_LIVE + q; { int kc = (g_w3cam.viewPos - g_w3Piece0) >> 8; if (kc < 0) kc = 0; if (kc > g_w3c.n - 1) kc = g_w3c.n - 1; g_w3l.skirtTop = (g_w3l.frame ? g_w3l.frame[kc].y : 0) + 2500; W3SkirtCam(kc); }
         g_w3l.skirtEnd = getenv("RR_W3SHORTSKIRT") ? lo + RRW_LIVE + q : hi + 2; g_w3l.detailEnd = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q;
         g_w3pendNb = W3LiveBuild(lo, hi, 0, lb, 4096); g_w3pendLo = lo; g_w3pendHi = hi; g_w3livePend = 1; g_w3snb = 0;
         {   static int pr = -1; if (pr < 0) pr = getenv("RR_LIVEPROF") != NULL; if (pr) LOG("liveprof %d..%d: spread step, %d vertices", lo, hi, g_w3l.nv); }
@@ -513,7 +517,7 @@ static void W3Live(void)
         {   int kc = vwk >= 0 ? vwk : (g_w3cam.viewPos - g_w3Piece0) >> 8; if (kc < 0) kc = 0; if (kc > g_w3c.n - 1) kc = g_w3c.n - 1;   /* the skirts: the whole stretch (they stopped RRW_LIVE pieces on -
                                                                      beyond, the hills' cut edges with the sky through them: Napa 4900 .. 5120; the editor's viewer had none round the piece it looks at) -
                                                                      past RRW_LIVE only those below the camera's road + 2500 (one higher is a sheet across the sky) */
-            g_w3l.skirtCapFrom = vwk >= 0 ? 0 : lo + RRW_LIVE + q; g_w3l.skirtTop = (g_w3l.frame ? g_w3l.frame[kc].y : 0) + 2500; }
+            g_w3l.skirtCapFrom = vwk >= 0 ? 0 : lo + RRW_LIVE + q; g_w3l.skirtTop = (g_w3l.frame ? g_w3l.frame[kc].y : 0) + 2500; W3SkirtCam(kc); }
         {   LARGE_INTEGER s0, s1, s2, s3, s4, s5; static int pr = -1; int nbu = 0, k2;
             if (pr < 0) pr = getenv("RR_LIVEPROF") != NULL;   /* (test switch RR_LIVEPROF=1: each step's parts in ms) */
             if (pr && g_w3pm && W3LiveCached()) for (k2 = lo; k2 < hi && k2 < g_w3pmN; k2++) if (!g_w3pm[k2].ok || g_w3pm[k2].sk != W3PieceSk(k2, hi + 2, getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q)) nbu++;
