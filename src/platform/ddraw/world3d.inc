@@ -2068,6 +2068,21 @@ __declspec(dllexport) int __stdcall RR_TramPassLat(int dir) { return (int)(g_w3t
 /* where each sprite polygon is drawn this frame (P: x[4], y[4] frame pixels) and how far away (D; W3Spr.dObj per object) - made before the world pass,
    so the lights (W3Lights: the headlights' cones) start where the bikes are drawn */
 static float *g_w3P; static double *g_w3D; static int g_w3Pcap;
+/* the police in pairs (user, 2026-12-02 "can you increase cops to work in pairs please after L4 in the city. put two at the same time or something"): the game has one police
+   rider (its chase, bust and rankings are all about that one, and at level 5 every rider slot is taken), so in the City past level 4's finish its partner rides beside it -
+   a copy of its polygons one lane over (towards the middle of the road) and a little behind, an object of its own (placed, shaded and casting its shadow as one).
+   Test switch RR_W3COPPAIR=0: none; =1: everywhere */
+#define W3_COPPAIR0 4508   /* (the City's level 4 finish) */
+static void W3CopPair(void)
+{   static int sw = -2; int i, n = g_w3ns, kc = (int)((g_w3cam.viewPos - g_w3Piece0) >> 8);
+    if (sw == -2) { const char *e = getenv("RR_W3COPPAIR"); sw = e && *e ? atoi(e) : -1; }
+    if (sw == 0 || (sw < 0 && (g_c3GroundTrack != 1 || kc < W3_COPPAIR0))) return;
+    for (i = 0; i < n; i++) if (g_w3s[i].kind == RRO_COP && g_w3s[i].objDepth >= 0) {
+        W3Spr c = g_w3s[i]; double cx, ry, sc, du = c.lat > 0 ? -320 : 320; int k;
+        if (g_w3ns == g_w3scap) { int nc = g_w3scap * 2; W3Spr *nw = (W3Spr *)realloc(g_w3s, sizeof(W3Spr) * nc); if (!nw) return; g_w3s = nw; g_w3scap = nc; }
+        if (W3OrigAt(c.objDepth, &cx, &ry, &sc)) for (k = 0; k < 4; k++) c.x[k] += (float)(du * sc);   /* (near the camera the game's own place is used: moved across there too) */
+        c.lat += (float)du; c.objDepth += 0.4f; c.depth += 0.4f; c.id ^= 0x2c0b5a11u;
+        g_w3s[g_w3ns++] = c; } }
 static void W3Place(int w, int h, const float *m, double vp)
 {   float *P; double *D; int i, k; static int mapOff = -1;
     if (mapOff < 0) mapOff = getenv("RR_W3NOMAP") != NULL;   /* test switch: objects where the game put them */
@@ -3000,6 +3015,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         g_w3rowD[g_w3nrow] = (float)cw;   /* clip w = distance along the view direction */
         g_w3rowY[g_w3nrow] = cw > 1 ? (float)((1.0 - cy / cw) * 0.5 * h) : 1e9f;
     }
+    if (g_w3ns) W3CopPair();
     if (g_w3ns) W3Place(w, h, f.vp, vp);   /* where the game's sprites are drawn (the lights below start at them; W3Sprites draws them) */
     /* the game's fades (race start / end) darken its palette: the 3D world follows (its textures are made with the course file's full palette) */
     f.bright = 1.0f; f.useBright = 1;

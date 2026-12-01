@@ -2181,10 +2181,12 @@ static int C3_BldgStart(int k, int h, int side)
 #define C3_CITYIND1 2840   /*  type buildings please. texture them too") */
 static int C3_FacIndustrial(const RxAssets *ra, int fac)   /* 1 = facade texture fac is one of the City set's industrial fronts (hd\city\FAC40 .. FAC63: corrugated sheds, brick factories, depots) */
 {   const char *nm; if (!ra || fac < ra->gen0 || fac >= ra->gen0 + ra->ngen) return 0;
-    nm = ra->tex[fac].name; return !strncmp(nm, "CITYFC", 6) && atoi(nm + 6) >= 40 && atoi(nm + 6) < 52; }
+    nm = ra->tex[fac].name; return !strncmp(nm, "CITYFC", 6) && ((atoi(nm + 6) >= 40 && atoi(nm + 6) < 52) || atoi(nm + 6) >= 64); }   /* (64 .. 71 more factories, 72 .. 79 fast food - user 2026-12-02) */
+static int C3_FacNum(const RxAssets *ra, int fac)   /* the City set's facade number (hd\city\FAC<nn>), -1 for any other texture */
+{   const char *nm; if (!ra || fac < ra->gen0 || fac >= ra->gen0 + ra->ngen) return -1; nm = ra->tex[fac].name; return strncmp(nm, "CITYFC", 6) ? -1 : atoi(nm + 6); }
 static int C3_FacTower(const RxAssets *ra, int fac)   /* 1 = a skyscraper's front (hd\city\FAC52 .. FAC63: glass curtain walls, steel, concrete grids, art deco) */
 {   const char *nm; if (!ra || fac < ra->gen0 || fac >= ra->gen0 + ra->ngen) return 0;
-    nm = ra->tex[fac].name; return !strncmp(nm, "CITYFC", 6) && atoi(nm + 6) >= 52; }
+    nm = ra->tex[fac].name; return !strncmp(nm, "CITYFC", 6) && atoi(nm + 6) >= 52 && atoi(nm + 6) < 64; }
 #define C3_CITYTOW0 4508   /* (the City's level 5 - level 4's finish .. level 5's: skyscrapers only, C3_FacadeVary - user, 2026-12-02 "In L5 there should be skyscrapers as buildings
                               instead of just buildings") */
 #define C3_CITYSKY1 5417   /* (... to level 5's) */
@@ -2751,6 +2753,28 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
             {   double dp = 4.0 / c->L; unsigned br = 0xff303234u;   /* the bracket: a bar from the wall over the sign's top, a stay down to its middle */
                 C3_Point(c, p - dp, xw, y1 + 10, a); C3_Point(c, p - dp, xb, y1 + 10, b); C3_Point(c, p + dp, xb, y1 + 10, cc); C3_Point(c, p + dp, xw, y1 + 10, d); C3_Quad(c, a, b, cc, d, br); C3_Quad(c, d, cc, b, a, br);
                 C3_Point(c, p, xw, y1 + 2, a); C3_Point(c, p, xw, y1 + 12, b); C3_Point(c, p, xb, y1 + 12, cc); C3_Point(c, p, xb, y1 + 2, d); C3_Quad(c, a, b, cc, d, br); C3_Quad(c, d, cc, b, a, br); } } }
+    if (!g_c3Editor && k == C3_BldgStart(k, h, side)) {   /* once a building, on its first piece (user, 2026-12-02 "can you do like factories please and fast food chains, and different
+                                                             types of factories ... the fast food chains need proper logos or signs. the signs need to be fast foody like") */
+        int fn = C3_FacNum(ra, fac); double p = pa + (pb - pa) * 0.5, xw = (x0 + x1) * 0.5, tg = (t0 + t1) * 0.5, out = -sg;
+        if (fn == 41 || fn == 45 || fn == 49 || (fn >= 64 && fn <= 71)) {   /* a factory: a smokestack behind its front - brick, tapering, banded, a dark rim */
+            double u = xw + sg * C3_BLDG * 0.55, y = tg + fh * 0.6, top = tg + fh * (fn >= 64 && (fn & 3) == 1 ? 2.6 : 2.1), r = 95; int s2;
+            unsigned brick = (fn & 3) == 1 && fn >= 64 ? 0xff38383au : 0xff3c4a8au, band = 0xffd8d8d8u, rim = 0xff202022u;   /* (ABGR; a foundry's: soot black) */
+            for (s2 = 0; s2 < 6; s2++) { double z0 = y + (top - y) * s2 / 6.0, z1 = y + (top - y) * (s2 + 1) / 6.0, rr = r * (1 - 0.06 * s2);
+                C3_PBox(c, p, u, z0, rr, rr, z1 - z0, brick); if (s2 == 3) C3_PBox(c, p, u, z1 - 20, rr + 6, rr + 6, 40, band); }
+            C3_PBox(c, p, u, top - 10, r * 0.7 + 14, r * 0.7 + 14, 50, rim); }
+        if (fn >= 72 && fn <= 79 && tx->shopV > 0.2f) {   /* a fast food place: a pole sign by the kerb - two posts, the logo band of its front on a board over the footpath, high */
+            double xp = xw + out * 230, yb = tg + 760, yt = yb + 330, xa = xp - out * 40, xb = xp + out * 620; float a[3], b[3], cc[3], d[3];
+            float v0 = 0.075f, v1 = tx->shopV - 0.105f, uv[8] = { 0, 0, 0, 0, 1, 0, 1, 0 }, ub[8];
+            unsigned post = 0xff8c8a86u;   /* (galvanised grey: black posts near the camera read as huge black bars) */
+            uv[1] = v1; uv[3] = v0; uv[5] = v0; uv[7] = v1;
+            ub[0] = 1; ub[1] = v1; ub[2] = 1; ub[3] = v0; ub[4] = 0; ub[5] = v0; ub[6] = 0; ub[7] = v1;   /* (the back: mirrored, so it reads from either way) */
+            C3_PBox(c, p, xp, tg, 8, 8, yb - tg + 20, post); C3_PBox(c, p, xp + out * 420, tg, 8, 8, yb - tg + 20, post);
+            C3_Point(c, p, xa, yb, a); C3_Point(c, p, xa, yt, b); C3_Point(c, p, xb, yt, cc); C3_Point(c, p, xb, yb, d);
+            C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu); C3_QuadTint(c, d, cc, b, a, 0xffffffffu, fac, ub, 0xfeffffffu);
+            {   double dp = 10.0 / c->L; float e[3], g2[3], f2[3], h2[3];   /* (a frame round the board) */
+                C3_Point(c, p - dp, xa - out * 12, yt, e); C3_Point(c, p - dp, xb + out * 12, yt, g2); C3_Point(c, p + dp, xb + out * 12, yt + 18, f2); C3_Point(c, p + dp, xa - out * 12, yt + 18, h2); C3_Quad(c, e, g2, f2, h2, post); C3_Quad(c, h2, f2, g2, e, post);
+                C3_Point(c, p - dp, xa - out * 12, yb - 18, e); C3_Point(c, p - dp, xb + out * 12, yb - 18, g2); C3_Point(c, p + dp, xb + out * 12, yb, f2); C3_Point(c, p + dp, xa - out * 12, yb, h2); C3_Quad(c, e, g2, f2, h2, post); C3_Quad(c, h2, f2, g2, e, post); }
+            C3_Obst(c, p, xp, 24); C3_Obst(c, p, xp + out * 420, 24); } }
     if (c->recBldg) {   /* (its footprint: its shadow) */
         if (c->nbldg == c->capBldg) { int nc = c->capBldg ? c->capBldg * 2 : 1024; C3Bldg *nb = (C3Bldg *)realloc(c->bldg, sizeof(C3Bldg) * nc); if (nb) { c->bldg = nb; c->capBldg = nc; } }
         if (c->nbldg < c->capBldg) { C3Bldg *B = &c->bldg[c->nbldg++];

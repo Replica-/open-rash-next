@@ -12,7 +12,7 @@ Code:
 
 | File | Size | What |
 |---|---|---|
-| `data/mod/widescreen/hd/city/FAC00..63.png` | 512 x 1024 | a whole building front: cornice at the top, floors, shop front at the bottom. FAC00..35 the mixed City, FAC40..51 industrial (level 2's stretch only, low, no blade signs), FAC52..63 skyscrapers (glass, steel, concrete grid, art deco - level 5's stretch only, 3 to 5 times as tall; facades.py --tow) |
+| `data/mod/widescreen/hd/city/FAC00..79.png` | 512 x 1024 | a whole building front: cornice at the top, floors, shop front at the bottom. FAC00..35 the mixed City, FAC40..51 and 64..79 industrial (level 2's stretch only, low, no blade signs: 64..71 factories - mill, foundry, processing plant, bottling plant - with a 3D smokestack, as the brick factories 41 / 45 / 49; 72..79 fast food - four chains, their logo also on a pole sign by the kerb; facades.py --ind2), FAC52..63 skyscrapers (glass, steel, concrete grid, art deco - level 5's stretch only, 3 to 5 times as tall; facades.py --tow) |
 | `data/mod/widescreen/hd/city/SGN00..31.png` | 256 x 768 | a projecting (blade) sign, three kinds in turn: a word stacked letter by letter (SGN 0, 3, 6 ...), a picture - the shop's symbol with an ornament above and below (1, 4, 7 ...), a picture over a short word (2, 5, 8 ...) - facades.py SIGN_WORDS / SIGN_SYMS, symbol() |
 
 Every facade starts as a **layout** drawn by `facades.py`, which records the floors, a window per bay, the shop front and the sign band. Fooocus then redraws it as a photograph (img2img, denoise **0.66**: real enough, and the windows stay where the layout put them). Signs use denoise **0.38**, so the lettering survives. After the redraw the lettering is copied back from the layout, so the AI can't misspell it.

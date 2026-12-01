@@ -590,20 +590,20 @@ static float C3_StoryBand(const unsigned *px, int w, int h, float shopV)
     if (bestS < 0.45 || !bestP) return 0;
     {   int k = (ys - (int)(0.10 * h)) / bestP; if (k < 1) return 0; return (float)(ys - k * bestP) / h; } }
 static int C3_CityArt(RxAssets *ra, const char *cityDir)
-{   static unsigned *px[96]; static int pk[96], n = -1; static float sv[96]; static char at[520]; char p[520]; int k, i;
+{   static unsigned *px[128]; static int pk[128], n = -1; static float sv[128]; static char at[520]; char p[520]; int k, i;
     ra->gen0 = ra->sign0 = ra->ntex; ra->ngen = ra->nsign = 0;
     if (!cityDir || !cityDir[0]) return 0;
     if (n < 0 || strcmp(at, cityDir)) {
         for (i = 0; i < n; i++) free(px[i]); n = 0; strncpy(at, cityDir, sizeof at - 1);
-        for (k = 0; k < 96 && n < 96; k++) { int kind = k >= 64, j = kind ? k - 64 : k; unsigned *q;   /* (the facades, then the signs) */
+        for (k = 0; k < 112 && n < 128; k++) { int kind = k >= 80, j = kind ? k - 80 : k; unsigned *q;   /* (the facades FAC00 .. 79, then the signs SGN00 .. 31) */
             if (kind && j >= 32) break;
             _snprintf(p, sizeof p - 1, "%s\\%s%02d.png", cityDir, kind ? "SGN" : "FAC", j); p[sizeof p - 1] = 0;
             if (!(q = C3G_LoadPng(p, kind ? 256 : 512, kind ? 768 : 1024))) continue;
             px[n] = q; sv[n] = kind || (q[1] >> 24) != 0xFE ? 0 : C3_StoryBand(q, 512, 1024, (q[1] & 0xff) / 255.0f); pk[n++] = k; } }
-    for (i = 0; i < n && ra->ntex < 8192; i++) { int kind = pk[i] >= 64; RxTex *x;
+    for (i = 0; i < n && ra->ntex < 8192; i++) { int kind = pk[i] >= 80; RxTex *x;
         if (kind && !ra->nsign) ra->sign0 = ra->ntex;
         x = &ra->tex[ra->ntex++]; memset(x, 0, sizeof *x);
-        _snprintf(x->name, sizeof x->name, "%s%02d", kind ? "CITYSG" : "CITYFC", kind ? pk[i] - 64 : pk[i]); x->name[8] = 0; x->w = kind ? 256 : 512; x->h = kind ? 768 : 1024; x->gen = px[i]; x->gpu = -1;
+        _snprintf(x->name, sizeof x->name, "%s%02d", kind ? "CITYSG" : "CITYFC", kind ? pk[i] - 80 : pk[i]); x->name[8] = 0; x->w = kind ? 256 : 512; x->h = kind ? 768 : 1024; x->gen = px[i]; x->gpu = -1;
         if (kind) { x->key = 1; ra->nsign++; }
         else { x->facade = 1; x->shopV = (px[i][1] >> 24) == 0xFE ? (px[i][1] & 0xff) / 255.0f : 0.8f; x->storyV = sv[i]; ra->ngen++; } }
     if (!ra->nsign) ra->sign0 = ra->ntex;
