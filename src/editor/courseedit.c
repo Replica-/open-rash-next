@@ -4466,6 +4466,17 @@ static void SampleHillsBehind(int k0, int n, int sd)   /* behind a beach's house
     TerrBegin(); for (k = k0; k < k0 + n && k < g_c.n; k++) if (g_c.piece[k].layout != 2 && TerrRec(k)) { double t = k * 0.045, hh = 700 + 550 * sin(t) + 300 * sin(t * 2.7 + 1.3);
         if (hh < 250) hh = 250; VtxAdd(k, sd, 3, (int)(hh * 0.35)); VtxAdd(k, sd, 4, (int)hh); BlockSync(k); } TerrEnd();
     LOG("hills: %d..%d side %d - dunes %d, low cliff %d", k0, k0 + n, sd, a, b); }
+/* the Sierra at 953, right (user, 2026-12-01 "make a hill of the p4 in this part please just raise it enough so there doesnt look like a weird absent gap, if there is a gap
+   put grass there" - "P3 sorry and beyond"): the flat lawn out to the sky made a grass hill - P1 a little, P2 up (P3 and the ground beyond go on at P2's height), easing in
+   over 14 pieces and out over 16, rolling a little; P1 .. P3 the course's grass (CE_HILL953 = the path to save to; NOT idempotent: it raises again each run) */
+static void SampleHill953(void)
+{   int k, k0 = 938, k1 = 1012, n = 0;
+    SampleCells(2, "original", k0, k1 - k0, 0, 1, 2, 4);
+    TerrBegin(); for (k = k0; k < k1 && k < g_c.n; k++) if (g_c.piece[k].layout != 2 && TerrRec(k)) {
+        double a = (k - k0) / 14.0, b = (k1 - k) / 16.0, e = a < 1 ? a : b < 1 ? b : 1, hg;
+        e = e * e * (3 - 2 * e); hg = e * (0.85 + 0.15 * sin((k - k0) * 0.17));
+        VtxAdd(k, 1, 3, (int)(420 * hg)); VtxAdd(k, 1, 4, (int)(1500 * hg)); BlockSync(k); n++; }
+    TerrEnd(); LOG("hill953: %d pieces raised (%d..%d right)", n, k0, k1); }
 static void SamplePchNotes(const char *path)
 {   static const int town[3][2] = { { 936, 1014 }, { 1062, 1274 }, { 1712, 1902 } };
     int S = g_c.start, k0 = S - 40 > 0 ? S - 40 : 0, k1 = k0, t, j, nt = 0, nj = 0;
@@ -5291,6 +5302,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             for (i = 0; i < 2; i++) { a->shoulderW[i] = b->shoulderW[i]; a->shoulderH[i] = b->shoulderH[i]; }
             for (i = 0; i < 6; i++) a->wall[i] = b->wall[i]; }
         for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("startsides: %d sides from piece %d: saved as %s: %d", n, g_c.start, getenv("CE_STARTSIDES"), SaveRrcTo(getenv("CE_STARTSIDES"))); }
+    if (getenv("CE_HILL953") && g_open) { int k; SampleHill953(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("hill953: saved as %s: %d", getenv("CE_HILL953"), SaveRrcTo(getenv("CE_HILL953"))); }   /* (Sierra 953's grass hill - saved there; NOT idempotent) */
     if (getenv("CE_TIDY") && g_open) { int k; SampleTidy(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("tidy: saved as %s: %d", getenv("CE_TIDY"), SaveRrcTo(getenv("CE_TIDY"))); }   /* (the notes' tidy on the saved course) */
     if (getenv("CE_FORKSEP1") && g_open) { int at = -1, a, b, k; double want = 0; char path[MAX_PATH] = "";   /* ("<piece> <distance> <path>": the fork over that piece's B further from A, saved there -
                                                                      user note 2026-11-29 "Separate these fork paths mroe please they are way too close") */
