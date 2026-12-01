@@ -5245,6 +5245,28 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_MTNFILL") && g_open && g_lvFin[2] > 0 && g_lvFin[3] > g_lvFin[2] && g_lvFin[4] > g_lvFin[3]) { int k; SampleMountainFill(g_lvFin[2], g_lvFin[3], g_lvFin[4]); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
         LOG("mountain fill: saved as %s: %d", getenv("CE_MTNFILL"), SaveRrcTo(getenv("CE_MTNFILL"))); }   /* (the saved course's mountain: cliffs joined, firs, narrow shelves - saved there; NOT idempotent: the firs' dice paint over) */
     if (getenv("CE_REDSTART") && g_open) { int k; SampleRedwoodStart(0, g_c.start); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("redstart: saved as %s: %d", getenv("CE_REDSTART"), SaveRrcTo(getenv("CE_REDSTART"))); }   /* (the redwoods from piece 0 to the start: the pieces behind the grid were bare - user, 2026-11-29 "the first segment i think it has holes in the map") */
+    if (getenv("CE_TRACKFORKS") && g_open) {   /* "<path>": the track's own forks made the editor's, as Sierra's (user note 2026-12-02 City 2983: "it doesnt curve off properly ... it needs to
+                                         work properly in the game ... sierra nevada is a good example"): True 3D races only the editor's forks (the track's own: forks off, road A alone - and
+                                         the editor drew the original's B beside A, a building on it).  Each run of the track's split pieces: B's lanes back on A, the split taken out, the
+                                         track's forks off (g_optNoTrackForks: road\course_edit.c CeUnsplitTrack), then forked again here (PlanForkRange: B turning off A and back, the lanes
+                                         divided), levelled, B swung 4000 clear of A (SampleForkSeparate); on a street the inner sides open lawn, no buildings between the roads */
+        int k, a = -1, nf = 0; char m[200];
+        for (k = 0; k <= g_c.n; k++) { int tf = k < g_c.n && g_c.piece[k].layout == 2 && !PlanNewFork(k);
+            if (tf && a < 0) a = k;
+            if (!tf && a >= 0) { int e = k, i, ok = 0, ks;
+                for (i = a; i < e; i++) { PlanForkMerge(&g_c.piece[i]); g_c.piece[i].layout = 0; if (g_orig) g_orig[i].layout = 0; }
+                for (ks = a; ks < a + 20 && !ok; ks++) ok = PlanForkRange(ks, e);
+                ks--;
+                if (ok) { int street = g_c.piece[ks].halfA.kind == SEC_OPEN;
+                    PlanFlattenAt(ks + (e - ks) / 2); C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame;
+                    g_noRedraw = 1; SampleForkSeparate(ks, e - 1, 4000); g_noRedraw = 0;
+                    if (street && g_ra.ext) { for (i = ks; i < e && i < g_ra.next; i++) { RrcExtra *x = &g_ra.ext[i]; x->sideKind[0][1] = x->sideKind[1][0] = 2; x->bld[0][1] = x->bld[1][0] = 0; x->walk[0][1] = x->walk[1][0] = 0; }
+                        SampleCells(2, "LAWN", ks, e - ks, 0, 1, 0, 4); SampleCells(2, "LAWN", ks, e - ks, 1, 0, 0, 4); g_half = 0; }
+                    nf++; }
+                sprintf(m, "trackforks: the track's fork %d..%d made the editor's from %d: %s", a, e - 1, ks, ok ? "yes" : g_status); LOG("%s", m); a = -1; } }
+        g_optNoTrackForks = 1;
+        for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
+        LOG("trackforks: %d made: saved as %s: %d", nf, getenv("CE_TRACKFORKS"), SaveRrcTo(getenv("CE_TRACKFORKS"))); }
     if (getenv("CE_FORK4") && g_open) {   /* "<k0> <split> <join> <k1> <path>": a four-lane road into the fork at <split>, each carriageway two lanes (A left of the centre line, B right)
                                              to the join, four lanes again from it to k1 - user note 2026-11-30 (Sierra fork 2594) "just keep it four lanes and split the road with two lanes left
                                              and two lanes right on the fork".  A side's lanes set and its edge moved; its lane lines, verge, profile points and walls moved with the edge */
