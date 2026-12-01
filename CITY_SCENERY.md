@@ -13,7 +13,7 @@ Code:
 | File | Size | What |
 |---|---|---|
 | `data/mod/widescreen/hd/city/FAC00..63.png` | 512 x 1024 | a whole building front: cornice at the top, floors, shop front at the bottom |
-| `data/mod/widescreen/hd/city/SGN00..31.png` | 256 x 768 | a projecting (blade) sign, the word stacked letter by letter |
+| `data/mod/widescreen/hd/city/SGN00..31.png` | 256 x 768 | a projecting (blade) sign, three kinds in turn: a word stacked letter by letter (SGN 0, 3, 6 ...), a picture - the shop's symbol with an ornament above and below (1, 4, 7 ...), a picture over a short word (2, 5, 8 ...) - facades.py SIGN_WORDS / SIGN_SYMS, symbol() |
 
 Every facade starts as a **layout** drawn by `facades.py`, which records the floors, a window per bay, the shop front and the sign band. Fooocus then redraws it as a photograph (img2img, denoise **0.66**: real enough, and the windows stay where the layout put them). Signs use denoise **0.38**, so the lettering survives. After the redraw the lettering is copied back from the layout, so the AI can't misspell it.
 
