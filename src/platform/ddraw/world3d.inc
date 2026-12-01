@@ -30,7 +30,7 @@ static char g_w3meshTag[24];   /* on the segment tracker line (W3MeshTag) */
 static int g_w3compiled;   /* this race: 1 = the compiled mesh (cut each frame: W3StaticCut), 0 = built on the fly (the static mesh + the live stretch, W3Live) */
 /* g_w3fork (declared in gpuscene.inc): 1 = forks off, every split is the left road A only (True 3D, a course without the Course Editor's forks), 0 = both roads */
 static int g_w3off, g_w3offB, g_w3camB;   /* g_w3camB: the camera follows B (W3Track; the game keeps its half flag on B long after B has rejoined A); the game's road position + g_w3off pieces = the file's piece on road A (g_w3offB: on road B) (W3Track) */
-static int g_w3On, g_w3Init, g_w3FadeIn; static void W3StartPal(Pal *p); static int g_w3Piece0;
+static int g_w3On, g_w3Init, g_w3FadeIn; static void W3StartPal(Pal *p); static int W3GroundY(float x, float z, int k0, unsigned stamp, float *y); static int g_w3Piece0;
 /* the game asks which carriageway every rider must take at a split (race/physics.c): 1 = A, 0 = their own choice (the original) */
 __declspec(dllexport) int __stdcall RR_ForkPick(void) { return g_w3On ? g_w3fork : 0; }
 static int g_w3forkWant;   /* (the course has the Course Editor's forks: True 3D with forks on - road\course_edit.c CeForksTell, before RR_World3DLoad) */
@@ -2133,11 +2133,15 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
         fw[0] = -wf->right[2]; fw[1] = 0; fw[2] = wf->right[0];
         sd[0] = -(fw[0] * cosf(bear) + wf->right[0] * sinf(bear)); sd[2] = -(fw[2] * cosf(bear) + wf->right[2] * sinf(bear));   /* (away from the sun) */
         for (i = 0; i < g_w3ns && op > 0.01f; i++) {
-            const W3Spr *s = &g_w3s[i]; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; int tex, j; double d; float foot = 1e30f, wp[4][3];
+            const W3Spr *s = &g_w3s[i]; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; int tex, j; double d; float foot = 1e30f, wp[4][3], fx = 0, fz = 0;
             if (!(s->kind == RRO_RIDER || s->kind == RRO_PLAYER || s->kind == RRO_COP) || !s->t || W3IsGameShadow(s)) continue;
             d = s->dObj > 30 ? s->dObj : 30;
             for (j = 0; j < g_w3ns; j++) if (g_w3s[j].id == s->id && !W3IsGameShadow(&g_w3s[j])) for (k = 0; k < 4; k++) {   /* the foot: the object's lowest point */
-                float q[3]; W3Unproj(wf, P[8 * j + k], P[8 * j + 4 + k], d, q); if (q[1] < foot) foot = q[1]; }
+                float q[3]; W3Unproj(wf, P[8 * j + k], P[8 * j + 4 + k], d, q); if (q[1] < foot) foot = q[1]; if (q[1] <= foot) { fx = q[0]; fz = q[2]; } }
+            {   /* the ground under the foot: a bike in the air (a jump off a crest) casts its shadow on the road below, not at its wheels' height (user, 2026-12-01 "when
+                   the bike is in the air the shadow follows it") - its height over the ground also stretches the shadow away from the sun */
+                float gy; int kc = (int)((g_w3cam.viewPos - g_w3Piece0) >> 8) + (int)(d / g_w3c.L);
+                if (foot < 1e29f && W3GroundY(fx, fz, kc, (unsigned)g_gpuFrame, &gy) && gy < foot) foot = gy; }
             for (k = 0; k < 4; k++) { float hh; W3Unproj(wf, P[8 * i + k], P[8 * i + 4 + k], d, wp[k]); hh = wp[k][1] - foot; if (hh < 0) hh = 0;
                 wp[k][0] += sd[0] * hh * len; wp[k][2] += sd[2] * hh * len; wp[k][1] = foot + 3; }
             tex = R3_External(&g_w3r, (ID3D11Texture2D *)SDL_GetPointerProperty(SDL_GetTextureProperties(s->t), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, NULL));

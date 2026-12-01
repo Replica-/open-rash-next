@@ -97,16 +97,19 @@ static DWORD *GpuHalve(const DWORD *s,int w,int h,int *ow,int *oh)
         d[y*nw+x]=((DWORD)(a/n)<<24)|((DWORD)r<<16)|((DWORD)g<<8)|(DWORD)b; }
     *ow=nw; *oh=nh; return d; }
 /* which of its family's pictures a traffic car shows (cv: 0 = the original, 1..nv = the variants, hdtex.inc HdCarVariants) and in which paint
-   (cc: 0 = its own, 1..GC_NCOL = g_gcCol) - chosen at random when the car first shows (its record, RrGpuQuad.objId; a record seen again after a
-   gap is a new car), kept while it stays in sight.  Two cars in five keep their own paint */
+   (cc: 0 = its own, 1..GC_NCOL = g_gcCol) - chosen at random when the car first shows (its record, RrGpuQuad.objId, and the vehicle spawned
+   in it), kept until the record holds another vehicle.  Two cars in five keep their own paint */
 #define GC_NCOL 14
 static void GpuCarPick(unsigned id, int nv, int *cv, int *cc)
-{   static struct { unsigned id, last, r; } t[96]; static unsigned seq = 0x9e3779b9u; int i, old = 0; unsigned r;
-    for (i = 0; i < 96; i++) if (t[i].id == id && t[i].last + 90 >= (unsigned)g_gpuFrame) break;
-    if (i < 96) { t[i].last = g_gpuFrame; r = t[i].r; }
-    else { for (i = 1; i < 96; i++) if (t[i].last < t[old].last) old = i;
+{   /* (a car is its record and the vehicle it was spawned as - record +0x1fc, road\road_features.c: kept for as long as the record holds that vehicle.  It had
+       been "a record not drawn for 90 scenes is a new car": at the edge of the draw distance, behind a truck, or at a high frame rate (90 scenes = 0.4 s at 250 fps)
+       a car dropped out of sight for a moment and came back in another paint - user, 2026-12-01 "some of the cars in the city are randomly changing colours") */
+    static struct { unsigned id, last, r; int var; } t[128]; static unsigned seq = 0x9e3779b9u; int i, old = 0, var = id ? *(const signed char *)((const char *)(size_t)id + 0x1fc) : 0; unsigned r;
+    for (i = 0; i < 128; i++) if (t[i].id == id && t[i].var == var && t[i].last) break;
+    if (i < 128) { t[i].last = g_gpuFrame ? g_gpuFrame : 1; r = t[i].r; }
+    else { for (i = 1; i < 128; i++) if (t[i].last < t[old].last) old = i;   /* (the one seen longest ago makes way) */
         seq = seq * 1664525u + 1013904223u ^ id * 2654435761u ^ (unsigned)g_gpuFrame; seq = seq * 1664525u + 1013904223u;
-        t[old].id = id; t[old].last = g_gpuFrame; t[old].r = r = seq; }
+        t[old].id = id; t[old].var = var; t[old].last = g_gpuFrame ? g_gpuFrame : 1; t[old].r = r = seq; }
     *cv = (int)((r >> 4) % (unsigned)(nv + 1));
     *cc = ((r >> 12) % 100u) < 40u ? 0 : 1 + (int)((r >> 20) % GC_NCOL);
     {   static int force = -1; if (force < 0) { const char *e = getenv("RR_CARPAINT"); force = e && *e ? atoi(e) : 0; }   /* test switch RR_CARPAINT=<1..14>: every car in that paint, its family's original picture */
