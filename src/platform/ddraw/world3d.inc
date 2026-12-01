@@ -415,7 +415,9 @@ static int W3LiveBuild(int lo, int hi, int changed, C3Batch *out, int max)   /* 
 /* between steps: the pieces the next step needs (new to the stretch, or their skirts / small rocks changing) built in advance, two a frame - the step then only
    puts the stretch together */
 static void W3LiveAhead(int q)
-{   int k, n = 0, lo = g_w3lo + q, hi = g_w3hi + q, skE = lo + RRW_LIVE + q, dE = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q;
+{   int k, n = 0, lo = g_w3lo + q, hi = g_w3hi + q, skE = getenv("RR_W3SHORTSKIRT") ? lo + RRW_LIVE + q : hi + 2, dE = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q;   /* (skE as the step's
+                                                                    skirtEnd, W3Live: it was still the short-skirt rule after 2026-11-30 - pieces were built ahead without their skirts,
+                                                                    then 70 .. 155 of them again at the step, an 11 .. 50 ms hitch every 8 pieces) */
     if (g_w3lo < 0 || !g_w3pm || g_w3pmN != g_w3c.n || !W3LiveCached()) return;
     if (hi > g_w3c.n - 1) hi = g_w3c.n - 1;
     for (k = lo; k < hi && n < 2; k++) { W3PieceMesh *m = &g_w3pm[k]; int sk = W3PieceSk(k, skE, dE); if (!m->ok || m->sk != sk) { W3PieceBuild(k, sk); n++; } } }
@@ -499,10 +501,20 @@ static void W3Live(void)
                                                                      beyond, the hills' cut edges with the sky through them: Napa 4900 .. 5120; the editor's viewer had none round the piece it looks at) -
                                                                      past RRW_LIVE only those below the camera's road + 2500 (one higher is a sheet across the sky) */
             g_w3l.skirtCapFrom = vwk >= 0 ? 0 : lo + RRW_LIVE + q; g_w3l.skirtTop = (g_w3l.frame ? g_w3l.frame[kc].y : 0) + 2500; }
+        {   LARGE_INTEGER s0, s1, s2, s3, s4, s5; static int pr = -1; int nbu = 0, k2;
+            if (pr < 0) pr = getenv("RR_LIVEPROF") != NULL;   /* (test switch RR_LIVEPROF=1: each step's parts in ms) */
+            if (pr && g_w3pm && W3LiveCached()) for (k2 = lo; k2 < hi && k2 < g_w3pmN; k2++) if (!g_w3pm[k2].ok || g_w3pm[k2].sk != W3PieceSk(k2, hi + 2, getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q)) nbu++;
+            QueryPerformanceCounter(&s0);
         g_w3l.skirtEnd = getenv("RR_W3SHORTSKIRT") ? lo + RRW_LIVE + q : hi + 2; g_w3l.detailEnd = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q; nb = W3LiveBuild(lo, hi, changed, lb, 4096);
+            QueryPerformanceCounter(&s1);
         W3GpuBatches(lb, nb, g_w3lb); g_w3lnb = nb;
-        W3HydHideLive(); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv);   /* (broken hydrants stay gone) */
+        W3HydHideLive(); QueryPerformanceCounter(&s2); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv);   /* (broken hydrants stay gone) */
+            QueryPerformanceCounter(&s3);
         g_w3lo = lo; g_w3hi = hi; W3GrassLive();   /* (grass on the live ground) */
+            QueryPerformanceCounter(&s4); s5 = s4;
+            if (pr) { LARGE_INTEGER f; double m; QueryPerformanceFrequency(&f); m = f.QuadPart / 1000.0;
+                LOG("liveprof %d..%d: build %.2f (%d pieces new, changed %d) hydrants %.2f upload %.2f grass %.2f ms, %d vertices", lo, hi, (s1.QuadPart - s0.QuadPart) / m, nbu, changed,
+                    (s2.QuadPart - s1.QuadPart) / m, (s3.QuadPart - s2.QuadPart) / m, (s4.QuadPart - s3.QuadPart) / m, g_w3l.nv); } (void)s5; }
         g_w3snb = 0;   /* (no static batches: the one mesh reaches the draw distance - above) */
         QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq); sum += (double)(t1.QuadPart - t0.QuadPart) / fq.QuadPart; nr++;
         if (changed) nch++;
