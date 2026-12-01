@@ -3777,9 +3777,11 @@ static void C3_CliffCap(C3Course *c, int k, int h, const RoadSection *s0, const 
         for (q = 0; q < 2; q++) { float P[4][3], uv[8]; double a0 = uo[q][0], a1 = uo[q][1], b0 = uo[q + 1][0], b1 = uo[q + 1][1], ga0 = ho[q][0], ga1 = ho[q][1], gb0 = ho[q + 1][0], gb1 = ho[q + 1][1];
             if (sd == 0) { double tt; tt = a0; a0 = b0; b0 = tt; tt = a1; a1 = b1; b1 = tt; tt = ga0; ga0 = gb0; gb0 = tt; tt = ga1; ga1 = gb1; gb1 = tt; }   /* (the lower lateral first: facing up) */
             C3_Point(c, k, a0, ga0, P[0]); C3_Point(c, k, b0, gb0, P[1]); C3_Point(c, k + 1, b1, gb1, P[2]); C3_Point(c, k + 1, a1, ga1, P[3]);
-            uv[0] = (float)(a0 / 512); uv[1] = (float)(k * c->L / 512); uv[2] = (float)(b0 / 512); uv[3] = uv[1];
-            uv[4] = (float)(b1 / 512); uv[5] = (float)((k + 1) * c->L / 512); uv[6] = (float)(a1 / 512); uv[7] = uv[5];
-            C3_QuadTint(c, P[0], P[1], P[2], P[3], 0xffffffffu, ra->ground0 + C3_GDUFF, uv, 0xffffffffu); }
+            {   double per = q ? C3_ROCKPER : 512;   /* (the rise beyond the rim: the cliff's rock, as the mountain going on - it had been the forest floor too, a flat brown
+                                                     wall against the sky from the road: user, 2026-12-01 "an incorrect texture in the sky it was brown") */
+                uv[0] = (float)(a0 / per); uv[1] = (float)(k * c->L / per); uv[2] = (float)(b0 / per); uv[3] = uv[1];
+                uv[4] = (float)(b1 / per); uv[5] = (float)((k + 1) * c->L / per); uv[6] = (float)(a1 / per); uv[7] = uv[5];
+                C3_QuadTint(c, P[0], P[1], P[2], P[3], 0xffffffffu, ra->ground0 + (q && ra->nground > C3_GCLIFF ? C3_GCLIFF : C3_GDUFF), uv, 0xffffffffu); } }
         if (ra->nground > C3_GFOREST && ra->groundTree[C3_GFOREST] && rise[0] > 300) { int tt = ra->groundTree[C3_GFOREST] - 1; const RxTex *tx = &ra->tex[tt];   /* (firs on the rim) */
             C3_GroundTrees(c, k, ua[0] + sg * 120, ua[0] + sg * 1400, ho[0][0] + 20, ho[1][0], ua[1] + sg * 120, ua[1] + sg * 1400, ho[0][1] + 20, ho[1][1], tt, C3_GFOREST, tx->h > 0 ? (double)tx->w / tx->h : 0.5); } } }
 static void C3_BuildRange(C3Course *c, int k0, int k1, RxAssets *ra)
