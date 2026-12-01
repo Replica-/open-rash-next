@@ -2042,6 +2042,14 @@ __declspec(dllexport) int __stdcall RR_TramAt(unsigned pos, int lat)
     if (!g_w3On) return 0;
     for (i = 0; i < g_w3ntm; i++) if (fabs(q - g_w3tm[i].mid) < W3_TRAML / g_w3c.L * 0.5 && fabs(lat - g_w3tm[i].u) < W3_TRAMW * 0.5 + 30) { LOG("world3d: the player rode into a tram at %.2f", q); return 1; }
     return 0; }
+/* where a rider knocked off by a tram lands (user, 2026-12-02 "they cant fall inside it they should fall by the side of it"): the lateral just outside the tram that point is in or
+   against (its nearer side, 90 clear of its wall); lat itself when it is in none - race\player_control.c */
+__declspec(dllexport) int __stdcall RR_TramSide(unsigned pos, int lat)
+{   double q = ((double)pos - g_w3Piece0) / 256.0; int i;
+    if (!g_w3On) return lat;
+    for (i = 0; i < g_w3ntm; i++) if (fabs(q - g_w3tm[i].mid) < W3_TRAML / g_w3c.L * 0.5 + 0.3 && fabs(lat - g_w3tm[i].u) < W3_TRAMW * 0.5 + 90) {
+        double e = W3_TRAMW * 0.5 + 90; return (int)(lat < g_w3tm[i].u ? g_w3tm[i].u - e : g_w3tm[i].u + e); }
+    return lat; }
 /* the traffic behind a tram (user, 2026-11-21: "cars need to follow the tram not intercept with it ... when a car is in the same lane as a tram it has to wait behind it while
    it moves"): RR_TramAhead(road position, lateral, &rear, &dir) = 1 when a tram in that lane is ahead (the way its lane goes, *dir +1 / -1) within 40 pieces - *rear its rear's
    road position (24.8, as the game's): race\physics.c keeps a traffic car's move short of it */
@@ -2148,7 +2156,10 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
             {   /* the ground under the foot: a bike in the air (a jump off a crest) casts its shadow on the road below, not at its wheels' height (user, 2026-12-01 "when
                    the bike is in the air the shadow follows it") - its height over the ground also stretches the shadow away from the sun */
                 float gy; int kc = (int)((g_w3cam.viewPos - g_w3Piece0) >> 8) + (int)(d / g_w3c.L);
-                if (foot < 1e29f && W3GroundY(fx, fz, kc, (unsigned)g_gpuFrame, &gy) && gy < foot) foot = gy; }
+                if (foot < 1e29f && W3GroundY(fx, fz, kc, (unsigned)g_gpuFrame, &gy) && foot - gy > 60) foot = gy + 16; }   /* (only a bike off the ground - its wheels more than 60 up:
+                                                     the cross-section's height is ~15 under the road as drawn, so on the road the shadow stays at the wheels, as it was - laid on the
+                                                     ground it sank under the road and the bikes looked to float, user 2026-12-02 "the bike is floating really high"; in the air it lies
+                                                     16 over the ground) */
             for (k = 0; k < 4; k++) { float hh; W3Unproj(wf, P[8 * i + k], P[8 * i + 4 + k], d, wp[k]); hh = wp[k][1] - foot; if (hh < 0) hh = 0;
                 wp[k][0] += sd[0] * hh * len; wp[k][2] += sd[2] * hh * len; wp[k][1] = foot + 3; }
             tex = R3_External(&g_w3r, (ID3D11Texture2D *)SDL_GetPointerProperty(SDL_GetTextureProperties(s->t), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, NULL));

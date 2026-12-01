@@ -61,10 +61,17 @@ void __fastcall rr_PlayerControlTick(int self)
     /* (the trams and the speed bumps before the demo / race-state return: the riders the computer drives in the tests (Demo Mode) meet them too) */
     if (rec_sndPlayerEngine.g_raceState == 1) {   /* a tram (the Course Editor's TRAM lanes; the ddraw shim's world3d.inc moves and draws them): solid - riding into one crashes the player (as into a
            car; user, 2026-11-20 "do the 3 above" - the tram made solid) */
-        static int (__stdcall *tramAt)(unsigned, int); static int looked;
-        if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); tramAt = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_TramAt") : 0; looked = 1; }
+        static int (__stdcall *tramAt)(unsigned, int), (__stdcall *tramSide)(unsigned, int); static int looked;
+        if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); tramAt = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_TramAt") : 0;
+            tramSide = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_TramSide") : 0; looked = 1; }
         if (tramAt && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && tramAt((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) {
-            int fly[3] = { (int)0xffffff00, 0, 0x700 }, bike[3] = { 0, 0, 0x400 }; RRF_RiderApplyHit(ctl, (int)fly, (int)bike, 2); }   /* (thrown off as RiderCollide does - not its damage: that wrecks the bike and ends the race) */
+            /* an impact as into a car or any obstacle (user, 2026-12-02 "when hitting a tram it should be like a car obstacle it should impact the player"): RiderCollide,
+               as the Course Editor's solid scenery below - it had been only a throw (RiderApplyHit) */
+            if (tramSide) I32(self, 0x50) = tramSide((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8) << 8;   /* (beside the tram, not in it) */
+            RiderCollide(ctl, 0x2000000, 0x2000000, 2); }
+        else if (tramSide && I32(ctl, 0x2f4) != 0 && !PlayerOnB(ctl)) {   /* knocked off and sliding: never into a tram - kept beside it (user, 2026-12-02 "they cant fall inside it they should
+                                                                          fall by the side of it") */
+            int lat = I32(self, 0x50) >> 8, to = tramSide((unsigned)I32(self, 0x44), lat); if (to != lat) I32(self, 0x50) = to << 8; }
     }
     if (rec_sndPlayerEngine.g_raceState == 1) {   /* a speed bump (rr_CourseEditBump): once a crossing - a fifth of the speed off (at speed), a thump, the True 3D camera jolted (the shim's RR_Bump) */
         int rr_CourseEditBump(unsigned pos, int lat, int half); static unsigned last; static void (__stdcall *cob)(float); static void (__stdcall *bump)(float); static int looked;
