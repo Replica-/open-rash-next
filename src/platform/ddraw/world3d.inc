@@ -699,7 +699,6 @@ static int g_grLast; static float g_grLastMs;   /* (the last frame's tufts and C
    shot_20261115_025517_197 as high and then ramp it down ... just calculate it dynamically"): spots, strip and cap x 1 / 0.6 / 0.3, the reach x 1 / 0.8 / 0.65 */
 static float W3GrLevel(void) { static const float k[4] = { 0, 0.3f, 0.6f, 1.0f }; return k[g_vid.grass & 3]; }
 static float W3GrSide(float lat);   /* (below) */
-static int g_grAddHot = -1; static void W3GrHotAdd(int set, W3GrTri *T, int i);   /* (W3GrassLive: the live stretch's triangles holding tufts listed as they are collected - below) */
 /* one ground triangle into the grass's list: big ones in small parts (W3GrSplit), the parts wholly outside the grass's strip by the road (W3GrSide 0)
    left out - the strip stays a few thousand small triangles, the far fields none */
 static void W3GrAdd(W3GrTri **arr, int *nn, int *capp, W3GrTri *T, int depth)
@@ -713,8 +712,7 @@ static void W3GrAdd(W3GrTri **arr, int *nn, int *capp, W3GrTri *T, int depth)
         for (q = 0; q < 3; q++) { e2 = (V3[q][0] - T->mx) * (V3[q][0] - T->mx) + (V3[q][1] - T->my) * (V3[q][1] - T->my) + (V3[q][2] - T->mz) * (V3[q][2] - T->mz); if (e2 > r2) r2 = e2; }
         T->rad = sqrtf(r2); T->sra = sqrtf(T->area); T->dkey = -1e30f; }   /* (dmax: W3GrDensMax) */
     if (*nn == *capp) { W3GrTri *n2 = (W3GrTri *)realloc(*arr, sizeof(W3GrTri) * (*capp = *capp ? *capp * 2 : 4096)); if (!n2) return; *arr = n2; }
-    (*arr)[(*nn)++] = *T;
-    if (g_grAddHot >= 0) W3GrHotAdd(g_grAddHot, &(*arr)[*nn - 1], *nn - 1); }
+    (*arr)[(*nn)++] = *T; }
 static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp)
 {   int i;
     for (i = 0; i + 2 < cc->nv; i += 3) {
@@ -770,9 +768,11 @@ static void W3GrassIndex(void)
    the file's freed once their pieces are out of reach, the live set's when the live stretch is built again, all when a grass setting changes */
 #define W3_GRK 5   /* (spots per grid cell: W3GrSide gives at most 4 tufts a cell) */
 typedef struct W3GrSp { float x, y, z, th, dens, sz, htf; unsigned rgba; int flip; } W3GrSp;
-static W3GrSp **g_grSp[2]; static int *g_grSpN[2], g_grSpCap[2], g_grSpLo = 0, g_grSpHi = 0; static float g_grSpKey = -1, g_grHotKey[2] = { -1e30f, -1e30f };
-typedef struct W3GrHot { float mx, mz, sra; int i; } W3GrHot;   /* (W3GrHotBuild, below) */
-static W3GrHot *g_grHot[2]; static int g_grHotN[2], g_grHotCap[2], *g_grHotStart;
+static W3GrSp **g_grSp[2]; static int *g_grSpN[2], g_grSpCap[2], g_grSpLo = 0, g_grSpHi = 0; static float g_grSpKey = -1;
+/* the course's tufts, all worked out once (W3GrBake: at load, and again when a grass setting changes) - by road piece and side, a chunk each (W3GrChunk: its tufts'
+   bounding sphere): each frame only the chunks in reach and in view are looked at (user, 2026-12-01: "hardcode the amount of tuffs and their position per tile") */
+typedef struct W3GrChunk { float x, y, z, r; int first, n; } W3GrChunk;
+static W3GrSp *g_grBk; static W3GrChunk *g_grCk; static int g_grBkN, g_grCkN; static float g_grBkKey = -1e30f; static void W3GrBake(void);   /* (below) */
 static void W3GrSpFree(int set, int i) { if (i < g_grSpCap[set] && g_grSpN[set][i] >= 0) { free(g_grSp[set][i]); g_grSp[set][i] = NULL; g_grSpN[set][i] = -1; } }
 static void W3GrSpFlush(int set) { int i; for (i = 0; i < g_grSpCap[set]; i++) W3GrSpFree(set, i); if (!set) g_grSpLo = g_grSpHi = 0; }
 static int W3GrSpRoom(int set, int n)   /* room for n triangles' entries */
@@ -844,27 +844,12 @@ static void W3GrassInit(void)
     W3GrSpFlush(0); W3GrSpFlush(1);   /* (the tufts worked out: another course's) */
     W3GrassCollect(&g_w3c, &g_w3gr, &g_w3ngr, &cap);
     W3GrassIndex();   /* (by road piece: each frame only the pieces in view are looked at) */
-    g_grHotKey[0] = g_grHotKey[1] = -1e30f;   /* (W3GrHotBuild: the ones holding tufts, again) */
-    LOG("world3d: grass on %d ground triangles", g_w3ngr); }
-static void W3GrassLive(void)   /* the live stretch was built again (W3Live): its ground triangles */
-{   int nOld = g_w3ngrL, i, j; unsigned *hk = NULL; W3GrSp **op = NULL; int *on = NULL;   /* (the tufts worked out handed on to the same triangles in the new stretch) */
-    if (nOld > 0 && g_grSpCap[1] >= nOld && (hk = (unsigned *)malloc(sizeof(unsigned) * nOld)) != NULL && (op = (W3GrSp **)malloc(sizeof(W3GrSp *) * nOld)) != NULL && (on = (int *)malloc(sizeof(int) * nOld)) != NULL)
-        for (i = 0; i < nOld; i++) { hk[i] = W3GrKey(&g_w3grL[i]); op[i] = g_grSp[1][i]; on[i] = g_grSpN[1][i]; g_grSp[1][i] = NULL; g_grSpN[1][i] = -1; }
-    else W3GrSpFlush(1);
-    g_w3ngrL = 0; g_grHotN[1] = 0; g_grAddHot = 1;   /* (the ones holding tufts listed as they come: W3GrHotAdd) */
-    if (g_w3ngr && g_w3l.v) W3GrassCollect(&g_w3l, &g_w3grL, &g_w3ngrL, &g_w3grLcap);
-    g_grAddHot = -1; g_grHotKey[1] = g_grSpKey;   /* (a setting changed since: W3Grass makes the list again) */
-    if (on) {   /* (by key in a small open table; what is not found is made again when in reach, what is left over freed) */
-        int tn = 1; int *tab; while (tn < nOld * 2) tn <<= 1;
-        if ((tab = (int *)malloc(sizeof(int) * tn)) != NULL && W3GrSpRoom(1, g_w3ngrL > 0 ? g_w3ngrL : 1)) {
-            for (j = 0; j < tn; j++) tab[j] = -1;
-            for (i = 0; i < nOld; i++) if (on[i] >= 0) { j = hk[i] & (tn - 1); while (tab[j] >= 0) j = (j + 1) & (tn - 1); tab[j] = i; }
-            for (i = 0; i < g_w3ngrL; i++) { unsigned k = W3GrKey(&g_w3grL[i]); j = k & (tn - 1);
-                while (tab[j] >= 0) { int o = tab[j]; if (hk[o] == k && on[o] >= 0) { g_grSp[1][i] = op[o]; g_grSpN[1][i] = on[o]; on[o] = -1; break; } j = (j + 1) & (tn - 1); } } }
-        for (i = 0; i < nOld; i++) if (on[i] >= 0) free(op[i]);
-        free(tab); }
-    free(hk); free(op); free(on);
-    if (getenv("RR_W3LOGGR")) { static int n; if (n++ < 6) LOG("w3grass live %d..%d: %d triangles (static %d), live mesh %d vertices", g_w3lo, g_w3hi, g_w3ngrL, g_w3ngr, g_w3l.nv); } }   /* (test switch RR_W3LOGGR=1) */
+    LOG("world3d: grass on %d ground triangles", g_w3ngr);
+    W3GrBake(); }   /* (this course's tufts, all of them now - while loading) */
+static void W3GrassLive(void)   /* the live stretch was built again (W3Live): nothing for the grass now - its tufts are the course's, baked (W3GrBake; the live stretch's
+                                   ground gives the same tufts at the same heights - its triangles had been collected again every step, ~75000, 2.5 ms, and their far tufts
+                                   worked out a few a frame after: the far grass came in late, 2026-12-01) */
+{   }
 /* this frame's tufts (returns the vertices written): on a fixed world grid (W3_GRCELL cells, W3_GRK spots each, hashed places and thresholds; the
    triangles only say which spots are on grass and how high the ground is there - the same tufts whichever triangles cover it).  A cell holds W3GrSide
    tufts by the road (thick on its sides, falling off steeply further out - user, "only on the sides of the roads"), dirt 0.15 of that and none on the
@@ -890,87 +875,79 @@ static float W3GrDensMax(W3GrTri *T, float lowF, float share)   /* the most tuft
     dm = W3GrSide(latMin) * dryF * lowF * share;
     if (!T->dry && latMin < fmaxf(fabsf(T->eL), fabsf(T->eR)) + g_grStripW && dm < g_grStrip * lowF) dm = g_grStrip * lowF;   /* (it reaches the strip by the road) */
     T->dmax = dm; T->dkey = g_grSpKey; return dm; }
-/* per set (0 the file's, 1 the live stretch's) the triangles that hold any tufts, small (centre, size, index): what W3Grass walks each frame - it had read
-   all ~24000 triangles in reach (130 bytes each), most of them ground that holds none, ~1 ms a frame (2026-12-01).  The file's in piece order with
-   g_grHotStart[k] = the first of piece k; made again when a grass setting changes (g_grSpKey) or the live stretch is built again (W3GrassLive) */
-/* (W3GrHot, g_grHot*: with g_grSp) */
-static void W3GrHotBuild(int set, float lowF, float share)
-{   W3GrTri *arr = set ? g_w3grL : g_w3gr; int na = set ? g_w3ngrL : g_w3ngr, i, k = 0;
-    g_grHotN[set] = 0; g_grHotKey[set] = g_grSpKey;
-    if (na > g_grHotCap[set]) { W3GrHot *h = (W3GrHot *)realloc(g_grHot[set], sizeof(W3GrHot) * na); if (!h) return; g_grHot[set] = h; g_grHotCap[set] = na; }
-    if (!set) { free(g_grHotStart); g_grHotStart = g_w3grStart ? (int *)malloc(sizeof(int) * (g_w3c.n + 2)) : NULL; }
-    for (i = 0; i < na; i++) { W3GrTri *T = &arr[i];
-        if (!set && g_grHotStart) while (k <= T->piece && k <= g_w3c.n + 1) g_grHotStart[k++] = g_grHotN[set];
+static float W3GrKeyNow(void)   /* the grass settings in one number: a change makes the tufts again (W3GrBake) */
+{   return W3GrLevel() * 1.7f + g_grShare * 3.1f + g_grStrip * 7.3f + g_grStripW * 0.0011f + g_grSize * 13.1f + g_grFull * 0.0017f + g_grFall * 0.0019f + (float)g_vid.ground * 17.3f; }
+static void W3GrBake(void)   /* every tuft of the course worked out (W3GrSpots, triangle by triangle) and kept by road piece and side: g_grCk[2k + side] */
+{   float lowF = W3GrLevel(), share = g_grShare; int i, k, nt = 0, cap = 0, *cid = NULL; W3GrSp *tmp = NULL; LARGE_INTEGER t0, t1, f;
+    QueryPerformanceCounter(&t0);
+    W3GrSpFlush(0); W3GrSpFlush(1); g_grSpKey = W3GrKeyNow(); g_grBkKey = g_grSpKey;
+    free(g_grBk); g_grBk = NULL; g_grBkN = 0; free(g_grCk); g_grCk = NULL; g_grCkN = 0;
+    if (!g_w3ngr || g_w3c.n <= 0 || lowF <= 0) return;
+    for (i = 0; i < g_w3ngr; i++) { W3GrTri *T = &g_w3gr[i]; const W3GrSp *S; int ns, q;
         if (W3GrDensMax(T, lowF, share) <= 0) continue;
-        { W3GrHot *h = &g_grHot[set][g_grHotN[set]++]; h->mx = T->mx; h->mz = T->mz; h->sra = T->sra; h->i = i; } }
-    if (!set && g_grHotStart) while (k <= g_w3c.n + 1) g_grHotStart[k++] = g_grHotN[set]; }
-static void W3GrHotAdd(int set, W3GrTri *T, int i)   /* (as W3GrHotBuild, one triangle as it is collected: no second pass over the live stretch's ~75000 - 2.5 ms a step) */
-{   W3GrHot *h;
-    if (W3GrDensMax(T, W3GrLevel(), g_grShare) <= 0) return;
-    if (g_grHotN[set] == g_grHotCap[set]) { int nc = g_grHotCap[set] ? g_grHotCap[set] * 2 : 1024; W3GrHot *x = (W3GrHot *)realloc(g_grHot[set], sizeof(W3GrHot) * nc); if (!x) return; g_grHot[set] = x; g_grHotCap[set] = nc; }
-    h = &g_grHot[set][g_grHotN[set]++]; h->mx = T->mx; h->mz = T->mz; h->sra = T->sra; h->i = i; }
+        ns = W3GrSpots(0, i, T, lowF, share, &S);
+        if (nt + ns > cap) { int nc = (nt + ns) * 2 + 4096; W3GrSp *x = (W3GrSp *)realloc(tmp, sizeof(W3GrSp) * nc); int *y = (int *)realloc(cid, sizeof(int) * nc);
+            if (x) tmp = x; if (y) cid = y; if (!x || !y) { W3GrSpFree(0, i); break; } cap = nc; }
+        for (q = 0; q < ns; q++) { W3GrSp P = S[q]; int pc = T->piece < 0 ? 0 : T->piece >= g_w3c.n ? g_w3c.n - 1 : T->piece;
+            if (T->dry) P.flip |= 2;   /* (dry scrub: drawn lower, W3Grass) */
+            tmp[nt] = P; cid[nt] = 2 * pc + ((P.x - T->fx) * T->fc - (P.z - T->fz) * T->fs > 0); nt++; }
+        W3GrSpFree(0, i); }
+    g_grCkN = 2 * g_w3c.n;
+    if (nt && (g_grCk = (W3GrChunk *)calloc(g_grCkN + 1, sizeof(W3GrChunk))) != NULL && (g_grBk = (W3GrSp *)malloc(sizeof(W3GrSp) * nt)) != NULL) {
+        for (i = 0; i < nt; i++) g_grCk[cid[i]].n++;   /* (by chunk, in the order made within one) */
+        for (k = 0, i = 0; k < g_grCkN; k++) { g_grCk[k].first = i; i += g_grCk[k].n; g_grCk[k].n = 0; }
+        for (i = 0; i < nt; i++) { W3GrChunk *C = &g_grCk[cid[i]]; g_grBk[C->first + C->n++] = tmp[i]; }
+        g_grBkN = nt;
+        for (k = 0; k < g_grCkN; k++) { W3GrChunk *C = &g_grCk[k]; float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }, r2 = 0;
+            if (!C->n) continue;
+            for (i = C->first; i < C->first + C->n; i++) { const W3GrSp *P = &g_grBk[i];
+                lo[0] = fminf(lo[0], P->x); lo[1] = fminf(lo[1], P->y); lo[2] = fminf(lo[2], P->z); hi[0] = fmaxf(hi[0], P->x); hi[1] = fmaxf(hi[1], P->y); hi[2] = fmaxf(hi[2], P->z); }
+            C->x = (lo[0] + hi[0]) / 2; C->y = (lo[1] + hi[1]) / 2; C->z = (lo[2] + hi[2]) / 2;
+            for (i = C->first; i < C->first + C->n; i++) { const W3GrSp *P = &g_grBk[i]; float dx = P->x - C->x, dy = P->y - C->y, dz = P->z - C->z; r2 = fmaxf(r2, dx * dx + dy * dy + dz * dz); }
+            C->r = sqrtf(r2); } }
+    else { free(g_grCk); g_grCk = NULL; g_grCkN = 0; }
+    free(tmp); free(cid);
+    QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&f);
+    LOG("world3d: grass baked - %d tufts on %d ground triangles, %.0f ms", g_grBkN, g_w3ngr, (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart); }
 static int W3Grass(R3Vert *o, int cap, const float *eye)
 #define W3_GRNB 9   /* (distance bands, nearest first: what the cap leaves out is always the furthest) */
-#define W3_GRNEW 40   /* (triangles whose tufts are worked out a frame, past 1300 - below) */
 {   static const int o6[6] = { 0, 3, 1, 1, 3, 2 }; const float share = g_grShare; static float rThin = 1e9f;
     /* rThin: past it the tufts thin out as rThin / distance - only while the cap is reached (user, 2026-11-15: "it should reduce the tuffs from a
        distance if it goes beyond the cap"): it comes in a little each frame that fills the cap and goes out again once well under it (a dead band
-       between, so nothing shifts while the count is comfortable); never nearer than 3000 */ int i, n = 0, tufts = 0, pass, set, nCull = 0; float maxD = 0, latMin, lowF = W3GrLevel();   /* (lowF: True 3D detail > Grass density - High 1, Medium, Low less) */
+       between, so nothing shifts while the count is comfortable); never nearer than 3000 */ int i, n = 0, tufts = 0, pass, nCull = 0; float maxD = 0, lowF = W3GrLevel();   /* (lowF: True 3D detail > Grass density - High 1, Medium, Low less) */
     /* share: the part of the grid's spots drawn - fixed (g_grShare), the same near and far and from frame to frame: a spot is drawn or not by where it
        is alone, so nothing fills in as the camera nears it (user, "disable that dense step") and nothing fades in or out as the view changes - it had
        been adapted to the cap every frame, and as the roadside in view changed with bends and hills the whole view thinned and thickened (user,
        2026-11-15: "why are they changing as im driving").  The cap (grMax) is a safety net only: the bands nearest first, the furthest cut */
     float D = (float)(W3FxDist() * g_grReach * (0.5f + 0.5f * lowF)); static const float band[W3_GRNB + 1] = { -1e9f, 600, 1300, 2400, 4000, 7000, 12000, 20000, 35000, 1e9f };   /* (filled nearest first: the cap never starves the ground at the camera's feet) */
     int grMax = (int)(g_grCap * lowF); if (grMax > W3_GRMAX) grMax = W3_GRMAX; if (!g_vid.grass) return 0;   /* (True 3D detail > Grass: off / low - 40 % of the tufts / high) */
-    int bandN[W3_GRNB][2], nCand = 0, nTri = 0, newLeft = getenv("RR_W3GRNEW") ? atoi(getenv("RR_W3GRNEW")) : W3_GRNEW; memset(bandN, 0, sizeof bandN);   /* (test switch RR_W3GRNEW=<n>) */
-    {   float key = lowF * 1.7f + share * 3.1f + g_grStrip * 7.3f + g_grStripW * 0.0011f + g_grSize * 13.1f + g_grFull * 0.0017f + g_grFall * 0.0019f + (float)g_vid.ground * 17.3f;
-        if (key != g_grSpKey) { W3GrSpFlush(0); W3GrSpFlush(1); g_grSpKey = key; } }   /* (a grass setting changed: the tufts worked out again) */
-    static int gp = -1; LARGE_INTEGER gq0 = { 0 }, gq1 = { 0 }; __int64 gpSpots = 0; int gpNc = 0, gpNew = 0; if (gp < 0) gp = getenv("RR_GRPROF") != NULL; if (gp) QueryPerformanceCounter(&gq0);
-    if (g_w3grStart) { int kc = (g_w3cam.viewPos - g_w3Piece0) >> 8, lo = kc - 8, hi = kc + (int)(D / W3_L) + 4, a, b, k;   /* (the file's triangles in reach - as below; the ones that left it freed) */
-        if (lo < 0) lo = 0; if (hi > g_w3c.n) hi = g_w3c.n; if (hi < lo) hi = lo; a = g_w3grStart[lo]; b = g_w3grStart[hi];
-        for (k = g_grSpLo; k < g_grSpHi; k++) if (k < a || k >= b) W3GrSpFree(0, k);
-        g_grSpLo = a; g_grSpHi = b; }
-    {   /* the triangles in reach, once a frame, put in their distance band (where their nearest part is), nearest band first: so the cap leaves out
-           the furthest - they had been walked once per band, 9 times a frame (~4 ms with the live stretch's 20000) */
-        static int *cIdx, *cBand, *cOrd, cCap; int nc = 0, cnt[W3_GRNB + 1], k, b;
-        for (set = 0; set < 2; set++) {
-            const W3GrTri *arr = set ? g_w3grL : g_w3gr; const W3GrHot *hot; int h0 = 0, h1, h;
-            if (set && g_w3lo < 0) continue;
-            if (g_grHotKey[set] != g_grSpKey) {   /* (a setting changed, or new triangles: W3GrassInit, W3GrassLive) */
-                LARGE_INTEGER s0, s1, f; if (gp) QueryPerformanceCounter(&s0);
-                W3GrHotBuild(set, lowF, share);
-                if (gp) { QueryPerformanceCounter(&s1); QueryPerformanceFrequency(&f); LOG("grprof: hot list %d: %d of %d triangles, %.3f ms", set, g_grHotN[set], set ? g_w3ngrL : g_w3ngr, (s1.QuadPart - s0.QuadPart) * 1000.0 / f.QuadPart); } }
-            hot = g_grHot[set]; h1 = g_grHotN[set];
-            if (!set && g_grHotStart) { int kc = (g_w3cam.viewPos - g_w3Piece0) >> 8, lo = kc - 8, hi = kc + (int)(D / W3_L) + 4;   /* (the file's triangles of the pieces in view only: 85000 in the City, a few thousand of them near) */
-                if (lo < 0) lo = 0; if (hi > g_w3c.n) hi = g_w3c.n; if (hi < lo) hi = lo; h0 = g_grHotStart[lo]; h1 = g_grHotStart[hi]; }
-            if (cCap < nc + (h1 - h0)) { int nn = (nc + h1 - h0) * 2 + 64; int *x1 = (int *)realloc(cIdx, sizeof(int) * nn), *x2, *x3; if (x1) cIdx = x1; x2 = (int *)realloc(cBand, sizeof(int) * nn); if (x2) cBand = x2; x3 = (int *)realloc(cOrd, sizeof(int) * nn); if (x3) cOrd = x3; if (!x1 || !x2 || !x3) return 0; cCap = nn; }
-            {   const int *spN = g_grSpN[set]; int spCap = spN ? g_grSpCap[set] : 0, skLo = h1, skHi = h1;   /* (spN: a triangle's tufts worked out, none - skipped at once) */
-                if (!set && g_w3lo >= 0 && g_grHotStart) { int l2 = g_w3lo > g_w3c.n ? g_w3c.n : g_w3lo, h2 = g_w3hi + 1 > g_w3c.n ? g_w3c.n : g_w3hi + 1; if (h2 > l2) { skLo = g_grHotStart[l2]; skHi = g_grHotStart[h2]; } }   /* (the live stretch's pieces: its own ground instead) */
-            for (h = h0; h < h1; h++) { const W3GrHot *H = &hot[h]; const W3GrTri *T; float cx, cz, dc;
-                if (h >= skLo && h < skHi) { h = skHi - 1; continue; }
-                cx = H->mx - eye[0]; cz = H->mz - eye[2];
-                if (cx * cx + cz * cz > (D + H->sra) * (D + H->sra)) continue;
-                i = H->i; if (i < spCap && spN[i] == 0) continue;
-                T = &arr[i];
-                if (!W3InView(T->mx, T->my, T->mz, T->rad + 150)) continue;   /* (wholly out of view: its bounding sphere, + a tuft's size) */
-                dc = sqrtf(cx * cx + cz * cz) - H->sra;
-                for (b = 0; b < W3_GRNB - 1 && dc >= band[b + 1]; b++) ;
-                cIdx[nc] = (set << 30) | i; cBand[nc] = b; nc++; } } }
+    int bandN[W3_GRNB], nCand = 0, nTri = 0; memset(bandN, 0, sizeof bandN);
+    static int gp = -1; LARGE_INTEGER gq0 = { 0 }, gq1 = { 0 }; int gpNc = 0; if (gp < 0) gp = getenv("RR_GRPROF") != NULL;
+    if (W3GrKeyNow() != g_grBkKey) W3GrBake();   /* (a grass setting changed: the tufts worked out again - the F10 panel, the options) */
+    if (gp) QueryPerformanceCounter(&gq0);
+    {   /* the chunks (a road piece's side) in reach and in view, once a frame, put in their distance band (where their nearest part is), nearest band first: so
+           the cap leaves out the furthest */
+        static int *cIdx, *cBand, *cOrd, cCap; int nc = 0, cnt[W3_GRNB + 1], k, b, c0, c1;
+        {   int kc = (g_w3cam.viewPos - g_w3Piece0) >> 8, lo = kc - 8, hi = kc + (int)(D / W3_L) + 4;   /* (the pieces in reach only) */
+            if (lo < 0) lo = 0; if (hi > g_w3c.n) hi = g_w3c.n; if (hi < lo) hi = lo; c0 = 2 * lo; c1 = 2 * hi; if (c1 > g_grCkN) c1 = g_grCkN; if (c0 > c1) c0 = c1; }
+        if (cCap < c1 - c0) { int nn = (c1 - c0) * 2 + 64; int *x1 = (int *)realloc(cIdx, sizeof(int) * nn), *x2, *x3; if (x1) cIdx = x1; x2 = (int *)realloc(cBand, sizeof(int) * nn); if (x2) cBand = x2; x3 = (int *)realloc(cOrd, sizeof(int) * nn); if (x3) cOrd = x3; if (!x1 || !x2 || !x3) return 0; cCap = nn; }
+        for (k = c0; k < c1; k++) { const W3GrChunk *C = &g_grCk[k]; float cx, cz, d2, dc;
+            if (!C->n) continue;
+            cx = C->x - eye[0]; cz = C->z - eye[2]; d2 = cx * cx + cz * cz;
+            if (d2 > (D + C->r) * (D + C->r)) continue;
+            if (!W3InView(C->x, C->y + 40, C->z, C->r + 110)) continue;   /* (wholly out of view: its tufts' bounding sphere, + a tuft's size) */
+            dc = sqrtf(d2) - C->r;
+            for (b = 0; b < W3_GRNB - 1 && dc >= band[b + 1]; b++) ;
+            cIdx[nc] = k; cBand[nc] = b; nc++; }
         memset(cnt, 0, sizeof cnt); for (k = 0; k < nc; k++) cnt[cBand[k] + 1]++;
         for (b = 0; b < W3_GRNB; b++) cnt[b + 1] += cnt[b];
         for (k = 0; k < nc; k++) cOrd[cnt[cBand[k]]++] = k;   /* (nearest band first, in the order found within a band) */
         if (gp) { QueryPerformanceCounter(&gq1); gpNc = nc; }
-    for (k = 0; k < nc && tufts < grMax && n + 6 <= cap; k++) { int t0 = tufts, ci = cOrd[k]; const W3GrTri *arr; set = cIdx[ci] >> 30; i = cIdx[ci] & 0x3fffffff; pass = cBand[ci]; arr = set ? g_w3grL : g_w3gr;
-      {   const W3GrTri *T = &arr[i]; int known = i < g_grSpCap[set] && g_grSpN[set] && g_grSpN[set][i] >= 0;   /* (holding some and in view: the collecting above) */
+    for (k = 0; k < nc && tufts < grMax && n + 6 <= cap; k++) { int t0 = tufts, ci = cOrd[k]; const W3GrChunk *C = &g_grCk[cIdx[ci]]; pass = cBand[ci];
         nTri++;
-        {   /* the tufts: spots on a fixed world grid - W3_GRCELL square cells, W3_GRK spots each at hashed places with hashed thresholds - those inside this
-               triangle, at its ground's height there (W3GrSpots: worked out once).  A spot belongs to the ground, not to a triangle: the live stretch's and the
-               file's triangles, a big one split or whole, all give the same tufts (user, 2026-11-15: "the polygons are changing somehow between far and close") */
-            const W3GrSp *S; int ns, q;
-            if (pass >= 2 && !known && newLeft-- <= 0) continue;   /* (tufts not worked out yet: past the near bands at most
-                                                                    W3_GRNEW triangles a frame - a new stretch's all at once was a 4 ms spike, Napa; the rest the next frames, at the reach's end) */
-            if (gp && !known) { LARGE_INTEGER s0, s1; QueryPerformanceCounter(&s0); ns = W3GrSpots(set, i, T, lowF, share, &S); QueryPerformanceCounter(&s1); gpSpots += s1.QuadPart - s0.QuadPart; gpNew++; }
-            else ns = W3GrSpots(set, i, T, lowF, share, &S);
+        {   /* the tufts: spots on a fixed world grid - W3_GRCELL square cells, W3_GRK spots each at hashed places with hashed thresholds - those on green
+               ground, at its height there (W3GrSpots, all worked out at load: W3GrBake) */
+            const W3GrSp *S = g_grBk + C->first; int ns = C->n, q;
             for (q = 0; q < ns && tufts < grMax && n + 6 <= cap; q++) { const W3GrSp *P = &S[q]; float d, dens, sz, ht; int j;
                 d = sqrtf((P->x - eye[0]) * (P->x - eye[0]) + (P->z - eye[2]) * (P->z - eye[2]));
                 if (d > D) continue;
@@ -984,23 +961,24 @@ static int W3Grass(R3Vert *o, int cap, const float *eye)
                 sz = P->sz; if (sz < d / g_w3fpxT * g_grMinPx) sz = d / g_w3fpxT * g_grMinPx;   /* (one size at every distance - user, "just make them stay size" - but never under ~2 pixels across: a smaller cut-out flickers in and out of the pixels) */
                 ht = sz * P->htf;
                 if (sz < 0.5f) continue;
-                if (T->dry) { sz *= 0.65f; ht *= 0.8f; }   /* (dry scrub on the dirt: low, sparse) */
+                if (P->flip & 2) { sz *= 0.65f; ht *= 0.8f; }   /* (dry scrub on the dirt: low, sparse) */
                 for (j = 0; j < 6; j++) { int c4 = o6[j]; R3Vert *v = &o[n++];
                     v->x = P->x; v->y = P->y - 1; v->z = P->z; v->rgba = P->rgba; v->tex = 0;
                     v->ox = (c4 == 0 || c4 == 3) ? -sz : sz; v->oy = c4 < 2 ? 0.01f : ht;
-                    v->u = (c4 == 0 || c4 == 3) ? (P->flip ? 1.0f : 0.0f) : (P->flip ? 0.0f : 1.0f); v->v = c4 < 2 ? 1.0f : 0.0f; }
+                    v->u = (c4 == 0 || c4 == 3) ? ((P->flip & 1) ? 1.0f : 0.0f) : ((P->flip & 1) ? 0.0f : 1.0f); v->v = c4 < 2 ? 1.0f : 0.0f; }
                 if (d > maxD) maxD = d;
-                tufts++; } } } bandN[pass][set] += tufts - t0; } }
+                tufts++; } } bandN[pass] += tufts - t0; } }
+    {   static int nfd, fd = -2; if (fd == -2) fd = getenv("RR_GRDUMP") ? atoi(getenv("RR_GRDUMP")) : -1;   /* (test switch RR_GRDUMP=<frame>: that frame's tufts to grdump.txt) */
+        if (fd >= 0 && ++nfd == fd) { FILE *df = fopen(getenv("RR_GRDUMPF") ? getenv("RR_GRDUMPF") : "grdump.txt", "w"); int v; if (df) { fprintf(df, "eye %.1f %.1f %.1f\n", eye[0], eye[1], eye[2]); for (v = 0; v < n; v += 6) fprintf(df, "%.1f %.1f %.1f\n", o[v].x, o[v].y, o[v].z); fclose(df); } } }
     if (tufts >= grMax) { rThin = (rThin > D ? D : rThin) * 0.95f; if (rThin < 3000) rThin = 3000; }
     else if (tufts < grMax * 0.8f && rThin < 1e9f) { rThin *= 1.03f; if (rThin > D * 1.5f) rThin = 1e9f; }
     if (gp) {   /* (test switch RR_GRPROF=1: the parts' mean ms over 300 frames) */
-        static double aC, aS, aE; static int nf2, aNc, aNew, aT, aCand; LARGE_INTEGER g2, f; QueryPerformanceCounter(&g2); QueryPerformanceFrequency(&f);
-        aC += (gq1.QuadPart - gq0.QuadPart) * 1000.0 / f.QuadPart; aS += gpSpots * 1000.0 / f.QuadPart; aE += (g2.QuadPart - gq1.QuadPart - gpSpots) * 1000.0 / f.QuadPart;
-        aNc += gpNc; aNew += gpNew; aT += tufts; aCand += nCand;
-        {   double ms = (g2.QuadPart - gq0.QuadPart) * 1000.0 / f.QuadPart; if (ms > 2) LOG("grprof: slow frame %.2f ms: collect %.2f spots %.2f (%d new)", ms, (gq1.QuadPart - gq0.QuadPart) * 1000.0 / f.QuadPart, gpSpots * 1000.0 / f.QuadPart, gpNew); }
-        if (++nf2 == 300) { LOG("grprof: collect %.3f spots %.3f emit %.3f ms; %d triangles in reach, %d new, %d tried, %d tufts", aC / 300, aS / 300, aE / 300, aNc / 300, aNew / 300, aCand / 300, aT / 300);
-            aC = aS = aE = 0; nf2 = aNc = aNew = aT = aCand = 0; } }
-    if (getenv("RR_W3LOGGR")) { static int nf; if (++nf % 200 == 0) LOG("w3grass frame: %d tufts (%d triangles in view, %d tried, %d out of view), furthest %.0f of %.0f, share drawn %.3f; bands file/live %d/%d %d/%d %d/%d %d/%d %d/%d", tufts, nTri, nCand, nCull, maxD, D, share, bandN[0][0], bandN[0][1], bandN[1][0], bandN[1][1], bandN[2][0], bandN[2][1], bandN[3][0], bandN[3][1], bandN[4][0], bandN[4][1]); }
+        static double aC, aE, mx; static int nf2, aNc, aT, aCand; LARGE_INTEGER g2, f; double ms; QueryPerformanceCounter(&g2); QueryPerformanceFrequency(&f);
+        aC += (gq1.QuadPart - gq0.QuadPart) * 1000.0 / f.QuadPart; aE += (g2.QuadPart - gq1.QuadPart) * 1000.0 / f.QuadPart;
+        aNc += gpNc; aT += tufts; aCand += nCand; ms = (g2.QuadPart - gq0.QuadPart) * 1000.0 / f.QuadPart; if (ms > mx) mx = ms;
+        if (++nf2 == 300) { LOG("grprof: chunks %.3f emit %.3f ms (slowest frame %.3f); %d chunks in view, %d tried, %d tufts", aC / 300, aE / 300, mx, aNc / 300, aCand / 300, aT / 300);
+            aC = aE = mx = 0; nf2 = aNc = aT = aCand = 0; } }
+    if (getenv("RR_W3LOGGR")) { static int nf; if (++nf % 200 == 0) LOG("w3grass frame: %d tufts (%d chunks in view, %d tried, %d out of view), furthest %.0f of %.0f, share drawn %.3f; bands %d %d %d %d %d", tufts, nTri, nCand, nCull, maxD, D, share, bandN[0], bandN[1], bandN[2], bandN[3], bandN[4]); }
     return n; }
 static unsigned W3Rgba(float r, float g, float b, float a)
 {   int R = (int)(r * 255), G = (int)(g * 255), B = (int)(b * 255), A = (int)(a * 255);
@@ -2718,11 +2696,12 @@ static double W3Speed(unsigned id) { int i; for (i = 0; i < 64; i++) if (g_w3rv[
    the ground triangle under it among the grass's (W3GrassCollect: the live stretch's, else the file's) - 2 = dirt (vertex alpha 239), 3 = grass, 0 = none;
    col = its colour (the dirt's, a little darker; the grass's texture there) */
 static int W3GroundAt(float x, float z, float *col)
-{   int set, i; const char *ts = getenv("RR_W3SOILALL");   /* (test switch RR_W3SOILALL=2 / 3: every tyre on dirt / grass) */
+{   int i, i0 = 0, na = g_w3ngr; const char *ts = getenv("RR_W3SOILALL");   /* (test switch RR_W3SOILALL=2 / 3: every tyre on dirt / grass) */
     if (ts && (*ts == 0x32 || *ts == 0x33)) { if (*ts == 0x32) { col[0] = 0.40f; col[1] = 0.30f; col[2] = 0.20f; return 2; } col[0] = 0.22f; col[1] = 0.40f; col[2] = 0.14f; return 3; }
-    for (set = 0; set < 2; set++) {
-        const W3GrTri *arr = set ? g_w3gr : g_w3grL; int na = set ? g_w3ngr : (g_w3lo >= 0 ? g_w3ngrL : 0);
-        for (i = 0; i < na; i++) { const W3GrTri *T = &arr[i]; float d1, d2, d3; int neg, pos;
+    if (g_w3grStart) { int kc = (g_w3cam.viewPos - g_w3Piece0) >> 8, lo = kc - 40, hi = kc + 80;   /* (the course's ground near the camera only - the tyres asked about are within 6000 of it) */
+        if (lo < 0) lo = 0; if (hi > g_w3c.n) hi = g_w3c.n; if (hi < lo) hi = lo; i0 = g_w3grStart[lo]; na = g_w3grStart[hi]; }
+    {   const W3GrTri *arr = g_w3gr;
+        for (i = i0; i < na; i++) { const W3GrTri *T = &arr[i]; float d1, d2, d3; int neg, pos;
             if ((x < T->a[0] && x < T->b[0] && x < T->c[0]) || (x > T->a[0] && x > T->b[0] && x > T->c[0]) || (z < T->a[2] && z < T->b[2] && z < T->c[2]) || (z > T->a[2] && z > T->b[2] && z > T->c[2])) continue;
             d1 = (x - T->b[0]) * (T->a[2] - T->b[2]) - (T->a[0] - T->b[0]) * (z - T->b[2]); d2 = (x - T->c[0]) * (T->b[2] - T->c[2]) - (T->b[0] - T->c[0]) * (z - T->c[2]);
             d3 = (x - T->a[0]) * (T->c[2] - T->a[2]) - (T->c[0] - T->a[0]) * (z - T->a[2]); neg = d1 < 0 || d2 < 0 || d3 < 0; pos = d1 > 0 || d2 > 0 || d3 > 0;
@@ -2731,8 +2710,7 @@ static int W3GroundAt(float x, float z, float *col)
             if (T->tex >= 0 && g_w3grPx && g_w3grPx[T->tex]) { const RxTex *t = &g_w3a.tex[T->tex]; unsigned c = g_w3grPx[T->tex][(t->h / 2) * t->w + t->w / 2];
                 col[0] = (c & 255) / 255.0f * 0.9f; col[1] = ((c >> 8) & 255) / 255.0f * 0.9f; col[2] = ((c >> 16) & 255) / 255.0f * 0.9f; }
             else { col[0] = 0.22f; col[1] = 0.40f; col[2] = 0.14f; }
-            return 3; }
-        if (!set && na) break; }   /* (in the live stretch: its own ground only) */
+            return 3; } }
     return 0; }
 static void W3Splash(const R3Frame *f, double vp, int w)
 {   static unsigned s = 9917; static double last = -1; static struct { unsigned id; float in; } was[32]; static void (__stdcall *snd)(float, float); static int init;
