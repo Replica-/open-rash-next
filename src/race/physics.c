@@ -551,7 +551,12 @@ void __fastcall rr_RiderApplyImpulse(int o)
                 {   static int lg = -1; if (lg < 0) lg = GetEnvironmentVariableA("RR_TRAMLOG", 0, 0) > 0;   /* (test switch RR_TRAMLOG=1: each car held back, in the shim's log) */
                     if (lg) { void (__stdcall *dl)(const char *) = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog"); char m[120];
                         if (dl) { wsprintfA(m, "tram follow: car %08x at %d.%03d lane x %d, the tram's rear %d.%03d, step %d -> %d", (unsigned)o, *(int *)(o + 0x1c) >> 8, (*(int *)(o + 0x1c) & 255) * 1000 / 256, *(int *)(o + 0x28) >> 8, rear >> 8, (rear & 255) * 1000 / 256, (int)step, ns); dl(m); } } }
-                *(int *)(o + 0xec) = (int)((__int64)*(int *)(o + 0xec) * ns / (int)step); step = (unsigned)ns; } } }
+                *(int *)(o + 0xec) = (int)((__int64)*(int *)(o + 0xec) * ns / (int)step); step = (unsigned)ns; }
+            {   /* ... and it moves over to the lane beside the tram, to pass it (user, 2026-12-02 "cars should be able to pass on the side of the tram"): its lateral eased
+                   towards the outer neighbouring lane (world3d.inc RR_TramPassLat) - out of the tram's lane it is no longer held, and goes by at its own speed */
+                static int (__stdcall *pass)(int); static int lk3;
+                if (!lk3) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); pass = sh ? (int (__stdcall *)(int))GetProcAddress(sh, "RR_TramPassLat") : 0; lk3 = 1; }
+                if (pass) { int to = pass(dir) << 8, at = *(int *)(o + 0x28), mv = 6 << 8; *(int *)(o + 0x28) = to > at ? (to - at < mv ? to : at + mv) : (at - to < mv ? to : at - mv); } } } }
     if (*(int *)(o + 0xc4) == 0x10 && (int)step != 0) {   /* a traffic car coming up to a red light (the Course Editor's junctions: the shim's light cycles, world3d.inc RR_SignalAhead - on the
                                                           race clock, as the lamps it draws): its move kept short of the stop line, its speed with it - it waits, and moves off at green
                                                           (user, 2026-11-24 "make cars just automatically obey traffic lights") */

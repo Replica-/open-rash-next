@@ -5244,6 +5244,19 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             else if ((k < ks || k >= kj) && p->layout == 1) { CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 512, 500); n++; } }
 #undef CE_SIDESET
         for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("fork4: %d pieces (%d..%d, split %d, join %d): saved as %s: %d", n, k0, k1, ks, kj, out, SaveRrcTo(out)); }
+    if (getenv("CE_TRAM2") && g_open && g_ra.ext) {   /* "<period> <path>": the tram line moved (user, 2026-12-02 City "the tram needs to be on the 2nd lane to the right, alternate sides every
+                                         so often so 2nd lane from the left or 2nd lane from the right. make it abruptly end dont try to merge it into nothing"): over the pieces now painted
+                                         TRAM (CE_TRAMLANE's line), in turns of <period> pieces - the second lane from the right (the riders' way), then the second from the left (the oncoming
+                                         way) - a gap of 12 pieces between turns, the paint starting and stopping at once; a piece without two lanes that side is left bare */
+        int per = 300, k, j, K0 = -1, K1 = -1, nc = 0, np = 0; char out[512] = ""; unsigned tram = RRC_BAND | RRC_GEN | 2u;
+        sscanf(getenv("CE_TRAM2"), "%d %511[^\n]", &per, out); if (per < 40) per = 40;
+        for (k = 0; k < g_c.n && k < g_ra.next; k++) for (j = 0; j < 8; j++) if (g_ra.ext[k].lane[0][j] == tram) { g_ra.ext[k].lane[0][j] = 0; nc++; if (K0 < 0) K0 = k; K1 = k; }
+        if (K0 >= 0) for (k = K0; k <= K1; k++) { const RoadSection *q = &g_c.piece[k].halfA; int t = (k - K0) / per, in = (k - K0) % per, L = q->lanesL, R = q->lanesR;
+            if (in >= per - 12 || g_c.piece[k].layout == 2) continue;   /* (the gap at the turn's end) */
+            j = (t & 1) ? (L >= 2 ? 1 : -1) : (R >= 2 ? L + R - 2 : -1);
+            if (j >= 0 && j < 8) { g_ra.ext[k].lane[0][j] = (unsigned short)tram; np++; } }
+        for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
+        LOG("tram2: %d TRAM lanes cleared (%d..%d), %d painted in turns of %d: saved as %s: %d", nc, K0, K1, np, per, out, out[0] ? SaveRrcTo(out) : -1); }
     if (getenv("CE_TRAMLANE") && g_open && g_ra.ext) {   /* "<k0> <k1> <path>": a tram line in a lane of its own (user, 2026-12-01 City: "i want trams you made in the city please around level 4
                                              or 5. you might have to make another lane all the way to account for them. only a single lane"): pieces k0 .. k1 (half A, single road, none within
                                              14 pieces of a fork) get one lane more on the right - easing in / out over CE_TRAMEASE pieces, as the original widens (City 157 .. 168 on the left) -

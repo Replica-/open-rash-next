@@ -2147,8 +2147,9 @@ static void C3_FacadeVary(const RxAssets *ra, int k, int h, int side, int *fac, 
             int f, ia, want;
             if (at != ra || g0 != ra->gen0 || ng != ra->ngen) { int i; at = ra; g0 = ra->gen0; ng = ra->ngen; nind = noth = 0;
                 for (i = 0; i < ra->ngen && i < 96; i++) { if (C3_FacIndustrial(ra, ra->gen0 + i)) ind[nind++] = i; else oth[noth++] = i; } }
-            ia = g_c3GroundTrack == 1 && k >= C3_CITYIND0 && k <= C3_CITYIND1 && nind > 0;   /* (level 2: four buildings in five industrial; elsewhere none) */
-            want = ia && ((v >> 3) % 5) != 0;
+            ia = g_c3GroundTrack == 1 && k >= C3_CITYIND0 && k <= C3_CITYIND1 && nind > 0;   /* (level 2: every building industrial - user, 2026-12-02 "for L2 i was expecting
+                                                                                                industrial type buildings only until L3"; elsewhere none) */
+            want = ia;
             if (want || !noth) { f = ind[(v >> 8) % (unsigned)nind]; if (nind > 1 && f == ind[(w >> 8) % (unsigned)nind]) f = ind[((v >> 8) + 1) % (unsigned)nind]; }
             else { f = oth[(v >> 8) % (unsigned)noth]; if (noth > 1 && f == oth[(w >> 8) % (unsigned)noth]) f = oth[((v >> 8) + 1) % (unsigned)noth]; }   /* (not the one before) */
             *fac = ra->gen0 + f;
@@ -2681,7 +2682,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
                     C3_Point(c, p, xf + (xb - xf) * tc, top + bump, g[ia][ic]); }
                 for (ia = 0; ia < NA; ia++) for (ic = 0; ic < NC; ic++) C3_Quad(c, g[ia][ic], g[ia][ic + 1], g[ia + 1][ic + 1], g[ia + 1][ic], 0xfaf2f4f8u); } }
     }
-    if (ra->nsign > 0 && tx->shopV > 0 && pb - pa > 0.4 && C3_Hu(k * 3 + 1, side * 11 + h * 5 + 2) < 0.30) {
+    if (ra->nsign > 0 && tx->shopV > 0 && !C3_FacIndustrial(ra, fac) && pb - pa > 0.4 && C3_Hu(k * 3 + 1, side * 11 + h * 5 + 2) < 0.30) {
         /* a projecting (blade) sign on about every third piece of a City-set building (CITY_SCENERY.md): upright, square to the facade, from 14 to
            134 units out over the footpath, its foot 30 over the shop line; a dark bracket to the wall at its top.  Both faces (the back one mirrored so the
            lettering reads from either way); vertex alpha 254 like the walls (the shader: its neon tubes / lettering glow at night) */

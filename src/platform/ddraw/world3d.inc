@@ -1644,6 +1644,7 @@ static int W3TramTex(void)   /* the atlas: side (v 0 .. 0.5), front (u 0 .. 0.25
         a[y * 1024 + x] = c; }
     free(sd); free(fr); free(rf);
     tex = R3_Texture(&g_w3r, a, 1024, 512); gen = g_w3texGen; free(a); return tex; }
+#define W3_TRAMSECOND 101   /* (W3TramRun.j: the second lane from the right, whatever its number - CE_TRAM2's right-hand turns) */
 #define W3_TRAMOUTER 100   /* (W3TramRun.j: the road's outermost right lane, whatever its number - CE_TRAMLANE's line, the left's lanes changing under it) */
 static int W3TramOn(int k, int j, int tram)   /* 1 = lane j of piece k is painted TRAM */
 {   const RoadSection *s = &g_w3c.piece[k].halfA; unsigned rv;
@@ -1657,20 +1658,22 @@ static void W3TramScan(void)   /* the course's tram lines (again when the course
     g_w3ntr = 0; g_w3trExt = g_w3a.ext; g_w3trN = g_w3c.n;
     for (i = 0; i < g_w3a.nroad; i++) if (!strcmp(g_w3a.tex[g_w3a.road0 + i].name, "TRAM")) tram = i;
     if (tram < 0 || !g_w3a.ext) return;
-#define W3_OUTERON(q) ((q) < lim && W3TramOuter(q) >= (int)g_w3c.piece[q].halfA.lanesL && W3TramOn((q), W3TramOuter(q), tram))
-    for (k = 0; k <= lim; k++) { int on = W3_OUTERON(k);
-        if (!on && run >= 0) { int g; for (g = 1; g <= 3 && !on; g++) on = W3_OUTERON(k + g); }   /* (a gap of a piece or three - where the original's lanes step - bridged: one line) */
-        if (on && run < 0) run = k;
-        if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = W3_TRAMOUTER; r->dir = 1; } run = -1; } }
+#define W3_OUTERON(q, b) ((q) < lim && W3TramOuter(q) - (b) >= (int)g_w3c.piece[q].halfA.lanesL && W3TramOn((q), W3TramOuter(q) - (b), tram))
+    {   int b; for (b = 0; b < 2; b++) { run = -1;   /* (b 0: the outermost right lane; 1: the one inside it - the second from the right, user 2026-12-02 - counted from the right edge too) */
+        for (k = 0; k <= lim; k++) { int on = W3_OUTERON(k, b);
+            if (!on && run >= 0) { int g; for (g = 1; g <= 3 && !on; g++) on = W3_OUTERON(k + g, b); }   /* (a gap of a piece or three - where the original's lanes step - bridged: one line) */
+            if (on && run < 0) run = k;
+            if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = b ? W3_TRAMSECOND : W3_TRAMOUTER; r->dir = 1; } run = -1; } } } }
 #undef W3_OUTERON
     for (j = 0; j < 8; j++) { run = -1;
-        for (k = 0; k <= lim; k++) { int on = k < lim && W3TramOn(k, j, tram) && !(j == W3TramOuter(k) && j >= (int)g_w3c.piece[k].halfA.lanesL);   /* (not the outer lane's: above) */
+        for (k = 0; k <= lim; k++) { int on = k < lim && W3TramOn(k, j, tram) && !(j >= W3TramOuter(k) - 1 && j >= (int)g_w3c.piece[k].halfA.lanesL);   /* (not the right's outer two: above) */
             if (on && run < 0) run = k;
             if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = j; r->dir = j < (int)g_w3c.piece[run].halfA.lanesL ? -1 : 1; } run = -1; } } }
     LOG("world3d: %d tram line(s)", g_w3ntr); { int q; for (q = 0; q < g_w3ntr; q++) LOG("world3d: tram line %d: pieces %d .. %d, lane %d, going %+d", q, g_w3tr[q].k0, g_w3tr[q].k1, g_w3tr[q].j, g_w3tr[q].dir); } }
 static double W3LaneMid(int k, int j)   /* lane j's middle across piece k (C3_Lanes' grid; W3_TRAMOUTER: the outermost right lane there) */
 {   const RoadSection *s = &g_w3c.piece[k < 0 ? 0 : k >= g_w3c.n ? g_w3c.n - 1 : k].halfA;
     if (j == W3_TRAMOUTER) j = (int)s->lanesL + (int)s->lanesR - 1;
+    else if (j == W3_TRAMSECOND) j = (int)s->lanesL + (int)s->lanesR - 2;
     return -250.0 * s->lanesL + s->laneEdgeL + s->laneL * (250.0 / 256) + (j + 0.5) * 250; }
 /* traffic lights that change (user, 2026-11-24 "can we make cars just automatically obey traffic lights" - "yes do the light cycles"): every Course Editor junction
    (a run of pieces whose road is the Junction block's - course3d.h C3_JctAt) has one light cycle, on the game's race clock (g_w3cam.raceTime: the same in the
@@ -2042,13 +2045,17 @@ __declspec(dllexport) int __stdcall RR_TramAt(unsigned pos, int lat)
 /* the traffic behind a tram (user, 2026-11-21: "cars need to follow the tram not intercept with it ... when a car is in the same lane as a tram it has to wait behind it while
    it moves"): RR_TramAhead(road position, lateral, &rear, &dir) = 1 when a tram in that lane is ahead (the way its lane goes, *dir +1 / -1) within 40 pieces - *rear its rear's
    road position (24.8, as the game's): race\physics.c keeps a traffic car's move short of it */
+static double g_w3tramU;   /* (the lateral of the tram RR_TramAhead last found - RR_TramPassLat) */
 __declspec(dllexport) int __stdcall RR_TramAhead(unsigned pos, int lat, int *rear, int *dirOut)   /* (*dirOut: the way the tram - its lane, the car in it - goes) */
 {   double q = ((double)pos - g_w3Piece0) / 256.0, TL = W3_TRAML / g_w3c.L, best = 1e9; int i, dir;
     if (!g_w3On || !g_w3ntm || !rear || !dirOut) return 0;
     for (i = 0; i < g_w3ntm; i++) { double rq, d; dir = g_w3tm[i].dir; rq = g_w3tm[i].mid - dir * TL * 0.5; d = (rq - q) * dir;
         if (fabs(lat - g_w3tm[i].u) > W3_TRAMW * 0.5 + 90 || d < -0.4 || d > 40 || d >= best) continue;   /* (a car the tram has come up on - inside its length: not held there) */
-        best = d; *rear = (int)(g_w3Piece0 + rq * 256.0); *dirOut = dir; }
+        best = d; *rear = (int)(g_w3Piece0 + rq * 256.0); *dirOut = dir; g_w3tramU = g_w3tm[i].u; }
     return best < 1e9; }
+/* the lane a car held behind a tram moves out to (user, 2026-12-02 "cars should be able to pass on the side of the tram"): the lateral of the lane beside the tram
+   RR_TramAhead last found, on its outer side (the outermost lane on the right for a tram going the riders' way, on the left for an oncoming one) - race\physics.c */
+__declspec(dllexport) int __stdcall RR_TramPassLat(int dir) { return (int)(g_w3tramU + (dir > 0 ? 250.0 : -250.0)); }
 #define W3_HALOV (6 * 4 * 256)   /* the sprites pass: room for the road users' light halos after the sprites' own vertices */
 /* where each sprite polygon is drawn this frame (P: x[4], y[4] frame pixels) and how far away (D; W3Spr.dObj per object) - made before the world pass,
    so the lights (W3Lights: the headlights' cones) start where the bikes are drawn */
