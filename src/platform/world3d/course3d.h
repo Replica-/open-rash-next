@@ -3462,21 +3462,23 @@ static void C3_ForkBlocks(C3Course *c, int k, RxAssets *ra)   /* (user, 2026-12-
     for (; x + 520 + 250 <= room - (room > 3800 ? 1750 : 0); x += 520 + 200, j++) {   /* (where the roads are 5000 apart B has its own row: short of it) */ int f = 0; unsigned hv; C3_FB_FAC(k / 2 * 13 + j * 71 + 5)   /* (small ones in the room left: shops, a storey or two) */
         C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], 420 + (hv >> 20) % 480, f, ra, corner); }
     g_c3BldgDepth = 0;
-    if (!j && room >= 340) {   /* too narrow for a building - the stretch by the split: a little plaza (user, 2026-12-02 "street props" for it): in turns along it a street tree in its
-                                  pit, a bench with a bin beside it, a newsstand kiosk (where 700 wide); a planter between - in the middle of the room, 170 clear of either road */
-        double m = room * 0.5, um0 = e0 + sg * m, um1 = e1 + sg * m, um = (um0 + um1) * 0.5, g = (a0.h[10] + a1.h[10]) * 0.5; int kind = k % 4;
-        const unsigned seat = 0xff2c4a6au, iron = 0xff303438u, kiosk = 0xff1c5a2cu, roof = 0xff2a2ad0u, plant = 0xff8a9096u, green = 0xff2c7a3au;   /* (ABGR) */
-        if (kind == 0) { int t, ax, ay; float un;   /* a street tree: the course's own (TREE*), in a pit */
-            if (C3_SpriteNamed(c, ra, "TREE", &t, &ax, &ay, &un) && t >= 0) { double hp = room > 700 ? 140 : 100; C3_TreePit(c, k + 0.5, um, hp, g); C3_BillboardEx(c, k + 0.5, um, g, t, ax, ay, un, k & 1, ra, 1); C3_Obst(c, k + 0.5, um, 40); }
-            else kind = 3; }
-        if (kind == 1) {   /* a bench facing A, a bin at its end */
-            double f = sg * -40; C3_PBox(c, k + 0.35, um, g + 38, 70, 22, 8, seat); C3_PBox(c, k + 0.35, um - f, g + 46, 70, 6, 40, seat);
-            C3_PBox(c, k + 0.35 - 0.06, um, g, 4, 18, 40, iron); C3_PBox(c, k + 0.35 + 0.06, um, g, 4, 18, 40, iron);
-            C3_PBox(c, k + 0.65, um, g, 18, 18, 70, iron); C3_Obst(c, k + 0.4, um, 50); }
-        if (kind == 2 && room >= 700) {   /* a newsstand: a green kiosk, a red canopy */
-            C3_PBox(c, k + 0.5, um, g, 120, 90, 230, kiosk); C3_PBox(c, k + 0.5, um, g + 230, 140, 115, 18, roof); C3_Obst(c, k + 0.5, um, 140); }
-        else if (kind == 2 || kind == 3) {   /* a planter box with a shrub */
-            C3_PBox(c, k + 0.5, um, g, 60, 45, 45, plant); C3_PBox(c, k + 0.5, um, g + 45, 52, 38, 40, green); C3_Obst(c, k + 0.5, um, 60); } }
+    {   /* street props (user, 2026-12-02 "street props" / "abit more filler"): wherever no building stands - the plaza by the split, and the strip left between the last building and
+           B - a grid of them, two rows a piece along it and every 330 across, 170 clear of either road and of the buildings: a street tree (the course's own TREE) in its pit,
+           a bench with a bin, a newsstand kiosk (a red canopy), a planter with a shrub, a lamp post (lit at night), bollards - picked by a hash of their place */
+        double from = j ? x - 200 + 170 : 170, to = room - (room > 3800 ? 1750 : 0) - 170, g = (a0.h[10] + a1.h[10]) * 0.5, q; int r, t = -1, ax = 0, ay = 0; float un = 2;
+        const unsigned seat = 0xff2c4a6au, iron = 0xff303438u, kiosk = 0xff1c5a2cu, roof = 0xff2a2ad0u, plant = 0xff8a9096u, green = 0xff2c7a3au, pole = 0xff2a3038u, lens = 0xff8ce0ffu;   /* (ABGR) */
+        if (!C3_SpriteNamed(c, ra, "TREE", &t, &ax, &ay, &un)) t = -1;
+        for (r = 0; r < 3; r++) for (q = from + (r == 1 ? 120 : 0); q <= to; q += 240) {
+            double fr = r == 0 ? 0.17 : r == 1 ? 0.5 : 0.83, pp = k + fr, um = e0 + (e1 - e0) * fr + sg * q; unsigned hsh = (unsigned)(k * 977 + r * 131 + (int)(q / 240) * 7919) * 2654435761u; int kind = (int)((hsh >> 24) % 9);
+            if (kind <= 1 && t >= 0) { C3_TreePit(c, pp, um, 100, g); C3_BillboardEx(c, pp, um, g, t, ax, ay, un, (int)(hsh >> 3) & 1, ra, 1); C3_Obst(c, pp, um, 40); }
+            else if (kind == 2) { C3_PBox(c, pp, um, g + 38, 70, 22, 8, seat); C3_PBox(c, pp, um + sg * 40, g + 46, 70, 6, 40, seat);
+                C3_PBox(c, pp - 0.06, um, g, 4, 18, 40, iron); C3_PBox(c, pp + 0.06, um, g, 4, 18, 40, iron); C3_PBox(c, pp + 0.15, um, g, 18, 18, 70, iron); C3_Obst(c, pp, um, 50); }
+            else if (kind == 3 && to - q > 150) { C3_PBox(c, pp, um, g, 85, 70, 210, kiosk); C3_PBox(c, pp, um, g + 210, 100, 88, 16, roof); C3_Obst(c, pp, um, 110); }
+            else if (kind <= 5) { C3_PBox(c, pp, um, g, 60, 45, 45, plant); C3_PBox(c, pp, um, g + 45, 52, 38, 40, green); C3_Obst(c, pp, um, 60); }
+            else if (kind == 6) { C3_PBox(c, pp, um, g, 8, 8, 760, pole); C3_PBox(c, pp, um, g + 760, 22, 22, 34, lens); C3_Lamp(c, pp, um, g, g + 770, 0); C3_Obst(c, pp, um, 14); }
+            else if (kind == 7) { int bb; for (bb = -1; bb <= 1; bb++) C3_PBox(c, pp + bb * 0.08, um, g, 9, 9, 55, iron); }
+        } }
+
 #undef C3_FB_FAC
 }
 /* the median between the carriageways where both are shown (built with half A, piece k): one strip from A's right outer edge to B's left outer edge
