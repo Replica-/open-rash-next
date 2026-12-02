@@ -21,8 +21,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL.h>
+/* getenv, cached (user, 2026-12-02 "Can you do any optimisations on any course? Fps wise?"): the shim reads its RR_* switches with getenv all over its frame - some
+   inside per-piece / per-object loops - and the CRT's getenv takes a lock and compares the name against every variable of the environment each time.  Nothing here
+   changes the environment, so each name is looked up once and remembered (a small table, names hashed; a lock only round an insert) */
+static char *RrGetenv(const char *name)
+{   enum { N = 512 }; static const char *volatile key[N]; static char *val[N]; static volatile LONG lock; unsigned h = 2166136261u; const char *s; int i;
+    if (!name) return NULL;
+    for (s = name; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+    for (i = 0; i < N; i++) { int j = (int)((h + i) & (N - 1)); const char *k = key[j];
+        if (!k) { char *v; while (InterlockedCompareExchange(&lock, 1, 0)) YieldProcessor();
+            if (!key[j]) { size_t l = strlen(name) + 1; char *c = (char *)malloc(l); v = getenv(name); if (!c) { InterlockedExchange(&lock, 0); return v; }
+                memcpy(c, name, l); val[j] = v; MemoryBarrier(); key[j] = c; InterlockedExchange(&lock, 0); return v; }
+            InterlockedExchange(&lock, 0); k = key[j]; }
+        if (!strcmp(k, name)) return val[j]; }
+    return getenv(name); }
+#define getenv RrGetenv
 
-typedef struct Pal  { IDirectDrawPalette itf; LONG ref; PALETTEENTRY e[256], g[256]; } Pal;   /* e: shown; g: as the game set it (GetEntries) - they differ only while a race fades in (world3d.inc W3StartPal) */
+typedef struct Pal { IDirectDrawPalette itf; LONG ref; PALETTEENTRY e[256], g[256]; } Pal;   /* e: shown; g: as the game set it (GetEntries) - they differ only while a race fades in (world3d.inc W3StartPal) */
 typedef struct Surf { IDirectDrawSurface itf; LONG ref; int w,h,pitch,bpp,bytes; BYTE *bits; HBITMAP dib; HDC dc; HGDIOBJ oldBmp;
                       int isPrimary, nBack; struct Surf *back[4]; struct Surf *front; Pal *pal; int hasCK; DWORD ckLo,ckHi; } Surf;
 typedef struct DD   { IDirectDraw itf; LONG ref; } DD;
@@ -453,11 +468,15 @@ static void DoBlt(Surf *d, RECT dr, Surf *s, RECT sr, int useKey, DWORD kLo, DWO
 {   int dw=dr.right-dr.left, dh=dr.bottom-dr.top, sw=sr.right-sr.left, sh=sr.bottom-sr.top, x,y;
     RECT cd=dr; if(dw<=0||dh<=0||sw<=0||sh<=0||d->bpp!=s->bpp) return;
     if(!ClipTo(&cd,d)) return;
-    for(y=cd.top;y<cd.bottom;y++){ int sy=sr.top+(int)(((long long)(y-dr.top)*sh)/dh); BYTE *drow=d->bits+y*d->pitch; BYTE *srow; if(sy<0||sy>=s->h) continue; srow=s->bits+sy*s->pitch;
-        for(x=cd.left;x<cd.right;x++){ int sx=sr.left+(int)(((long long)(x-dr.left)*sw)/dw); DWORD p; if(sx<0||sx>=s->w) continue;
-            p = s->bpp==16 ? ((WORD*)srow)[sx] : srow[sx];
-            if(useKey && p>=kLo && p<=kHi) continue;
-            if(d->bpp==16) ((WORD*)drow)[x]=(WORD)p; else drow[x]=(BYTE)p; } } }
+    /* (user, 2026-12-02 "optimisations ... fps wise": this was a 64-bit divide per pixel - with __alldiv ~24 % of the game's thread in a race.  The same pixels now:
+       the source column stepped (quotient + remainder, exact), and an unscaled 8-bit row without a key copied whole) */
+    {   int c0=cd.left-dr.left, n=cd.right-cd.left, sx0=sr.left+(int)(((long long)c0*sw)/dw), r0=(int)(((long long)c0*sw)%dw), qs=sw/dw, rs=sw%dw;
+        for(y=cd.top;y<cd.bottom;y++){ int sy=sr.top+(int)(((long long)(y-dr.top)*sh)/dh), sx=sx0, r=r0; BYTE *drow=d->bits+y*d->pitch; BYTE *srow; if(sy<0||sy>=s->h) continue; srow=s->bits+sy*s->pitch;
+            if(sw==dw && !useKey && d->bpp==8 && s!=d && sx0>=0 && sx0+n<=s->w){ memmove(drow+cd.left,srow+sx0,(size_t)n); continue; }
+            for(x=cd.left;x<cd.right;x++){ DWORD p;
+                if(sx>=0 && sx<s->w){ p = s->bpp==16 ? ((WORD*)srow)[sx] : srow[sx];
+                    if(!(useKey && p>=kLo && p<=kHi)){ if(d->bpp==16) ((WORD*)drow)[x]=(WORD)p; else drow[x]=(BYTE)p; } }
+                sx+=qs; r+=rs; if(r>=dw){ r-=dw; sx++; } } } } }
 static void WideWrap(Surf *d,const RECT *o,Surf *s,RECT s2,int useKey)   /* o = the destination rectangle as the game gave it */
 {   int pad=WidePad(d); RECT dl, sl;   /* (disabled) a full-width (640) bitmap: the margins of the wide frame got the picture's far edge, wrapped around.  The sky now
        draws itself across the full width (rr_FrameBorderDraw) and this repeated the bike's dashboard at both screen edges. */

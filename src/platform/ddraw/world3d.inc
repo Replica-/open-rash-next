@@ -394,7 +394,8 @@ static int W3PieceSk(int k, int skirtEnd, int detailEnd) { return (skirtEnd <= 0
 static int W3LiveCached(void) { return !g_w3l.soft && !g_vwHold && !getenv("RR_W3NOPC"); }
 static int W3LiveBuild(int lo, int hi, int changed, C3Batch *out, int max)   /* the stretch built into g_w3l and batched (out: its batches); returns how many */
 {   int k, all = changed || !W3LiveCached(), *cnt = NULL, tlo = 0x7fffffff, thi = -1, nt, t, n = 0, total = 0;
-    if (!all && g_w3pmN != g_w3c.n) { free(g_w3pm); g_w3pm = (W3PieceMesh *)calloc(g_w3c.n, sizeof(W3PieceMesh)); g_w3pmN = g_w3pm ? g_w3c.n : 0; }
+    if (W3LiveCached() && g_w3pmN != g_w3c.n) { free(g_w3pm);   /* (made at the first build too - a whole one: W3LiveAhead fills it from then on; made only at the first plain step it was
+                                                                   empty there, every piece of the stretch built in that frame, a 9 .. 44 ms hitch ~6 s into every race - 2026-12-02) */ g_w3pm = (W3PieceMesh *)calloc(g_w3c.n, sizeof(W3PieceMesh)); g_w3pmN = g_w3pm ? g_w3c.n : 0; }
     if (!all && g_w3pm) {
         for (k = 0; k < g_w3pmN; k++) if ((k < lo - 8 || k >= hi + 24) && g_w3pm[k].v) { free(g_w3pm[k].v); free(g_w3pm[k].rt); free(g_w3pm[k].rn); memset(&g_w3pm[k], 0, sizeof g_w3pm[k]); }   /* (far from the stretch - those just ahead: built in advance, W3LiveAhead) */
         for (k = lo; k < hi && !all; k++) { W3PieceMesh *m = &g_w3pm[k]; int r, sk = W3PieceSk(k, g_w3l.skirtEnd, g_w3l.detailEnd);

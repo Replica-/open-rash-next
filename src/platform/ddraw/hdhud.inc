@@ -80,10 +80,16 @@ static void HhDraw(const Surf *s, const DWORD *lut)
     SDL_RenderTexture(g_ren,g_hhTex,NULL,&r);
     if(!(ov=(DWORD*)malloc((size_t)dw*dh*4))) return;
     {   float nd[2][4], sc=(float)dw/(g_hhDst0.right-g_hhDst0.left), rr=2.6f*sc; int k, has[2];   /* the game's needles (3-pixel pen) stay out: ours are drawn instead */
-        for(k=0;k<2;k++){ has[k]=g_hhNdOk[k]; if(has[k]) HhMapNd(k,nd[k]); }
+        static int *col, colN; float bb[2][4];   /* (2026-12-02, fps: the column's divide and the needle test per pixel - now a column table, and the test only inside each needle's box grown by rr) */
+        if(colN<dw){ free(col); col=(int*)malloc(sizeof(int)*dw); colN=col?dw:0; if(!col){ free(ov); return; } }
+        for(x=0;x<dw;x++) col[x]=x*640/dw;
+        for(k=0;k<2;k++){ has[k]=g_hhNdOk[k]; if(has[k]){ HhMapNd(k,nd[k]);
+            bb[k][0]=(nd[k][0]<nd[k][2]?nd[k][0]:nd[k][2])-rr-1; bb[k][2]=(nd[k][0]>nd[k][2]?nd[k][0]:nd[k][2])+rr+1;
+            bb[k][1]=(nd[k][1]<nd[k][3]?nd[k][1]:nd[k][3])-rr-1; bb[k][3]=(nd[k][1]>nd[k][3]?nd[k][1]:nd[k][3])+rr+1; } }
         for(y=0;y<dh;y++){ const BYTE *fr=s->bits+(size_t)(g_hhDst.top+y)*s->pitch+g_hhDst.left, *dr=g_hhIdx+(size_t)(y*g_hhH/dh)*640;   /* (the same nearest sampling as the shrink) */
-            for(x=0;x<dw;x++){ int d=dr[x*640/dw], f=fr[x]; DWORD c=(d==0 || f==d)?0:lut[f];   /* (0 = the dashboard's colour key: the world shows there) */
-                if(c) for(k=0;k<2;k++) if(has[k] && HhSegDist(g_hhDst.left+x+0.5f,g_hhDst.top+y+0.5f,nd[k])<rr){ c=0; break; }
+            float py=g_hhDst.top+y+0.5f; int hr[2]; for(k=0;k<2;k++) hr[k]=has[k] && py>=bb[k][1] && py<=bb[k][3];
+            for(x=0;x<dw;x++){ int d=dr[col[x]], f=fr[x]; DWORD c=(d==0 || f==d)?0:lut[f];   /* (0 = the dashboard's colour key: the world shows there) */
+                if(c && (hr[0] || hr[1])){ float px=g_hhDst.left+x+0.5f; for(k=0;k<2;k++) if(hr[k] && px>=bb[k][0] && px<=bb[k][2] && HhSegDist(px,py,nd[k])<rr){ c=0; break; } }
                 ov[y*dw+x]=c; } }
         memcpy(g_hhNdShow,nd,sizeof nd); g_hhNdHas[0]=has[0]; g_hhNdHas[1]=has[1]; g_hhNdSc=sc; }
     if(!g_hhOv || g_hhOvW!=dw || g_hhOvH!=dh){ if(g_hhOv) SDL_DestroyTexture(g_hhOv); g_hhOv=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,dw,dh); g_hhOvW=dw; g_hhOvH=dh;

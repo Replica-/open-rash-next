@@ -129,11 +129,38 @@ static void HookWindowRect(void){ HookImportByName("user32.dll","GetWindowRect",
 #define PROF_BASE 0x401000u
 #define PROF_SIZE 0x70000u
 static unsigned g_prof[PROF_SIZE/16]; static unsigned g_profN;
+/* (2026-12-02, "optimisations ... fps wise": 98 % of the game thread's samples were outside the exe) the shim's own image too - "dll <offset from its base> <n>",
+   mapped with its link map (scripts\build_ddraw.ps1 writes rrddraw.map) - and every other sample counted per module: "mod <name> <n>" */
+#define PROF_DLLMAX 0x400000u
+static unsigned *g_profDll; static DWORD g_profDllBase, g_profDllSize;
+typedef struct { DWORD lo, hi; char name[32]; unsigned n; } ProfMod;
+static ProfMod g_profMod[96]; static int g_profModN; static unsigned g_profOther;
+static int g_gpuOn;   /* (gpuscene.inc: a GPU race is on - RR_PROFILE_RACE=1 counts only its samples, not the menus' and loading's waiting) */
+static void ProfMods(void)
+{   HANDLE sn=CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,0); MODULEENTRY32 me; if(sn==INVALID_HANDLE_VALUE) return; me.dwSize=sizeof me;
+    if(Module32First(sn,&me)) do { int i; DWORD lo=(DWORD)(size_t)me.modBaseAddr; for(i=0;i<g_profModN && g_profMod[i].lo!=lo;i++){}
+        if(i==g_profModN && g_profModN<96){ g_profMod[i].lo=lo; g_profMod[i].hi=lo+me.modBaseSize; strncpy(g_profMod[i].name,me.szModule,31); g_profModN++; } } while(Module32Next(sn,&me));
+    CloseHandle(sn); }
+static void ProfCount(DWORD eip)
+{   int i, tries;
+    if(eip>=PROF_BASE && eip<PROF_BASE+PROF_SIZE){ g_prof[(eip-PROF_BASE)/16]++; return; }
+    if(g_profDll && eip>=g_profDllBase && eip<g_profDllBase+g_profDllSize){ g_profDll[(eip-g_profDllBase)/16]++; return; }
+    for(tries=0;tries<2;tries++){ for(i=0;i<g_profModN;i++) if(eip>=g_profMod[i].lo && eip<g_profMod[i].hi){ g_profMod[i].n++; return; } if(!tries) ProfMods(); }
+    g_profOther++; }
 static DWORD WINAPI ProfThread(LPVOID p)
-{   char *path=(char*)p; HANDLE th=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT,FALSE,g_gameTid); DWORD lastWrite=GetTickCount();
+{   char *path=(char*)p; HANDLE th=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT,FALSE,g_gameTid); DWORD lastWrite=GetTickCount(); HMODULE me=NULL;
     if(!th) return 0;
-    for(;;){ CONTEXT c; Sleep(2); if(SuspendThread(th)==(DWORD)-1) continue; c.ContextFlags=CONTEXT_CONTROL; if(GetThreadContext(th,&c)){ if(c.Eip>=PROF_BASE && c.Eip<PROF_BASE+PROF_SIZE) g_prof[(c.Eip-PROF_BASE)/16]++; g_profN++; } ResumeThread(th);
-        if(GetTickCount()-lastWrite>3000){ FILE *f=fopen(path,"w"); lastWrite=GetTickCount(); if(f){ unsigned i; fprintf(f,"samples %u\n",g_profN); for(i=0;i<PROF_SIZE/16;i++) if(g_prof[i]) fprintf(f,"%x %u\n",PROF_BASE+i*16,g_prof[i]); fclose(f); } } } return 0; }
+    if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(LPCSTR)(void*)ProfThread,&me) && me){
+        const IMAGE_NT_HEADERS *nt=(const IMAGE_NT_HEADERS*)((const BYTE*)me+((const IMAGE_DOS_HEADER*)me)->e_lfanew);
+        g_profDllBase=(DWORD)(size_t)me; g_profDllSize=nt->OptionalHeader.SizeOfImage; if(g_profDllSize>PROF_DLLMAX) g_profDllSize=PROF_DLLMAX; g_profDll=(unsigned*)calloc(g_profDllSize/16+1,sizeof(unsigned)); }
+    ProfMods();
+    for(;;){ CONTEXT c; DWORD eip=0; int got; Sleep(2); if(SuspendThread(th)==(DWORD)-1) continue; c.ContextFlags=CONTEXT_CONTROL; got=GetThreadContext(th,&c); if(got) eip=c.Eip; ResumeThread(th);
+        { static int ro=-1; if(ro<0) ro=getenv("RR_PROFILE_RACE")!=NULL; if(ro && !g_gpuOn) got=0; }
+        if(got){ ProfCount(eip); g_profN++; }   /* (counted after the thread runs again: the module lookup may take the loader's lock) */
+        if(GetTickCount()-lastWrite>3000){ FILE *f=fopen(path,"w"); lastWrite=GetTickCount(); if(f){ unsigned i; fprintf(f,"samples %u\n",g_profN); for(i=0;i<PROF_SIZE/16;i++) if(g_prof[i]) fprintf(f,"%x %u\n",PROF_BASE+i*16,g_prof[i]);
+            if(g_profDll) for(i=0;i<g_profDllSize/16;i++) if(g_profDll[i]) fprintf(f,"dll %x %u\n",i*16,g_profDll[i]);
+            for(i=0;i<(unsigned)g_profModN;i++) if(g_profMod[i].n) fprintf(f,"mod %s %u\n",g_profMod[i].name,g_profMod[i].n);
+            fprintf(f,"mod (unknown) %u\n",g_profOther); fclose(f); } } } return 0; }
 static void StartProfiler(void){ char *e=getenv("RR_PROFILE"); static char path[MAX_PATH]; static int started; if(started) return; started=1; if(e && *e && g_gameTid){ strncpy(path,e,MAX_PATH-1); CreateThread(NULL,0,ProfThread,path,0,NULL); } }
 
 #include <intrin.h>
