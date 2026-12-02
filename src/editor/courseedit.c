@@ -827,6 +827,8 @@ static void TestDrive(int ai)   /* Test drive (F5: you ride) / AI drive (Shift+F
     if (g_dirty) Save();
     o += sprintf(o, "RR_AUTORACE=%d", g_track) + 1; o += sprintf(o, "RR_LEVEL=%d", g_level) + 1; o += sprintf(o, "RR_TESTDRIVE=%s", ai ? "ai" : "player") + 1;
     if (ai) o += sprintf(o, "RR_BIKE=12") + 1;
+    else o += sprintf(o, "RR_BIKE=7") + 1;   /* (Test drive: the fastest bike with nitro - user, 2026-12-03; analysis\bike_race.ps1 -Bikes 6,7,8,9, City level 1: 7 finished at frame 10334, 8 at
+                                               11143, 6 at 11811, 9 at 13225 - the nitro bikes are 6 .. 9, arsenal.c BikeHasNitro) */
     if (ai) o += sprintf(o, "RR_TESTGHOST=1") + 1;   /* (the AI drive: the player through everything, immune - shutdown.c rr_PlayerGhost; user, 2026-11-29) */   /* (AI drive on the fastest bike - analysis\bike_race.ps1: 12 finished City level 1 at frame 14252, the default 15348; user, 2026-11-27 "give them a faster bike") */
     *o = 0;
     if (RunAndWait(g_gameExe, env, 3) < 0) Status("Could not start %s", g_gameExe);
