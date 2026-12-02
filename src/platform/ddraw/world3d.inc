@@ -1658,6 +1658,8 @@ static int W3TramTex(void)   /* the atlas: side (v 0 .. 0.5), front (u 0 .. 0.25
     tex = R3_Texture(&g_w3r, a, 1024, 512); gen = g_w3texGen; free(a); return tex; }
 #define W3_TRAMCR 102   /* (W3TramRun.j: the second lane right of the centre line - CE_TRAM3) */
 #define W3_TRAMCL 103   /* (... left of it, oncoming) */
+#define W3_TRAMC0R 104   /* (the lane next to the centre line on the right - CE_TRAM3 where the second is a side's outermost) */
+#define W3_TRAMC0L 105   /* (... on the left, oncoming) */
 #define W3_TRAMSECOND 101   /* (W3TramRun.j: the second lane from the right, whatever its number - CE_TRAM2's right-hand turns) */
 #define W3_TRAMOUTER 100   /* (W3TramRun.j: the road's outermost right lane, whatever its number - CE_TRAMLANE's line, the left's lanes changing under it) */
 static int W3TramOn(int k, int j, int tram)   /* 1 = lane j of piece k is painted TRAM */
@@ -1675,30 +1677,36 @@ static int W3TramLane(int k, int j)
     if (j == W3_TRAMSECOND) return R >= 2 ? L + R - 2 : -1;
     if (j == W3_TRAMCR) return R >= 2 ? L + 1 : -1;
     if (j == W3_TRAMCL) return L >= 2 ? L - 2 : -1;
+    if (j == W3_TRAMC0R) j = R >= 2 ? L : -1;
+    else if (j == W3_TRAMC0L) j = L >= 2 ? L - 1 : -1;
     return j; }
+static int W3TramLaneIn(int k, int j)   /* W3TramLane, never the outermost lane either side (user, 2026-12-02 "it can never be on the far right lane", "also it can never be on the far left lane") */
+{   const RoadSection *s = &g_w3c.piece[k < 0 ? 0 : k >= g_w3c.n ? g_w3c.n - 1 : k].halfA; int r = W3TramLane(k, j);
+    return r >= 1 && r < (int)s->lanesL + (int)s->lanesR - 1 ? r : -1; }
 static void W3TramScan(void)   /* the course's tram lines (again when the course or its edits change): first the runs of the named places (W3TramLane) - one line however the
                                   lanes change beside it (a gap of up to three pieces bridged) - then any other lane's */
-{   static const int named[4] = { W3_TRAMOUTER, W3_TRAMSECOND, W3_TRAMCR, W3_TRAMCL };
+{   static const int named[4] = { W3_TRAMCR, W3_TRAMCL, W3_TRAMC0R, W3_TRAMC0L };   /* (never the outermost lanes: W3TramLaneIn) */
     int k, j, tram = -1, i, run = -1, lim = g_w3c.n < g_w3a.next ? g_w3c.n : g_w3a.next, b;
     g_w3ntr = 0; g_w3trExt = g_w3a.ext; g_w3trN = g_w3c.n;
     for (i = 0; i < g_w3a.nroad; i++) if (!strcmp(g_w3a.tex[g_w3a.road0 + i].name, "TRAM")) tram = i;
     if (tram < 0 || !g_w3a.ext) return;
-#define W3_NAMEDON(q, n) ((q) < lim && W3TramLane((q), (n)) >= 0 && W3TramOn((q), W3TramLane((q), (n)), tram))
+#define W3_NAMEDON(q, n) ((q) < lim && W3TramLaneIn((q), (n)) >= 0 && W3TramOn((q), W3TramLaneIn((q), (n)), tram))
     for (b = 0; b < 4; b++) { run = -1;
         for (k = 0; k <= lim; k++) { int on = W3_NAMEDON(k, named[b]);
             if (!on && run >= 0) { int g; for (g = 1; g <= 3 && !on; g++) on = W3_NAMEDON(k + g, named[b]); }
             if (on && run < 0) run = k;
-            if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = named[b]; r->dir = named[b] == W3_TRAMCL ? -1 : 1; } run = -1; } } }
+            if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = named[b]; r->dir = named[b] == W3_TRAMCL || named[b] == W3_TRAMC0L ? -1 : 1; } run = -1; } } }
 #undef W3_NAMEDON
     for (j = 0; j < 8; j++) { run = -1;
         for (k = 0; k <= lim; k++) { int on = k < lim && W3TramOn(k, j, tram);
-            for (b = 0; b < 4 && on; b++) if (W3TramLane(k, named[b]) == j) on = 0;   /* (a named place's: above) */
+            if (on && W3TramLaneIn(k, j) < 0) on = 0;   /* (an outermost lane: never) */
+            for (b = 0; b < 4 && on; b++) if (W3TramLaneIn(k, named[b]) == j) on = 0;   /* (a named place's: above) */
             if (on && run < 0) run = k;
             if (!on && run >= 0) { if (k - run >= 8 && g_w3ntr < 64) { W3TramRun *r = &g_w3tr[g_w3ntr++]; r->k0 = run; r->k1 = k - 1; r->j = j; r->dir = j < (int)g_w3c.piece[run].halfA.lanesL ? -1 : 1; } run = -1; } } }
     LOG("world3d: %d tram line(s)", g_w3ntr); { int q; for (q = 0; q < g_w3ntr; q++) LOG("world3d: tram line %d: pieces %d .. %d, lane %d, going %+d", q, g_w3tr[q].k0, g_w3tr[q].k1, g_w3tr[q].j, g_w3tr[q].dir); } }
 static double W3LaneMid(int k, int j)   /* lane j's middle across piece k (C3_Lanes' grid; W3_TRAMOUTER: the outermost right lane there) */
 {   const RoadSection *s = &g_w3c.piece[k < 0 ? 0 : k >= g_w3c.n ? g_w3c.n - 1 : k].halfA;
-    if (j >= W3_TRAMOUTER) { j = W3TramLane(k, j); if (j < 0) j = (int)s->lanesL; }   /* (a named place: W3TramLane) */
+    if (j >= W3_TRAMOUTER) { j = W3TramLaneIn(k, j); if (j < 0) j = (int)s->lanesL; }   /* (a named place: W3TramLane) */
     return -250.0 * s->lanesL + s->laneEdgeL + s->laneL * (250.0 / 256) + (j + 0.5) * 250; }
 /* traffic lights that change (user, 2026-11-24 "can we make cars just automatically obey traffic lights" - "yes do the light cycles"): every Course Editor junction
    (a run of pieces whose road is the Junction block's - course3d.h C3_JctAt) has one light cycle, on the game's race clock (g_w3cam.raceTime: the same in the

@@ -5220,6 +5220,41 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
                                                        closer ... for only the start part before it hits the suburbs" - the city's buildings from P0, the verge's edge: the pavement the verge alone; saved there) */
         for (k = S - 40 > 0 ? S - 40 : 0; k < C0 && k < g_ra.next; k++) for (sd = 0; sd < 2; sd++) if (g_ra.ext[k].bld[0][sd] >= 1 && g_ra.ext[k].bld[0][sd] <= 3 && C3_CabCode(&g_ra, k, 0, sd) < 0) { g_ra.ext[k].bld[0][sd] = 4; BlockSync(k); n++; }
         g_dirty = 1; Redraw(); LOG("pencity: %d city sides' buildings from P0 (pieces %d..%d)", n, S - 40, C0); LOG("pencity: saved as %s: %d", getenv("CE_PENCITY"), SaveRrcTo(getenv("CE_PENCITY"))); }
+    if (getenv("CE_PROPDUMP") && g_open) { int k0 = 0, k1 = 0, k, hh, i; sscanf(getenv("CE_PROPDUMP"), "%d %d", &k0, &k1);   /* (tests: "<from> <to>": each half's edges, its object row and its sprites) */
+        for (k = k0; k <= k1 && k < g_c.n; k++) for (hh = 0; hh < (g_c.piece[k].layout == 2 ? 2 : 1); hh++) { const RoadSection *s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; char b[600], *w = b;
+            w += sprintf(w, "prop %d%c lay %d lane %d %d edge %d %d outer %d %d off %d | row %d:", k, hh ? 'B' : 'A', g_c.piece[k].layout, s->laneEdgeL, s->laneEdgeR, s->edgeL, s->edgeR, s->outerL, s->outerR, s->offset, s->rowN);
+            for (i = 0; i < s->rowN && i < 8; i++) w += sprintf(w, " %d", s->rowX[i]);
+            w += sprintf(w, " | spr %d:", s->spriteN); for (i = 0; i < s->spriteN && i < 2; i++) w += sprintf(w, " %d", s->sprite[i].x);
+            LOG("%s", b); } LOG("propdump done"); }
+    if (getenv("CE_FORKPROPS") && g_open) { int k0 = 0, k1 = 0, k, hh, i, j, n = 0, nd = 0; char out[400] = ""; sscanf(getenv("CE_FORKPROPS"), "%d %d %399s", &k0, &k1, out);   /* (City fork, user
+                                                       2026-12-02 "on the fork b all the props are on the road now, they need to back on the side walk": B's object rows were A's, its lamp posts and
+                                                       trees on B's road or out between the roads; A's and the join's had some on the road too - each such object back on its own side's footpath, as
+                                                       far from the kerb as it stood from the kerb it was made for (-250 / 250 after the fork, -500 / 750 before it), none where a footpath is too thin) */
+        for (k = k0; k <= k1 && k < g_c.n; k++) for (hh = 0; hh < (g_c.piece[k].layout == 2 ? 2 : 1); hh++) { RoadSection *s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; int t, ax, ay, lay2 = g_c.piece[k].layout == 2;
+            if (!s->rowN || (s->rowCode & 0x3f) == 0x3f) continue;
+            if ((t = RX_NarrTex(&g_ra, k, hh, s->rowCode, 0, 0, &ax, &ay)) >= 0 && C3_PatchKind(&g_ra, t)) continue;   /* (road patches belong on the road) */
+            for (i = 0; i < s->rowN && i < 8; i++) { int x = s->rowX[i], side, d, walk;
+                int onL = x <= s->edgeL && x >= s->outerL - 10, onR = x >= s->edgeR && x <= s->outerR + 10;
+                if (onL || onR || !((x > s->edgeL && x < s->edgeR) || (lay2 && hh == 1 && x < s->outerL) || (lay2 && hh == 0 && x > s->outerR))) continue;
+                side = x > 0; d = side ? (x > 750 ? x - 750 : x - 250) : (x < -500 ? -500 - x : -250 - x); walk = side ? s->outerR - s->edgeR : s->edgeL - s->outerL;
+                if (walk < 60) { for (j = i; j + 1 < s->rowN && j + 1 < 8; j++) { s->rowX[j] = s->rowX[j + 1]; s->rowH[j] = s->rowH[j + 1]; } s->rowN--; i--; nd++; continue; }
+                if (d < 30) d = 30; if (d > walk - 30) d = walk / 2;
+                s->rowX[i] = side ? s->edgeR + d : s->edgeL - d; n++; }
+            if (!lay2) g_c.piece[k].halfB = g_c.piece[k].halfA; }
+        g_dirty = 1; Redraw(); LOG("forkprops: %d objects moved onto a footpath, %d dropped (pieces %d..%d)", n, nd, k0, k1);
+        if (out[0]) LOG("forkprops: saved as %s: %d", out, SaveRrcTo(out)); }
+    if (getenv("CE_FORKSHARP") && g_open) {   /* "<piece in the fork> <C> <P> [path]" (user note 2026-12-02 City 2980: "Can you shorten this one please dramatically?" - the long thin divider where
+                                                 B leaves A): B swung out over the first P pieces past the turn-off (a bend and its opposite, SampleBendB) and back over the last P before the join, so the
+                                                 roads part at once and the sliver of footpath between them is short; logged: B's distance from A piece by piece over the first 16 */
+        int at = -1, P = 8, a, b, k; double C = 0; char path[MAX_PATH] = ""; sscanf(getenv("CE_FORKSHARP"), "%d %lf %d %259[^\n]", &at, &C, &P, path);
+        if (at >= 0 && at < g_c.n && g_c.piece[at].layout == 2) {
+            for (a = at; a > 0 && g_c.piece[a - 1].layout == 2; a--) ; for (b = at; b + 1 < g_c.n && g_c.piece[b + 1].layout == 2; b++) ;
+            if (C != 0) { g_noRedraw = 1; SampleBendB(a, P, C); SampleBendB(b - P + 1, P, -C); g_noRedraw = 0; PlanForkFields(); }
+            C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame;
+            for (k = a; k < a + 16; k++) { const C3Frame *fa = &g_c.frame[k], *fb = &g_c.frameB[k]; LOG("forksharp %d: B right of A %.0f", k, (fb->x - fa->x) * cos(fa->heading) - (fb->z - fa->z) * sin(fa->heading)); }
+            for (k = b - 15; k <= b + 1; k++) { const C3Frame *fa = &g_c.frame[k], *fb = &g_c.frameB[k]; LOG("forksharp %d: B right of A %.0f", k, (fb->x - fa->x) * cos(fa->heading) - (fb->z - fa->z) * sin(fa->heading)); }
+            g_dirty = 1; Redraw(); LOG("forksharp: fork %d..%d, swings %+.0f over %d: saved as %s: %d", a, b, C, P, path, path[0] ? SaveRrcTo(path) : -1); }
+        else LOG("forksharp: no fork at %d", at); }
     if (getenv("CE_FORKDUMP") && g_open) { int k, j, ks;   /* (tests: each split's B against A - B's centre right of A's, and the nearest A centre to it, every 5th piece) */
         C3_Frames(&g_c); C3_FramesB(&g_c);
         for (ks = 0; ks < g_c.n; ks++) if (g_c.piece[ks].layout == 2 && (ks == 0 || g_c.piece[ks - 1].layout != 2)) { int kj = ks; while (kj < g_c.n && g_c.piece[kj].layout == 2) kj++;
@@ -5305,17 +5340,26 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
                                          more lanes or less lanes. only alternate sides after each intersection"): pieces k0 .. k1 cleared of TRAM, then painted in the second lane from the
                                          centre line (on the right lane L + 1, the riders' way; on the left lane L - 2, oncoming) - the same place across the road whatever the outer lanes do -
                                          changing sides at each junction (C3_JctAt), the rails stopping 3 pieces short of it and starting 3 past it */
-        int k0 = 0, k1 = -1, k, j, side = 0, inJ = 0, nc = 0, np = 0, nj = 0; char out[512] = ""; unsigned tram = RRC_BAND | RRC_GEN | 2u;
+        /* (user, 2026-12-02 "it can never be on the far right lane", "also it can never be on the far left lane": a stretch between junctions whose side ever has only two lanes
+           - the second from the centre line its outermost there - runs in the lane next to the centre line all along instead, one lane the whole stretch; never on a side of one) */
+        int k0 = 0, k1 = -1, k, j, side = 0, inJ = 0, nc = 0, np = 0, nj = 0, seg = 0, *sg, *mn; char out[512] = ""; unsigned tram = RRC_BAND | RRC_GEN | 2u;
         sscanf(getenv("CE_TRAM3"), "%d %d %511[^\n]", &k0, &k1, out);
         if (k0 < 0) k0 = 0; if (k1 > g_c.n - 1) k1 = g_c.n - 1; if (k1 > g_ra.next - 1) k1 = g_ra.next - 1;
+        sg = (int *)calloc((size_t)g_c.n + 1, sizeof(int)); mn = (int *)malloc(sizeof(int) * ((size_t)g_c.n + 2));
         for (k = k0; k <= k1; k++) for (j = 0; j < 8; j++) if (g_ra.ext[k].lane[0][j] == tram) { g_ra.ext[k].lane[0][j] = 0; nc++; }
-        for (k = k0; k <= k1; k++) { const RoadSection *q = &g_c.piece[k].halfA; int L = q->lanesL, R = q->lanesR, nearJ = 0, d;
-            if (C3_JctAt(&g_ra, k) || (q->kind == SEC_OPEN && (q->kindFlags & 0x20))) { if (!inJ) { nj++; side ^= 1; } inJ = 1; continue; }   /* (a junction, or the original's cross street) */
+        if (sg && mn) for (k = 0; k <= g_c.n; k++) mn[k] = 99;
+        if (sg && mn) for (k = k0; k <= k1; k++) { const RoadSection *q = &g_c.piece[k].halfA; int nearJ = 0, d;   /* (pass 1: each piece's stretch, and each stretch's fewest lanes on its side) */
+            sg[k] = -1;
+            if (C3_JctAt(&g_ra, k) || (q->kind == SEC_OPEN && (q->kindFlags & 0x20))) { if (!inJ) { nj++; side ^= 1; seg++; } inJ = 1; continue; }   /* (a junction, or the original's cross street) */
             inJ = 0;
             for (d = -3; d <= 3 && !nearJ; d++) if (k + d >= 0 && k + d < g_c.n && (C3_JctAt(&g_ra, k + d) || (g_c.piece[k + d].halfA.kind == SEC_OPEN && (g_c.piece[k + d].halfA.kindFlags & 0x20)))) nearJ = 1;
             if (nearJ || g_c.piece[k].layout == 2) continue;
-            j = side ? (L >= 2 ? L - 2 : -1) : (R >= 2 ? L + 1 : -1);
-            if (j >= 0 && j < 8) { g_ra.ext[k].lane[0][j] = (unsigned short)tram; np++; } }
+            sg[k] = seg * 2 + side; { int n = side ? q->lanesL : q->lanesR; if (n < mn[seg]) mn[seg] = n; } }
+        if (sg && mn) for (k = k0; k <= k1; k++) { const RoadSection *q = &g_c.piece[k].halfA; int L = q->lanesL, R = q->lanesR, s2, m;   /* (pass 2: the paint) */
+            if (sg[k] < 0) continue; s2 = sg[k] & 1; m = mn[sg[k] >> 1];
+            if (s2) j = L >= 2 ? (m >= 3 ? L - 2 : L - 1) : -1; else j = R >= 2 ? (m >= 3 ? L + 1 : L) : -1;
+            if (j >= 1 && j < L + R - 1 && j < 8) { g_ra.ext[k].lane[0][j] = (unsigned short)tram; np++; } }
+        free(sg); free(mn);
         for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
         LOG("tram3: %d TRAM lanes cleared (%d..%d), %d painted, sides changed at %d junctions: saved as %s: %d", nc, k0, k1, np, nj, out, out[0] ? SaveRrcTo(out) : -1); }
     if (getenv("CE_TRAM2") && g_open && g_ra.ext) {   /* "<period> <path>": the tram line moved (user, 2026-12-02 City "the tram needs to be on the 2nd lane to the right, alternate sides every

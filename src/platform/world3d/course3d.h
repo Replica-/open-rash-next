@@ -2216,7 +2216,8 @@ static void C3_FacadeVary(const RxAssets *ra, int k, int h, int side, int *fac, 
                                                                                                 industrial type buildings only until L3"; elsewhere none) */
             want = ia;
             if (want || !noth) { f = ind[(v >> 8) % (unsigned)nind];
-                {   int tries = 0, ffok = ((v >> 5) % 12u) == 0;   /* (a fast food place one building in twelve - user, 2026-12-02 "why is there so many fast food places"; the rest a factory, a warehouse) */
+                {   int tries = 0, ffok = ((v >> 5) % 32u) == 0 && ((w >> 5) % 32u) != 0;   /* (a fast food place one building in 32, never two side by side - user, 2026-12-02 "why is there so
+                                                                                               many fast food places", then "can you do less fast food chains please"; the rest a factory, a warehouse) */
                     while (tries++ < 40 && ((C3_FacNum(ra, ra->gen0 + f) >= 72) != ffok || (nind > 1 && f == ind[(w >> 8) % (unsigned)nind]))) f = ind[((v >> 8) + tries * 7) % (unsigned)nind]; } }
             else { f = oth[(v >> 8) % (unsigned)noth]; if (noth > 1 && f == oth[(w >> 8) % (unsigned)noth]) f = oth[((v >> 8) + 1) % (unsigned)noth]; }   /* (not the one before) */
             *fac = ra->gen0 + f;
@@ -2706,7 +2707,15 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
     double texel = fh / (tx->h > 0 ? tx->h : 1), sq = c->L / ((tx->w > 0 ? tx->w : 64) * texel), n = sq < 1.5 ? 0.5 : 1, per = c->L / n;
     float uk0 = (float)(pa * n), uk1 = (float)(pb * n), ud = (float)(bd / per);
     tx->key = 1; tx->facade = 1;   /* drawn as sprites by the game: index 0 is see-through (roof outlines ...); facade: lit windows at night (world3d.inc W3GpuTex) */
-    unsigned roof = 0xff3c3a38u; int end; double sl = tx->shopV > 0 && tx->shopV < 1 ? C3_SHOPH : 0;   /* (the shop line's height: one for all - C3_SHOPH) */
+    unsigned roof = 0xff3c3a38u; int end; double sl = tx->shopV > 0 && tx->shopV < 1 ? C3_SHOPH : 0;
+    /* a skyscraper's own look (user, 2026-12-02 "can you do more variety for the sky scrapers"): each tower (once per building: C3_BldgStart) its glass tinted one of six ways -
+       clear, blue, green, bronze, teal, steel - and its top one of seven: flat with plant on the roof, a set-back tier (the same front, inset, a fifth as tall again), a tier and a spire,
+       a spire, antenna masts, a tier and masts, a water tank on a frame (C3_TowerTop below) */
+    int tw = C3_FacTower(ra, fac); unsigned hv = 0, ft = 0xfeffffffu, fe = 0xfec8c8c8u;
+    if (tw) { static const unsigned pal[6] = { 0xfeffffffu, 0xfff4dcc8u, 0xfedcf0ccu, 0xfeb8d4f4u, 0xfeece4c0u, 0xfed0ccc8u };
+        hv = (unsigned)C3_BldgStart(k, h, side) * 2654435761u ^ (unsigned)(side * 40503 + h * 977 + 4242); hv ^= hv >> 15; hv *= 2246822519u; hv ^= hv >> 13;
+        ft = pal[(hv >> 3) % 6] | 0xfe000000u; ft &= 0xfeffffffu;
+        fe = 0xfe000000u | (((ft & 0xff) * 200 / 255) | (((ft >> 8) & 0xff) * 200 / 255) << 8 | (((ft >> 16) & 0xff) * 200 / 255) << 16); }   /* (the shop line's height: one for all - C3_SHOPH) */
     if (sl > fh * 0.6) sl = 0;   /* (a low building: as the picture is) */
     {   float a[3], b[3], cc[3], d[3], uv[8];
         uv[0] = uk0; uv[1] = 1; uv[2] = uk0; uv[3] = 0; uv[4] = uk1; uv[5] = 0; uv[6] = uk1; uv[7] = 1;   /* a / b = foot / top at pa, cc / d = top / foot at pb */
@@ -2714,7 +2723,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
                            "the shop fronts look abit odd, like sometimes they look squished like their doors are too short") */
             float v = (float)tx->shopV; uv[1] = 1; uv[3] = v; uv[5] = v; uv[7] = 1;
             C3_Point(c, pa, x0, t0, a); C3_Point(c, pa, x0, t0 + sl, b); C3_Point(c, pb, x1, t1 + sl, cc); C3_Point(c, pb, x1, t1, d);
-            C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu);
+            C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft);
             {   /* the floors above, at the shop floor's scale (user, 2026-11-30: "the first level windows on this textures dont make any sense on this building ... they should be
                    tall enough for people to enter them" - a tall building's upper floors were stretched over its whole height, each storey far taller than its shop floor): on a
                    building taller than the picture at that scale, its band of whole storeys (storyV .. shopV, ground_art.h C3_StoryBand) stacked as often as fits, its top
@@ -2726,18 +2735,18 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
                     uv[1] = v; uv[3] = (float)r0; uv[5] = (float)r0; uv[7] = v;
                     for (j = 0; j < m; j++, y += bnd * f) {
                         C3_Point(c, pa, x0, t0 + y, a); C3_Point(c, pa, x0, t0 + y + bnd * f, b); C3_Point(c, pb, x1, t1 + y + bnd * f, cc); C3_Point(c, pb, x1, t1 + y, d);
-                        C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu); }
+                        C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft); }
                     uv[1] = (float)r0; uv[3] = 0; uv[5] = 0; uv[7] = (float)r0; }
                 else { uv[1] = v; uv[3] = 0; uv[5] = 0; uv[7] = v; }
                 C3_Point(c, pa, x0, t0 + y, a); C3_Point(c, pa, x0, t0 + fh, b); C3_Point(c, pb, x1, t1 + fh, cc); C3_Point(c, pb, x1, t1 + y, d);
-                C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu); }
+                C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft); }
             uv[1] = 1; uv[3] = 0; uv[5] = 0; uv[7] = 1;
             if (fac >= ra->gen0 && fac < ra->gen0 + ra->ngen) C3_Awning(c, k, h, side, pa, pb, x0, x1, t0, t1, sl, fac - ra->gen0); }
         else {
         C3_Point(c, pa, x0, t0, a); C3_Point(c, pa, x0, t0 + fh, b); C3_Point(c, pb, x1, t1 + fh, cc); C3_Point(c, pb, x1, t1, d);
-        C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu); }   /* facade (vertex alpha 254: its windows may light up at night, render3d.h) */
+        C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft); }   /* facade (vertex alpha 254: its windows may light up at night, render3d.h) */
         C3_Point(c, pa, b0, t0, a); C3_Point(c, pa, b0, t0 + fh, b); C3_Point(c, pb, b1, t1 + fh, cc); C3_Point(c, pb, b1, t1, d);
-        C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu);   /* back wall */
+        C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft);   /* back wall */
         if (!tx->holes) {   /* a facade with see-through texels (gables, ornate tops) has no roof: the game shows the sky there, not a slab seen from below */
             C3_Point(c, pa, x0, t0 + fh, a); C3_Point(c, pa, b0, t0 + fh, b); C3_Point(c, pb, b1, t1 + fh, cc); C3_Point(c, pb, x1, t1 + fh, d);
             C3_Quad(c, a, b, cc, d, roof);
@@ -2784,6 +2793,28 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
             C3_Point(c, p, xp - out * 160, yb, a); C3_Point(c, p, xp - out * 160, yt, b); C3_Point(c, p, xp + out * 160, yt, cc); C3_Point(c, p, xp + out * 160, yb, d);
             C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfeffffffu); C3_QuadTint(c, d, cc, b, a, 0xffffffffu, fac, ub, 0xfeffffffu);
             C3_Obst(c, p, xp, 20); } }
+    if (tw) {   /* a tower's top (see above): kinds 1, 2, 5 a set-back tier along every piece of it, inset front and back, its ends where the building ends; the crown once, on its first piece */
+        int kind = (int)((hv >> 9) % 7), tier = kind == 1 || kind == 2 || kind == 5; double ins = bd * 0.22, th = fh * 0.2, top0 = t0 + fh, top1 = t1 + fh;
+        if (tier) { float a[3], b[3], cc[3], d[3], uv[8]; double fx0 = x0 + sg * ins, fx1 = x1 + sg * ins, bx0 = b0 - sg * ins, bx1 = b1 - sg * ins; int e2;
+            uv[0] = uk0; uv[1] = 0.3f; uv[2] = uk0; uv[3] = 0; uv[4] = uk1; uv[5] = 0; uv[6] = uk1; uv[7] = 0.3f;   /* (the picture's top floors) */
+            C3_Point(c, pa, fx0, top0, a); C3_Point(c, pa, fx0, top0 + th, b); C3_Point(c, pb, fx1, top1 + th, cc); C3_Point(c, pb, fx1, top1, d); C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft);
+            C3_Point(c, pa, bx0, top0, a); C3_Point(c, pa, bx0, top0 + th, b); C3_Point(c, pb, bx1, top1 + th, cc); C3_Point(c, pb, bx1, top1, d); C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft);
+            C3_Point(c, pa, fx0, top0 + th, a); C3_Point(c, pa, bx0, top0 + th, b); C3_Point(c, pb, bx1, top1 + th, cc); C3_Point(c, pb, fx1, top1 + th, d); C3_Quad(c, a, b, cc, d, roof);
+            for (e2 = 0; e2 < 2; e2++) { int kk = e2 ? k + 1 : k; double pp = e2 ? pb : pa, fx = e2 ? fx1 : fx0, bx = e2 ? bx1 : bx0, tt = e2 ? top1 : top0; float uw[8];
+                if (C3_BldgStart(kk, h, side) == C3_BldgStart(e2 ? k : k - 1, h, side) && (e2 || k != C3_BldgStart(k, h, side))) continue;   /* (inside the building: no end) */
+                uw[0] = 0; uw[1] = 0.3f; uw[2] = ud * 0.56f; uw[3] = 0.3f; uw[4] = ud * 0.56f; uw[5] = 0; uw[6] = 0; uw[7] = 0;
+                C3_Point(c, pp, fx, tt, a); C3_Point(c, pp, bx, tt, b); C3_Point(c, pp, bx, tt + th, cc); C3_Point(c, pp, fx, tt + th, d); C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uw, fe); } }
+        if (!g_c3Editor && k == C3_BldgStart(k, h, side)) { double p = pa + (pb - pa) * 0.5, u = (x0 + x1) * 0.5 + sg * bd * 0.5, y = (top0 + top1) * 0.5 + (tier ? th : 0), al = c->L * (pb - pa) * 0.3;
+            unsigned steel = 0xff9c9a98u, dark = 0xff4a4a4cu, plant = 0xff6e6e70u;
+            if (al > 260) al = 260; if (al < 60) al = 60;
+            if (kind == 2 || kind == 3) {   /* a spire: a plinth, a drum, a needle */
+                C3_PBox(c, p, u, y, al, al, 160, dark); C3_PBox(c, p, u, y + 160, al * 0.55, al * 0.55, 260, steel); C3_PBox(c, p, u, y + 420, 16, 16, fh * 0.28, steel); }
+            else if (kind == 4 || kind == 5) {   /* antenna masts: a tall one, a shorter one, a hut at their feet */
+                C3_PBox(c, p, u, y, al * 0.5, al * 0.4, 120, dark); C3_PBox(c, p, u - sg * 40, y + 120, 10, 10, fh * 0.22, steel); C3_PBox(c, p, u + sg * 70, y + 120, 8, 8, fh * 0.13, steel); }
+            else if (kind == 6) {   /* a water tank on its frame */
+                C3_PBox(c, p, u, y, al * 0.45, al * 0.45, 140, dark); C3_PBox(c, p, u, y + 140, al * 0.4, al * 0.4, 260, 0xff4a5c78u); C3_PBox(c, p, u, y + 400, al * 0.2, al * 0.2, 60, dark); }
+            else {   /* plant on the roof: a machine house, a smaller one */
+                C3_PBox(c, p, u, y, al * 0.8, bd * 0.2, 220, plant); C3_PBox(c, p, u + sg * bd * 0.22, y, al * 0.35, bd * 0.1, 150, plant); } } }
     if (c->recBldg) {   /* (its footprint: its shadow) */
         if (c->nbldg == c->capBldg) { int nc = c->capBldg ? c->capBldg * 2 : 1024; C3Bldg *nb = (C3Bldg *)realloc(c->bldg, sizeof(C3Bldg) * nc); if (nb) { c->bldg = nb; c->capBldg = nc; } }
         if (c->nbldg < c->capBldg) { C3Bldg *B = &c->bldg[c->nbldg++];
@@ -2794,7 +2825,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
         uv[0] = 0; uv[1] = 1; uv[2] = ud; uv[3] = 1; uv[4] = ud; uv[5] = 0; uv[6] = 0; uv[7] = 0;   /* square texels across the building's depth too */
         if (!corner[end] && C3_FacadeLike(c, ra, nb, h, side, c->bldKind) == fh) continue;
         C3_Point(c, p, xa, t, a); C3_Point(c, p, xb, t, b); C3_Point(c, p, xb, t + fh, cc); C3_Point(c, p, xa, t + fh, d);
-        C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, 0xfec8c8c8u);   /* the side wall a little in shade (the sun shades it more, or less: render3d.h) */
+        C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, fe);   /* the side wall a little in shade (the sun shades it more, or less: render3d.h) */
     }
 }
 
