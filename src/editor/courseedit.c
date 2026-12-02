@@ -240,7 +240,7 @@ static int SaveRrcTo(const char *path)
         r[i].used = (mapped && ((i > 0 && g_src[i] == g_src[i - 1]) || g_c.piece[i].halfA.kindArg[0] == 7) ? 1 : 0) | (memcmp(   /* (pieces put in / taken out: the finish markers
                                                          given too - the course data's kind stream misses one in a block with a piece put in) */(unsigned char *)&g_c.piece[i].halfA + RRC_FROM, (unsigned char *)&g_orig[i].halfA + RRC_FROM, RRC_SECSIZE - RRC_FROM) ? 1 : 0)
                   | (g_c.piece[i].layout == 2 && memcmp((unsigned char *)&g_c.piece[i].halfB + RRC_FROM, (unsigned char *)&g_orig[i].halfB + RRC_FROM, RRC_SECSIZE - RRC_FROM) ? 2 : 0);
-        if (PlanNewFork(i)) { r[i].spare[1] = 1; r[i].used |= 2; }   /* (a fork made here: the game makes its block a split road - road\course_edit.c CeForkEdited - B as painted
+        if (PlanNewFork(i) || (g_optNoTrackForks && g_c.piece[i].layout == 2)) { r[i].spare[1] = 1; r[i].used |= 2; }   /* (with the track's own forks out every split is the editor's - the City's, made again where the original had one: 2026-12-02) */   /* (a fork made here: the game makes its block a split road - road\course_edit.c CeForkEdited - B as painted
                                                                    here, the fields the game works out for a carriageway of its own kept: rr_CourseEditApply) */
         memcpy(r[i].a, &g_c.piece[i].halfA, RRC_SECSIZE); memcpy(r[i].b, &g_c.piece[i].halfB, RRC_SECSIZE); }
     memset(&h, 0, sizeof h); h.magic = RRC_MAGIC; h.version = RRC_VERSION; h.track = g_track; h.level = 0; h.n = g_c.n; h.piece0 = g_piece0; h.secSize = RRC_SECSIZE; h.spare[0] = mapped; h.spare[7] = g_optNoTrackForks; h.spare[1] = g_pEnd + 1;   /* (spare[1]: a course being built - its end + 1, the plan's points kept in spare[2..]) */
@@ -1533,7 +1533,7 @@ static int PlanStartAt(int k)
    pieces, B in their b halves; the game cuts the course blocks it lies in at the race start (road\course_edit.c CeForkSpan: up to CE_FORKBLK of them - user,
    2026-11-20 "go for it": forks across course blocks) - so not from a course block's first piece, not over a split there already or the race's start */
 #define CE_SAME 0x51
-static int PlanNewFork(int k) { return k >= 0 && k < g_c.n && g_orig && g_c.piece[k].layout == 2 && g_orig[k].layout != 2; }
+static int PlanNewFork(int k) { return k >= 0 && k < g_c.n && g_orig && g_c.piece[k].layout == 2 && (g_orig[k].layout != 2 || g_optNoTrackForks); }   /* (the track's own forks out: every split the editor's) */
 static void PlanForkFields(void)   /* B's place beside A on the forks made here (splitX / splitSlope, as the game keeps them: course3d.h C3_FramesB) - from the curves; and B's
                                      sprite sets A's (RxAssets.bind: the course had no B there, none bound - nothing could be painted on it; the game's B reads A's tables) */
 {   int k; for (k = 0; k < g_c.n; k++) if (PlanNewFork(k)) { RoadPiece *pc = &g_c.piece[k]; int first = !PlanNewFork(k - 1);
@@ -5245,6 +5245,20 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_MTNFILL") && g_open && g_lvFin[2] > 0 && g_lvFin[3] > g_lvFin[2] && g_lvFin[4] > g_lvFin[3]) { int k; SampleMountainFill(g_lvFin[2], g_lvFin[3], g_lvFin[4]); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
         LOG("mountain fill: saved as %s: %d", getenv("CE_MTNFILL"), SaveRrcTo(getenv("CE_MTNFILL"))); }   /* (the saved course's mountain: cliffs joined, firs, narrow shelves - saved there; NOT idempotent: the firs' dice paint over) */
     if (getenv("CE_REDSTART") && g_open) { int k; SampleRedwoodStart(0, g_c.start); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("redstart: saved as %s: %d", getenv("CE_REDSTART"), SaveRrcTo(getenv("CE_REDSTART"))); }   /* (the redwoods from piece 0 to the start: the pieces behind the grid were bare - user, 2026-11-29 "the first segment i think it has holes in the map") */
+    if (getenv("CE_FORKCITY") && g_open && g_ra.ext) {   /* "<piece> <path>": the ground between a street fork's roads city, not grass (user, 2026-12-02 "The fork in the road in the
+                                         city should not be grass ... replace all that grass near the fork with city or city like buildings"): the inner sides paved (SLABS), and where the roads
+                                         are far enough apart for a row of buildings on each (centre lines 5000 apart) the street's own buildings again (sideKind 0: the piece's kind) */
+        int at = -1, a, b, k, nb = 0, np = 0; char path[MAX_PATH] = ""; sscanf(getenv("CE_FORKCITY"), "%d %259[^\n]", &at, path);
+        if (!g_c.frameB) { C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame; }
+        LOG("forkcity: piece %d layout %d frameB %d", at, at >= 0 && at < g_c.n ? g_c.piece[at].layout : -1, g_c.frameB != NULL);
+        if (at >= 0 && at < g_c.n && g_c.piece[at].layout == 2 && g_c.frameB) {
+            for (a = at; a > 0 && g_c.piece[a - 1].layout == 2; a--) ; for (b = at; b + 1 < g_c.n && g_c.piece[b + 1].layout == 2; b++) ;
+            SampleCells(2, "CONCRETE", a, b - a + 1, 0, 1, 0, 4); SampleCells(2, "CONCRETE", a, b - a + 1, 1, 0, 0, 4); g_half = 0;
+            for (k = a; k <= b && k < g_ra.next; k++) { RrcExtra *x = &g_ra.ext[k]; double dx = g_c.frameB[k].x - g_c.frame[k].x, dz = g_c.frameB[k].z - g_c.frame[k].z;
+                if (sqrt(dx * dx + dz * dz) > 5000) { x->sideKind[0][1] = x->sideKind[1][0] = 0; nb++; } else { x->sideKind[0][1] = x->sideKind[1][0] = 2; np++; }
+                x->bld[0][1] = x->bld[1][0] = 0; BlockSync(k); }
+            g_dirty = 1; LOG("forkcity: fork %d..%d - %d pieces buildings between the roads, %d paved: saved as %s: %d", a, b, nb, np, path, path[0] ? SaveRrcTo(path) : -1); }
+        else LOG("forkcity: no fork at %d", at); }
     if (getenv("CE_TRACKFORKS") && g_open) {   /* "<path>": the track's own forks made the editor's, as Sierra's (user note 2026-12-02 City 2983: "it doesnt curve off properly ... it needs to
                                          work properly in the game ... sierra nevada is a good example"): True 3D races only the editor's forks (the track's own: forks off, road A alone - and
                                          the editor drew the original's B beside A, a building on it).  Each run of the track's split pieces: B's lanes back on A, the split taken out, the

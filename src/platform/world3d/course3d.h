@@ -3423,6 +3423,23 @@ static void C3_InnerClamp(const C3Course *c, int k, int h, C3Row *r)
     if (!h) { for (i = 11; i < C3_NP; i++) { r->u[i] = r->u[10]; r->h[i] = r->h[10]; } }   /* (row 10 = A's right outer edge) */
     else { for (i = 0; i < 4; i++) { r->u[i] = r->u[4]; r->h[i] = r->h[4]; } }             /* (row 4 = B's left outer edge) */
 }
+/* a street fork's city blocks (user, 2026-12-02 "The fork in the road in the city should not be grass ... replace all that grass near the fork with city or city like buildings"):
+   on every split piece of a City-set course, rows of the City's buildings in A's frame between the roads - from behind A's own row out to short of B's road, a back street
+   (1900) between rows, the mixed City's fronts (not the industrial set, not the towers) */
+static void C3_ForkBlocks(C3Course *c, int k, RxAssets *ra)
+{   int k1 = k + 1, b0, fi, j = 0, corner[2] = { 1, 1 }; C3Row a0, a1, r0; float pa[3], pb[3]; double gap, x, sg, e0, e1;
+    if (g_c3Editor || !ra || ra->ngen <= 0 || ra->tex[ra->gen0].shopV <= 0 || !c->pairB || k1 >= c->n || c->piece[k].halfA.kind != SEC_OPEN || c->piece[k].layout != 2 || c->piece[k1].layout != 2) return;
+    if ((fi = C3_InnerSide(c, k, 0)) < 0) return;
+    b0 = c->pairB[k]; if (b0 < 0 || b0 > c->n) return;
+    C3_Section(&c->piece[k].halfA, 0, &a0); C3_Section(&c->piece[k1].halfA, 0, &a1); C3_Section(&c->piece[b0].halfB, 0, &r0);
+    sg = fi ? 1 : -1; e0 = fi ? a0.u[10] : a0.u[4]; e1 = fi ? a1.u[10] : a1.u[4];
+    C3_PointF(c, c->frame, k, e0, a0.h[10], pa); C3_PointF(c, c->frameB, b0, fi ? r0.u[4] : r0.u[10], r0.h[4], pb);
+    gap = C3_Dist(pa, pb);
+    for (x = C3_BLDG + 1900; x + C3_BLDG < gap - C3_BLDG - 3000; x += C3_BLDG + 1900, j++) {   /* (3000 clear of B's row: B curves - in A's frame it is never quite where the gap says) */
+        unsigned v = (unsigned)(k / 3 * 7 + j * 131 + 17) * 2654435761u; int f = 0, tries; double fh;
+        for (tries = 0; tries < 20; tries++) { f = ra->gen0 + (int)((v >> 8) % (unsigned)ra->ngen); if (!C3_FacIndustrial(ra, f) && !C3_FacTower(ra, f)) break; v = v * 1664525u + 1013904223u; }
+        fh = 1800 + (v >> 20) % 2400;
+        C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], fh, f, ra, corner); } }
 /* the median between the carriageways where both are shown (built with half A, piece k): one strip from A's right outer edge to B's left outer edge
    (the piece beside it, c->pairB), its height going linearly from one to the other, in A's inner terrain texture tiled in world size - instead of two
    hillsides meeting in a ridge or a step */
@@ -3441,6 +3458,8 @@ static void C3_Median(C3Course *c, int k, RxAssets *ra)
         if (c->bfit && c->bfit[k] ? o0 && o1 : o0 || o1) return; }   /* (bfit: only where they meet at both ends - at the join they touch at one end: the strip left out, sky showed) */
     C3_ProfileTex(ra, &c->piece[k].halfA, k, 0, tex);
     t = tex[11] >= 0 ? tex[11] : tex[10];
+    if (c->piece[k].halfA.kind == SEC_OPEN && ra && ra->ext && ra->nground > C3_GCONCRETE) t = ra->ground0 + C3_GCONCRETE;   /* (a street fork - the City's: paved between the roads,
+                                                                     not a green field - user, 2026-12-02 "The fork in the road in the city should not be grass") */
     {   const RoadSection *sa = &c->piece[k].halfA, *sb = &c->piece[b0].halfB;   /* a rail on either inner side (GroundMarkQueue, kindArg[0] 5): the dark grey wedge between the
                                                                                    two rails of software (Sierra's fork), road surface darkened like c->darkStrip */
         (void)sa; if (sb->kindArg[0] == 5 && (sb->kindArg[3] & 1) && ra->global[17] >= 0) t = -2 - ra->global[17]; }
@@ -4013,6 +4032,7 @@ static void C3_BuildRange(C3Course *c, int k0, int k1, RxAssets *ra)
                 C3_Point(c, k, e0, 1, a); C3_Point(c, k, e0 + w, 1, b); C3_Point(c, k + 1, e1 + w, 1, cc); C3_Point(c, k + 1, e1, 1, d);
                 C3_Quad(c, a, b, cc, d, 0xffe8e8e8u); }
             if (ra && !h && p0->layout == 2 && C3_NearForkJoin(c, k, 0)) C3_Median(c, k, ra);
+            if (ra && !h && p0->layout == 2) C3_ForkBlocks(c, k, ra);   /* (a street fork: city blocks between its roads) */
             if (ra) C3_DropFill(c, k, h, &r0, &r1, tex, ra);   /* (the Sierra: the valley under the drop) */   /* the ground between the carriageways (built once, with A) */
             if (ra && c->skirts && (c->skirtEnd <= 0 || k < c->skirtEnd) && !(p0->layout == 2 && c->hide == 1 + h)) { int fi = p0->layout == 2 ? C3_FitInner(c, k, h) : -1; c->skNo = fi < 0 ? 0 : 1 << fi; C3_Skirt(   /* (split roads: only the camera's carriageway - the other one's, at its own height, roofed the join) */c, k, &r0, &r1, s0->kind, tex, walk ? 0xff000000u | (ra->pal[0xfd] & 0xffffffu) : 0, s0, ra); c->skNo = 0; }   /* town ground beyond the sidewalk: the flat colour 0xfd of WheelTrackPolyDraw */   /* (cross street: C3_Roadside covers both sides) */
             c->skOn = 0;
