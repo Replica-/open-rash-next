@@ -962,6 +962,24 @@ void __fastcall rr_RiderOffRoad(int r)
     sec = I32(r, 0x2c);
     hi = (I32(r, 0x28) + I32(r, 0x174)) >> 8;
     lo = (I32(r, 0x28) - I32(r, 0x174)) >> 8;
+    if (g_playerRider && (r == g_playerRider || I32(g_playerRider, 0x2fc) == r)) {
+        /* the True 3D ground's cliffs (user note 2026-12-03 Sierra: "the player cant clip through the cliffs. the cliffs should block them and also act like obstacles"; then
+           "instead of bouncing. just make it stop the player"): the player and its bike kept off a cliff face (the shim's RR_CliffLimits: from the road out to the foot of the
+           first steep rise) - put back at its foot; hitting it (the first frame of a touch, moving into it) stops it dead, a thump at speed; while it stays against the face
+           only held off it (no sideways speed), free to ride on along it or away (zeroing the speed every frame of the touch held the bike there for good) */
+        int rr_PlayerGhost(void); static int (__stdcall *cliff)(unsigned, int, int *, int *); static int looked, touch[2]; int clo, chi, w = r == g_playerRider ? 0 : 1;
+        if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); cliff = m ? (int (__stdcall *)(unsigned, int, int *, int *))GetProcAddress(m, "RR_CliffLimits") : 0; looked = 1; }
+        if (cliff && !rr_PlayerGhost() && cliff((unsigned)I32(r, 0x1c), I32(r, 0x28) >> 8, &clo, &chi) && (hi > chi || lo < clo) && chi - clo > 2 * (I32(r, 0x174) >> 8)) {
+            int into = (hi > chi && I32(r, 0xf0) > 0) || (lo < clo && I32(r, 0xf0) < 0);
+            I32(r, 0x28) = hi > chi ? chi * 0x100 - I32(r, 0x174) : I32(r, 0x174) + clo * 0x100;
+            if (into) { I32(r, 0xf0) = 0;
+                if (!touch[w]) { int sp = I32(r, 0xec);   /* (the hit) */
+                    if (I32(r, 0xc4) == 4 && sp > 0x9c4 && I32(r, 0x324) == 0) SfxEventQueue(5, r + 0x1c, r + 0xec);
+                    I32(r, 0xec) = 0; I32(r, 0x60) = 0; if (I32(r, 0xc4) == 4) { I32(r, 0x288) = 0; I32(r, 0x5c) = 0; } } }
+            touch[w] = 1;
+            return; }
+        touch[w] = 0;
+    }
     if (lo > I32(sec, 0xe0) && hi < I32(sec, 0xe4))
         return;
     if (C8(sec, 0x38) == 5 && (I32(r, 0xc4) == 4 || (I32(r, 0xc4) == 8 && I32(I32(r, 0x1c4), 0x2f4) == 1))) {
@@ -1112,6 +1130,7 @@ left_limit:
     }
     if (hit == 0)
         return;
+
 
     if (hard) {
         if (((I32(r, 0xec) ^ I32(r, 0xec) >> 0x1f) - (I32(r, 0xec) >> 0x1f)) < 0x9c4) {

@@ -5222,7 +5222,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         g_dirty = 1; Redraw(); LOG("pencity: %d city sides' buildings from P0 (pieces %d..%d)", n, S - 40, C0); LOG("pencity: saved as %s: %d", getenv("CE_PENCITY"), SaveRrcTo(getenv("CE_PENCITY"))); }
     if (getenv("CE_PROPDUMP") && g_open) { int k0 = 0, k1 = 0, k, hh, i; sscanf(getenv("CE_PROPDUMP"), "%d %d", &k0, &k1);   /* (tests: "<from> <to>": each half's edges, its object row and its sprites) */
         for (k = k0; k <= k1 && k < g_c.n; k++) for (hh = 0; hh < (g_c.piece[k].layout == 2 ? 2 : 1); hh++) { const RoadSection *s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; char b[600], *w = b;
-            w += sprintf(w, "prop %d%c lay %d lane %d %d edge %d %d outer %d %d off %d | row %d:", k, hh ? 'B' : 'A', g_c.piece[k].layout, s->laneEdgeL, s->laneEdgeR, s->edgeL, s->edgeR, s->outerL, s->outerR, s->offset, s->rowN);
+            w += sprintf(w, "prop %d%c lay %d n %x %x lane %d %d edge %d %d outer %d %d off %d | row %d:", k, hh ? 'B' : 'A', g_c.piece[k].layout, s->laneL, s->laneR, s->laneEdgeL, s->laneEdgeR, s->edgeL, s->edgeR, s->outerL, s->outerR, s->offset, s->rowN);
             for (i = 0; i < s->rowN && i < 8; i++) w += sprintf(w, " %d", s->rowX[i]);
             w += sprintf(w, " | spr %d:", s->spriteN); for (i = 0; i < s->spriteN && i < 2; i++) w += sprintf(w, " %d", s->sprite[i].x);
             LOG("%s", b); } LOG("propdump done"); }
@@ -5243,6 +5243,23 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             if (!lay2) g_c.piece[k].halfB = g_c.piece[k].halfA; }
         g_dirty = 1; Redraw(); LOG("forkprops: %d objects moved onto a footpath, %d dropped (pieces %d..%d)", n, nd, k0, k1);
         if (out[0]) LOG("forkprops: saved as %s: %d", out, SaveRrcTo(out)); }
+    if (getenv("CE_LANEHOLD") && g_open) {   /* "<k0> <k1> [path]" (user note 2026-12-03 Sierra 2844: "just keep the lane count consistent on this turn plesae it seems to go down and
+                                                then immediately go back up"): pieces k0 .. k1 the lanes of piece k0 - 1 on both sides (LaneSet: the terrain points, walls, sprites and rows moved
+                                                with the edges) - the dip taken out, the road narrowing once, after it */
+        int k0 = 0, k1 = -1, k, n = 0; char path[MAX_PATH] = ""; sscanf(getenv("CE_LANEHOLD"), "%d %d %259[^\n]", &k0, &k1, path);
+        if (k0 > 0 && k1 >= k0 && k1 < g_c.n) { int L = g_c.piece[k0 - 1].halfA.laneL, R = g_c.piece[k0 - 1].halfA.laneR; int sh = g_half; g_half = 0; TerrBegin();
+            for (k = k0; k <= k1; k++) { RoadSection *q = &g_c.piece[k].halfA; if (g_c.piece[k].layout == 2) continue; TerrRec(k);
+                {   /* (the counts were already 2 a side - the lane lines' edges pinched in: worked out from the counts again, as LaneSetMin, all beyond each edge moved by as much) */
+                    int o[2], sd, i; o[0] = q->laneEdgeL; o[1] = q->laneEdgeR; q->laneL = L; q->laneR = R; Derive(q, 0x30);
+                    for (sd = 0; sd < 2; sd++) { int dE = (sd ? q->laneEdgeR : q->laneEdgeL) - o[sd]; if (!dE) continue;
+                        if (q->kind == SEC_PROFILE) for (i = 0; i < 3; i++) q->profile[(i * 2 + sd) * 2] += dE;
+                        if (q->kind >= SEC_WALL1 && q->kind <= SEC_WALL_SPLIT) { q->wall[sd * 3] += dE; q->wall[sd * 3 + 1] += dE; }
+                        for (i = 0; i < q->spriteN && i < 2; i++) if ((q->sprite[i].x > 0) == (sd != 0)) q->sprite[i].x += dE;
+                        for (i = 0; i < q->rowN && i < 8; i++) if ((q->rowX[i] > 0) == (sd != 0)) q->rowX[i] += dE; }
+                    g_c.piece[k].halfB = g_c.piece[k].halfA; }
+                BlockSync(k); n++; }
+            TerrEnd(); g_half = sh; }
+        g_dirty = 1; Redraw(); LOG("lanehold: %d pieces %d..%d given piece %d's lanes: saved as %s: %d", n, k0, k1, k0 - 1, path, path[0] ? SaveRrcTo(path) : -1); }
     if (getenv("CE_FORKSHARP") && g_open) {   /* "<piece in the fork> <C> <P> [path]" (user note 2026-12-02 City 2980: "Can you shorten this one please dramatically?" - the long thin divider where
                                                  B leaves A): B swung out over the first P pieces past the turn-off (a bend and its opposite, SampleBendB) and back over the last P before the join, so the
                                                  roads part at once and the sliver of footpath between them is short; logged: B's distance from A piece by piece over the first 16 */

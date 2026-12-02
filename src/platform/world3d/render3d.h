@@ -187,7 +187,7 @@ static const char r3_hlsl[] =
     "    c.rgb *= (0.78 + 0.32 * st.x + 0.14 * st.y) * (1 - 0.55 * cr);\n"
     "    c.rgb = lerp(c.rgb, c.rgb * float3(1.12, 1.08, 0.95) + 0.05, saturate((ny - 0.35) * 3)); }\n"                                                     /* ledges catching the light */
     "  if (lit.z > 0) {\n"
-    "    if (lit.y > 0 && abs(i.c.a - 0.976) > 0.0015) { float up = saturate((abs(normalize(n).y) - 0.55) * 4) * lit.y * (0.8 + 0.2 * N(i.w.xz / 260)), tr = saturate(K.SampleLevel(S, i.w.xz * trk.x, 0).r * (0.6 + 0.7 * N(i.w.xz / 7))) * trk.y;\n"   /* a light, patchy snow on what faces up */
+    "    if (lit.y > 0 && abs(i.c.a - 0.976) > 0.0015) { float up = saturate((abs(normalize(n).y) - 0.55) * 4) * lit.y * (0.8 + 0.2 * N(i.w.xz / 260)), tr = saturate(K.SampleLevel(S, i.w.xz * trk.x, 0).r * (0.85 + 0.3 * N(i.w.xz / 23))) * trk.y;\n"   /* a light, patchy snow on what faces up */
     "      c.rgb = lerp(c.rgb, float3(0.93, 0.95, 1.0) * (0.72 + 0.28 * y), up * (1 - tr)); }\n"   /* ... except in the tracks the riders / cars leave (the tracks map, world x / z) */
     "    [loop] for (k = 0; k < 16; k++) { if (k >= (int)lit.x) break; { float3 d = lp[k].xyz - i.w; float q = saturate(1 - dot(d, d) / (lp[k].w * lp[k].w)); a += lc[k].rgb * q * q; } }\n"   /* point lights (lamps, police) */
     "    [loop] for (k = 0; k < 6; k++) { if (k >= (int)trk.z) break; { float3 d = i.w - spP[k].xyz; float l = length(d), q = saturate(1 - l / spP[k].w);\n"

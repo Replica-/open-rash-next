@@ -13,7 +13,7 @@ static int g_dumpAt[64], g_ndumpAt;
 /* race-relative events:  "@race <n> <key> <down|up|tap>"  fire n PRESENTED frames after the race started (game mode becomes 1); RR_DUMP_RACE=<n,n,..> dumps those race frames.
  * Together with RR_DETERMINISTIC=1 (frame-locked main loop in the race) and RR_SEED this makes the race part of a test exactly repeatable even under heavy parallel load;
  * only the menu part that gets us into the race stays on the wall-clock script. */
-static Ev g_rev[256]; static int g_nrev, g_revi; static int g_dumpRace[64], g_ndumpRace;
+static Ev g_rev[256]; static int g_nrev, g_revi; static Ev g_sev[64]; static int g_nsev, g_sevi; static volatile int *g_posRoad, *g_posLat, *g_posTrack;   /* (g_sev: "@seg <piece> <key> <down|up>" - fires when the race's road position reaches that piece: tests steering at a place, analysis\cliff_test.ps1; g_posRoad: rrddraw.c) */ static int g_dumpRace[64], g_ndumpRace;
 /* post-race events: "@post <n> <key> <down|up|tap>" fire n presents after the last 3D-scene present of a race that ran for at least 100 frames (the end-of-race screens); RR_DUMP_POST=<n,n,..> dumps post<n>.bmp */
 static Ev g_pev[128]; static int g_npev, g_pevi; static int g_dumpPost[32], g_ndumpPost;
 static BOOL (WINAPI *g_realGKS)(PBYTE);
@@ -35,6 +35,7 @@ static void LoadScript(void)
     e=getenv("RR_SCRIPT"); if(!e) return; f=fopen(e,"r"); if(!f) return;
     while(fgets(line,sizeof line,f) && g_nev<510){ int fr; char k[40],a[16]; if(line[0]=='#') continue;
         if(!strncmp(line,"@post",5) && sscanf(line+5,"%d %39s %15s",&fr,k,a)==3 && g_npev<120){ int vk=KeyVk(k); if(!_stricmp(a,"tap")){ g_pev[g_npev].frame=fr; g_pev[g_npev].vk=vk; g_pev[g_npev++].act=1; g_pev[g_npev].frame=fr+4; g_pev[g_npev].vk=vk; g_pev[g_npev++].act=0; } else { g_pev[g_npev].frame=fr; g_pev[g_npev].vk=vk; g_pev[g_npev++].act=!_stricmp(a,"down"); } continue; }
+        if(!strncmp(line,"@seg",4) && sscanf(line+4,"%d %39s %15s",&fr,k,a)==3 && g_nsev<64){ g_sev[g_nsev].frame=fr; g_sev[g_nsev].vk=KeyVk(k); g_sev[g_nsev++].act=!_stricmp(a,"down"); continue; }
         if(!strncmp(line,"@race",5) && sscanf(line+5,"%d %39s %15s",&fr,k,a)==3 && g_nrev<250){ int vk=KeyVk(k); if(!_stricmp(a,"tap")){ g_rev[g_nrev].frame=fr; g_rev[g_nrev].vk=vk; g_rev[g_nrev++].act=1; g_rev[g_nrev].frame=fr+4; g_rev[g_nrev].vk=vk; g_rev[g_nrev++].act=0; } else { g_rev[g_nrev].frame=fr; g_rev[g_nrev].vk=vk; g_rev[g_nrev++].act=!_stricmp(a,"down"); } continue; }
         if(sscanf(line,"%d %39s %15s",&fr,k,a)==3){
         int vk=KeyVk(k); if(!_stricmp(a,"tap")){ g_ev[g_nev].frame=fr; g_ev[g_nev].vk=vk; g_ev[g_nev++].act=1; g_ev[g_nev].frame=fr+4; g_ev[g_nev].vk=vk; g_ev[g_nev++].act=0; }
@@ -63,6 +64,7 @@ static int ScriptTick(unsigned long fr)
 static int RaceTick(unsigned long rel)
 {   int i, dump=0;
     while(g_revi<g_nrev && (unsigned long)g_rev[g_revi].frame<=rel){ SetKey(g_rev[g_revi].vk,g_rev[g_revi].act); g_revi++; }
+    while(g_sevi<g_nsev && g_posRoad && (*g_posRoad>>8)>=g_sev[g_sevi].frame){ LOG("script: @seg %d key %d %s", g_sev[g_sevi].frame, g_sev[g_sevi].vk, g_sev[g_sevi].act?"down":"up"); SetKey(g_sev[g_sevi].vk,g_sev[g_sevi].act); g_sevi++; }
     for(i=0;i<g_ndumpRace;i++) if((unsigned long)g_dumpRace[i]==rel) dump=1;
     return dump;
 }

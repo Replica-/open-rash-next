@@ -1765,6 +1765,24 @@ __declspec(dllexport) int __stdcall RR_StopAhead(unsigned pos, int dir, int *lin
         if (!has) continue;
         *line = dir > 0 ? g_w3jk[j][0] * 256 - 0x50 : g_w3jk[j][1] * 256 + 0x50; return 1; }
     return 0; }
+/* the cliffs (user note 2026-12-03 Sierra 4999: "the player cant clip through the cliffs. the cliffs should block them and also act like obstacles.the player should bounce
+   off the cliff face if they hit it"): RR_CliffLimits - the lateral range of carriageway A's ground at pos the player may ride on: out from the road on each side to the foot of
+   the first steep rise of the True 3D ground (a cliff face: up more than 1.2 for each unit across, at least 80 up - a kerb is 20); 0 = no True 3D course (no limits).
+   race\physics.c rr_RiderOffRoad pushes the player back from there and bounces it off.  Test switch RR_CLIFFLOG=1: the limits every 60 calls */
+__declspec(dllexport) int __stdcall RR_CliffLimits(unsigned pos, int lat, int *lo, int *hi)
+{   int k = (int)(pos >> 8), sd, i, m = C3_NP / 2; double f = (pos & 0xff) / 256.0; C3Row r0, r1;
+    *lo = -1000000; *hi = 1000000;
+    {   static int lg = -1, n; if (lg < 0) lg = getenv("RR_CLIFFLOG") != NULL; if (lg && !(n++ % 600)) LOG("cliffs: asked at %.2f (course %d pieces, ext %d)", pos / 256.0, g_w3c.n, g_w3a.ext != NULL); }
+    if (g_w3c.n <= 0 || k < 0 || k >= g_w3c.n || !g_w3a.ext) return 0;
+    {   int k1 = k + 1 < g_w3c.n ? k + 1 : k; C3_SectionAt(&g_w3a, &g_w3c.piece[k].halfA, k, 0, 0, &r0); C3_SectionAt(&g_w3a, &g_w3c.piece[k1].halfA, k1, 0, 0, &r1); }   /* (carriageway A's ground) */
+    for (sd = 0; sd < 2; sd++) for (i = m; sd ? i < C3_NP - 1 : i > 0; i += sd ? 1 : -1) { int j = sd ? i + 1 : i - 1;
+        double ua = r0.u[i] + (r1.u[i] - r0.u[i]) * f, ub = r0.u[j] + (r1.u[j] - r0.u[j]) * f, ha = r0.h[i] + (r1.h[i] - r0.h[i]) * f, hb = r0.h[j] + (r1.h[j] - r0.h[j]) * f;
+        if (sd ? ua < g_w3c.piece[k].halfA.edgeR : ua > g_w3c.piece[k].halfA.edgeL) continue;   /* (only past the road edge: a rise inside the road - a bridge deck, a ramp - is no cliff) */
+        if (hb - ha > 80 && hb - ha > 1.2 * fabs(ub - ua)) { if (sd) *hi = (int)ua; else *lo = (int)ua; break; } }
+    {   static int lg = -1, n; if (lg < 0) lg = getenv("RR_CLIFFLOG") != NULL; if (lg && !(n++ % 60)) { char rb[400], *w = rb; int q; for (q = 0; q < C3_NP; q++) w += sprintf(w, " %.0f/%.0f", r0.u[q], r0.h[q]); LOG("cliffs: piece %.2f - ride between %d and %d (bike %d; row%s)", pos / 256.0, *lo, *hi, lat, rb); }
+        if (lat > *hi - 60 || lat < *lo + 60) { static int nh; if (lg && !(nh++ % 10)) LOG("cliffs: the player at %.2f x %d against the cliff face at %d", pos / 256.0, lat, lat > *hi - 60 ? *hi : *lo); } }
+    {   static int off = -1; if (off < 0) off = getenv("RR_NOCLIFF") != NULL; if (off) { *lo = -1000000; *hi = 1000000; return 0; } }   /* (test switch RR_NOCLIFF=1: limits logged, none kept) */
+    return 1; }
 /* solid things (user, 2026-11-24 "if i ride into obstacles defined in the redwood sprites i should get smacked off the bike as per like a normal obstacle"): REDWOOD's
    trunks, boulders and stumps, a RAIL FENCE's posts and rails (course3d.h C3_Obst, carriageway A) - RR_ObstacleAt: 1 = the bike at pos / lat is in one */
 static struct { double q, u, r; } g_w3bo[96 * 4]; static int g_w3nbo;   /* (this frame's fallen boulders, solid - W3Boulders below, RR_ObstacleAt) */
@@ -2662,7 +2680,7 @@ static void W3SunShadowMap(R3Frame *f, const float *eye, const float *fwd)
    it at world x / z / (TK_N TK_CELL)).  Every rider / police rider / car marks the path of its wheels into it each frame and the shader clears the snow
    there.  The window follows the camera (centred ahead of it); cells scrolling in are cleared.  Drawing only - nothing the game reads ---- */
 #define TK_N 2048
-#define TK_CELL 6.0f   /* (a bike tyre ~ 1 .. 2 cells) */
+#define TK_CELL 4.0f   /* (a bike tyre ~ 3 cells across, soft - TkStamp; the map 8192 units square round the view) */
 static unsigned char g_tk[TK_N * TK_N]; static int g_tkOx, g_tkOz, g_tkInit, g_tkDirty, g_tkR0 = TK_N, g_tkR1 = -1;   /* (dirty texture rows R0 .. R1: only those are uploaded) */
 static ID3D11Texture2D *g_tkTex; static ID3D11ShaderResourceView *g_tkSrv;
 typedef struct TkPrev { unsigned id; int wheel; float x, z; double t; } TkPrev;
@@ -2678,24 +2696,25 @@ static void TkFollow(float x, float z)
     for (c = g_tkOz + TK_N; c < nz + TK_N; c++) memset(&g_tk[TkIdx(c) * TK_N], 0, TK_N);
     for (c = nz; c < g_tkOz; c++) memset(&g_tk[TkIdx(c) * TK_N], 0, TK_N);
     g_tkOx = nx; g_tkOz = nz; g_tkDirty = 1; g_tkR0 = 0; g_tkR1 = TK_N - 1; }
-static void TkStamp(float x, float z, int wide)
-{   int cx = (int)floor(x / TK_CELL), cz = (int)floor(z / TK_CELL), i, j;
-    for (j = -1; j <= 1; j++) for (i = -1; i <= 1; i++) { int X = cx + i, Z = cz + j, v; unsigned char *p;
-        if (X < g_tkOx || X >= g_tkOx + TK_N || Z < g_tkOz || Z >= g_tkOz + TK_N) continue;
-        v = (!i && !j) ? 255 : ((!i || !j) ? (wide ? 200 : 90) : (wide ? 120 : 0));   /* (a bike: one cell, a soft edge; a car wider) */
+static void TkStamp(float x, float z, int wide)   /* a round soft brush where the tyre is - not a block of whole cells: the track's edge smooth along it (user, 2026-12-03 "the tyre marks
+                                                       should be more granular, they look like they are stepped in segments") - a bike ~13 units across, a car's wheel ~21 */
+{   float fx = x / TK_CELL - 0.5f, fz = z / TK_CELL - 0.5f, R = wide ? 2.6f : 1.6f; int cx = (int)floor(fx), cz = (int)floor(fz), i, j, rr = wide ? 3 : 2;   /* (texel X's middle: (X + 0.5) cells) */
+    for (j = 1 - rr; j <= rr; j++) for (i = 1 - rr; i <= rr; i++) { int X = cx + i, Z = cz + j, v; float dx = X - fx, dz = Z - fz, d = (dx * dx + dz * dz) / (R * R); unsigned char *p;
+        if (d >= 1 || X < g_tkOx || X >= g_tkOx + TK_N || Z < g_tkOz || Z >= g_tkOz + TK_N) continue;
+        v = (int)(255 * (1 - d) * (1 - d) + 0.5f);
         p = &g_tk[TkIdx(Z) * TK_N + TkIdx(X)]; if (*p < v) { int r = TkIdx(Z); *p = (unsigned char)v; g_tkDirty = 1; if (r < g_tkR0) g_tkR0 = r; if (r > g_tkR1) g_tkR1 = r; } } }
 static void TkWheel(unsigned id, int wheel, const float *pt, double now, int wide)
 {   TkPrev *e = NULL; int i, old = 0;
     for (i = 0; i < 128; i++) { if (g_tkp[i].id == id && g_tkp[i].wheel == wheel) { e = &g_tkp[i]; break; } if (g_tkp[i].t < g_tkp[old].t) old = i; }
     if (e) { float dx = pt[0] - e->x, dz = pt[2] - e->z, l = sqrtf(dx * dx + dz * dz); int n, k;
-        if (l < 1500) { n = (int)(l / (TK_CELL * 0.5f)) + 1; for (k = 1; k <= n; k++) TkStamp(e->x + dx * k / n, e->z + dz * k / n, wide); }   /* the path since the last frame */
+        if (l < 1500) { n = (int)(l / (TK_CELL * 0.35f)) + 1; for (k = 1; k <= n; k++) TkStamp(e->x + dx * k / n, e->z + dz * k / n, wide); }   /* the path since the last frame */
         else TkStamp(pt[0], pt[2], wide); }
     else { e = &g_tkp[old]; e->id = id; e->wheel = wheel; TkStamp(pt[0], pt[2], wide); }
     e->x = pt[0]; e->z = pt[2]; e->t = now; }
 static void TkUpdate(const R3Frame *wf, double vp, const float *eye, const float *fwd)
 {   static int gen = -1; int i, j, k; double now = WxSeconds();
     if (gen != g_w3texGen) { gen = g_w3texGen; g_tkInit = 0; }   /* (a new race) */
-    TkFollow(eye[0] + fwd[0] * 4000, eye[2] + fwd[2] * 4000);
+    TkFollow(eye[0] + fwd[0] * 3500, eye[2] + fwd[2] * 3500);
     for (i = 0; i < g_w3ns; i++) {
         const W3Spr *s = &g_w3s[i]; double cx, ry, sc, x0 = 1e9, x1 = -1e9; int car = s->kind == RRO_CAR;
         if (s->kind != RRO_RIDER && s->kind != RRO_PLAYER && s->kind != RRO_CAR && s->kind != RRO_COP) continue;
@@ -2707,7 +2726,15 @@ static void TkUpdate(const R3Frame *wf, double vp, const float *eye, const float
                                                      which sat off to one side of the tyre (user, 2026-12-01 "the snow trail can you align it exactly to the tyre please") */
             float fx = 0, fy = -1e9f, pt[3];
             for (j = i; j < g_w3ns; j++) if (g_w3s[j].id == s->id && g_w3s[j].kind == s->kind && !W3IsGameShadow(&g_w3s[j])) for (k = 0; k < 4; k++) if (g_w3P[8 * j + 4 + k] > fy) { fy = g_w3P[8 * j + 4 + k]; fx = (g_w3P[8 * j] + g_w3P[8 * j + 1] + g_w3P[8 * j + 2] + g_w3P[8 * j + 3]) / 4; }
-            if (fy > -1e8f) { W3Unproj(wf, fx, fy, s->dObj > 30 ? s->dObj : 30, pt); TkWheel(s->id, 0, pt, now, 0); continue; } }
+            if (fy > -1e8f) { double d = s->dObj > 30 ? s->dObj : 30, F = W3_F * (g_w3cam.pxPerUnit > 0 ? g_w3cam.pxPerUnit : 1), dy = g_w3cam.horizonY - fy; float g[3];
+                /* (where the line of sight through the tyre's foot meets the road there - at the bike's middle distance it ran on under the ground, the track started a way off the
+                   tyre and the bike looked to float over it: user, 2026-12-03 "with the snow trails can you make them closer to the bike tyre, it looks like the bike is floating on top of it") */
+                C3_PointF(&g_w3c, W3Fr(), vp + s->objDepth - 1.0, s->lat, 0, g);
+                if (dy < -0.5) { double dg = (g[1] - wf->eye[1]) * F / dy; if (dg > d * 0.5 && dg < d * 2) d = dg; }
+                W3Unproj(wf, fx, fy, d, pt);
+                {   static int lg = -1, n; if (lg < 0) lg = getenv("RR_TKLOG") != NULL;   /* (test switch RR_TKLOG=1: the player's track against its road place, every 60 frames) */
+                    if (lg && s->kind == RRO_PLAYER && !(n++ % 60)) LOG("tracks: player foot px %.0f,%.0f dObj %.0f -> d %.0f; stamp %.0f,%.0f,%.0f, road at the bike %.0f,%.0f,%.0f", fx, fy, s->dObj, d, pt[0], pt[1], pt[2], g[0], g[1], g[2]); }
+                TkWheel(s->id, 0, pt, now, 0); continue; } }
         {   double U = s->lat, q = vp + s->objDepth - 1.0, half = car ? (x1 - x0) / sc * 0.3 : 0; float pt[3];   /* (the game's own lateral place) a bike: one track; a car: two */
             for (k = 0; k < (car ? 2 : 1); k++) { C3_PointF(&g_w3c, W3Fr(), q, U + (k ? half : -half), 0, pt); TkWheel(s->id, k, pt, now, car); } } }
     if (!g_tkTex && g_w3r.dev) { D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof td);
@@ -2969,6 +2996,26 @@ static int W3Smoke(R3Vert *v, int cap, const float *eye)   /* this frame's puffs
             o->ox = (q == 0 || q == 3) ? -hs : hs; o->oy = q < 2 ? -hs : hs;
             o->u = (q == 0 || q == 3) ? 0.0f : 1.0f; o->v = q < 2 ? 1.0f : 0.0f; } }
     return nv; }
+/* the finish's flares, sparklers and fireworks in the world (user, 2026-12-03 "the flares and fireworks are appearing in front of the cliffs which it shouldnt. its not respect the
+   z-index"): their particles (W3Drop kinds 6 spark, 7 glow - drawn added, W3GlowTex - and 8 smoke, the puff) billboards in the world pass, tested against its depth: a cliff or a
+   building in front hides them.  W3Blood moves them and no longer draws them over the picture.  smoke: 0 the sparks and glows, 1 the smoke; never under ~1.5 pixels across */
+static int W3FlareGeo(R3Vert *v, int cap, const float *eye, const float *fwd, int smoke)
+{   static const int o6[6] = { 0, 3, 1, 1, 3, 2 }; double F = W3_F * (g_w3cam.pxPerUnit > 0 ? g_w3cam.pxPerUnit : 1); int i, j, nv = 0;
+    for (i = 0; i < g_blN; i++) { const W3Drop *d = &g_bl[i]; float z, hs, a, r, g, b, al; unsigned col;
+        if (smoke ? d->water != 8 : (d->water != 6 && d->water != 7)) continue;
+        if (nv + 6 > cap) break;
+        z = (d->p[0] - eye[0]) * fwd[0] + (d->p[2] - eye[2]) * fwd[2]; if (z < 40) continue;
+        a = d->life / d->max; hs = d->size * (d->water == 6 ? 0.9f : d->water == 7 ? 1.4f : 1.0f);
+        if (hs < z * 1.5f / (float)F) hs = z * 1.5f / (float)F;   /* (a far spark still a dot) */
+        if (d->water == 6) { r = d->col[0]; g = d->col[1]; b = d->col[2]; al = 0.95f * (a < 0.4f ? a / 0.4f : 1); }
+        else if (d->water == 7) { r = d->col[0]; g = d->col[1]; b = d->col[2]; al = 0.85f; }
+        else { float l = 1 - 0.5f * WxDark(); r = d->col[0] * l; g = d->col[1] * l; b = d->col[2] * l; al = 0.22f * a * (a > 0.8f ? (1 - a) / 0.2f : 1); }
+        col = W3Rgba(r, g, b, al);
+        for (j = 0; j < 6; j++) { int q = o6[j]; R3Vert *o = &v[nv++];
+            o->x = d->p[0]; o->y = d->p[1]; o->z = d->p[2]; o->rgba = col; o->tex = 0;
+            o->ox = (q == 0 || q == 3) ? -hs : hs; o->oy = q < 2 ? -hs : hs;
+            o->u = (q == 0 || q == 3) ? 0.0f : 1.0f; o->v = q < 2 ? 1.0f : 0.0f; } }
+    return nv; }
 static void W3Blood(int fw, int fh)
 {   static double last = -1; static SDL_Vertex v[BL_N * 4]; static int ix[BL_N * 6]; double now = WxSeconds(); float dt = last < 0 ? 0 : (float)(now - last), F, cx, hy; int i, n = 0;
     (void)fw; (void)fh; last = now;
@@ -2983,6 +3030,7 @@ static void W3Blood(int fw, int fh)
         if (d->water == 4 || d->water == 5 || d->water == 8) { d->v[0] *= 1 - 2.5f * dt; d->v[2] *= 1 - 2.5f * dt; d->size += (d->water == 5 ? 30 : d->water == 8 ? 26 : 18) * dt; }   /* (dust, smoke: hangs, slows, spreads) */
         if (d->water == 6) { d->v[0] *= 1 - 1.2f * dt; d->v[2] *= 1 - 1.2f * dt; }
         d->p[0] += d->v[0] * dt; d->p[1] += d->v[1] * dt; d->p[2] += d->v[2] * dt;
+        if (d->water >= 6 && d->water <= 8) continue;   /* (the finish's flares, sparklers, fireworks: drawn in the world - W3FlareGeo) */
         r[0] = d->p[0] - g_w3eye[0]; r[1] = d->p[1] - g_w3eye[1]; r[2] = d->p[2] - g_w3eye[2];
         z = r[0] * g_w3fw[0] + r[2] * g_w3fw[2]; if (z < 40) continue;
         x = cx + F * (r[0] * g_w3rt[0] + r[2] * g_w3rt[2]) / z; y = hy - F * r[1] / z; s = F * d->size / z; if (s < 0.6f) s = 0.6f; if (s > (d->water >= 4 && d->water != 6 ? 70 : 9)) s = d->water >= 4 && d->water != 6 ? 70.0f : 9.0f;
@@ -3055,6 +3103,15 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
             if (hasL) g_w3bikeOff = g2 - L; } }
     { float a[3]; W3SmoothPt(W3Fr(), vp, 0, 0, a, NULL); roadY = a[1]; }
     W3SmoothPt(W3Fr(), p, u, 0, eye, NULL); eye[1] = (float)(roadY + g_w3cam.camY);
+    if (!g_vwHold) {   /* the camera's height kept to a band over the road under the player's bike (user, 2026-12-03 "the vertical camera can actually hide the player sometimes on hills ...
+                          it should just cap at a certain point"): the eye at the view start's road + the game's camera height, and the bike a little way ahead on a hill - the road between
+                          rose over the line to it, or the bike dropped out of the picture; here from 0.8 to 1.5 times the camera's height over the bike's road, whatever the slope.
+                          Test switch RR_W3CAMFREE=1: as it was */
+        static int fr = -1; int j; if (fr < 0) fr = getenv("RR_W3CAMFREE") != NULL;
+        if (!fr) for (j = 0; j < g_w3ns; j++) if (g_w3s[j].kind == RRO_PLAYER && g_w3s[j].objDepth >= 0) { float b[3]; double cy = g_w3cam.camY > 50 ? g_w3cam.camY : 50, lo, hi;
+            W3SmoothPt(W3Fr(), vp + g_w3s[j].objDepth - 1.0, u, 0, b, NULL); lo = b[1] + cy * 0.8; hi = b[1] + cy * 1.5;
+            if (eye[1] < lo) eye[1] = (float)lo; else if (eye[1] > hi) eye[1] = (float)hi;
+            break; } }
     if (g_w3bumpS > 0) { double t = (double)((unsigned long)g_frame - g_w3bumpF); if (t < 14) eye[1] += (float)(34 * g_w3bumpS * sin(t / 14 * 6.2831853 * 1.5) * exp(-t / 6)); else g_w3bumpS = 0; }   /* (a speed bump: RR_Bump) */   /* (on the smooth curve: no kink at the pieces' ends) */
     {   int kk = (int)floor(vp); double fr = vp - kk, th0, th1, hd; const C3Frame *F = W3Fr();   /* looking along the road's heading at the view's start, level */
         if (kk < 0) kk = 0; if (kk >= g_w3c.n) kk = g_w3c.n - 1;
@@ -3124,7 +3181,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         float a[3]; C3_PointF(&g_w3c, W3Fr(), p + 2.0, g_w3camB ? W3MidB(p + 2.0) : C3_RoadMid(&g_w3c, p + 2.0), 0, a); f.reflect = 1; f.reflectY = a[1]; }
     {   /* per-frame geometry of the world pass: trams, then the light halos (their point lights into f) */
         static R3Vert *cv; static int ccap; static R3Batch cb[68 + 256]; int i, nb = 0, nv = 0, need, nh;
-        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN;   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke) */
+        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000;   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke) */
         W3HydCheck(p);   /* (a rider on a fire hydrant breaks it) */
         if (ccap < need) { ccap = need; cv = (R3Vert *)realloc(cv, sizeof(R3Vert) * ccap); if (!cv) ccap = 0; }
         if (cv) {
@@ -3137,6 +3194,8 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
             if (g_w3ngr && W3GrassTex() >= 0) { PF_T0(pfG); LARGE_INTEGER g0, g1, gf; int ng; QueryPerformanceCounter(&g0); ng = W3Grass(cv + nv, W3_GRMAX * 6, eye); QueryPerformanceCounter(&g1); QueryPerformanceFrequency(&gf);
                 g_grLast = ng / 6; g_grLastMs = (float)((g1.QuadPart - g0.QuadPart) * 1000.0 / gf.QuadPart); PF_ADD(PF_GRASS, pfG); if (ng > 0) { cb[nb].first = nv; cb[nb].count = ng; cb[nb].tex = W3GrassTex(); cb[nb].alpha = 0; nb++; nv += ng; } }   /* grass tufts on the green ground */
             nv += W3HydDraw(cv, nv, nv + 6 * (16 + 210 * 12), cb, &nb, 64 + 180, eye);   /* broken hydrants: the stumps, the water */
+            if (g_blN && W3PuffTex() >= 0) { int nk = W3FlareGeo(cv + nv, 6 * 1000, eye, fwd, 1); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3PuffTex(); cb[nb].alpha = 6; nb++; nv += nk; } }   /* (the finish's flare smoke) */
+            if (g_blN && W3GlowTex() >= 0) { int nk = W3FlareGeo(cv + nv, 6 * 3000, eye, fwd, 0); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3GlowTex(); cb[nb].alpha = 3; nb++; nv += nk; } }   /* (its sparks, glows, fireworks: added) */
             if (W3PuffTex() >= 0) { int nk = W3Smoke(cv + nv, 6 * W3_PUFFN, eye); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3PuffTex(); cb[nb].alpha = 6; nb++; nv += nk; } }   /* (the factories' chimney smoke: render3d.h batch alpha 6 - blended over, depth tested, no colour key) */
             nv += W3CasterShadows(&f, cv, nv, ccap - 18 * 400, p, cb, &nb, 64 + 200);   /* trees, lamps, poles: shadows on the ground (before the halos) */
 
