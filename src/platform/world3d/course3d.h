@@ -3431,11 +3431,12 @@ static double C3_ForkBAcross(const C3Course *c, int k, int fi)   /* how far out 
 {   C3Row ra_, rb_; float fa[3], pb[3]; double th = c->frame[k].heading, best = 1e9, ea; int j, b0 = c->pairB[k];
     C3_Section(&c->piece[k].halfA, 0, &ra_); ea = fi ? ra_.u[10] : ra_.u[4];
     C3_PointF(c, c->frame, k, 0, 0, fa);
-    for (j = b0 - 12; j <= b0 + 12; j++) { double u, along; if (j < 0 || j >= c->n || c->piece[j].layout != 2) continue;
-        C3_Section(&c->piece[j].halfB, 0, &rb_); C3_PointF(c, c->frameB, j, fi ? rb_.u[4] : rb_.u[10], 0, pb);
-        u = (pb[0] - fa[0]) * cos(th) - (pb[2] - fa[2]) * sin(th); along = (pb[0] - fa[0]) * sin(th) + (pb[2] - fa[2]) * cos(th);
-        if (fabs(along) > c->L * 2.5) continue;   /* (only B beside this piece) */
-        u = (fi ? u - ea : ea - u); if (u < best) best = u; }
+    {   double bestAl = 1e30;   /* (B's piece straight across from this one - the least |along| - not the nearest of all: by the nose B is close to A behind and ahead) */
+        for (j = b0 - 12; j <= b0 + 12; j++) { double u, along; if (j < 0 || j >= c->n || c->piece[j].layout != 2) continue;
+            C3_Section(&c->piece[j].halfB, 0, &rb_); C3_PointF(c, c->frameB, j, fi ? rb_.u[4] : rb_.u[10], 0, pb);
+            u = (pb[0] - fa[0]) * cos(th) - (pb[2] - fa[2]) * sin(th); along = (pb[0] - fa[0]) * sin(th) + (pb[2] - fa[2]) * cos(th);
+            if (fabs(along) > c->L * 1.2 || fabs(along) >= bestAl) continue;
+            bestAl = fabs(along); best = fi ? u - ea : ea - u; } }
     return best; }
 static void C3_ForkBlocks(C3Course *c, int k, RxAssets *ra)   /* (user, 2026-12-02 "The fork in the road in the city should not be grass ... city or city like buildings" / "alot of
                                                                  empty space between the forks when they open can you put small buildings to fill up the space"): between a City street
@@ -3453,12 +3454,13 @@ static void C3_ForkBlocks(C3Course *c, int k, RxAssets *ra)   /* (user, 2026-12-
         pa[1] = pb[1] = 0; room = C3_Dist(pa, pb) - 1500; }
     sg = fi ? 1 : -1; e0 = fi ? a0.u[10] : a0.u[4]; e1 = fi ? a1.u[10] : a1.u[4];
 #define C3_FB_FAC(seed) { unsigned v_ = (unsigned)(seed) * 2654435761u; int t_; for (t_ = 0; t_ < 20; t_++) { f = ra->gen0 + (int)((v_ >> 8) % (unsigned)ra->ngen); if (!C3_FacIndustrial(ra, f) && !C3_FacTower(ra, f)) break; v_ = v_ * 1664525u + 1013904223u; } hv = v_; }
-    x = 400;
-    for (; x + C3_BLDG + 400 <= room - 3000; x += C3_BLDG + 1900, j++) { int f = 0; unsigned hv; C3_FB_FAC(k / 3 * 7 + j * 131 + 17)   /* (the rows: 3000 short of B, its own row there) */
+    x = 300;
+    for (; x + C3_BLDG + 300 <= room - 1800; x += C3_BLDG + 900, j++) { int f = 0; unsigned hv; C3_FB_FAC(k / 3 * 7 + j * 131 + 17)   /* (the rows: 3000 short of B, its own row there) */
         C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], 1800 + (hv >> 20) % 2400, f, ra, corner); }
-    g_c3BldgDepth = 700;
-    for (; x + 700 + 400 <= room - (room > 4000 ? 1900 : 0); x += 700 + 500, j++) {   /* (where the roads are 5000 apart B has its own row: short of it) */ int f = 0; unsigned hv; C3_FB_FAC(k / 2 * 13 + j * 71 + 5)   /* (small ones in the room left: shops, a storey or two) */
-        C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], 520 + (hv >> 20) % 500, f, ra, corner); }
+    if (x < 300) x = 300;
+    g_c3BldgDepth = 520;
+    for (; x + 520 + 250 <= room - (room > 3800 ? 1750 : 0); x += 520 + 200, j++) {   /* (where the roads are 5000 apart B has its own row: short of it) */ int f = 0; unsigned hv; C3_FB_FAC(k / 2 * 13 + j * 71 + 5)   /* (small ones in the room left: shops, a storey or two) */
+        C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], 420 + (hv >> 20) % 480, f, ra, corner); }
     g_c3BldgDepth = 0;
 #undef C3_FB_FAC
 }
