@@ -2688,15 +2688,16 @@ static void C3_Awning(C3Course *c, int k, int h, int side, double pa, double pb,
         C3_Quad(c, A, B, C, D, C3_Dim(ca, 0.8)); C3_Quad(c, D, C, B, A, C3_Dim(ca, 0.8));
     }
 }
+static double g_c3BldgDepth;   /* (C3_Building: > 0 = this depth instead of C3_BLDG - C3_ForkBlocks' small buildings) */
 static void C3_Building(C3Course *c, int k, int h, int side, double pa, double pb, double x0, double x1, double t0, double t1, double fh, int fac,
                         RxAssets *ra, const int *corner)
 {
-    double sg = side ? 1 : -1, b0 = x0 + sg * C3_BLDG, b1 = x1 + sg * C3_BLDG;
+    double sg = side ? 1 : -1, bd = g_c3BldgDepth > 0 ? g_c3BldgDepth : C3_BLDG, b0 = x0 + sg * bd, b1 = x1 + sg * bd;   /* (bd: its depth - g_c3BldgDepth, a fork's small buildings) */
     RxTex *tx = &ra->tex[fac];
     /* the game puts the whole texture on each segment's facade (one sprite per view segment): stretched near the camera, narrow far out where its
        depth is squeezed.  Here half the copies of square texels: 0.5 or 1 per segment (compared side by side with the original) */
     double texel = fh / (tx->h > 0 ? tx->h : 1), sq = c->L / ((tx->w > 0 ? tx->w : 64) * texel), n = sq < 1.5 ? 0.5 : 1, per = c->L / n;
-    float uk0 = (float)(pa * n), uk1 = (float)(pb * n), ud = (float)(C3_BLDG / per);
+    float uk0 = (float)(pa * n), uk1 = (float)(pb * n), ud = (float)(bd / per);
     tx->key = 1; tx->facade = 1;   /* drawn as sprites by the game: index 0 is see-through (roof outlines ...); facade: lit windows at night (world3d.inc W3GpuTex) */
     unsigned roof = 0xff3c3a38u; int end; double sl = tx->shopV > 0 && tx->shopV < 1 ? C3_SHOPH : 0;   /* (the shop line's height: one for all - C3_SHOPH) */
     if (sl > fh * 0.6) sl = 0;   /* (a low building: as the picture is) */
@@ -3426,20 +3427,41 @@ static void C3_InnerClamp(const C3Course *c, int k, int h, C3Row *r)
 /* a street fork's city blocks (user, 2026-12-02 "The fork in the road in the city should not be grass ... replace all that grass near the fork with city or city like buildings"):
    on every split piece of a City-set course, rows of the City's buildings in A's frame between the roads - from behind A's own row out to short of B's road, a back street
    (1900) between rows, the mixed City's fronts (not the industrial set, not the towers) */
-static void C3_ForkBlocks(C3Course *c, int k, RxAssets *ra)
-{   int k1 = k + 1, b0, fi, j = 0, corner[2] = { 1, 1 }; C3Row a0, a1, r0; float pa[3], pb[3]; double gap, x, sg, e0, e1;
-    if (g_c3Editor || !ra || ra->ngen <= 0 || ra->tex[ra->gen0].shopV <= 0 || !c->pairB || k1 >= c->n || c->piece[k].halfA.kind != SEC_OPEN || c->piece[k].layout != 2 || c->piece[k1].layout != 2) return;
+static double C3_ForkBAcross(const C3Course *c, int k, int fi)   /* how far out from A's inner edge B's inner edge is at piece k, across A's frame (B's nearest piece to it); 1e9 = none */
+{   C3Row ra_, rb_; float fa[3], pb[3]; double th = c->frame[k].heading, best = 1e9, ea; int j, b0 = c->pairB[k];
+    C3_Section(&c->piece[k].halfA, 0, &ra_); ea = fi ? ra_.u[10] : ra_.u[4];
+    C3_PointF(c, c->frame, k, 0, 0, fa);
+    for (j = b0 - 12; j <= b0 + 12; j++) { double u, along; if (j < 0 || j >= c->n || c->piece[j].layout != 2) continue;
+        C3_Section(&c->piece[j].halfB, 0, &rb_); C3_PointF(c, c->frameB, j, fi ? rb_.u[4] : rb_.u[10], 0, pb);
+        u = (pb[0] - fa[0]) * cos(th) - (pb[2] - fa[2]) * sin(th); along = (pb[0] - fa[0]) * sin(th) + (pb[2] - fa[2]) * cos(th);
+        if (fabs(along) > c->L * 2.5) continue;   /* (only B beside this piece) */
+        u = (fi ? u - ea : ea - u); if (u < best) best = u; }
+    return best; }
+static void C3_ForkBlocks(C3Course *c, int k, RxAssets *ra)   /* (user, 2026-12-02 "The fork in the road in the city should not be grass ... city or city like buildings" / "alot of
+                                                                 empty space between the forks when they open can you put small buildings to fill up the space"): between a City street
+                                                                 fork's roads, measured across A's frame to where B really is (C3_ForkBAcross, at both ends of the piece): rows of the
+                                                                 City's buildings with a back street between, then the room left - near the split, where it opens - small buildings
+                                                                 (shallow, 1 .. 2 storeys), each kept 400 clear of either road */
+{   int k1 = k + 1, fi, j = 0, corner[2] = { 1, 1 }; C3Row a0, a1; double room, x, sg, e0, e1, r0, r1;
+    if (g_c3Editor || !ra || ra->ngen <= 0 || ra->tex[ra->gen0].shopV <= 0 || !c->pairB || !c->frameB || k1 >= c->n || c->piece[k].halfA.kind != SEC_OPEN || c->piece[k].layout != 2 || c->piece[k1].layout != 2) return;
     if ((fi = C3_InnerSide(c, k, 0)) < 0) return;
-    b0 = c->pairB[k]; if (b0 < 0 || b0 > c->n) return;
-    C3_Section(&c->piece[k].halfA, 0, &a0); C3_Section(&c->piece[k1].halfA, 0, &a1); C3_Section(&c->piece[b0].halfB, 0, &r0);
+    r0 = C3_ForkBAcross(c, k, fi); r1 = C3_ForkBAcross(c, k1, fi); room = r0 < r1 ? r0 : r1;
+    C3_Section(&c->piece[k].halfA, 0, &a0); C3_Section(&c->piece[k1].halfA, 0, &a1);
+    if (room > 1e8) {   /* (B not found beside: the distance from A's inner edge to B's beside piece (pairB), less 1500 for the curve) */
+        C3Row rb; float pa[3], pb[3]; int b0 = c->pairB[k]; if (b0 < 0 || b0 > c->n) return;
+        C3_Section(&c->piece[b0].halfB, 0, &rb); C3_PointF(c, c->frame, k, fi ? a0.u[10] : a0.u[4], 0, pa); C3_PointF(c, c->frameB, b0, fi ? rb.u[4] : rb.u[10], 0, pb);
+        pa[1] = pb[1] = 0; room = C3_Dist(pa, pb) - 1500; }
     sg = fi ? 1 : -1; e0 = fi ? a0.u[10] : a0.u[4]; e1 = fi ? a1.u[10] : a1.u[4];
-    C3_PointF(c, c->frame, k, e0, a0.h[10], pa); C3_PointF(c, c->frameB, b0, fi ? r0.u[4] : r0.u[10], r0.h[4], pb);
-    gap = C3_Dist(pa, pb);
-    for (x = C3_BLDG + 1900; x + C3_BLDG < gap - C3_BLDG - 3000; x += C3_BLDG + 1900, j++) {   /* (3000 clear of B's row: B curves - in A's frame it is never quite where the gap says) */
-        unsigned v = (unsigned)(k / 3 * 7 + j * 131 + 17) * 2654435761u; int f = 0, tries; double fh;
-        for (tries = 0; tries < 20; tries++) { f = ra->gen0 + (int)((v >> 8) % (unsigned)ra->ngen); if (!C3_FacIndustrial(ra, f) && !C3_FacTower(ra, f)) break; v = v * 1664525u + 1013904223u; }
-        fh = 1800 + (v >> 20) % 2400;
-        C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], fh, f, ra, corner); } }
+#define C3_FB_FAC(seed) { unsigned v_ = (unsigned)(seed) * 2654435761u; int t_; for (t_ = 0; t_ < 20; t_++) { f = ra->gen0 + (int)((v_ >> 8) % (unsigned)ra->ngen); if (!C3_FacIndustrial(ra, f) && !C3_FacTower(ra, f)) break; v_ = v_ * 1664525u + 1013904223u; } hv = v_; }
+    x = 400;
+    for (; x + C3_BLDG + 400 <= room - 3000; x += C3_BLDG + 1900, j++) { int f = 0; unsigned hv; C3_FB_FAC(k / 3 * 7 + j * 131 + 17)   /* (the rows: 3000 short of B, its own row there) */
+        C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], 1800 + (hv >> 20) % 2400, f, ra, corner); }
+    g_c3BldgDepth = 700;
+    for (; x + 700 + 400 <= room - (room > 4000 ? 1900 : 0); x += 700 + 500, j++) {   /* (where the roads are 5000 apart B has its own row: short of it) */ int f = 0; unsigned hv; C3_FB_FAC(k / 2 * 13 + j * 71 + 5)   /* (small ones in the room left: shops, a storey or two) */
+        C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], 520 + (hv >> 20) % 500, f, ra, corner); }
+    g_c3BldgDepth = 0;
+#undef C3_FB_FAC
+}
 /* the median between the carriageways where both are shown (built with half A, piece k): one strip from A's right outer edge to B's left outer edge
    (the piece beside it, c->pairB), its height going linearly from one to the other, in A's inner terrain texture tiled in world size - instead of two
    hillsides meeting in a ridge or a step */
