@@ -3458,27 +3458,15 @@ static void C3_ForkBlocks(C3Course *c, int k, RxAssets *ra)   /* (user, 2026-12-
     for (; x + C3_BLDG + 300 <= room - 1800; x += C3_BLDG + 900, j++) { int f = 0; unsigned hv; C3_FB_FAC(k / 3 * 7 + j * 131 + 17)   /* (the rows: 3000 short of B, its own row there) */
         C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], 1800 + (hv >> 20) % 2400, f, ra, corner); }
     if (x < 300) x = 300;
-    g_c3BldgDepth = 520;
-    for (; x + 520 + 250 <= room - (room > 3800 ? 1750 : 0); x += 520 + 200, j++) {   /* (where the roads are 5000 apart B has its own row: short of it) */ int f = 0; unsigned hv; C3_FB_FAC(k / 2 * 13 + j * 71 + 5)   /* (small ones in the room left: shops, a storey or two) */
-        C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * x, e1 + sg * x, a0.h[10], a1.h[10], 420 + (hv >> 20) % 480, f, ra, corner); }
-    g_c3BldgDepth = 0;
-    {   /* street props (user, 2026-12-02 "street props" / "abit more filler"): wherever no building stands - the plaza by the split, and the strip left between the last building and
-           B - a grid of them, two rows a piece along it and every 330 across, 170 clear of either road and of the buildings: a street tree (the course's own TREE) in its pit,
-           a bench with a bin, a newsstand kiosk (a red canopy), a planter with a shrub, a lamp post (lit at night), bollards - picked by a hash of their place */
-        double from = j ? x - 200 + 170 : 170, to = room - (room > 3800 ? 1750 : 0) - 170, g = (a0.h[10] + a1.h[10]) * 0.5, q; int r, t = -1, ax = 0, ay = 0; float un = 2;
-        const unsigned seat = 0xff2c4a6au, iron = 0xff303438u, kiosk = 0xff1c5a2cu, roof = 0xff2a2ad0u, plant = 0xff8a9096u, green = 0xff2c7a3au, pole = 0xff2a3038u, lens = 0xff8ce0ffu;   /* (ABGR) */
-        if (!C3_SpriteNamed(c, ra, "TREE", &t, &ax, &ay, &un)) t = -1;
-        for (r = 0; r < 3; r++) for (q = from + (r == 1 ? 120 : 0); q <= to; q += 240) {
-            double fr = r == 0 ? 0.17 : r == 1 ? 0.5 : 0.83, pp = k + fr, um = e0 + (e1 - e0) * fr + sg * q; unsigned hsh = (unsigned)(k * 977 + r * 131 + (int)(q / 240) * 7919) * 2654435761u; int kind = (int)((hsh >> 24) % 9);
-            if (kind <= 1 && t >= 0) { C3_TreePit(c, pp, um, 100, g); C3_BillboardEx(c, pp, um, g, t, ax, ay, un, (int)(hsh >> 3) & 1, ra, 1); C3_Obst(c, pp, um, 40); }
-            else if (kind == 2) { C3_PBox(c, pp, um, g + 38, 70, 22, 8, seat); C3_PBox(c, pp, um + sg * 40, g + 46, 70, 6, 40, seat);
-                C3_PBox(c, pp - 0.06, um, g, 4, 18, 40, iron); C3_PBox(c, pp + 0.06, um, g, 4, 18, 40, iron); C3_PBox(c, pp + 0.15, um, g, 18, 18, 70, iron); C3_Obst(c, pp, um, 50); }
-            else if (kind == 3 && to - q > 150) { C3_PBox(c, pp, um, g, 85, 70, 210, kiosk); C3_PBox(c, pp, um, g + 210, 100, 88, 16, roof); C3_Obst(c, pp, um, 110); }
-            else if (kind <= 5) { C3_PBox(c, pp, um, g, 60, 45, 45, plant); C3_PBox(c, pp, um, g + 45, 52, 38, 40, green); C3_Obst(c, pp, um, 60); }
-            else if (kind == 6) { C3_PBox(c, pp, um, g, 8, 8, 760, pole); C3_PBox(c, pp, um, g + 760, 22, 22, 34, lens); C3_Lamp(c, pp, um, g, g + 770, 0); C3_Obst(c, pp, um, 14); }
-            else if (kind == 7) { int bb; for (bb = -1; bb <= 1; bb++) C3_PBox(c, pp + bb * 0.08, um, g, 9, 9, 55, iron); }
-        } }
-
+    if (!j && room >= 200) {   /* by the split, too narrow for a row: one triangular building filling the wedge between the roads (user, 2026-12-02 "remove all that and just do a
+                                  triangle building please to fill the space"), a flatiron - each piece its slice, 250 clear of either road, the same front and height the whole wedge
+                                  (from the fork's first piece), its nose a wall across */
+        int f = 0, ks = k; unsigned hv; double depth = room - 120, fh;   /* (room: verge edge to verge edge - the verges either side are its footpaths) */
+        while (ks > 0 && c->piece[ks - 1].layout == 2) ks--;
+        C3_FB_FAC(ks * 31 + 11) fh = 2200 + (hv >> 20) % 900;
+        g_c3BldgDepth = depth; { int cn[2]; cn[0] = C3_ForkBAcross(c, k - 1, fi) < 200; cn[1] = 0;
+            C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * 60, e1 + sg * 60, a0.h[10], a1.h[10], fh, f, ra, cn); }
+        g_c3BldgDepth = 0; }
 #undef C3_FB_FAC
 }
 /* the median between the carriageways where both are shown (built with half A, piece k): one strip from A's right outer edge to B's left outer edge
