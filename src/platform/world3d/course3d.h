@@ -1324,6 +1324,13 @@ static void C3_Lamp(C3Course *c, double p, double u, double g, double h, int glo
     for (i = 0; i < 8 && c->lw[k][i][3] != 0; i++) ;
     if (i == 8) return;
     C3_Point(c, p, u, g, w); c->lw[k][i][0] = w[0]; c->lw[k][i][1] = w[1]; c->lw[k][i][2] = w[2]; c->lw[k][i][3] = (float)(glow ? -(h - g) : h - g); }
+/* a chimney's mouth that smokes (world3d.inc W3Smoke; user, 2026-12-02 "can you do smoke out of the chimney please in the industrial area"): handed to the renderer as it is
+   built (g_c3SmokeCb: the course c and the world x, y, z of the mouth) */
+static void (*g_c3SmokeCb)(const C3Course *c, const float *w);
+static void C3_Smoke(C3Course *c, double p, double u, double y)
+{   float w[3];
+    if (g_c3Editor || !g_c3SmokeCb) return;
+    C3_Point(c, p, u, y, w); g_c3SmokeCb(c, w); }
 /* a suspension bridge (user, 2026-11-29: "in the city map can you actually put in a part where you have to go over a large bridge and has water on both sides of the bridge and at
    night its lit up on the railings ... like san francisco bridge with lightp posts and suspension beams etc"): a run of at least C3_SBMIN pieces whose verges are both BRIDGE
    (C3_Railing) over HOLE water on both sides (P0 painted HOLE: C3_HoleRow / C3_HoleWater) gets two towers at a quarter and three quarters of it (International Orange: a leg
@@ -2764,7 +2771,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
             unsigned brick = (fn & 3) == 1 && fn >= 64 ? 0xff38383au : 0xff3c4a8au, band = 0xffd8d8d8u, rim = 0xff202022u;   /* (ABGR; a foundry's: soot black) */
             for (s2 = 0; s2 < 6; s2++) { double z0 = y + (top - y) * s2 / 6.0, z1 = y + (top - y) * (s2 + 1) / 6.0, rr = r * (1 - 0.06 * s2);
                 C3_PBox(c, p, u, z0, rr, rr, z1 - z0, brick); if (s2 == 3) C3_PBox(c, p, u, z1 - 20, rr + 6, rr + 6, 40, band); }
-            C3_PBox(c, p, u, top - 10, r * 0.7 + 14, r * 0.7 + 14, 50, rim); }
+            C3_PBox(c, p, u, top - 10, r * 0.7 + 14, r * 0.7 + 14, 50, rim); C3_Smoke(c, p, u, top + 40); }
         if (fn >= 72 && fn <= 79 && tx->shopV > 0.2f) {   /* a fast food place: a pole sign on the footpath by its door - one grey pole, high on it a round board with the chain's
                                                              badge (its front's logo badge: facades.py ff_layout), square to the road - over the footpath, never the road (user,
                                                              2026-12-02 "the fast food signs are on the road. they should not be on the road") */

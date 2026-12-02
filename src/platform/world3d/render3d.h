@@ -23,7 +23,7 @@ typedef struct R3 {
     ID3D11Device *dev;
     ID3D11DeviceContext *imm, *ctx;     /* ctx = deferred context (or imm) */
     int deferred;
-    ID3D11VertexShader *vs; ID3D11PixelShader *ps, *psGlow, *psLens; ID3D11InputLayout *il; ID3D11BlendState *bsAdd, *bsShadow, *bsLens; ID3D11DepthStencilState *dsShadow;
+    ID3D11VertexShader *vs; ID3D11PixelShader *ps, *psGlow, *psLens; ID3D11InputLayout *il; ID3D11BlendState *bsAdd, *bsShadow, *bsLens, *bsSmoke; ID3D11DepthStencilState *dsShadow;
     ID3D11Buffer *cb, *vbStatic, *vbDyn, *vbLive; int nStatic, capDyn, nLive, capLive;
     ID3D11RasterizerState *rs; ID3D11DepthStencilState *dsOn, *dsTest; ID3D11BlendState *bsOff, *bsAlpha; ID3D11SamplerState *smp;
     ID3D11Texture2D *depth; ID3D11DepthStencilView *dsv; int dw, dh;
@@ -409,6 +409,9 @@ static int R3_Init(R3 *r, ID3D11Device *dev)
     ID3D11Device_CreateBlendState(dev, &bl, &r->bsAlpha);
     bl.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO; bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;   /* the same, the target's alpha kept (lamp lenses) */
     ID3D11Device_CreateBlendState(dev, &bl, &r->bsLens);
+    bl.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE; bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;   /* smoke (batch alpha 6): over, its alpha into the target's too -
+                                                                    in front of the sky the target is empty, and with its alpha kept a puff was added to the sky (a glow) */
+    ID3D11Device_CreateBlendState(dev, &bl, &r->bsSmoke);
     bl.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE; bl.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;   /* added colour, alpha kept (GpuCompose: the target is premultiplied) */
     bl.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO; bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
     ID3D11Device_CreateBlendState(dev, &bl, &r->bsAdd);
@@ -514,10 +517,11 @@ static void R3_DrawPass(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb, int p
         if (b[i].alpha == 1) { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsAlpha, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsTest, 0); }
         else if (b[i].alpha == 3) { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsAdd, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsTest, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psGlow, NULL, 0); }
         else if (b[i].alpha == 5) { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsLens, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsTest, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psLens, NULL, 0); }
+        else if (b[i].alpha == 6) { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsSmoke ? r->bsSmoke : r->bsLens, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsTest, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psLens, NULL, 0); }   /* (smoke: the lens shader - no colour key) */
         else if (b[i].alpha == 4) { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsShadow, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsShadow, 0); }
         else { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsOff, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsOn, 0); }
         ID3D11DeviceContext_Draw(r->ctx, b[i].count, b[i].first);
-        if (b[i].alpha == 3 || b[i].alpha == 5) ID3D11DeviceContext_PSSetShader(r->ctx, r->ps, NULL, 0);
+        if (b[i].alpha == 3 || b[i].alpha == 5 || b[i].alpha == 6) ID3D11DeviceContext_PSSetShader(r->ctx, r->ps, NULL, 0);
     }
 }
 static void R3_Draw(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb) { R3_DrawPass(r, vb, b, nb, -1); }

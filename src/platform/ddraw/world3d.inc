@@ -546,6 +546,17 @@ static void W3Live(void)
 static float WxDark(void); static double WxSeconds(void); static void WxWorld(R3Frame *f); static float WxSunShadow(float *bear, float *len); static void WxView(double hd); static int WxEnv(const char *n, int v, int lo, int hi); static float WxSunDir(const float *fwd, const float *right, float *dir);   /* weather.inc */
 typedef struct W3Lamp { float x, y, z, gox, goy, w; int piece, cop, glow; } W3Lamp;   /* (glow: a railing light - a small halo, no light) */
 static W3Lamp *g_w3lamp; static int g_w3nlamp;
+#define W3_SMKMAX 512
+typedef struct W3Smk { float p[3], acc; int piece; } W3Smk;   /* a smoking chimney's mouth (course3d.h C3_Smoke), W3Smoke */
+static W3Smk g_w3smk[W3_SMKMAX]; static int g_w3nsmk; static float g_w3eye[3];
+static void W3SmokeAdd(const C3Course *c, const float *w)   /* (g_c3SmokeCb: a chimney as the live stretch builds it - where it is drawn; once each, the farthest from the eye
+                                                              given up when the list is full) */
+{   int i, fi = -1; float fd = -1;
+    (void)c;
+    for (i = 0; i < g_w3nsmk; i++) { float dx = g_w3smk[i].p[0] - w[0], dz = g_w3smk[i].p[2] - w[2]; if (dx * dx + dz * dz < 40.0f * 40.0f) return; }
+    if (g_w3nsmk == W3_SMKMAX) { for (i = 0; i < g_w3nsmk; i++) { float dx = g_w3smk[i].p[0] - g_w3eye[0], dz = g_w3smk[i].p[2] - g_w3eye[2]; if (dx * dx + dz * dz > fd) { fd = dx * dx + dz * dz; fi = i; } } i = fi; }
+    else i = g_w3nsmk++;
+    g_w3smk[i].p[0] = w[0]; g_w3smk[i].p[1] = w[1]; g_w3smk[i].p[2] = w[2]; g_w3smk[i].acc = 0; g_w3smk[i].piece = 0; }
 static int W3LampKind(const char *nm)   /* street lamps (LAMPPST, LMPPST3 / LMPPSTC, STRTLTE), parking-lot lamps (PRKGLMP); parked police cars (COPCAR) */
 {   if (!strncmp(nm, "LAMPPST", 7) || !strncmp(nm, "LMPPST", 6) || !strncmp(nm, "STRTLTE", 7) || !strncmp(nm, "PRKGLMP", 7)) return 1;
     if (!strncmp(nm, "COPCAR", 6)) return 2; return 0; }
@@ -560,7 +571,7 @@ static void W3Bulb(int t, float *bu, float *bv)   /* the lamp's lens in its pict
     free(p); }
 static void W3Lamps(void)
 {   int i = 0, j, t, kind, cap = 0; float *bu = (float *)calloc(g_w3a.ntex + 1, sizeof(float) * 2); char *have = (char *)calloc(g_w3a.ntex + 1, 1);
-    free(g_w3lamp); g_w3lamp = NULL; g_w3nlamp = 0;
+    free(g_w3lamp); g_w3lamp = NULL; g_w3nlamp = 0; g_w3nsmk = 0; g_c3SmokeCb = W3SmokeAdd;   /* (the chimneys: from the live stretch's builds on - W3SmokeAdd) */
     if (!bu || !have) { free(bu); free(have); return; }
     while (i < g_w3c.nv) {
         const C3Vert *v = &g_w3c.v[i]; float oxa = 1e9f, oxb = -1e9f, oya = 1e9f, oyb = -1e9f, uL = 0; W3Lamp *L;
@@ -2906,6 +2917,50 @@ static void W3Flares(double vp)
                     e->p[0] = P[0]; e->p[1] = P[1]; e->p[2] = P[2]; e->v[0] = cosf(a) * sp; e->v[2] = sinf(a) * sp; e->v[1] = 1500 + 1100 * GfRnd(&s);
                     e->max = e->life = 1.0f + 0.7f * GfRnd(&s); e->size = 10.0f + 7.0f * GfRnd(&s); e->water = 6;
                     e->col[0] = 1.0f; e->col[1] = 0.72f + 0.25f * w; e->col[2] = 0.30f + 0.5f * w * w; } } } } }
+/* chimney smoke (user, 2026-12-02 "can you do smoke out of the chimney please in the industrial area"): every factory stack (C3_Smoke, W3SmokeAdd) within 90 pieces of the
+   eye puffs 5 times a second - grey puffs rising, slowing, swelling, carried off by one breeze, gone in 6 .. 8 s.  Drawn in the world pass (W3Draw's extras): billboards
+   of a soft cloudy picture, blended, tested against the world's depth (a building in front hides them), lit as the world is (dark at night).  Test switch RR_NOSMOKE=1: none */
+#define W3_PUFFN 1500
+typedef struct W3Puff { float p[3], v[3], life, max, size, g; } W3Puff;
+static W3Puff g_w3puff[W3_PUFFN]; static int g_w3npuff;
+static int g_w3puffTex = -1, g_w3puffGen = -1;
+static int W3PuffTex(void)   /* the puff: white, a soft round edge, cloudy inside (value noise, 3 octaves) */
+{   if (g_w3puffGen != g_w3texGen) { static unsigned px[64 * 64]; int x, y, o;
+        for (y = 0; y < 64; y++) for (x = 0; x < 64; x++) { float dx = (x + 0.5f) / 32 - 1, dy = (y + 0.5f) / 32 - 1, d = dx * dx + dy * dy, n = 0, amp = 0.5f, a;
+            for (o = 0; o < 3; o++) { int c = 4 << o, gx = x * c / 64, gy = y * c / 64; float fx = (float)(x * c % 64) / 64, fy = (float)(y * c % 64) / 64, v00, v10, v01, v11;
+#define W3_PH(i, j) ((float)((((unsigned)((i) * 73856093) ^ (unsigned)((j) * 19349663) ^ (unsigned)(o * 83492791)) * 2654435761u) >> 24) / 255.0f)
+                v00 = W3_PH(gx, gy); v10 = W3_PH(gx + 1, gy); v01 = W3_PH(gx, gy + 1); v11 = W3_PH(gx + 1, gy + 1);
+#undef W3_PH
+                fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+                n += amp * ((v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy); amp *= 0.5f; }
+            a = d < 1 ? (float)sqrt(1 - d) * (1 - d) * (0.7f + 0.9f * n) : 0; if (a > 1) a = 1;
+            px[y * 64 + x] = ((unsigned)(a * 255) << 24) | 0xFFFFFFu; }
+        g_w3puffTex = R3_Texture(&g_w3r, px, 64, 64); g_w3puffGen = g_w3texGen; }
+    return g_w3puffTex; }
+static int W3Smoke(R3Vert *v, int cap, const float *eye)   /* this frame's puffs: new ones out of the stacks near the eye, all moved on; their billboards into v (returns the vertices) */
+{   static double last = -1; static unsigned s = 0x5e0c3; static const int o6[6] = { 0, 3, 1, 1, 3, 2 }; double now = WxSeconds(); float dt = last < 0 ? 0 : (float)(now - last), R = (float)(90 * W3_L); int i, j, nv = 0;
+    static int off = -1; if (off < 0) off = getenv("RR_NOSMOKE") != NULL;
+    last = now; if (off) return 0;
+    if (dt > 0.1f) dt = 0.1f;
+    if (dt > 0) for (i = 0; i < g_w3nsmk; i++) { W3Smk *m = &g_w3smk[i]; int n;
+        float dx = m->p[0] - eye[0], dz = m->p[2] - eye[2]; if (dx * dx + dz * dz > R * R) continue;   /* (within 90 pieces of the eye, any way) */
+        m->acc += dt * 7; n = (int)m->acc; m->acc -= n;
+        for (j = 0; j < n && g_w3npuff < W3_PUFFN; j++) { W3Puff *e = &g_w3puff[g_w3npuff++];
+            e->p[0] = m->p[0] + (GfRnd(&s) - 0.5f) * 40; e->p[1] = m->p[1]; e->p[2] = m->p[2] + (GfRnd(&s) - 0.5f) * 40;
+            e->v[0] = 110 + 40 * GfRnd(&s); e->v[1] = 240 + 80 * GfRnd(&s); e->v[2] = 45 + 30 * GfRnd(&s);
+            e->max = e->life = 6.0f + 2.0f * GfRnd(&s); e->size = 110 + 30 * GfRnd(&s); e->g = 0.66f + 0.12f * GfRnd(&s); } }   /* (light grey) */
+    for (i = 0; i < g_w3npuff; i++) { W3Puff *e = &g_w3puff[i]; float a, t, hs; unsigned col;
+        e->life -= dt; if (e->life <= 0) { g_w3puff[i--] = g_w3puff[--g_w3npuff]; continue; }
+        e->v[1] *= 1 - 0.3f * dt; e->size += 170 * dt;   /* (the rise slows, the breeze keeps it moving, it swells) */
+        e->p[0] += e->v[0] * dt; e->p[1] += e->v[1] * dt; e->p[2] += e->v[2] * dt;
+        if (nv + 6 > cap) continue;
+        a = e->life / e->max; t = 1 - a; a = 0.95f * (t < 0.06f ? t / 0.06f : a * a * (3 - 2 * a));   /* (in quickly, thinning out as it goes) */
+        { float l = 1 - 0.75f * WxDark(); col = W3Rgba(e->g * l, e->g * l, e->g * 1.03f * l, a); } hs = e->size;   /* (the lens pass: not lit by the world - darkened at night here) */
+        for (j = 0; j < 6; j++) { int q = o6[j]; R3Vert *o = &v[nv++];
+            o->x = e->p[0]; o->y = e->p[1]; o->z = e->p[2]; o->rgba = col; o->tex = 0;
+            o->ox = (q == 0 || q == 3) ? -hs : hs; o->oy = q < 2 ? -hs : hs;
+            o->u = (q == 0 || q == 3) ? 0.0f : 1.0f; o->v = q < 2 ? 1.0f : 0.0f; } }
+    return nv; }
 static void W3Blood(int fw, int fh)
 {   static double last = -1; static SDL_Vertex v[BL_N * 4]; static int ix[BL_N * 6]; double now = WxSeconds(); float dt = last < 0 ? 0 : (float)(now - last), F, cx, hy; int i, n = 0;
     (void)fw; (void)fh; last = now;
@@ -3061,7 +3116,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         float a[3]; C3_PointF(&g_w3c, W3Fr(), p + 2.0, g_w3camB ? W3MidB(p + 2.0) : C3_RoadMid(&g_w3c, p + 2.0), 0, a); f.reflect = 1; f.reflectY = a[1]; }
     {   /* per-frame geometry of the world pass: trams, then the light halos (their point lights into f) */
         static R3Vert *cv; static int ccap; static R3Batch cb[68 + 256]; int i, nb = 0, nv = 0, need, nh;
-        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants) */
+        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN;   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke) */
         W3HydCheck(p);   /* (a rider on a fire hydrant breaks it) */
         if (ccap < need) { ccap = need; cv = (R3Vert *)realloc(cv, sizeof(R3Vert) * ccap); if (!cv) ccap = 0; }
         if (cv) {
@@ -3074,6 +3129,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
             if (g_w3ngr && W3GrassTex() >= 0) { PF_T0(pfG); LARGE_INTEGER g0, g1, gf; int ng; QueryPerformanceCounter(&g0); ng = W3Grass(cv + nv, W3_GRMAX * 6, eye); QueryPerformanceCounter(&g1); QueryPerformanceFrequency(&gf);
                 g_grLast = ng / 6; g_grLastMs = (float)((g1.QuadPart - g0.QuadPart) * 1000.0 / gf.QuadPart); PF_ADD(PF_GRASS, pfG); if (ng > 0) { cb[nb].first = nv; cb[nb].count = ng; cb[nb].tex = W3GrassTex(); cb[nb].alpha = 0; nb++; nv += ng; } }   /* grass tufts on the green ground */
             nv += W3HydDraw(cv, nv, nv + 6 * (16 + 210 * 12), cb, &nb, 64 + 180, eye);   /* broken hydrants: the stumps, the water */
+            if (W3PuffTex() >= 0) { int nk = W3Smoke(cv + nv, 6 * W3_PUFFN, eye); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3PuffTex(); cb[nb].alpha = 6; nb++; nv += nk; } }   /* (the factories' chimney smoke: render3d.h batch alpha 6 - blended over, depth tested, no colour key) */
             nv += W3CasterShadows(&f, cv, nv, ccap - 18 * 400, p, cb, &nb, 64 + 200);   /* trees, lamps, poles: shadows on the ground (before the halos) */
 
             if ((nh = W3Lights(&f, cv + nv, ccap - nv, p, eye, w, h)) > 0 && g_vid.halos && W3GlowTex() >= 0) { cb[nb].first = nv; cb[nb].count = nh; cb[nb].tex = W3GlowTex(); cb[nb].alpha = 3; nb++; nv += nh; }
