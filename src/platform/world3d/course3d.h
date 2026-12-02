@@ -2688,11 +2688,11 @@ static void C3_Awning(C3Course *c, int k, int h, int side, double pa, double pb,
         C3_Quad(c, A, B, C, D, C3_Dim(ca, 0.8)); C3_Quad(c, D, C, B, A, C3_Dim(ca, 0.8));
     }
 }
-static double g_c3BldgDepth;   /* (C3_Building: > 0 = this depth instead of C3_BLDG - C3_ForkBlocks' small buildings) */
+static int g_c3BldgBackOn; static double g_c3BldgBack[2]; static double g_c3BldgDepth;   /* (C3_Building: > 0 = this depth instead of C3_BLDG - C3_ForkBlocks' small buildings) */
 static void C3_Building(C3Course *c, int k, int h, int side, double pa, double pb, double x0, double x1, double t0, double t1, double fh, int fac,
                         RxAssets *ra, const int *corner)
 {
-    double sg = side ? 1 : -1, bd = g_c3BldgDepth > 0 ? g_c3BldgDepth : C3_BLDG, b0 = x0 + sg * bd, b1 = x1 + sg * bd;   /* (bd: its depth - g_c3BldgDepth, a fork's small buildings) */
+    double sg = side ? 1 : -1, bd = g_c3BldgDepth > 0 ? g_c3BldgDepth : C3_BLDG, b0 = g_c3BldgBackOn ? g_c3BldgBack[0] : x0 + sg * bd, b1 = g_c3BldgBackOn ? g_c3BldgBack[1] : x1 + sg * bd;   /* (g_c3BldgBackOn: its back at these laterals - the fork's flatiron, its back along road B) */   /* (bd: its depth - g_c3BldgDepth, a fork's small buildings) */
     RxTex *tx = &ra->tex[fac];
     /* the game puts the whole texture on each segment's facade (one sprite per view segment): stretched near the camera, narrow far out where its
        depth is squeezed.  Here half the copies of square texels: 0.5 or 1 per segment (compared side by side with the original) */
@@ -3464,9 +3464,10 @@ static void C3_ForkBlocks(C3Course *c, int k, RxAssets *ra)   /* (user, 2026-12-
         int f = 0, ks = k; unsigned hv; double depth = room - 120, fh;   /* (room: verge edge to verge edge - the verges either side are its footpaths) */
         while (ks > 0 && c->piece[ks - 1].layout == 2) ks--;
         C3_FB_FAC(ks * 31 + 11) fh = 2200 + (hv >> 20) % 900;
-        g_c3BldgDepth = depth; { int cn[2]; cn[0] = C3_ForkBAcross(c, k - 1, fi) < 200; cn[1] = 0;
+        g_c3BldgDepth = depth; g_c3BldgBackOn = 1; g_c3BldgBack[0] = e0 + sg * (r0 > 1e8 ? room : r0) - sg * 60; g_c3BldgBack[1] = e1 + sg * (r1 > 1e8 ? room : r1) - sg * 60;   /* (its back along B: the room at each end of the piece - one straight angle, no steps; user 2026-12-02 "the stepping looks weird") */
+        { int cn[2]; cn[0] = C3_ForkBAcross(c, k - 1, fi) < 200; cn[1] = 0;
             C3_Building(c, k, 0, fi, k, k + 1, e0 + sg * 60, e1 + sg * 60, a0.h[10], a1.h[10], fh, f, ra, cn); }
-        g_c3BldgDepth = 0; }
+        g_c3BldgDepth = 0; g_c3BldgBackOn = 0; }
 #undef C3_FB_FAC
 }
 /* the median between the carriageways where both are shown (built with half A, piece k): one strip from A's right outer edge to B's left outer edge
