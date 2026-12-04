@@ -52,6 +52,13 @@ typedef struct BuildFrame {
 } BuildFrame;
 #pragma pack(pop)
 
+/* test switch RR_RGDROPLOG=1: each place the road generator drops a split to one road - which check, the cursor, its node and the node's both-roads length (+5) */
+static void RgDropLog(int where, const unsigned *c, unsigned pos)
+{   static int on = -1; char b[160]; HMODULE sh; void (__stdcall *dl)(const char *); const int *n = (const int *)c[4];
+    if (on < 0) on = GetEnvironmentVariableA("RR_RGDROPLOG", b, sizeof b) > 0;
+    if (!on || !(sh = GetModuleHandleA("rrddraw.dll")) || !(dl = (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog"))) return;
+    wsprintfA(b, "rgdrop %d: gen %x cursor %x (piece %d) follows %d, block pos %x, node %x type %d len %x halves %d flag9 %d", where, (unsigned)c, c[0], (int)c[0] >> 8, c[1], pos, (unsigned)n, n ? n[0] : -1, n ? n[5] : 0, c[7], ((const unsigned char *)c)[9]); dl(b); }
+
 RR_REPLACE_FAST(RoadGenStep, rr_RoadGenStep, 8);
 unsigned __fastcall rr_RoadGenStep(unsigned *param_1, int param_2)
 
@@ -123,7 +130,12 @@ unsigned __fastcall rr_RoadGenStep(unsigned *param_1, int param_2)
           param_1[1] = 0;
           *(unsigned char *)(param_1 + 2) = 0;
           bVar3 = CursorIsFar((int)param_1);
-          
+          {   int ceA = uVar7 != 0 && rr_CeForkNodeLen(piVar2), aOff = param_1[0xd], aL = 0, aR = 0;   /* (out of a Course Editor fork's B: the road after lined up as
+                  from A - A's offset and its left lanes against the next road's.  The original's B lines the next road's right edge up with its own (the original's
+                  B ends as the right part of the wide road), the editor's B ends its own lanes' width at the same place - City's fork B: the road after built 500
+                  units left of where it is for 11 pieces (-1000..250), a rider off B on its verge, crashed (user, 2026-12-03 "the fork end has a massive building
+                  blocking it ... check fork B") */
+          if (ceA) SpriteSize((int *)(param_1 + 0xe), &aL, &aR);
           if (uVar7 != 0) {
             puVar10 = param_1 + 0x87;
             puVar12 = param_1 + 10;
@@ -141,6 +153,7 @@ unsigned __fastcall rr_RoadGenStep(unsigned *param_1, int param_2)
           }
           iVar5 = (local_4 - local_18) * 0xfa;
           param_1[0xd] = param_1[0xd] + ((int)(iVar5 + (iVar5 >> 0x1f & 0xffU)) >> 8);
+          if (ceA) { iVar5 = (local_1c - aL) * 0xfa; param_1[0xd] = aOff + ((int)(iVar5 + (iVar5 >> 0x1f & 0xffU)) >> 8); } }
           uVar6 = CursorBankMove((int)(param_1 + 10),
                                param_2 + uVar8 + *(int *)(uVar11 + 0x14) * -0x100);
           return 1;
@@ -148,6 +161,10 @@ unsigned __fastcall rr_RoadGenStep(unsigned *param_1, int param_2)
         *param_1 = *param_1 + param_2;
         *(unsigned char *)((int)param_1 + 0xb) = 2;
         param_1[7] = 2;
+        if (rr_CeForkNodeLen(piVar2)) *(unsigned char *)((int)param_1 + 9) = 0;   /* (into a Course Editor fork: the "split dropped" flag a block change before it left set (the
+            check below: +9 on every block change, its BufferObjectRestore put off while g_roadBuilding is 0) is stale - left, it dropped the fork to one road the first
+            time the ring built with g_roadBuilding on, 81 pieces in: City's fork A became B's single road at piece 3066, the rider on A put at x 56 off its edge and
+            the traffic on a road the 3D world draws as the gore and buildings (user, 2026-12-03 "i seem to be blocked by something ivisible") */
         SpriteSetBind((int)(param_1 + 10),piVar2[2],'\x01');
         SpriteSetBind((int)(param_1 + 0x87),piVar2[3],'\x01');
         CursorBankMove((int)(param_1 + 10),*param_1 & 0xff);
@@ -189,6 +206,7 @@ unsigned __fastcall rr_RoadGenStep(unsigned *param_1, int param_2)
         }
         *(unsigned char *)((int)param_1 + 0xb) = 4;
         param_1[7] = 2;
+        if (rr_CeForkNodeLen(piVar2)) *(unsigned char *)((int)param_1 + 9) = 0;   /* (backwards into a Course Editor fork: as above) */
         *param_1 = *param_1 + param_2;
         SpriteSetBind((int)(param_1 + 10),piVar2[2],'\0');
         SpriteSetBind((int)(param_1 + 0x87),piVar2[3],'\0');
@@ -245,7 +263,7 @@ unsigned __fastcall rr_RoadGenStep(unsigned *param_1, int param_2)
     }
     if (!(param_1[7] == 2 && param_1[4] && rr_CeForkNodeLen((const int *)param_1[4])))   /* (into the next course block: the split dropped to the followed road (BufferObjectRestore) -
                                                                                               a Course Editor fork runs over several blocks: on with both roads, road\course_edit.c) */
-      *(unsigned char *)((int)param_1 + 9) = 1;
+    { if (param_1[7] == 2) RgDropLog(1, param_1, 0); *(unsigned char *)((int)param_1 + 9) = 1; }
   }
   if (param_1[7] == 2) {
     CursorBankMove((int)(param_1 + param_1[1] * -0x7d + 0x87),param_2);
@@ -269,6 +287,7 @@ unsigned __fastcall rr_RoadGenStep(unsigned *param_1, int param_2)
       else if ((*piVar2 == 2) &&
               (param_1[3] = param_1[3] - 1,
               piVar2[5] < (int)(*(int *)(uVar7 + 0x14) * 0x100 - uVar8))) {
+        RgDropLog(2, param_1, uVar8);
         *(unsigned char *)((int)param_1 + 9) = 1;
         BufferObjectRestore((int)param_1);
         if (*(char *)((int)param_1 + 10) != '\0') goto building_off;
@@ -285,6 +304,7 @@ unsigned __fastcall rr_RoadGenStep(unsigned *param_1, int param_2)
       if (iVar5 == 1) {
         param_1[3] = param_1[3] - 1;
         if (((int *)param_1[4])[5] < (int)uVar8) {
+          RgDropLog(3, param_1, uVar8);
           *(unsigned char *)((int)param_1 + 9) = 1;
           BufferObjectRestore((int)param_1);
           if (*(char *)((int)param_1 + 10) == '\0') {
@@ -426,6 +446,7 @@ building_off:
     cVar1 = *(char *)((int)param_1 + 9);
   }
   if (cVar1 != '\0') {
+    if (param_1[7] == 2) RgDropLog(4, param_1, param_2);
     BufferObjectRestore((int)param_1);
   }
 advance_position:
@@ -840,6 +861,9 @@ void __fastcall rr_RoadBlockBuild(unsigned key, int d)
     int nh = I32(d, 0x1c), fh = I32(d, 4), link = *(char *)(d + 0xb), one = rr_oneRoad && !g_orScan;
 
     if (one) { nh = 1; fh = 0; if (link >= 1 && link <= 5) link = 0; }
+    {   static int lo = -2, hi; char e[32]; int pc = (int)(key >> 8);   /* (test switch RR_RBLOG=<from>-<to>: each ring block built on those pieces - halves, link, followed road, direction) */
+        if (lo == -2) { lo = -1; if (GetEnvironmentVariableA("RR_RBLOG", e, sizeof e) > 0) { char *q = e; lo = hi = 0; while (*q >= '0' && *q <= '9') lo = lo * 10 + *q++ - '0'; if (*q) q++; while (*q >= '0' && *q <= '9') hi = hi * 10 + *q++ - '0'; } }
+        if (lo >= 0 && pc >= lo && pc <= hi) RgDropLog(100 + nh * 10 + link, (const unsigned *)d, fh * 1000 + *(char *)(d + 10)); }
     TreeNoop();
     b = RR_RING(key);
     b[2] = (int)(key & 0xffffff00);

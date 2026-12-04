@@ -4,7 +4,7 @@
 #include "../rr.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
-int rr_PlayerGhost(void);   /* (system\shutdown.c: the Course Editor's AI drive - the player a ghost) */
+int rr_PlayerGhost(void), rr_PlayerGhostRiders(void);   /* (system\shutdown.c: the Course Editor's AI drive - the player a ghost) */
 #include <mmsystem.h>
 
 RR_DATA(char,          g_collisionResult);
@@ -63,9 +63,9 @@ static void PosLog(int **list)
     for (o = (int *)**list; *o; o = (int *)*o) {
         int sec = o[0x2c / 4], blk; if ((unsigned)sec < 0x10000u || (unsigned)(blk = *(int *)(sec + 0x28)) < 0x10000u) continue;
         if (all ? ((o[0x1c / 4] >> 8) < lo || (o[0x1c / 4] >> 8) > hi) : (o != p && iabs((o[0x1c / 4] >> 8) - pp) > 12)) continue;
-        wsprintfA(s, "pos frame %d %s: road %d.%03d x %d vx %d kind %d obj %x half %d sx %d ss %d curve %d off %d edge %d..%d lanes %d/%d lat50 %d hd %d lean %d push %d/%d bits %x ext %d..%d", rec_featureAccum1.g_raceTime, o == p ? "ME" : "ob",
+        wsprintfA(s, "pos frame %d %s: road %d.%03d x %d vx %d kind %d obj %x half %d sx %d ss %d curve %d off %d edge %d..%d lanes %d/%d lat50 %d hd %d lean %d push %d/%d bits %x ext %d..%d h %d", rec_featureAccum1.g_raceTime, o == p ? "ME" : "ob",
                   o[0x1c / 4] >> 8, (o[0x1c / 4] & 255) * 1000 / 256, o[0x28 / 4], o[0x10c / 4], o[0xc4 / 4], (int)o, *(unsigned char *)(sec + 0x36),
-                  *(int *)(blk + 0x24), *(int *)(blk + 0x28), *(int *)(sec + 0xb8), *(int *)(sec + 0xcc), *(int *)(sec + 0xe0), *(int *)(sec + 0xe4), *(int *)(sec + 0x30), *(int *)(sec + 0x2c), o[0x50 / 4], o[0x5c / 4], o[0x130 / 4], o[0x184 / 4], o[0x188 / 4], *(unsigned char *)((char *)o + 0x19c), *(int *)(sec + 0xe8), *(int *)(sec + 0xec));
+                  *(int *)(blk + 0x24), *(int *)(blk + 0x28), *(int *)(sec + 0xb8), *(int *)(sec + 0xcc), *(int *)(sec + 0xe0), *(int *)(sec + 0xe4), *(int *)(sec + 0x30), *(int *)(sec + 0x2c), o[0x50 / 4], o[0x5c / 4], o[0x130 / 4], o[0x184 / 4], o[0x188 / 4], *(unsigned char *)((char *)o + 0x19c), *(int *)(sec + 0xe8), *(int *)(sec + 0xec), o[0x20 / 4]);
         dl(s);
     }
 }
@@ -87,7 +87,7 @@ unsigned char __fastcall rr_RidersCollisionPass(int **list)
             bl = *(unsigned char *)(a[0x2c / 4] + 0x36);
             b = (int *)*a;
             while (*b != 0) {
-                if (((*(unsigned char *)((char *)b + 0xc0)) & 5) == 5 && !(rr_PlayerGhost() && ((int)a == g_playerRider || (int)b == g_playerRider))) {   /* (the AI drive: the player through everything) */
+                if (((*(unsigned char *)((char *)b + 0xc0)) & 5) == 5 && !(rr_PlayerGhostRiders() && ((int)a == g_playerRider || (int)b == g_playerRider))) {   /* (the AI drive: the player through everything) */
                     if (iabs(a[0x1c / 4] - b[0x1c / 4]) > b[0x178 / 4] + a[0x178 / 4]) break;
                     if (iabs(a[0x28 / 4] - b[0x28 / 4]) <= b[0x174 / 4] + a[0x174 / 4] &&
                         ((*(unsigned char *)(b[0x2c / 4] + 0x36) & bl) & 3) != 0 &&

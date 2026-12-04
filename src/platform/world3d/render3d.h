@@ -70,6 +70,7 @@ static const char r3_hlsl[] =
     "    uv = lerp(i.t, (floor(tc) + 0.5) / sz, saturate((1 - m) * 4)); dx *= 0.4; dy *= 0.4; }\n"       /* in its own colour, as the game draws (unfiltered); minified: a sharper mip (the game */
                                                                                                        /* has none: its ground's grain is the full texture's) */
     "  if (abs(i.c.a - 0.9098) < 0.0015) { float m = 0.5 * max(abs(dx.y), abs(dy.y)) + 0.5 / sz.y; uv.y = clamp(uv.y, m, 1 - m); }\n"   /* a cut-out picture standing up (vertex alpha 232, course3d.h C3_CUTV): v kept a footprint off its top / bottom - the wrap took the other edge's texels in (a thin dark line over far hedges) */
+    "  if (abs(i.c.a - 0.9137) < 0.0015) uv.y -= fad.w * 2.2;\n"   /* a waterfall (vertex alpha 233, course3d.h C3_Waterfalls): its streaks run down (and out, across the stream) */
     "  float4 c = T.SampleGrad(S, uv, dx, dy) * i.c;\n"
     "  if (abs(i.c.a - 0.9255) < 0.0015 && lit.w == 0 && rfl.y <= 0) { float b = smoothstep(0.32, 0.68, Nu(i.w.xz / 2300 + 31)); if (b > 0.002) c = lerp(c, T.SampleGrad(S, uv + float2(0.37, 0.61), dx, dy) * i.c, b);\n"   /* the ground (vertex alpha 236, course3d.h C3_GROUNDA - not sprites): less alike */
     "    c.rgb *= 0.9 + 0.2 * Nu(i.w.xz / 5200 + 7); }\n"   /* from copy to copy (user, 2026-11-26 "less monotonous"): the same picture moved half over itself where a slow noise says, and light / dark patches */

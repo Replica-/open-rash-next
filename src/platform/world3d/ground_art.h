@@ -495,6 +495,17 @@ static void C3_CabinArt(RxAssets *ra, const char *hdDir)
         if (t == C3C_RLOG) { x->key = 1; if (g_c3RLogPx) { x->gen = g_c3RLogPx; x->w = 512; x->h = 192; } }   /* (the game's own log pile, hd\t4\LOGS2.png - cut out) */
         if (t < C3C_NTEX && g_c3HousePx[t]) { x->gen = g_c3HousePx[t]; x->w = x->h = 256; }   /* (the photographed house materials, hd\house\*.png) */ }
     ra->ncab = C3_NCABCODE; }
+/* falling water (the Pacific Coast Highway's waterfalls, user 2026-12-03 - course3d.h C3_Waterfalls): W x H, white-blue streaks down it (v), repeating in v; its sides (u near 0
+   and 1) ragged and cut out.  The world shader scrolls it down (render3d.h: vertex alpha 233) */
+static unsigned *C3G_Waterfall(int W, int H)
+{   unsigned *px = (unsigned *)malloc((size_t)W * H * 4); int x, y;
+    if (!px) return NULL;
+    for (x = 0; x < W; x++) { double cx = (x + 0.5) / W, ed = cx < 0.5 ? cx : 1 - cx, ph = ((x * 7919) % 97) / 97.0 * 6.2832, f1 = 1 + (x * 31) % 4, b0 = 0.70 + 0.22 * sin(x * 1.7) * sin(x * 0.37 + 1.1);
+        for (y = 0; y < H; y++) { double v = (double)y / H * 6.2832, s = b0 + 0.22 * sin(v * f1 + ph) + 0.12 * sin(v * (f1 + 3) - ph * 2) + 0.07 * sin(v * 9 + x), a = ed * 10 - 0.2 + 0.3 * sin(v * 2 + ph);
+            int l = (int)(s * 255), A = a >= 0.6 ? 255 : a > 0.3 ? 175 : 0;   /* (white foam on the bright streaks, a clear blue-green between them) */
+            if (l > 235) px[y * W + x] = (unsigned)A << 24 | (C3G_Px(250, 252, 255) & 0xffffffu);
+            else px[y * W + x] = (unsigned)A << 24 | (C3G_Px(l * 70 / 100 + 40, l * 85 / 100 + 38, l * 80 / 100 + 70) & 0xffffffu); } }
+    return px; }
 static unsigned *C3G_LoadPng(const char *path, int w, int h)   /* ABGR texels of a w x h PNG, NULL = none / another size */
 {   SDL_Surface *s = SDL_LoadPNG(path), *c; unsigned *px = NULL; int x, y;
     if (!s) return NULL;
@@ -585,6 +596,27 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         _snprintf(x->name, sizeof x->name, "%.8s", k_c3Road[n]); x->name[8] = 0; x->w = W; x->h = H; x->gen = px; x->gpu = -1;
         ra->nroad++; ra->ntex++; }
     C3_CabinArt(ra, hdDir);   /* (the forest buildings' materials: course3d.h C3_Cabin) */
+    {   /* the Pacific Coast Highway's cliffs by level (user, 2026-12-03: "Can you do different Cliff faces ... for each level 3,4,5"): the game's own cliff pictures,
+           hd\t5\<name>.png (256 x 512) - level 3 layered sandstone, level 4 streaked rock, level 5 dark weathered rock - two side by side, the second mirrored
+           (no seam), as one 512 x 512 picture; course3d.h C3_BuildRange puts them on the CLIFF faces of that level's stretch */
+        static const char *const nm[3] = { "t5\\CLIFF6A", "t5\\CLIFFMA", "t2\\ground\\CLIFF" }; static unsigned *lvPx[3], *tallPx[3]; int lv;
+        for (lv = 0; lv < 6; lv++) g_c3CliffLvTex[lv] = g_c3CliffLvTall[lv] = 0;
+        g_c3FallTex = 0;
+        if (g_c3GroundTrack == 5 && ra->ntex < 8192) { static unsigned *fallPx; unsigned *px = C3G_Waterfall(64, 256); RxTex *t;   /* (the waterfalls' water: course3d.h C3_Waterfalls) */
+            if (px) { free(fallPx); fallPx = px; t = &ra->tex[ra->ntex]; memset(t, 0, sizeof *t); _snprintf(t->name, sizeof t->name, "WFALL"); t->w = 64; t->h = 256; t->gen = px; t->gpu = -1; t->key = 1; g_c3FallTex = ++ra->ntex; } }
+        for (lv = 0; lv < 3 && hdDir[0] && g_c3GroundTrack == 5 && ra->ntex + 2 < 8192; lv++) { unsigned *src, *px, *tp; int x, y, sw = 256; RxTex *t;
+            _snprintf(p, sizeof p - 1, "%s\\%s.png", hdDir, nm[lv]); p[sizeof p - 1] = 0;
+            if (!(src = C3G_LoadPng(p, 256, 512)) && (src = C3G_LoadPng(p, 512, 512)) != NULL) sw = 512;   /* (level 5: the Sierra's granite, square) */
+            if (!src) continue;
+            px = (unsigned *)malloc(512 * 512 * 4); tp = (unsigned *)malloc(256 * 512 * 4);
+            if (!px || !tp) { free(src); free(px); free(tp); continue; }
+            for (y = 0; y < 512; y++) for (x = 0; x < 512; x++) px[y * 512 + x] = sw == 512 ? src[y * 512 + x] : src[y * 256 + (x < 256 ? x : 511 - x)];   /* (square: CLIFF painted on the ground) */
+            for (y = 0; y < 512; y++) for (x = 0; x < 256; x++) tp[y * 256 + x] = src[y * sw + x];   /* (tall: in place of the course's own cliff walls, CLIFF3A ... - their shape) */
+            free(src); free(lvPx[lv]); lvPx[lv] = px; free(tallPx[lv]); tallPx[lv] = tp;
+            t = &ra->tex[ra->ntex]; memset(t, 0, sizeof *t); _snprintf(t->name, sizeof t->name, "CLIFFL%d", lv + 3); t->name[8] = 0; t->w = t->h = 512; t->gen = px; t->gpu = -1;
+            g_c3CliffLvTex[lv + 3] = ++ra->ntex;
+            t = &ra->tex[ra->ntex]; memset(t, 0, sizeof *t); _snprintf(t->name, sizeof t->name, "CLIFFT%d", lv + 3); t->name[8] = 0; t->w = 256; t->h = 512; t->gen = tp; t->gpu = -1;
+            g_c3CliffLvTall[lv + 3] = ++ra->ntex; } }
     return found; }
 /* the City set (CITY_SCENERY.md): <cityDir>\FAC<nn>.png (512 x 1024 facades) and SGN<nn>.png (256 x 768 projecting signs) into ra's textures as its generated
    facades (gen0 / ngen) and signs (sign0 / nsign) - the game's urban tracks (world3d.inc W3GenFacades) and the Course Editor (user, 2026-11-20: "for the building

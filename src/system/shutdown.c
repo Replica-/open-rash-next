@@ -129,6 +129,14 @@ int rr_PlayerGhost(void)
     if (on < 0) on = TestDriveMode() == 2 && GetEnvironmentVariableA("RR_TESTGHOST", e, sizeof e) > 0 && e[0] == '1';
     return on;
 }
+/* RR_TESTGHOST=2 (test switch): through traffic and riders only - the course's obstacles, walls, cliffs, trams and water still stop the bike (for finding what blocks a
+   lane without cars in the way) */
+int rr_PlayerGhostRiders(void)
+{
+    static int on = -1; char e[8];
+    if (on < 0) on = rr_PlayerGhost() || (TestDriveMode() == 2 && GetEnvironmentVariableA("RR_TESTGHOST", e, sizeof e) > 0 && e[0] == '2');
+    return on;
+}
 
 /* Test switch RR_START_MENU=<mode>: the first menu screen instead of 7 (the credits, a wall-clock animation that ends in a demo race).  9 = Game Mode. */
 static int StartMenu(void)

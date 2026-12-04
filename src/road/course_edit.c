@@ -438,7 +438,11 @@ int rr_CourseEditWater(unsigned pos, int lat, int half)   /* (half: the player's
     b[5] = b[4] + sg * 1000000;
     for (c = 0; c <= 4; c++) {
         unsigned v = c == 0 ? x->cell[half][side][0] : c <= 3 ? x->band[half][side][c - 1] : x->cell[half][side][1];
-        if ((v == ho || v == hd || ((v == w || v == be) && c >= 1)) && (lat - b[c]) * sg > 0 && (b[c + 1] - lat) * sg >= 0) { char m[96]; wsprintfA(m, "%s: the player in it at %u (lateral %d, cell %d)", v == ho || v == hd ? "hole" : v == be ? "beach" : "water", pos >> 8, lat, c); Log(m); return 1; } }
+        if (v == be && c >= 1) {   /* BEACH: only well out on the sand - 600 units (~2.5 lanes) past where this side's beach starts (user, 2026-12-03: "the fence in penisula highway is also a game over,
+                                      its only if i go over too far into the beach should it be a game over" - thrown over the fence onto the sand: back on the bike) */
+            int c0 = c, j; for (j = c - 1; j >= 1; j--) { unsigned u = j <= 3 ? x->band[half][side][j - 1] : 0; if (u != be) break; c0 = j; }
+            if ((lat - b[c0]) * sg <= 600) continue; }
+        if ((v == ho || v == hd || ((v == w || v == be) && c >= 1)) &&(lat - b[c]) * sg > 0 && (b[c + 1] - lat) * sg >= 0) { char m[96]; wsprintfA(m, "%s: the player in it at %u (lateral %d, cell %d)", v == ho || v == hd ? "hole" : v == be ? "beach" : "water", pos >> 8, lat, c); Log(m); return 1; } }
     return 0;
 }
 

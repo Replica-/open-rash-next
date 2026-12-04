@@ -82,6 +82,32 @@ static int rival_rating(int r, int other)
 static int AiDriveRider(int r)
 {   static int on = -1; if (on < 0) { char e[8]; on = GetEnvironmentVariableA("RR_TESTDRIVE", e, sizeof e) > 0 && e[0] == 'a'; }
     return on && g_demoMode && r != 0 && r == g_playerRider; }
+/* the computer riders' edge (user, 2026-12-03: "its currently too easy to win a game and when you are ahead you never see another computer player. can you add an
+   additional advantage to the computer please and scale the advantage level 1 - level 5 (max)"): a percentage on top of a computer rider's engine force
+   (physics.c RiderSpeedUpdate) and its target speed (AiSpeedControl, else it would only coast at its old target). Two parts, by level 1..5:
+     flat      every computer rider, always:                          +3 +6 +9 +12 +15 %
+     catch-up  a rider behind the player, by the gap: 0 within 4 pieces,
+               growing to full 64 pieces back:                         +10 +16 +22 +28 +35 %
+   so the pack stays in touch with a player who gets ahead. Not the player, not the police, not in the Course Editor's AI drive for the player.
+   RR_AIEDGE=0 turns it off (comparisons), RR_AIEDGE=<n> scales it to n % of the above (100 = as listed). */
+#include "rider_slots.h"
+static int AiEdgeScale(void)
+{   static int sc = -1; if (sc < 0) { char e[8]; int i; sc = 100; if (GetEnvironmentVariableA("RR_AIEDGE", e, sizeof e) > 0) { sc = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) sc = sc * 10 + (e[i] - '0'); } }
+    return sc; }
+int rr_AiEdgePct(int r)
+{
+    static const int flat[5] = { 3, 6, 9, 12, 15 }, catchup[5] = { 10, 16, 22, 28, 35 };
+    int i, lv, gap, pct, sc = AiEdgeScale();
+    if (sc == 0 || r == 0 || g_playerRider == 0 || r == g_playerRider || is_chaser(r)) return 0;
+    for (i = 1; i < rr_slots - 1; i++) if (RrRiders()[i] == r) break;
+    if (i >= rr_slots - 1) return 0;                                   /* not a computer rider (traffic, the police) */
+    lv = rec_playerRecord.g_playerLevel; lv = lv < 0 ? 0 : lv > 4 ? 4 : lv;
+    pct = flat[lv];
+    gap = (I32(g_playerRider, 0x1c) - I32(r, 0x1c)) >> 8;            /* pieces behind the player */
+    if (gap > 4) pct += catchup[lv] * (gap >= 64 ? 60 : gap - 4) / 60;
+    return pct * sc / 100;
+}
+
 RR_REPLACE_FAST(AiSpeedControl, rr_AiSpeedControl, 4);
 void __fastcall rr_AiSpeedControl(int r)
 {
@@ -212,6 +238,19 @@ void __fastcall rr_AiSpeedControl(int r)
                 I32(ai, 0x1a4) = (((int)((*(unsigned char *)&rec_playerRecord.g_playerLevel) - 6) / 2 + 100) * v) / 100;
             break;
         }
+    }
+    { int edge = rr_AiEdgePct(r); if (edge) I32(ai, 0x1a4) = I32(ai, 0x1a4) * (100 + edge) / 100; }   /* (the computer's edge, above) */
+    {   /* RR_AIEDGELOG=1: every 600 ticks, how the field sits around the player (riders ahead, within 30 pieces behind, the nearest behind) */
+        static int lg = -1; static unsigned last = 0xffffffffu;
+        if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_AIEDGELOG", e, sizeof e) > 0; }
+        int first = 0, k0; if (lg) for (k0 = 1; k0 < rr_slots - 1 && !first; k0++) first = RrRiders()[k0];
+        if (lg && g_playerRider && r == first &&(*(unsigned *)&rec_featureAccum1.g_raceTime) / 600 != last) {
+            int k, o, d, ahead = 0, close = 0, best = 0x7fffffff; char b[120]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll");
+            last = (*(unsigned *)&rec_featureAccum1.g_raceTime) / 600;
+            for (k = 1; k < rr_slots - 1; k++) { o = RrRiders()[k]; if (!o) continue; d = (I32(g_playerRider, 0x1c) - I32(o, 0x1c)) >> 8;
+                if (d < 0) ahead++; else { if (d <= 30) close++; if (d < best) best = d; } }
+            wsprintfA(b, "aiedge t=%u lv=%d ahead=%d within30=%d nearestBehind=%d", (*(unsigned *)&rec_featureAccum1.g_raceTime), rec_playerRecord.g_playerLevel + 1, ahead, close, best == 0x7fffffff ? -1 : best);
+            dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(b); }
     }
     if (g_playerRider != 0 && I32(g_playerRider, 0x2f4) != 0 && 0xa00 < (int)AbsDiff(I32(g_playerRider, 0x1c), I32(r, 0x1c))) {
         if ((*(unsigned char *)&rec_playerRecord.g_playerLevel) == 3) {
@@ -478,6 +517,12 @@ void __fastcall rr_AiSteerBackToLane(int o)
    sit either side of the centre line, the same lane on both).  Within CE_AIFORKLEAD pieces of the fork the rider picks its road (the side of the split line it is
    on then - A with forks off) and aims at that road's lane there: it moves over early and calmly, and on the fork the goal is the same lane */
 #define CE_AIFORKLEAD 40
+/* test switch RR_TESTLANE=n (an AI drive): the player's bike rides n road units in from the left edge of its road and takes every fork's A - for riding one lane through a
+   stretch (user, 2026-12-03 "in fork A can you try get to the most left lane on the city map").  AiTestLane(0) = on, AiTestLane(1) = n */
+static int AiTestLane(int want)
+{   static int on = -1, n; char e[16];
+    if (on < 0) { on = GetEnvironmentVariableA("RR_TESTLANE", e, sizeof e) > 0; { char *q = e; n = 0; while (on && *q >= '0' && *q <= '9') n = n * 10 + *q++ - '0'; } }
+    return want ? n : on; }
 static int AiForkAheadLane(int obj, int *dist)   /* the section to count the goal lane from: the road this rider takes at an editor fork ahead (*dist pieces on); 0 = none ahead */
 {   static int init; static int (__stdcall *pick)(void); int s = I32(obj, 0x2c), i, sx, ss, blk, a;
     if (!s || *(char *)(I32(s, 0x28) + 0x1c) == 2) return 0;
@@ -487,6 +532,7 @@ static int AiForkAheadLane(int obj, int *dist)   /* the section to count the goa
     if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"); init = 1; pick = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_ForkPick") : 0; }
     {   static int fb = -1; if (fb < 0) { char e[4]; fb = GetEnvironmentVariableA("RR_TESTFORKB", e, sizeof e) > 0; }   /* (test switch RR_TESTFORKB=1: the player's bike (an AI drive) takes every fork's B) */
         if (fb && obj == g_playerRider && !(pick && pick() == 1)) return I32(blk, 0x10); }
+    if (obj == g_playerRider && AiTestLane(0)) return a;   /* (test switch RR_TESTLANE: the player's bike takes A - B with RR_TESTFORKB) */
     if ((pick && pick() == 1) || (I32(obj, 0x28) >> 8) < I32(a, 0xe4)) return a;
     return I32(blk, 0x10); }
 
@@ -514,6 +560,7 @@ void __fastcall rr_AiLookaheadGoal(int obj)
     gl[pass] = (I32(lanes, 0xcc) + k * 0xfa) * 0x100; }
     g = gl[0];
     if (fk) { double t = (double)(CE_AIFORKLEAD - dist) / (CE_AIFORKLEAD - 4); if (t > 1) t = 1; if (t < 0) t = 0; g = gl[0] + (int)((gl[1] - gl[0]) * t * t * (3 - 2 * t)); }   /* (on it 4 pieces before the split) */
+    if (obj == g_playerRider && AiTestLane(0)) g = (I32(fk ? fk : node, 0xe0) + AiTestLane(1)) << 8;   /* (RR_TESTLANE=n: n in from the left edge of the road it takes) */
     I32(rec, 0x198) = I32(obj, 0x1c) + 0x3c0;
     avg = RoadAngleAverage(node, 8);
     I32(rec, 0x194) = ((avg + ((avg >> 31) & 7)) >> 3) + g + I32(rec, 400);
@@ -589,10 +636,12 @@ void __fastcall rr_AiAttackTick(int self)
 {
     int ebx = I32(self, 0x2fc);
     int edi = I32(ebx, 0x1d8);
+    { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(self)) { I32(ebx, 0x1d4) = I32(ebx, 0x1c8); return; } }   /* (parried: reeling - no swing, no steering, arsenal.c) */
     RRF_AiCatchUpSteer(self);
     if ((char)RRF_RiderInLaneSlots(self) == 0) {
         unsigned flag;
         int calm = (int)Random() % S8(edi, 0x1d0) != 0; if (AiDriveRider(self)) calm = 0;   /* (the AI drive: always the attack - the roll still made, the game's random sequence kept) */
+        { static int all = -1; if (all < 0) { char e[4]; all = GetEnvironmentVariableA("RR_AIATTACK", e, sizeof e) > 0 && e[0] == '1'; } if (all) calm = 0; }   /* (test switch RR_AIATTACK=1: every rider attacks whenever he may - block / parry checks, analysis\shop\guard_race.ps1) */
         if (calm || (g_copRider != 0 && I32(g_copRider, 0x2fc) == ebx)) {
             I32(I32(self, 0x2fc), 0x1d4) = I32(I32(self, 0x2fc), 0x1c8);
             flag = ((int)Random() % S8(edi, 0x1d1)) == 0;
@@ -678,17 +727,22 @@ void __fastcall rr_AiTargetUpdate(int a, int b, unsigned char kind)
     AnimModeWithFallback(owner + 0x70, (int)(char)expected);
 }
 
+int rr_ArsenalSteal(int a, int cls);   /* arsenal.c: may rider object a take weapon class cls (1 = it is taken) */
 RR_REPLACE_FAST(AiAttackResolve, rr_AiAttackResolve, 4);
 void __fastcall rr_AiAttackResolve(int a)
 {
     int pa = *(int *)(a + 0x2fc);                 /* A's rider record */
     int b = *(int *)(pa + 0x1d8);                 /* the other rider (or 0) */
     int *obj;
-    int pbAnim = pa + 0x70, pb, bAnim, state;
+    int pbAnim = pa + 0x70, pb, bAnim, state, guard = 0;
     char bHit;
+    { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(a)) return; }   /* (parried: his blows go nowhere for a moment - arsenal.c) */
     if (!(*(unsigned *)(*(int *)(*(int *)(pa + 0x7c) + 0x10) + 4) & 0x600000) && *(char *)(pbAnim + 0x11) != 2) return;
     obj = (int *)AiStateSlotAlloc(a);
     b = *(int *)(b + 0x168);
+    { static int hl = -1; if (hl < 0) { char e[4]; hl = GetEnvironmentVariableA("RR_HITLOG", e, sizeof e) > 0; }   /* (test switch RR_HITLOG=1: every blow resolved - who on whom) */
+      if (hl) { char m[120]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "hitlog a %08x b %08x player %08x cls %d", a, b, g_playerRider, *(int *)(pa + 0x1d4));
+          dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); } }
     if (a == g_playerRider || b == g_playerRider) {
         if (*(int *)(pa + 0x1d4) == 1) SfxEventQueue(7, a + 0x1c, a + 0xec);
         else if (*(int *)(pa + 0x1d4) == 2) SfxEventQueue(6, a + 0x1c, a + 0xec);
@@ -705,7 +759,8 @@ void __fastcall rr_AiAttackResolve(int a)
     if (*(char *)(pb + 0x80) == 9) return;
     if (!(char)RidersAlongside(a, pb, (unsigned char)RiderInLaneSlotsB(a), *(int *)(pa + 0x1d4))) return;
     if (*(unsigned *)(pb + 0x1cc) < (*(unsigned *)&rec_featureAccum1.g_raceTime) && *(signed char *)(bAnim + 0x11) <= 1 && *(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 0 &&
-        (state = *(int *)(pb + 0x1d4)) != 0 && state != 3 && (char)RiderInLaneSlots(b) && ((unsigned char)Random_x() & 3) == 3) {
+        (state = *(int *)(pb + 0x1d4)) != 0 && state != 3 && (char)RiderInLaneSlots(b) && ((unsigned char)Random_x() & 3) == 3 &&
+        rr_ArsenalSteal(a, *(int *)(pb + 0x1c8))) {   /* (the player in a Big Game: not a weapon he owns, not a third one - arsenal.c) */
         *(int *)(*(int *)(a + 0x2fc) + 0x1c8) = *(int *)(pb + 0x1c8);
         *(int *)(*(int *)(a + 0x2fc) + 0x1d4) = *(int *)(pb + 0x1c8);
         *(int *)(pb + 0x1c8) = 0;
@@ -717,11 +772,16 @@ void __fastcall rr_AiAttackResolve(int a)
         AnimSlotWithFallback(bAnim, 2);
         return;
     }
-    { int rr_PlayerGhost(void); if (b == g_playerRider && rr_PlayerGhost()) return; }   /* (the AI drive: the player is never hit) */
+    { int rr_PlayerGhostRiders(void); if (b == g_playerRider && rr_PlayerGhostRiders()) return; }   /* (the AI drive: the player is never hit) */
+    if (b == g_playerRider && (*(unsigned *)(*(int *)(b + 0x2fc) + 0x1d0) < (*(unsigned *)&rec_featureAccum1.g_raceTime) || *(int *)(pa + 0x1d4) == 3)) {
+        int rr_ArsenalDefend(int a, int b);   /* (the player's block key: a blow blocked - cut - or parried - nothing lands: arsenal.c) */
+        if ((guard = rr_ArsenalDefend(a, b)) == 2) return;
+    }
     bHit = (char)RiderInLaneSlotsB(a);
     if (*(unsigned *)(*(int *)(b + 0x2fc) + 0x1d0) < (*(unsigned *)&rec_featureAccum1.g_raceTime)) {
         int r;
         { void rr_ArsenalHit(int a, int b); rr_ArsenalHit(a, b); }   /* (a hit that lands: the bounty, backhand boost, charms - arsenal.c) */
+        { void rr_ArsenalBlood(int a, int b); rr_ArsenalBlood(a, b); }   /* (and blood out of b's far side, carried back by the wind: the shim - drawing only) */
         RiderHitBonus(a, b);
         RiderVectorAccumulate(b, a, 2);
         RiderVectorAccumulate(a, b, 4);
@@ -730,10 +790,10 @@ void __fastcall rr_AiAttackResolve(int a)
         else if (a != g_playerRider && ((unsigned char)Random_x() & 3) == 2) AnimSlotWithFallback(pbAnim, 6);
         *(unsigned *)(*(int *)(b + 0x2fc) + 0x1d0) = (*(unsigned *)&rec_featureAccum1.g_raceTime) + (5 - (*(unsigned char *)&rec_playerRecord.g_playerLevel)) * 6;
         if ((char)RiderInLaneSlotsAB(a)) { *(int *)(b + 0xec) -= 300; *(int *)(a + 0xec) += 300; }
-        *(int *)(b + 0x288) += (bHit == 0 ? 0xffffe890 : 0) + 3000;
+        { int rr_ArsenalBlockShove(int v), sv = (bHit == 0 ? 0xffffe890 : 0) + 3000; *(int *)(b + 0x288) += guard ? rr_ArsenalBlockShove(sv) : sv; }   /* (blocked: the shove cut too) */
         *(int *)(a + 0x288) += (bHit == 0 ? 0x7d0 : 0) - 0x3e8;
     }
-    if (*(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 3) { int rr_ArsenalKickPush(int a, int v); *(int *)(b + 0x288) += rr_ArsenalKickPush(a, (bHit == 0 ? 0xffffc180 : 0) + 8000); }   /* (a kick's shove; the boots: arsenal.c) */
+    if (*(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 3) { int rr_ArsenalKickPush(int a, int v), rr_ArsenalBlockShove(int v), sv; sv = rr_ArsenalKickPush(a, (bHit == 0 ? 0xffffc180 : 0) + 8000); *(int *)(b + 0x288) += guard ? rr_ArsenalBlockShove(sv) : sv; }   /* (a kick's shove; the boots: arsenal.c) */
     { int lim = *(int *)(a + 0x29c); if (*(int *)(a + 0x288) > lim) *(int *)(a + 0x288) = lim; if (*(int *)(a + 0x288) < -lim) *(int *)(a + 0x288) = -lim; }
     { int lim = *(int *)(b + 0x29c); if (*(int *)(b + 0x288) > lim) *(int *)(b + 0x288) = lim; if (*(int *)(b + 0x288) < -lim) *(int *)(b + 0x288) = -lim; }
 }
@@ -875,6 +935,7 @@ void __fastcall rr_RiderSteerToRoad(int self)
     int a, e, ecx, ebp, tgt;
     int cond;
     if (mode == -1) return;
+    { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(self)) return; }   /* (parried: no steering for a moment - arsenal.c) */
     cond = (mode == 1) || (g_copRider != 0 && self == g_copRider);
     if (cond) {
         unsigned char tab = (&(*(unsigned char *)&rec_sndPlayerEngine.tbl_riderLink))[*(signed char *)(self + 0x328)];
@@ -1057,6 +1118,22 @@ void __fastcall rr_AiFollowTick(int p)
     RiderSteerToRoad(p);
 }
 
+static void RaceOverWhy(const char *why, int obj)   /* (the log: why the race ended, where) */
+{   char m[120]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll");
+    wsprintfA(m, "race over: %s at piece %d lat %d", why, I32(obj, 0x1c) >> 8, I32(obj, 0x28) >> 8);
+    dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+/* lateral x past the edge of a walled section (kind 1: +0x14c / +0x158 the walls' feet, +0x150 / +0x15c their far points, +0x154 / +0x160 their heights) - the race lost.
+   Past a wall's foot: lost, as the original.  Past a drop's (height < 1: the coast) only out at its far point - where True 3D has the water; between the drop's edge and
+   there it is the beach / the slope down (user, 2026-12-03: "the fence in penisula highway is also a game over, its only if i go over too far into the beach should it be a
+   game over"; RiderOffRoad holds the player at that far point) */
+static int OffTheEdge(int sec, int x)
+{   if (x < I32(sec, 0x14c)) return I32(sec, 0x154) >= 1 || x <= I32(sec, 0x150) + 60;
+    if (x > I32(sec, 0x158)) return I32(sec, 0x160) >= 1 || x >= I32(sec, 0x15c) - 60;
+    return 0; }
+/* a hard landing on a walled section short of the edge (the verge, or past a drop's foot on the beach / slope but short of the water): a crash, not a
+   lost race (physics.c's hard landing; the original ended the race for any hard landing there) */
+int rr_OnTheBeach(int sec, int x)
+{   return I8(sec, 0x3c) == 1 && !OffTheEdge(sec, x); }
 RR_REPLACE_FAST(AiBehaviourTick, rr_AiBehaviourTick, 4);
 void __fastcall rr_AiBehaviourTick(int p)
 {
@@ -1073,7 +1150,7 @@ void __fastcall rr_AiBehaviourTick(int p)
 
     if (I32(st, 0x138 + I8(st, 0x160) * 4) > 0x4b0 && (g_copRider == 0 || I32(g_copRider, 0x2fc) != r)) {
         if (I32(p, 0x2f0) == 0) {
-            if (g_playerRider == p) RaceStateSet(5, 0xb4);
+            if (g_playerRider == p) { RaceOverWhy("down too long with the bike wrecked", p); RaceStateSet(5, 0xb4); }
             I32(r, 0xec) = 0;
             if (I8(ob, 0x10) != 0x25) AnimModeWithFallback(ob, 0x25);
         } else {
@@ -1088,10 +1165,10 @@ void __fastcall rr_AiBehaviourTick(int p)
             if (I8(a, 0x3c) == 1) {
                 int b;
                 sx = I32(p, 0x28) >> 8;
-                if (I32(a, 0x14c) > sx || I32(a, 0x158) < sx) { RaceStateSet(5, 0xb4); I32(p, 0x2f0) = 0; return; }
+                if (OffTheEdge(a, sx)) { RaceOverWhy("the rider off the edge (a drop)", p); RaceStateSet(5, 0xb4); I32(p, 0x2f0) = 0; return; }
                 b = I32(r, 0x140);
                 sy = I32(r, 0x28) >> 8;
-                if (I32(b, 0x14c) > sy || I32(b, 0x158) < sy) { RaceStateSet(5, 0xb4); I32(p, 0x2f0) = 0; return; }
+                if (OffTheEdge(b, sy)) { RaceOverWhy("the bike off the edge (a drop)", r); RaceStateSet(5, 0xb4); I32(p, 0x2f0) = 0; return; }
             }
         }
         dx = I32(p, 0x1c) - I32(r, 0x1c);
@@ -1133,7 +1210,10 @@ void __fastcall rr_AiBehaviourTick(int p)
     if (I8(ob, 0x10) == 0x25) {
         if (I32(p, 0x2f0) == 0 && (int)AbsDiff(I32(r, 0x1c), I32(p, 0x1c)) < 0x50) {
             if (I8(ob, 0x18) < 1) return;
-            if (g_playerRider == p && !(I8(r, 0xc0) & 0x10)) { RaceStateSet(5, 0xb4); return; }
+            if (g_playerRider == p && !(I8(r, 0xc0) & 0x10)) {
+                { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "race over: the bike wrecked (meter 0) at piece %d lat %d", I32(p, 0x1c) >> 8, I32(p, 0x28) >> 8);
+                  dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+                RaceStateSet(5, 0xb4); return; }
             {
                 int v = I32(p, 0x2ec);
                 I32(p, 0x2f0) = (v + ((v >> 31) & 3)) >> 2;

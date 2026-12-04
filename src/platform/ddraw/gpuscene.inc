@@ -17,7 +17,7 @@ static void W3Blood(int fw, int fh); static void W3Draw(int w, int h, const SDL_
 static const PALETTEENTRY *volatile g_cdPal;   /* the race start countdown (weather.inc RR_RaceCountdown): its frames drawn with the race palette, not the dimmed one */
 static Pal *GpuCdPal(void){ static Pal p; const PALETTEENTRY *e=g_cdPal; if(!e) return g_primary?g_primary->pal:NULL; memcpy(p.e,e,sizeof p.e); return &p; }
 static void WxUpdate(void); static void WxBatchMod(SDL_Texture *t, int on); static void WxParticles(int fw, int fh); static void WxLeaves(int fw, int fh); static void WxPanel(int w, int h); static void WxGlare(int fw, int fh); static void CdDraw(int fw, int fh);   /* weather.inc */
-static int WpClubSprite(int spr); static int WpPicture(void); static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn);   /* weapons.inc */
+static int WpClubSprite(int spr); static int WpPicture(void); static int WpPlayerPic(int spr); static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn);   /* weapons.inc */
 static int g_gpuOn;                    /* this race is drawn by the GPU renderer (RR_GpuRace at the race start) */
 static int g_gpuScene;                 /* a scene (background + polygon list) is ready to compose */
 static BYTE *g_gpuBg; static int g_gpuBgW, g_gpuBgH, g_gpuBgCap; static int g_gpuClip[4];
@@ -145,6 +145,10 @@ static int GpuCarPaint(DWORD *dst, int dw, int dh, const DWORD *orig, int w, int
     if (!(m = (BYTE *)calloc((size_t)w * h, 1))) return 0;
     for (y = 0; y < h; y++) for (x = 0; x < w; x++) { DWORD p = orig[y * w + x]; if ((p >> 24) < 128) continue; GcHsv(p, &hh, &ss, &vv);
         if (ss > 0.12f && vv > 0.10f && GcHd(hh, h0) < 0.09f) m[y * w + x] = 2; }   /* (2 = paint) */
+    for (y = 1; y < h - 1; y++) for (x = 1; x < w - 1; x++) if (!m[y * w + x] && (orig[y * w + x] >> 24) >= 128) {   /* (3 = a pale speck inside the paint - a highlight in it, mostly
+                                                                                   surrounded by paint: painted too - left as it was, a car repainted red kept white blotches over its bonnet: user, 2026-12-03 "The red car here isnt painted properly") */
+        int dx, dy, np = 0; for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) if ((dx || dy) && m[(y + dy) * w + x + dx] == 2) np++;
+        if (np >= 5) m[y * w + x] = 3; }
     for (y = 0; y < h; y++) for (x = 0; x < w; x++) if (m[y * w + x] == 2) {   /* a pixel of slack round it (the HD picture is not pixel-exact) */
         if (x > 0 && !m[y * w + x - 1]) m[y * w + x - 1] = 1; if (x < w - 1 && !m[y * w + x + 1]) m[y * w + x + 1] = 1;
         if (y > 0 && !m[(y - 1) * w + x]) m[(y - 1) * w + x] = 1; if (y < h - 1 && !m[(y + 1) * w + x]) m[(y + 1) * w + x] = 1; }
@@ -152,6 +156,7 @@ static int GpuCarPaint(DWORD *dst, int dw, int dh, const DWORD *orig, int w, int
     memcpy(src, dst, (size_t)dw * dh * 4);   /* (dst may be orig itself) */
     {   int nm = 0;
         for (y = 0; y < dh; y++) for (x = 0; x < dw; x++) { DWORD p = src[y * dw + x]; int mk = m[(y / sc) * w + x / sc]; if (!mk || (p >> 24) < 128) continue;
+            if (mk == 3) continue;   /* (the specks: not counted) */
             nm++; GcHsv(p, &hh, &ss, &vv); if (ss > 0.15f && GcHd(hh, h0) < 0.12f) { vm += vv; sm += ss; nb++; } }
         if (nb < 8 || nb * 100 < nm * 35) { free(src); free(m); return 0; } }   /* (little of the paint's colour where the original's paint is: a white / black variant of a
                                                                                 coloured car - its white body was taken for the paint's pale reflections, tinted in patches) */
@@ -160,7 +165,8 @@ static int GpuCarPaint(DWORD *dst, int dw, int dh, const DWORD *orig, int w, int
     for (y = 0; y < dh; y++) for (x = 0; x < dw; x++) { DWORD p = src[y * dw + x]; int mk = m[(y / sc) * w + x / sc]; float vr; if (!mk || (p >> 24) < 128) continue;
         GcHsv(p, &hh, &ss, &vv); vr = vv / (vm > 0.02f ? vm : 0.02f);
         if (ss > 0.15f && GcHd(hh, h0) < 0.12f) dst[y * dw + x] = GcRgb(p, th, ts < 0.1f ? ts : ts * ss / (sm > 0.02f ? sm : 0.02f), vr * tv);   /* the paint */
-        else if (mk == 2 && vv > 0.6f && ss < 0.3f) dst[y * dw + x] = GcRgb(p, th, ts * 0.3f, vv * 0.7f + (vr * tv > 1 ? 1 : vr * tv) * 0.3f); }   /* a pale reflection on it */
+        else if ((mk == 2 || mk == 3) && vv > 0.6f && ss < 0.3f) dst[y * dw + x] = GcRgb(p, th, ts * 0.55f, vv * 0.55f + (vr * tv > 1 ? 1 : vr * tv) * 0.45f);   /* a pale reflection on it (lighter paint, not white) */
+        else if (mk == 3 || (mk == 2 && ss < 0.15f)) dst[y * dw + x] = GcRgb(p, th, ts * 0.8f, vr * tv); }   /* a dull speck in it: the paint at its own brightness */
     free(src); free(m); return 1; }
 /* more pedestrians (user, 2026-11-20: "can we have more pedestrian types"): a pedestrian (a game object that is no car / rider: RRO_NONE with an object depth, its
    picture standing - at least 1.4 times as tall as wide) wears one of GP_NVAR outfits or its own (3 in 10), chosen by its record (RrGpuQuad.objId) - its clothes'
@@ -202,7 +208,7 @@ static void GpuCarLearn(int v, const char *nm8)
         LOG("vehicles: track %d variant %d is %s (%s)", t, v, m, fn); } }
 static GpuTex *GpuTexFor(const RrGpuQuad *q)
 {   if (q->objKind == RRO_CAR && q->objId && q->name[0]) GpuCarLearn(*(const signed char *)((const char *)(size_t)q->objId + 0x1fc), q->name);   /* (which vehicle each traffic variant is: the Course Editor's Map settings) */   int pitch=q->pitch?q->pitch:q->w, key=((q->flags&RRG_KEY)!=0)|((q->flags&RRG_TRUECOL)?2:0), w=q->w, h=q->h, l;   /* (key bit 2: true-colour rider tile, a texture of its own) */ DWORD hs=GpuHashMemo(q->bits[0],w,h,pitch,(q->flags&RRG_SNAP)!=0);
-    int wpn=(q->objKind==RRO_PLAYER && WpClubSprite(q->riderSprite))?WpPicture():0; if(wpn>0) hs^=0x9e3779b9u*(unsigned)wpn;   /* the player swinging the club: drawn as the chosen weapon (weapons.inc) - a texture of its own per choice */
+    int wpn=(q->objKind==RRO_PLAYER && WpClubSprite(q->riderSprite))?WpPlayerPic(q->riderSprite):0; if(wpn>0) hs^=0x9e3779b9u*(unsigned)wpn;   /* the player swinging the club: drawn as the chosen weapon (weapons.inc) - a texture of its own per choice */
     int cv=0, cc=0; if(q->objKind==RRO_CAR && q->name[0] && !(q->flags&RRG_SNAP) && HdTexOn() && _strnicmp(q->name,"TAXI",4) && _strnicmp(q->name,"POLICE",6)) GpuCarPick(q->objId,HdCarVariants(q->name),&cv,&cc);
     if(cv) hs^=0x7f4a7c15u*(unsigned)cv; if(cc) hs^=0x5bd1e995u*(unsigned)cc;
     int pv=GpuPedVar(q,w,h); if(pv) hs^=0x27d4eb2fu*(unsigned)pv;   /* (a pedestrian in another outfit: a texture of its own) */   /* (a traffic car in one of its family's other pictures / another paint: a texture of its own; taxis and police cars keep their livery) */
@@ -336,6 +342,7 @@ __declspec(dllexport) void __stdcall RR_GpuSceneBegin(unsigned char *frame, int 
     { float sx=g_wsSx, sy=g_wsSy; g_gpuOutScale=(float)sqrt(sx*sy); if(g_gpuOutScale<0.25f) g_gpuOutScale=0.25f; } }
 static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx);   /* world3d.inc: into the 3D pass (with depth) */
 static int HrQuad(const RrGpuQuad *q);   /* hdrider.inc: an HD Rider tile */
+static void WpNunOverlay(int spr, int w, int h);   /* weapons.inc: the nunchucks over the player's swing */
 __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
 {   GpuTex *tx;
     if(!g_gpuOn || !g_gpuScene || !q || W3Replaces(q)) return;
@@ -353,7 +360,8 @@ __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
           q->x[0],q->y[0],q->x[1],q->y[1],q->x[2],q->y[2],q->x[3],q->y[3], q->u[0],q->v[0],q->u[2],q->v[2]); }
     if(HrQuad(q)) return;
     if(!(tx=GpuTexFor(q))) return;
-    if(!W3Sprite(q,tx)) GpuEmitQuad(q,tx); }
+    if(!W3Sprite(q,tx)) GpuEmitQuad(q,tx);
+    else if(q->objKind==RRO_PLAYER && !(q->objFlags&RRQ_SHADOW) && WpClubSprite(q->riderSprite)) WpNunOverlay(q->riderSprite,q->w,q->h); }   /* (the nunchucks: drawn live over him, weapons.inc) */
 
 /* ---------------------------------------------------------------- course map + FPS counter (Video Options, GPU races) */
 /* The course comes from the game at the race start (RR_GpuCourse, src\road\road_build.c): per segment the curve of the road, its width and, on split
@@ -396,16 +404,27 @@ static void ExDot(float x,float y,float r,SDL_FColor c){ SDL_FRect f; f.x=x-r; f
 /* the Big Game item HUD (race\arsenal.c through RR_GpuCourseProgress), top left of the window: the bounty, medikits, adrenaline, nitro, the police
    scanner - lines of the debug font, scaled with the window height, on a dark plate */
 static void GpuItemHud(int w,int h)
-{   char ln[6][48]; SDL_Color col[6]; int n=0, i, mw=0; float s=h/400.0f; SDL_FRect bg; const RrCourseProgress *p=&g_cmProg; (void)w;
-    if(!g_cmHaveProg || p->medikits<0) return;
+{   char ln[11][48]; SDL_Color col[11]; int n=0, i, mw=0; float s=h/400.0f; SDL_FRect bg; const RrCourseProgress *p=&g_cmProg; (void)w;
+    if(!g_cmHaveProg || (p->medikits<0 && !p->blockKey)) return;
     if(s<1) s=1;
+    if(p->blockKey){   /* the guard (every race): the key, bright while held; a turned blow flashes */
+        if(p->guardAge>=0 && p->guardAge<(p->guardKind==2?45:24)){ strcpy(ln[n],p->guardKind==2?"PARRY!":"BLOCKED"); col[n]=p->guardKind==2?(SDL_Color){255,(Uint8)((p->guardAge/3)&1?255:200),90,255}:(SDL_Color){200,210,230,255}; n++; }
+        else { _snprintf(ln[n],48,"BLOCK [%c]",(char)p->blockKey); col[n]=p->guarding?(SDL_Color){255,255,255,255}:(SDL_Color){140,150,170,255}; n++; } }
+    if(p->medikits<0) goto draw;
     if(p->target>=0){ _snprintf(ln[n],48,p->targetDone?"%s: DONE":"GET %s",p->targetName); CharUpperA(ln[n]); col[n]=p->targetDone?(SDL_Color){120,235,120,255}:(SDL_Color){255,70,60,255}; n++; }
     _snprintf(ln[n],48,"MEDIKIT %d [%c]",p->medikits,(char)p->medKey); col[n]=(SDL_Color){150,220,255,255}; n++;
     if(p->healAge>=0 && p->healAge<60){ strcpy(ln[n],"+HEALTH"); col[n]=(SDL_Color){120,255,120,255}; n++; }
+    if(p->wpnAge>=0 && p->wpnAge<120 && p->wpnEvent>=1 && p->wpnEvent<=4){   /* a weapon event: broke / stolen / not taken (4 s) */
+        static const char *const ev[5]={ "", "%s BROKE!", "STOLE %s", "ALREADY GOT %s", "HANDS FULL" };
+        _snprintf(ln[n],48,ev[p->wpnEvent],p->wpnName); CharUpperA(ln[n]);
+        col[n]=p->wpnEvent==1?(SDL_Color){255,(Uint8)((p->wpnAge/4)&1?90:40),60,255}:p->wpnEvent==2?(SDL_Color){255,220,90,255}:(SDL_Color){200,200,210,255}; n++; }
+    if(p->wpnCond==0 && !(p->wpnAge>=0 && p->wpnAge<120)){ _snprintf(ln[n],48,"%s BROKEN",p->wpnName); CharUpperA(ln[n]); col[n]=(SDL_Color){190,90,80,255}; n++; }   /* (fists until mended) */
+    if(p->wpnCond>0){ _snprintf(ln[n],48,"%s %d%%",p->wpnName,p->wpnCond); CharUpperA(ln[n]); col[n]=p->wpnCond>50?(SDL_Color){200,230,200,255}:p->wpnCond>20?(SDL_Color){255,210,90,255}:(SDL_Color){255,(Uint8)((GetTickCount()/250)&1?110:60),60,255}; n++; }
     if(p->adrLeft>0){ _snprintf(ln[n],48,"ADRENALINE %ds",(p->adrLeft+29)/30); col[n]=(SDL_Color){255,(Uint8)((GetTickCount()/200)&1?220:120),60,255}; n++; }
     else if(p->adrenaline>0){ _snprintf(ln[n],48,"ADRENALINE %d [%c]",p->adrenaline,(char)p->adrKey); col[n]=(SDL_Color){255,200,90,255}; n++; }
     if(p->nitro>=0){ _snprintf(ln[n],48,"NITRO %d",p->nitro); col[n]=(SDL_Color){120,200,255,255}; n++; }
     if(p->scanner){ if(p->cop>=0 && p->cop<p->nRivals){ float d=(p->rival[p->cop]-p->player)*256.0f/85600.0f; _snprintf(ln[n],48,"COP %.1fmi %s",d<0?-d:d,d<0?"AHEAD":"BEHIND"); } else strcpy(ln[n],"SCANNER: NO COPS"); col[n]=(SDL_Color){180,180,255,255}; n++; }
+draw:
     for(i=0;i<n;i++){ ln[i][47]=0; if((int)strlen(ln[i])>mw) mw=(int)strlen(ln[i]); }
     bg.x=6; bg.y=6; bg.w=(mw*8+10)*s; bg.h=(n*11+6)*s; SDL_SetRenderDrawColor(g_ren,10,12,24,150); SDL_RenderFillRect(g_ren,&bg);
     SDL_SetRenderScale(g_ren,s,s);

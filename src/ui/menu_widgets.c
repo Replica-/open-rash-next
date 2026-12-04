@@ -185,6 +185,7 @@ void __fastcall rr_MenuLabelDraw(HWND hwnd, char *text, unsigned drawFlags, unsi
     }
 }
 
+static void SchmoozeWhosWho(void);   /* (below: the Schmooze page's Who's Who) */
 /* ---------------------------------------------------------------------------------------------------------------- MessagePageShow */
 RR_REPLACE_FAST(MessagePageShow, rr_MessagePageShow, 4);
 void __fastcall rr_MessagePageShow(int item)
@@ -225,10 +226,61 @@ void __fastcall rr_MessagePageShow(int item)
                 line[0] = x0; line[1] = y0 + m.bottom - tm.tmHeight; line[2] = x0 + 300; line[3] = y0 + m.bottom;
                 rr_ArsenalOfferPlaces(line);
             }
+            SchmoozeWhosWho();
             return;
         }
     }
     MenuLabelDraw(g_hoverWindow, STRTAB(it[0xc]), it[0xd], it[9] & 0xfffff6ff);
+    SchmoozeWhosWho();
+}
+
+/* the Schmooze page's Who's Who (user, 2026-12-04: "in the schmooze area can you show rivals and dispositions with all the main characters"): along the
+   bottom of the page, the eight characters - each one's mood towards the player (the page's own F / N / H, menu_pages.c rr_SchmoozeInfo) in its colour, and
+   the character it has it in for (its table row's own lines); the bounty (race\arsenal.c) marked.  Drawn after the page's text, on the frame */
+int rr_SchmoozeInfo(int c, int *a, int *b, int *qa, int *qb);
+int rr_ArsenalBounty(int *by);   /* race\arsenal.c: the bounty's target (0 none), *by who pays */
+char * __fastcall rr_CharacterNameOf(unsigned char slot);
+static void SchmoozeWhosWho(void)
+{
+    static HFONT fN, fS; HDC dc; int c, bounty, by = 0;
+    static const char *const mood[3] = { "Friendly", "Neutral", "Hates you" };
+    static const COLORREF mc[3] = { RGB(120, 235, 110), RGB(225, 225, 210), RGB(255, 90, 70) };
+    if ((*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return;
+    bounty = rr_ArsenalBounty(&by);
+    {   static int lg = -1; static char path[MAX_PATH];   /* (test switch RR_WHOSWHO_LOG=<file>: each character's mood and its two table lines, once) */
+        if (lg < 0) lg = GetEnvironmentVariableA("RR_WHOSWHO_LOG", path, sizeof path) > 0;
+        if (lg) { HANDLE h = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL); DWORD n;
+            if (h != INVALID_HANDLE_VALUE) { for (c = 1; c <= 8; c++) { static char ln[1400]; int a, b, qa, qb, t = rr_SchmoozeInfo(c, &a, &b, &qa, &qb);
+                sprintf(ln, "%d %s mood %c | a %d (%s) \"%.500s\" | b %d (%s) \"%.500s\"\r\n", c, rr_CharacterNameOf((unsigned char)c), "FNH"[t >= 0 && t <= 2 ? t : 1], a,
+                        a >= 1 && a <= 8 ? rr_CharacterNameOf((unsigned char)a) : "-", qa > 0 && STRTAB(qa) ? STRTAB(qa) : "", b, b >= 1 && b <= 8 ? rr_CharacterNameOf((unsigned char)b) : "-",
+                        qb > 0 && STRTAB(qb) ? STRTAB(qb) : "");
+                WriteFile(h, ln, (DWORD)lstrlenA(ln), &n, NULL);
+                {   int rr_SchmoozeLine(int c, int which, int tag); int w, tg;
+                    for (w = 2; w < 4; w++) for (tg = 0; tg < 3; tg++) { int id = rr_SchmoozeLine(c, w, tg);
+                        sprintf(ln, "    %s %c: \"%.500s\"\r\n", w == 2 ? "a" : "b", "FNH"[tg], id > 0 && STRTAB(id) ? STRTAB(id) : ""); WriteFile(h, ln, (DWORD)lstrlenA(ln), &n, NULL); } } }
+            CloseHandle(h); } lg = 0; } }
+    if (!fN) { fN = CreateFontA(16, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Arial");
+               fS = CreateFontA(13, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Arial"); }
+    if (GETDC(g_screenSurface, &dc) != 0) return;
+    SetBkMode(dc, TRANSPARENT);
+    /* a panel at the top right (user, 2026-12-04: "put it at the right of the screen please and just show their standing towards you"): a title, then one row a
+       character - the name left, its standing towards the player right, in its colour */
+    {   const int X0 = 462, X1 = 634, Y0 = 8, RH = 22, Y1 = Y0 + 28 + 8 * RH + 6; RECT box = { X0, Y0, X1, Y1 }, r; int k;
+        HBRUSH br = CreateSolidBrush(RGB(14, 12, 24)), ln = CreateSolidBrush(RGB(120, 100, 60));
+        FillRect(dc, &box, br); FrameRect(dc, &box, ln); DeleteObject(br); DeleteObject(ln);
+        SelectObject(dc, fN); SetTextColor(dc, RGB(255, 150, 60)); SetRect(&r, X0 + 8, Y0 + 5, X1 - 6, Y0 + 24); DrawTextA(dc, "Standing with you", -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        for (c = 1; c <= 8; c++) {
+            int a, b, qa, qb, t = rr_SchmoozeInfo(c, &a, &b, &qa, &qb), y = Y0 + 28 + (c - 1) * RH, you = c == (unsigned char)rec_playerRecord.g_playerCharacter;
+            char lm[40];
+            if (t < 0 || t > 2) t = 1;
+            sprintf(lm, "%s", you ? "(you)" : c == bounty ? "Bounty" : mood[t]);
+            for (k = 0; k < 2; k++) {   /* a black shadow, then the colour */
+                int o = 1 - k;
+                SelectObject(dc, fN); SetTextColor(dc, k ? RGB(240, 240, 255) : 0);
+                SetRect(&r, X0 + 8 + o, y + o, X1 - 70, y + RH); DrawTextA(dc, rr_CharacterNameOf((unsigned char)c), -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                SelectObject(dc, fS); SetTextColor(dc, k ? (you ? RGB(170, 170, 190) : c == bounty ? RGB(255, 200, 60) : mc[t]) : 0);
+                SetRect(&r, X1 - 80 + o, y + 3 + o, X1 - 8, y + RH); DrawTextA(dc, lm, -1, &r, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX); } } }
+    RELEASEDC(g_screenSurface, dc);
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- MenuItemDraw */

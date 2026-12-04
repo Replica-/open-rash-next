@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <mmsystem.h>
+#include <intrin.h>   /* (_ReturnAddress: rr_RaceStateSet's log) */
 
 RR_DATA(char,          s_SOFTWARE_Electronic_Arts_RoadRash_95);
 RR_DATA(char,          g_chatState);
@@ -41,6 +42,10 @@ int __fastcall rr_DirectionMirror(char dir)
 RR_REPLACE_FAST(RaceStateSet, rr_RaceStateSet, 8);
 void __fastcall rr_RaceStateSet(int a, int b)
 {
+    if (a == 5 && g_startCountdown == 0 && g_raceStartDone == 0) {   /* (the race over - wrecked, fallen, drowned: who called, in the log - analysis\build\OpenRash.map finds it) */
+        char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll");
+        wsprintfA(m, "race over (state 5) from %08X", (unsigned)(size_t)_ReturnAddress());
+        dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
     if (g_startCountdown == 0 && g_raceStartDone == 0) {
         int keep;
         rec_sndPlayerEngine.g_raceState = a;

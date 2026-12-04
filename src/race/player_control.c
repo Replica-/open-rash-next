@@ -47,7 +47,8 @@ void __fastcall rr_PlayerControlTick(int self)
     int st = self + 0x70;
     int ctl = I32(self, 0x1c4);
     unsigned in;
-    int dl;
+    int dl, guard;
+    int rr_ArsenalGuarding(void);
 
     if (I32(ctl, 0x2f4) != 1) {
         int rec = I32(I32(ctl, 0x2fc), 0x1e0);
@@ -92,13 +93,19 @@ void __fastcall rr_PlayerControlTick(int self)
            as over the edge of Pacific Highway's coast (ai.c: the bike meter 0, race state 5) */
         int rr_CourseEditWater(unsigned pos, int lat, int half);
         if (!rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && rr_CourseEditWater((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, PlayerOnB(ctl))) {
+            { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "race over: painted water at piece %d lat %d", I32(self, 0x44) >> 8, I32(self, 0x50) >> 8);
+              dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
             RiderCollide(ctl, 0x2000000, 0x2000000, 2); I32(ctl, 0x2f0) = 0; RRF_RaceStateSet(5, 0xb4); return; }
     }
     {   /* the Course Editor's solid scenery (REDWOOD's trunks, boulders, stumps, a RAIL FENCE - the shim's True 3D course, world3d.inc RR_ObstacleAt): ridden into, the
            player is knocked off the bike as at any obstacle (user, 2026-11-24) - carriageway A only */
         static int (__stdcall *obst)(unsigned, int); static int looked;
         if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); obst = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_ObstacleAt") : 0; looked = 1; }
-        if (obst && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) { RiderCollide(ctl, 0x2000000, 0x2000000, 2); return; }
+        if (obst && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) {
+            /* knocked off (the full knock), but only an ordinary crash's damage to the bike meter: an eighth of a full meter (x 7/4 for a class-2 hit, ~22 %) -
+               the full 0x2000000 emptied the meter = a wrecked bike = the race over (user, 2026-12-03: "crashing in the bushes in sierra nevada results in a game over? thats not correct") */
+            int dmg = I32(ctl, 0x2ec) / 8; if (dmg < 1) dmg = 1;
+            RiderCollide(ctl, 0x2000000, dmg, 2); return; }
     }
     {   /* cobbles (road\course_edit.c rr_CourseEditCobble): their rattle while the player rides on them (rrdsound.dll RR_Cobble, synthesised there; the speed
            +0xec, 0 .. ~16000 at full) */
@@ -130,9 +137,10 @@ void __fastcall rr_PlayerControlTick(int self)
         RRF_RiderCrashTick(self);
         return;
     }
+    guard = rr_ArsenalGuarding();   /* (the block key held: no swing starts - arsenal.c) */
     if ((char)RRF_RiderInLaneSlots(ctl) == 0) {
         in = (*(unsigned *)&rec_featureAccum1.g_inputBits);
-        if (in & 0xe0) {
+        if ((in & 0xe0) && !guard) {
             unsigned p;
             if (in & 0x40) I32(self, 0x1d4) = 3; else I32(self, 0x1d4) = I32(self, 0x1c8);
             p = RRF_AiStateSlotAlloc(ctl);
@@ -148,7 +156,7 @@ void __fastcall rr_PlayerControlTick(int self)
         } else RRF_AnimSetSlot(st, -1);
     } else {
         in = (*(unsigned *)&rec_featureAccum1.g_inputBits);
-        if ((in & 0x80) && !(in & 0x40) && (dl == 0x12 || dl == 0x13 || dl == 0x18 || dl == 0x19)) {
+        if ((in & 0x80) && !(in & 0x40) && !guard && (dl == 0x12 || dl == 0x13 || dl == 0x18 || dl == 0x19)) {
             unsigned p = RRF_AiStateSlotAlloc(ctl);
             RRF_AiTargetUpdate(ctl, (int)p, 1);
         }

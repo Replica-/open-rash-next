@@ -69,6 +69,11 @@ __declspec(dllexport) void __stdcall RR_Asphalt(float speed){ g_asSpd=speed<0?0:
    0..1, pan 0 left .. 1 right) - two strikes 0.32 s apart, each a struck bell: inharmonic partials of ~1.1 kHz, the higher ones dying faster */
 static volatile float g_dingVol, g_dingPan=0.5f; static volatile LONG g_dingReq;
 __declspec(dllexport) void __stdcall RR_Ding(float vol,float pan){ g_dingVol=vol<0?0:(vol>1?1:vol); g_dingPan=pan<0?0:(pan>1?1:pan); InterlockedExchange(&g_dingReq,1); }
+/* a blow turned by the player's guard (race\arsenal.c rr_ArsenalDefend - user, 2026-12-04 "should have a richochet effect with a sound"): RR_Clang(volume 0..1,
+   pan 0 left .. 1 right, kind) - 1 blocked: a dull clank (low struck-metal partials, quickly damped, a thud of noise); 2 parried: a bright clang (high
+   inharmonic partials ringing ~0.4 s) and, 40 ms on, the ricochet - a whine falling from ~3.8 to ~1.1 kHz over half a second, wavering, flying off to the side */
+static volatile float g_clVol, g_clPan=0.5f; static volatile int g_clKind; static volatile LONG g_clReq;
+__declspec(dllexport) void __stdcall RR_Clang(float vol,float pan,int kind){ g_clVol=vol<0?0:(vol>1?1:vol); g_clPan=pan<0?0:(pan>1?1:pan); g_clKind=kind; InterlockedExchange(&g_clReq,1); }
 static double MasterGain(void)
 {   const BYTE *t=g_mixTab; int gv; if(!t) return 1.0; if(t[4*24+20]) return 0.0; gv=*(const int*)(t+4*24+16); if(gv<0) gv=0; if(gv>100) gv=100; return gv/100.0; }
 static void AmbMix(float *acc,int frames)
@@ -107,6 +112,23 @@ static void AmbMix(float *acc,int frames)
                 if(left){ t2+=1.0/OUT_RATE; if(t2>=0.32){ for(q=0;q<4;q++) env[q]+=am[q]; left=0; } }   /* (the second strike) */
                 for(q=0;q<4;q++){ ph[q]+=fr[q]/OUT_RATE; if(ph[q]>=1) ph[q]-=1; v+=sin(ph[q]*6.283185307)*env[q]; env[q]*=1.0-dk[q]/OUT_RATE; }
                 v*=dv*0.45*cg; acc[i*2]+=(float)(v*(1.2-dp)); acc[i*2+1]+=(float)(v*(0.2+dp)); } } }
+    {   static double ph[5], env[5], fr[5], dk[5], nz, rph, rt, rdel=-1, cv, cp; static unsigned cs=777; static int ck, ron;   /* (a blow on the guard: RR_Clang) */
+        static const double fB[5]={ 610.0, 1470.0, 2620.0, 3910.0, 0 }, dB[5]={ 18.0, 26.0, 34.0, 45.0, 0 }, aB[5]={ 0.50, 0.32, 0.18, 0.10, 0 };
+        static const double fP[5]={ 1190.0, 2960.0, 4730.0, 6840.0, 8950.0 }, dP[5]={ 5.0, 7.5, 11.0, 15.0, 22.0 }, aP[5]={ 0.42, 0.34, 0.22, 0.13, 0.07 };
+        if(InterlockedExchange(&g_clReq,0)){ int q; ck=g_clKind; cv=g_clVol; cp=g_clPan;
+            for(q=0;q<5;q++){ fr[q]=(ck==2?fP[q]:fB[q])*(0.97+0.06*((cs=cs*1664525u+1013904223u)>>24)/255.0); dk[q]=ck==2?dP[q]:dB[q]; env[q]=ck==2?aP[q]:aB[q]; }
+            nz=ck==2?0.55:0.8; ron=0; rt=0; rdel=ck==2?0.04:-1; }
+        if(env[0]>0.0005 || nz>0.0005 || rdel>=0 || ron){ double cg=MasterGain(); static double lp;
+            for(i=0;i<frames;i++){ double v=0, w, r=0, rp; int q;
+                for(q=0;q<5;q++) if(env[q]>0.00001){ ph[q]+=fr[q]/OUT_RATE; if(ph[q]>=1) ph[q]-=1; v+=sin(ph[q]*6.283185307)*env[q]; env[q]*=1.0-dk[q]/OUT_RATE; }
+                cs=cs*1664525u+1013904223u; w=((cs>>9)&0xffff)/32768.0-1; lp+=(w-lp)*(ck==2?0.6:0.15);   /* (the strike's noise: bright for a parry, a thud for a block) */
+                v+=lp*nz; nz*=1.0-(ck==2?90.0:60.0)/OUT_RATE;
+                if(rdel>=0){ rdel-=1.0/OUT_RATE; if(rdel<0){ ron=1; rt=0; } }
+                if(ron){ double f=1100.0+2700.0*exp(-rt*5.5), a=rt<0.03?rt/0.03:exp(-(rt-0.03)*4.2);   /* the ricochet: falling, wavering */
+                    f*=1.0+0.035*sin(rt*6.283185307*23.0); rph+=f/OUT_RATE; if(rph>=1) rph-=1;
+                    r=(sin(rph*6.283185307)+0.25*sin(rph*2*6.283185307))*a*0.30; rt+=1.0/OUT_RATE; if(rt>0.6) ron=0; }
+                v*=cv*0.55*cg; r*=cv*cg; rp=cp<0.5?cp-0.35*(rt/0.6):cp+0.35*(rt/0.6); if(rp<0) rp=0; if(rp>1) rp=1;   /* (the whine flies off to the side) */
+                acc[i*2]+=(float)(v*(1.2-cp)+r*(1.2-rp)); acc[i*2+1]+=(float)(v*(0.2+cp)+r*(0.2+rp)); } } }
     if(lvl[1]<0.0005f && lvl[2]<0.0005f && want[1]==0 && want[2]==0 && thEnv<0.001f && spEnv<0.001f) return;
     for(i=0;i<frames;i++){ float wl, wr, l=0, r=0;
         for(k=1;k<3;k++) lvl[k]+=(want[k]-lvl[k])*0.00004f;   /* ~0.5 s fades */

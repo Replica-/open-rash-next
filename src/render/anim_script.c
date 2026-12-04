@@ -9,6 +9,8 @@
 #define I32(p, o) (*(int *)((char *)(p) + (o)))
 
 /* script step: pick the current entry (selector at +0x10, 0xff = none -> entry 0), run it by type (0 = next, 1 = loop count, else switch) */
+int rr_ArsenalSwingHold(int s, int hold);   /* (race\arsenal.c: the player's weapon swings slower or faster) */
+#define HOLD(e) rr_ArsenalSwingHold(s, (int)*(char *)((e) + 0xc))
 RR_REPLACE_FAST(AnimScriptStep, rr_AnimScriptStep, 4);
 void __fastcall rr_AnimScriptStep(int s)
 {
@@ -16,7 +18,7 @@ void __fastcall rr_AnimScriptStep(int s)
     int entry = I32(I32(s, 8), (char)sel * 4) + *(char *)(s + 0x11) * 0x14;
     I32(s, 0xc) = entry;
     if (entry != 0) {
-        if (I32(s, 0x14) == -1) *(unsigned *)(s + 0x14) = (int)*(char *)(entry + 0xc) + (*(unsigned *)&rec_featureAccum1.g_raceTime);
+        if (I32(s, 0x14) == -1) *(unsigned *)(s + 0x14) = HOLD(entry) + (*(unsigned *)&rec_featureAccum1.g_raceTime);
         if (*(unsigned *)(s + 0x14) <= (*(unsigned *)&rec_featureAccum1.g_raceTime)) {
             unsigned char kind = *(unsigned char *)(entry + 0xd) & 0xf;
             if (kind == 0) {
@@ -33,7 +35,7 @@ void __fastcall rr_AnimScriptStep(int s)
                 sel = (unsigned char)(((sel == 0xff) - 1u) & sel);
             }
             entry = *(char *)(s + 0x11) * 0x14 + I32(I32(s, 8), (char)sel * 4);
-            if (entry != 0) *(unsigned *)(s + 0x14) = (int)*(char *)(entry + 0xc) + *(unsigned *)(s + 0x14);
+            if (entry != 0) *(unsigned *)(s + 0x14) = HOLD(entry) + *(unsigned *)(s + 0x14);
         }
     }
 }

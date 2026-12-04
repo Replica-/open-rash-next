@@ -78,6 +78,12 @@ typedef struct RrCourseProgress {
     int healAge;                            /* race ticks since the last medikit (-1 = none) */
     int scanner;                            /* a police scanner works this race */
     int cop;                                /* the rival[] entry of the police (-1 = none) */
+    int blockKey;                           /* the block / parry key's letter (every race; 0 = no guard HUD) */
+    int guarding;                           /* 1 = the block key is held */
+    int guardAge, guardKind;                /* race ticks since the last blow turned (-1 = none), 1 blocked / 2 parried */
+    int wpnCond;                            /* the carried weapon's condition, percent (0 = broken; -1 = none: bare knuckles, not a Big Game) */
+    int wpnAge, wpnEvent;                   /* race ticks since the last weapon event (-1 = none): 1 broke, 2 stolen, 3 not taken (owned), 4 not taken (two carried) */
+    char wpnName[24];                       /* the weapon of the condition / the event */
 } RrCourseProgress;
 
 /* True-3D world (analysis\TRUE3D_PROJECT.md M4; game side src\render\world3d_feed.c, shim src\platform\ddraw\world3d.inc).
@@ -104,7 +110,6 @@ typedef struct RrWorld3DCam {
     int ringBack;                           /* road position (24.8) of the road ring's back piece (g_roadRingBack) */
     const void *ring[RRW_LIVE];             /* the ring's piece records from the back (road_types.h RoadPiece; read only): the decoration the course file cannot
                                                have (wall corners, terrain heights: generated from time-animated records, so they depend on when a piece was made) */
-    int raceTime;                           /* the game's race clock (g_raceTime, ticks): what moves by itself in the world (the trams) runs on it, not on frames drawn */
-} RrWorld3DCam;
+    int raceTime;                           /* the game's race clock (g_raceTime, ticks): what moves by itself in the world (the trams) runs on it, not on frames drawn */} RrWorld3DCam;
 
 #endif

@@ -11,6 +11,7 @@ static void CALLBACK rr_menuTick(UINT id, UINT msg, DWORD_PTR user, DWORD_PTR a,
 RR_DATA(unsigned char, tbl_variantRunLengths);
 RR_DATA(unsigned char, tbl_shadingBySize);
 RR_DATA(int,           g_frameTimer);
+RR_DATA(int,           g_playerRider);
 RR_DATA(int,           g_defaultObject);
 RR_DATA(int,           g_viewHorizon16);
 #define g_defaultObject_as_up (*(unsigned * *)&g_defaultObject)   /* the same variable with the type another part of this file uses */
@@ -1518,12 +1519,23 @@ void __fastcall rr_StripCellPick(int self, int arg)
     if (v[2] >= 0x7f0000) v[2] -= 0xff0000;
     if (v[1] >= 0x7f0000) v[1] -= 0xff0000;
     if (v[0] >= 0x7f0000) v[0] -= 0xff0000;
-    if (strip[8] != 0) {
+    /* the player's bike riding (user, 2026-12-03: "check if it looks a bit floaty", each frame checked): the game's lean picture is a curve of the steer value +0x288,
+       halved below speed 4000 - at that speed even a full steer never reached the first lean column, and at speed the lean came ~20 frames after the sideways
+       move (which is the steer value itself, speed or not: physics.c RiderFollowRoad), so the bike slid across the road upright.  Here the picture's roll is the
+       steer value straight (first lean column from ~1200 of its ~4000, the second from ~3600), and the column and the yaw row keep their cell until the value is
+       well past the edge (no flicker between two cells every few frames).  Only the picture: the rider's own +0x60 (the AI reads it) is untouched. */
+    {   int pl = g_playerRider && I32(g_playerRider, 0x2fc) == self && I32(g_playerRider, 0x2f4) == 0 && I32(g_playerRider, 0x160) != 0;
+        static unsigned char *hStrip; static int hCol = -1, hRow = -1;
+        int roll0 = v[2];   /* (the game's own roll: its +0xbc below stays as it was) */
+        if (pl) { int st = I32(g_playerRider, 0x288); if (I32(g_playerRider, 0xec) <= 300) st = 0;   /* (below 300 the bike does not move across: RiderFollowRoad) */
+            v[2] = (int)(st * 0.05 * 4096.0); }
+        if (strip[8] != 0) {
         int pb = (signed char)strip[6];
         unsigned cnt = strip[8];
         if (cnt < 0xfa) {
             int q = ((int)(signed char)(strip[6] & 0xfe) * 4096) / (int)cnt;
             row = sdiv(q * (sdiv((int)(cnt << 8), 1) + sdiv(v[1], 8)), 4) + 0x8000;
+            if (pl && hStrip == strip && hRow >= 0) { double rf = (row - 0x8000) / 65536.0 - hRow; if (rf > -0.65 && rf < 0.65) row = hRow << 16; }
         } else if (pb == 2) row = sdiv(v[1] + 0x800000, 7);
         else if (pb == 4) row = sdiv(v[1] + 0x800000, 6);
         else if (pb == 8) row = sdiv(v[1] + 0x800000, 5);
@@ -1535,17 +1547,25 @@ void __fastcall rr_StripCellPick(int self, int arg)
     if (strip[9] != 0 && (signed char)strip[5] > 1) {
         int n = (signed char)strip[5], b7 = strip[7], q1 = (b7 << 16) / n, w, g, d;
         col = (signed char)(((b7 << 15) + v[2]) / q1);
+        if (pl && hStrip == strip && hCol >= 0) { double cf = ((double)(b7 << 15) + v[2]) / q1 - (hCol + 0.5); if (cf > -0.62 && cf < 0.62) col = hCol; }
         if (col > n - 1) col = n - 1; else if (col < 0) col = 0;
         tb = *(int **)(strip + 0x10);
         w = tb[(tb[0] + 1) * row + col + 1];
         g = ((w & 0x8000) << 6) + bitmask((unsigned)w, 20, 0x2aaaa) + bitmask((unsigned)w, 19, 0x55555) + bitmask((unsigned)w, 17, 0x155555) + bitmask((unsigned)w, 18, 0xaaaaa);
         d = g > 7 ? 7 : (g < -7 ? -7 : g);
         if (w & 0x10) d = -d;
-        s[0xbc / 4] = v[2] - d;
+        s[0xbc / 4] = roll0 - d;
     } else {
-        s[0xbc / 4] = v[2];
+        s[0xbc / 4] = roll0;
         col = 0;
     }
+    if (pl) { hStrip = strip; hCol = col; hRow = row; } else if (g_playerRider && I32(g_playerRider, 0x2fc) == self) hCol = hRow = -1;   /* (a crash: fresh cells after it) */
+    {   static int lg = -1; if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_LEANLOG", e, sizeof e) > 0; }   /* test switch: the player's picture cell, every pick */
+        if (lg) { if (g_playerRider && I32(g_playerRider, 0x2fc) == self) { char m[200]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll");
+            wsprintfA(m, "leanpick strip %08x b4 %d b5 %d b6 %d b7 %d b8 %d b9 %d yaw %d roll %d row %d col %d r288 %d spd %d", (int)strip, (signed char)strip[4], (signed char)strip[5], (signed char)strip[6], strip[7], strip[8], strip[9],
+                v[1] >> 12, v[2] >> 12, row, col, I32(g_playerRider, 0x288), I32(g_playerRider, 0xec));
+            dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); } } }
+    }   /* (pl) */
     if (strip[9] == 0) { col = row; row = 0; }
     {   int set = *(int *)(self + 0x8c + 4);   /* (the record's set without an object: an edited course's roadside sprite - nothing to pick; user's crash 2026-11-19) */
         if (set == 0 || *(int *)(set + 0xc) == 0) { static int said; if (said++ < 4) { char m[160]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll");

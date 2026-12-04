@@ -77,19 +77,71 @@ int __cdecl rr_ResultPageNext(void)
 
 /* ---- pit-crew message ---- */
 /* pick a random line for stop `stop` (param, 0..) of the current race: choose the "bad / ok / good / great" row from the money left (DAT_004c6b4x) against the repair cost (scaled by the rider's skill +0x1fc), collect the 2-4 line ids that apply (the second / third only when their id equals the current rider g_playerCharacter), pick one with rand(), set g_resultTextId / tbl_resultPageText and show it (MessagePageShow); returns the row's tag byte */
+static int PitMode(unsigned row);
 RR_REPLACE_FAST(PitCrewLine, rr_PitCrewLine, 4);
 unsigned char __fastcall rr_PitCrewLine(unsigned char stop)
 {
     unsigned short ids[4];          /* the packed locals local_c (2 ids), local_8, pad */
     unsigned char n;
     unsigned row, tag, who;
-    int base, mode, i, penalty, rider, lvl, t;
-    char cVar1;
+    int base, mode, rider;
 
     row = stop;
     who = (*(unsigned char *)&rec_playerRecord.g_playerLevel);
     base = (row + who * 8) * 0x1c;
-    cVar1 = *(&(*(char *)&rec_sndPlayerEngine.tbl_recordsFlag) + (unsigned)(*(unsigned char *)&rec_playerRecord.g_playerCharacter) * 0x204);
+    mode = PitMode(row);
+    tag = (&(*(unsigned char *)&rec_menuScreen.tbl_resultTags))[mode];
+    n = 2;
+    ids[0] = *(unsigned short *)(&(*(char *)&rec_menuScreen.tbl_resultIds) + tag * 2 + base);
+    ids[1] = *(unsigned short *)(base + (&(*(char *)&rec_menuScreen.tbl_resultIds) + 0x6) + tag * 2);
+    if (*(unsigned short *)(&(*(char *)&rec_menuScreen.tbl_resultRows) + base) == (unsigned short)(*(unsigned char *)&rec_playerRecord.g_playerCharacter)) {
+        n = 3;
+        ids[2] = *(unsigned short *)(base + (&(*(char *)&rec_menuScreen.tbl_resultIds) + 0xc) + tag * 2);
+    }
+    if (*(unsigned short *)(&(*(char *)&rec_menuScreen.tbl_resultRows2) + base) == (unsigned short)(*(unsigned char *)&rec_playerRecord.g_playerCharacter)) {
+        ids[n] = *(unsigned short *)(base + (&(*(char *)&rec_menuScreen.tbl_resultIds) + 0x12) + tag * 2);
+        n = n + 1;
+    }
+    rider = rand();
+    rec_trackMenuItems.g_resultTextId = ids[rider % (int)(unsigned)n];
+    rec_trackMenuItems.tbl_resultPageText[0] = *(int *)(&(*(char *)&rec_menuScreen.tbl_resultTexts) + (row * 3 + tag) * 4);
+    MessagePageShow((int)rec_trackMenuItems.tbl_messagePage);
+    return (&s_FNH)[tag];
+}
+
+/* the Schmooze page's Who's Who (race\arsenal.c rr_SchmoozeWhosWho; user, 2026-12-04: "in the schmooze area can you show rivals and dispositions with all
+   the main characters"): character c (1..8) - its mood towards the player as the page's own portrait shows it (0 F, 1 N, 2 H: PitMode as rr_PitCrewLine
+   picks it, no line chosen, nothing shown) and the two characters its table row has lines of its own for (tbl_resultRows / Rows2: *a, *b, 1..8, 0 none),
+   with the line it says to them now (*qa, *qb: text ids, the same mood's column) */
+int rr_SchmoozeInfo(int c, int *a, int *b, int *qa, int *qb)
+{
+    unsigned row = (unsigned)(c - 1), who = (*(unsigned char *)&rec_playerRecord.g_playerLevel), tag;
+    int base = (int)(row + who * 8) * 0x1c;
+    if (c < 1 || c > 8) return 1;
+    tag = (&(*(unsigned char *)&rec_menuScreen.tbl_resultTags))[PitMode(row)];
+    *a = *(unsigned short *)(&(*(char *)&rec_menuScreen.tbl_resultRows) + base);
+    *b = *(unsigned short *)(&(*(char *)&rec_menuScreen.tbl_resultRows2) + base);
+    *qa = *(unsigned short *)(base + (&(*(char *)&rec_menuScreen.tbl_resultIds) + 0xc) + tag * 2);
+    *qb = *(unsigned short *)(base + (&(*(char *)&rec_menuScreen.tbl_resultIds) + 0x12) + tag * 2);
+    return (int)tag;
+}
+
+int rr_SchmoozeLine(int c, int which, int tag)   /* (the Who's Who log) the text id of character c's line `which` (0, 1: the general ones, 2: to Rows, 3: to Rows2) in mood tag */
+{
+    int base = (int)((unsigned)(c - 1) + (*(unsigned char *)&rec_playerRecord.g_playerLevel) * 8u) * 0x1c;
+    if (c < 1 || c > 8 || which < 0 || which > 3 || tag < 0 || tag > 2) return 0;
+    return *(unsigned short *)(base + (&(*(char *)&rec_menuScreen.tbl_resultIds) + which * 6) + tag * 2);
+}
+
+/* how the player stands with row `row` (a character 0..7) at this level: 1 = bad, 2 = ok, 3 = good (tbl_resultTags maps it to F / N / H) */
+static int PitMode(unsigned row)
+{
+    unsigned who;
+    int mode, i, penalty, lvl, t;
+    char cVar1;
+
+    who = (*(unsigned char *)&rec_playerRecord.g_playerLevel);
+    cVar1 =*(&(*(char *)&rec_sndPlayerEngine.tbl_recordsFlag) + (unsigned)(*(unsigned char *)&rec_playerRecord.g_playerCharacter) * 0x204);
     if (cVar1 < '\n') {
         i = cVar1 * 3 + row * 0x81;
         t = ((&rec_sndPlayerEngine.tbl_recordsBest)[i] - (&rec_sndPlayerEngine.g_recordsTable)[i]) + *(int *)(&(*(char *)&rec_sndPlayerEngine.tbl_recordsTimes) + i * 4);
@@ -125,23 +177,7 @@ unsigned char __fastcall rr_PitCrewLine(unsigned char stop)
         }
         mode = ((int)((0x10 - penalty) * 2000 + who * -3000) <= t) + 2;
     }
-    tag = (&(*(unsigned char *)&rec_menuScreen.tbl_resultTags))[mode];
-    n = 2;
-    ids[0] = *(unsigned short *)(&(*(char *)&rec_menuScreen.tbl_resultIds) + tag * 2 + base);
-    ids[1] = *(unsigned short *)(base + (&(*(char *)&rec_menuScreen.tbl_resultIds) + 0x6) + tag * 2);
-    if (*(unsigned short *)(&(*(char *)&rec_menuScreen.tbl_resultRows) + base) == (unsigned short)(*(unsigned char *)&rec_playerRecord.g_playerCharacter)) {
-        n = 3;
-        ids[2] = *(unsigned short *)(base + (&(*(char *)&rec_menuScreen.tbl_resultIds) + 0xc) + tag * 2);
-    }
-    if (*(unsigned short *)(&(*(char *)&rec_menuScreen.tbl_resultRows2) + base) == (unsigned short)(*(unsigned char *)&rec_playerRecord.g_playerCharacter)) {
-        ids[n] = *(unsigned short *)(base + (&(*(char *)&rec_menuScreen.tbl_resultIds) + 0x12) + tag * 2);
-        n = n + 1;
-    }
-    rider = rand();
-    rec_trackMenuItems.g_resultTextId = ids[rider % (int)(unsigned)n];
-    rec_trackMenuItems.tbl_resultPageText[0] = *(int *)(&(*(char *)&rec_menuScreen.tbl_resultTexts) + (row * 3 + tag) * 4);
-    MessagePageShow((int)rec_trackMenuItems.tbl_messagePage);
-    return (&s_FNH)[tag];
+    return mode;
 }
 
 RR_REPLACE_FAST(PrizeRecordSet, rr_PrizeRecordSet, 24);
@@ -295,6 +331,14 @@ int __fastcall rr_BikeShopBuy(int *item)
         } else {
             cost = ((unsigned)(*(unsigned char *)&rec_playerRecord.g_playerLevel) * 5 + 5) * 5 << 4;
             fmt = (const char *)I32(g_configBlock, 0x314);
+        }
+        {   int rr_ArsenalJailCard(void), card = item[2] == 0xC3 ? rr_ArsenalJailCard() : 0;   /* (a bust: a Get Out of Jail Free card instead of the fine - race\arsenal.c) */
+            if (card) {
+                sprintf(&(*(char *)&rec_menuTextBuf.g_menuTextBuf), "%s, you've been busted - but you flash a Get Out of Jail Free card and the cops let you go.  No fine!  (%d card%s left)",
+                        (const char *)PlayerDisplayName(), card - 1, card - 1 == 1 ? "" : "s");
+                rec_demoPage.tbl_levelPage[0] = 1;
+                return 0x21;
+            }
         }
         { unsigned rr_ArsenalInsure(unsigned cost, int bust); cost = rr_ArsenalInsure(cost, item[2] == 0xC3); }   /* (insurance: the player pays the excess at most - race\arsenal.c) */
         sprintf(&(*(char *)&rec_menuTextBuf.g_menuTextBuf), fmt, (const char *)PlayerDisplayName(), cost);

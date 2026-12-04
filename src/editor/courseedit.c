@@ -633,6 +633,8 @@ static void ViewerStart(void)
     if (edited) o += sprintf(o, "RR_COURSEEDITFILE=%s", rrc) + 1; else o += sprintf(o, "RR_COURSEEDIT=0") + 1;
     o += sprintf(o, "RR_QUIET_SIZE=%dx%d", (int)r.right, (int)r.bottom) + 1;
     if (getenv("RR_LOG")) o += sprintf(o, "RR_LOG=%.400s", getenv("RR_LOG")) + 1;   /* (the editor started with RR_LOG: the game renderer logs there too - finding its problems) */
+    if (getenv("CE_GAMEENV")) { const char *p = getenv("CE_GAMEENV");   /* (tests: "A=1;B=2" - more switches for the game renderer, e.g. debug colours: cam_shots -GameEnv) */
+        while (*p) { const char *e = strchr(p, ';'); int n = e ? (int)(e - p) : (int)strlen(p); if (n > 0 && n < 400) o += sprintf(o, "%.*s", n, p) + 1; p += n; if (*p == ';') p++; } }
     { static const char *const fixed[] = { "RR_HEADLESS=2", "RR_AUDIO=off", "RR_NOREGIMPORT=1", "RR_ONEROAD=0", "RR_SEED=1", "RR_NOCOPS=1", "RR_W3MESH=0",   /* (no compiled mesh: the live stretch takes the edits) */
                                            "RR_WEATHER=0", "RR_TOD=2", "RR_FOG=1" };   /* (always sunny - clear, midday, no fog - whatever the game's settings: user, 2026-11-19; weather.inc WxEnv) */
       for (i = 0; i < (int)(sizeof fixed / sizeof fixed[0]); i++) o += sprintf(o, "%s", fixed[i]) + 1; }
@@ -5501,6 +5503,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 
     if (getenv("CE_TESTCAM")) { float s, u;   /* (tests: "yaw pitch distance [s u]" of the 3D camera - s u: the point it orbits, as a note's camera) */
         if (sscanf(getenv("CE_TESTCAM"), "%f %f %f %f %f", &g_yaw, &g_pitch, &g_dist, &s, &u) == 5) { g_camFor = g_focus; g_camS = s; g_camU = u; } }
+    if (getenv("CE_NOOVERLAY")) {   /* (tests: the 3D view bare - no grid, vertex points or labels: cam_shots -Bare) */
+        g_grid = 0; g_showVtx = 0; g_showText = 0;
+        SendMessageA(g_gridChk, BM_SETCHECK, BST_UNCHECKED, 0); SendMessageA(g_vtxChk, BM_SETCHECK, BST_UNCHECKED, 0); SendMessageA(g_textChk, BM_SETCHECK, BST_UNCHECKED, 0); }
     if (getenv("CE_TESTGRID")) BlockSet(atoi(getenv("CE_TESTGRID")));   /* (tests: a block chosen - its grid shown) */
     if (getenv("CE_TESTHOVER")) sscanf(getenv("CE_TESTHOVER"), "%d %d", &g_hx, &g_hy);   /* (tests: the mouse there) */
     if (getenv("CE_TESTBLOCK")) { int k = 0, side = 0, band = 0, b = 0, tk, cnt = 1, i;   /* (tests) "<piece> <side 0/1> <band -1..2> <block 1/2> [pieces]": the block painted there */

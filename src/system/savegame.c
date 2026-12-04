@@ -22,7 +22,7 @@
 #include "../platform/playercfg_api.h"
 
 #define RRN_MAGIC     0x314E5252u   /* "RRN1" */
-#define RRN_VERSION   1
+#define RRN_VERSION   3          /* 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
 #define REC_COUNT     10
 #define REC_STRIDE    0x204      /* bytes between consecutive records of the 10 */
 #define REC_SIZE      12
@@ -39,6 +39,51 @@ typedef struct RrnFile {
 } RrnFile;
 #define RRN_SUMMED(f) ((unsigned char *)(f) + 16)
 #define RRN_NSUMMED   ((unsigned)(sizeof (RrnFile) - 16))
+
+/* version 1: the arsenal with the first five weapons (frozen; never written any more) */
+typedef struct RrArsenalSaveV1 {
+    unsigned char owned, equipped, dmgLv[5], reachLv[5], bountyChar, bountyBy, medikits, nitroPacks;
+    int bountyReward, bountyPenalty;
+    unsigned char backLv[5], bootDmg, bootPush, vest, adrenaline, scanners, insurance, charms, jailCards, pad2[3];
+} RrArsenalSaveV1;
+typedef struct RrnFileV1 {
+    uint32_t magic, version, size, checksum, player[8], rec[REC_COUNT][3];
+    RrArsenalSaveV1 arsenal;
+    RrPlayerCfg cfg;
+} RrnFileV1;
+typedef char rrn_v1_arsenal_is_40_bytes[sizeof (RrArsenalSaveV1) == 40 ? 1 : -1];
+static void rrn_from_v1(const RrnFileV1 *o, RrnFile *f)
+{
+    const RrArsenalSaveV1 *a = &o->arsenal;
+    RrArsenalSave *s = &f->arsenal;
+    int w;
+    memset(f, 0, sizeof *f);
+    memcpy(f->player, o->player, sizeof f->player);
+    memcpy(f->rec, o->rec, sizeof f->rec);
+    f->cfg = o->cfg;
+    s->owned = a->owned; s->equipped = a->equipped;
+    for (w = 0; w < 5; w++) { s->dmgLv[w] = a->dmgLv[w]; s->reachLv[w] = a->reachLv[w]; s->backLv[w] = a->backLv[w]; }
+    s->bountyChar = a->bountyChar; s->bountyBy = a->bountyBy; s->medikits = a->medikits; s->nitroPacks = a->nitroPacks;
+    s->bountyReward = a->bountyReward; s->bountyPenalty = a->bountyPenalty;
+    s->bootDmg = a->bootDmg; s->bootPush = a->bootPush; s->vest = a->vest; s->adrenaline = a->adrenaline; s->scanners = a->scanners;
+    s->insurance = a->insurance; s->charms = a->charms; s->jailCards = a->jailCards;
+}
+
+/* version 2: the arsenal without the wear (frozen: the first 53 bytes are version 3's, then 7 bytes of zero padding) */
+typedef struct RrnFileV2 {
+    uint32_t magic, version, size, checksum, player[8], rec[REC_COUNT][3];
+    unsigned char arsenal[60];
+    RrPlayerCfg cfg;
+} RrnFileV2;
+typedef char rrn_v3_keeps_v2_layout[offsetof(RrArsenalSave, wear) == 53 ? 1 : -1];
+static void rrn_from_v2(const RrnFileV2 *o, RrnFile *f)
+{
+    memset(f, 0, sizeof *f);
+    memcpy(f->player, o->player, sizeof f->player);
+    memcpy(f->rec, o->rec, sizeof f->rec);
+    f->cfg = o->cfg;
+    memcpy(&f->arsenal, o->arsenal, offsetof(RrArsenalSave, wear));   /* (wear: all like new) */
+}
 
 extern RrArsenal g_arsenal;      /* race\arsenal.c */
 void rr_ArsenalReset(void);
@@ -121,20 +166,26 @@ void __stdcall rr_LoadPlayerFile(void)
     DWORD got = 0;
     int i, k;
     RrnFile f;
+    union { RrnFile v2; RrnFileV1 v1; RrnFileV2 old2; } raw;
+    int v1 = 0, v2 = 0;
 
     h = CreateFileA(&g_playerFilePath, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return;
 
-    memset(&f, 0, sizeof f);
-    if (!ReadFile(h, &f, sizeof f, &got, NULL)) {
+    memset(&raw, 0, sizeof raw);
+    if (!ReadFile(h, &raw, sizeof raw, &got, NULL)) {
         CrtStrerror((int)GetLastError());
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c0));
-    } else if (got != sizeof f || f.magic != RRN_MAGIC || f.version != RRN_VERSION || f.size != sizeof f) {   /* (an old .RRS file too) */
+    } else if (got < 16 || raw.v2.magic != RRN_MAGIC
+               || !((v1 = raw.v2.version == 1 && got == sizeof raw.v1 && raw.v2.size == sizeof raw.v1)
+                    || (v2 = raw.v2.version == 2 && got == sizeof raw.old2 && raw.v2.size == sizeof raw.old2)
+                    || (raw.v2.version == RRN_VERSION && got == sizeof raw.v2 && raw.v2.size == sizeof raw.v2))) {   /* (an old .RRS file too) */
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c4));
-    } else if (Checksum(RRN_SUMMED(&f), RRN_NSUMMED) != f.checksum) {
+    } else if (Checksum((unsigned char *)&raw + 16, raw.v2.size - 16) != raw.v2.checksum) {
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c8));
     } else {
+        if (v1) rrn_from_v1(&raw.v1, &f); else if (v2) rrn_from_v2(&raw.old2, &f); else f = raw.v2;
         SkillTablesRegenerate();
         for (i = 0; i < 8; i++)
             (&(*(uint32_t *)&rec_playerRecord.g_playerRecord))[i] = f.player[i];

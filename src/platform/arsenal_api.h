@@ -8,7 +8,8 @@
 #ifndef ARSENAL_API_H
 #define ARSENAL_API_H
 
-#define RRA_N       5                       /* weapons in the shop, 0 = bare knuckles (always owned) */
+#define RRA_N       10                      /* weapons in the shop, 0 = bare knuckles (always owned); 5.. the second counter (user, 2026-12-04) */
+#define RRA_N1      5                       /* the first counter's (WEAPONS: the original five) */
 #define RRA_MAXLV   3                       /* upgrade levels per weapon (damage, reach) */
 #define RRA_DMGSTEP 10                      /* + percent damage per damage level */
 #define RRA_REACHSTEP 5                     /* + tenths of reach per reach level */
@@ -20,16 +21,39 @@ typedef struct RrWeaponDef {
     int pic;                                /* weapons.inc picture over the club (0 = the game's own) */
     int dmg;                                /* percent of the class's hit strength */
     int reach;                              /* tenths of 0x1000 (the class's: 50 / 70 / 80) */
+    int swing;                              /* percent of the class's swing time (100 = the game's; more = slower, less = faster) */
     const char *blurb;
 } RrWeaponDef;
 
+/* pic: weapons.inc g_wp - 1 hammer, 2 tire iron (drawn there), 3.. the second counter's (data\mod\shop\<key>.png, the shop's pictures too) */
 static const RrWeaponDef g_rraWeapons[RRA_N] = {
-    { "Bare Knuckles",   0, 0, 0, 100, 50, "What your mother gave you.  Free, and you can't lose them." },
-    { "Billy Club",    150, 1, 0, 100, 70, "Hardwood, leather strap.  A classic for a reason." },
-    { "Claw Hammer",   600, 1, 1, 115, 70, "Drives nails, and points home.  Hits harder than a club." },
-    { "Tire Iron",    1200, 1, 2, 125, 80, "Cast steel and a long handle: more reach, more hurt." },
-    { "Bike Chain",   2000, 2, 0, 110, 90, "Whips out further than anything in the shop.  Mind your knuckles." },
-};
+    { "Bare Knuckles",   0, 0, 0, 100, 50, 100, "What your mother gave you.  Free, and you can't lose them." },
+    { "Billy Club",    150, 1, 0, 100, 70, 100, "Hardwood, leather strap.  A classic for a reason." },
+    { "Claw Hammer",   600, 1, 1, 115, 70, 100, "Drives nails, and points home.  Hits harder than a club." },
+    { "Tire Iron",    1200, 1, 2, 125, 80, 100, "Cast steel and a long handle: more reach, more hurt." },
+    { "Bike Chain",   2000, 2, 0, 110, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
+    { "Pool Cue",      400, 1, 3,  85, 115, 145, "Five feet of maple from the Klub's back room.  Reaches anyone - but it swings like a lazy Sunday." },
+    { "Baseball Bat",  900, 1, 4, 125, 75, 110, "Louisville's finest.  A solid swing that sends riders into the bleachers." },
+    { "Nunchucks",    1100, 1, 5,  65, 105, 65, "Two sticks and a long chain: they snap out further than a club and before the other guy blinks - but they only sting." },   /* (reach 62 -> 105, damage 90 -> 65: user, 2026-12-04 "it has high range but low damage") */
+    { "Sledgehammer", 1800, 1, 7, 165, 72, 165, "Twelve pounds of steel.  Every hit is a wreck - if you can get it round in time." },
+    { "Stop Sign",    1500, 1, 6,  60, 55,  85, "Torn off its post at the county line, bullet holes and all.  It bashes like a door, but it turns any blow: a wider parry, and a block soaks up nearly everything." },
+};   /* (9 was the Katana until 2026-12-04 - user: "get rid of the sword please. ... add shield to the list of weapons please a small one"; a save that owned it owns the shield.
+        The shield was a scrap of roadworks barrier, then a stop sign - user, 2026-12-04 "can you change the shield to a stop sign please": data\mod\shop\shield.png from
+        analysis\shop\stopsign.py) */
+#define RRA_SHIELD  9
+#define RRA_NUNCHUCKS 7
+
+/* block and parry (user, 2026-12-04: "introduce the ability to block and parry. it should be another key button. also when parried it staggers the enemy abit and
+   prevents them from attacking more or turning for a short duration and should have a richochet effect with a sound"): the block key held = a rival's hit lands at
+   RRA_BLOCK_PCT of its strength (and shove); pressed within RRA_PARRY_TICKS before the hit = a parry: nothing lands, the attacker is thrown off (shoved
+   away, slowed) and can neither swing nor steer for RRA_STAGGER_TICKS; sparks fly and steel rings.  The shield: a wider window, a softer block, a longer
+   stagger.  While the key is held the player does not swing */
+#define RRA_PARRY_TICKS     8               /* race ticks (30 a second) */
+#define RRA_PARRY_SHIELD    15
+#define RRA_BLOCK_PCT       40              /* percent of a hit's strength that still lands through a block */
+#define RRA_BLOCK_SHIELD    15
+#define RRA_STAGGER_TICKS   40
+#define RRA_STAGGER_SHIELD  60
 
 /* the price of the next upgrade from level lv (0..2) of weapon w */
 static int RraUpgradeCost(int w, int lv)
@@ -39,26 +63,41 @@ static int RraUpgradeCost(int w, int lv)
     return (base * (lv + 1) + 5) / 10 * 10;
 }
 
-/* saved after the player file's 0xA0 bytes (savegame.c); all zero = a new rider: bare knuckles, nothing owned, no bounty */
+/* saved after the player file's 0xA0 bytes (savegame.c, file version 3 - versions 1 (five weapons) and 2 (no wear) are converted when loaded);
+   all zero = a new rider: bare knuckles, nothing owned, no bounty */
 typedef struct RrArsenalSave {
-    unsigned char owned;                    /* bit w = weapon w is the player's (bit 0 implied) */
+    unsigned short owned;                   /* bit w = weapon w is the player's (bit 0 implied) */
     unsigned char equipped;                 /* the weapon carried into races */
-    unsigned char dmgLv[RRA_N], reachLv[RRA_N];
     unsigned char bountyChar;               /* 0 = no bounty; 1..8 = the character to take out in the next race */
+    unsigned char dmgLv[RRA_N], reachLv[RRA_N];
+    unsigned char backLv[RRA_N];            /* backhand boost level per weapon (0..RRA_MAXLV): a backhand hit gives the player speed */
     unsigned char bountyBy;                 /* the character who pays (1..8) */
     unsigned char medikits;                 /* first-aid kits: one press of the medikit key in a race = full health again */
-    unsigned char nitroPacks;               /* nitro packs: RRA_NITRO_SHOTS charges each on top of a nitro bike's own (used after them) */
     int bountyReward, bountyPenalty;        /* dollars */
-    /* version 2 (the first 24 bytes above are version 1: savegame.c loads either) */
-    unsigned char backLv[RRA_N];            /* backhand boost level per weapon (0..RRA_MAXLV): a backhand hit gives the player speed */
+    unsigned char nitroPacks;               /* nitro packs: RRA_NITRO_SHOTS charges each on top of a nitro bike's own (used after them) */
     unsigned char bootDmg, bootPush;        /* boots: steel toes (kick damage), spring heels (kick push), 0..RRA_MAXLV */
     unsigned char vest;                     /* 1 = the armoured vest is worn */
     unsigned char adrenaline;               /* adrenaline shots (the adrenaline key in a race) */
     unsigned char scanners;                 /* police scanners: one is used up by each race */
     unsigned char insurance;                /* 0 = none, 1..3 = the plan (g_rraPlans) */
     unsigned char charms;                   /* bit c = charm c owned (and working) */
+    unsigned char jailCards;                /* Get Out of Jail Free cards: one is handed over at a bust instead of the fine (user, 2026-12-04) */
+    unsigned char wear[RRA_N];              /* (file version 3) weapon w's wear, 0 = like new .. RRA_WEAR_BROKEN = broken (carried as bare knuckles) */
     unsigned char pad2[4];
 } RrArsenalSave;
+
+/* wear (user, 2026-12-05: "weapons should deterioate and break. you can repair the weapons in the shop. you cant steal a weapon you already have and
+   you can only carry 2 weapons at a time" - at most RRA_MAXOWN weapons owned besides bare knuckles; a stolen one is kept, worn RRA_STOLEN_WEAR..+30) */
+#define RRA_WEAR_BROKEN 100
+#define RRA_MAXOWN      2
+#define RRA_STOLEN_WEAR 40
+/* the wear a landed hit (or a blow taken on a block / parry) puts on weapon w */
+static int RraWearPerHit(int w) { static const unsigned char k[RRA_N] = { 0, 3, 2, 1, 2, 5, 3, 3, 1, 2 }; return w > 0 && w < RRA_N ? k[w] : 0; }
+static int RraCondition(const RrArsenalSave *s, int w) { return w <= 0 || w >= RRA_N ? 100 : s->wear[w] >= RRA_WEAR_BROKEN ? 0 : 100 - s->wear[w]; }
+static int RraBroken(const RrArsenalSave *s, int w) { return w > 0 && w < RRA_N && s->wear[w] >= RRA_WEAR_BROKEN; }
+/* the shop's repair (back to like new) and sale prices of weapon w */
+static int RraRepairCost(const RrArsenalSave *s, int w) { int c = g_rraWeapons[w].price * s->wear[w] * 6 / 1000; c = (c + 5) / 10 * 10; return s->wear[w] && c < 20 ? 20 : c; }
+static int RraSellPrice(const RrArsenalSave *s, int w) { return g_rraWeapons[w].price * (RRA_WEAR_BROKEN - (s->wear[w] < RRA_WEAR_BROKEN ? s->wear[w] : RRA_WEAR_BROKEN) + 20) / 360 / 10 * 10; }
 
 /* supplies, gear and charms */
 #define RRA_MEDIKIT_PRICE 200
@@ -71,7 +110,9 @@ typedef struct RrArsenalSave {
 #define RRA_ADREN_TICKS   300               /* race ticks (30 a second) an adrenaline shot lasts: hits dealt +50 %, taken -50 % */
 #define RRA_SCAN_PRICE    150
 #define RRA_SCAN_MAX      5
-#define RRA_VEST_PRICE    900               /* damage taken -25 % */
+#define RRA_JAIL_PRICE    500               /* a Get Out of Jail Free card: no fine at a bust */
+#define RRA_JAIL_MAX      3
+#define RRA_VEST_PRICE    900              /* damage taken -25 % */
 #define RRA_BOOT_PRICE(lv) (150 * ((lv) + 1))   /* each boots upgrade */
 #define RRA_BACK_PRICE(lv) (120 * ((lv) + 1))   /* each backhand boost level */
 #define RRA_BACK_SPEED    350               /* speed (rider +0xec) a backhand hit adds per backhand level */
@@ -98,12 +139,15 @@ typedef struct RrArsenal {
     int bikeNitro;                          /* the player's bike has nitro (the packs work only there) */
     char medKey;                            /* the medikit key's letter (decided at each race start: a key no control uses) */
     char adrKey;                            /* the adrenaline key's letter */
+    char blockKey;                          /* the block / parry key's letter (every race, not only a Big Game) */
 } RrArsenal;
 
 /* the player's strength (percent of the class) and reach (tenths of 0x1000) with weapon w */
 static int RraDamage(const RrArsenalSave *s, int w) { return g_rraWeapons[w].dmg + (w ? RRA_DMGSTEP : 25) * s->dmgLv[w]; }   /* (bare knuckles: +25 % a level - brass knuckles) */
 static int RraReach(const RrArsenalSave *s, int w) { return g_rraWeapons[w].reach + RRA_REACHSTEP * s->reachLv[w]; }
 static int RraOwns(const RrArsenalSave *s, int w) { return w == 0 || (s->owned >> w & 1); }
+static int RraOwnedCount(const RrArsenalSave *s) { int w, n = 0; for (w = 1; w < RRA_N; w++) n += s->owned >> w & 1; return n; }
+static int RraSwing(int w) { return w >= 0 && w < RRA_N ? g_rraWeapons[w].swing : 100; }
 /* bare knuckles with damage upgrades are brass knuckles */
 static const char *RraName(const RrArsenalSave *s, int w) { static const char *const brass[4] = { "Bare Knuckles", "Brass Knuckles", "Studded Brass", "Spiked Brass" }; return w == 0 ? brass[s->dmgLv[0] < 4 ? s->dmgLv[0] : 3] : g_rraWeapons[w].name; }
 

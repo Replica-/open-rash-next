@@ -192,7 +192,9 @@ void __fastcall rr_RiderSpeedUpdate(int o)
     grade = I32(o, 0xec);
     thrust = (thrust + ((thrust >> 31) & 0xf)) >> 4;
     if (-1 < grade) {
-        rec_roadTexStart.g_netForce = (I32(o, 0x114) - drag) - thrust;
+        int force = I32(o, 0x114);
+        if (force > 0) { int rr_AiEdgePct(int r); int edge = rr_AiEdgePct(o); if (edge) force = force * (100 + edge) / 100; }   /* (the computer riders' edge: ai.c) */
+        rec_roadTexStart.g_netForce = (force - drag) - thrust;
         grade += I32(o, 0x18) * rec_roadTexStart.g_netForce;
         if (grade < 1) {
             *(unsigned *)(o + 0xec) = ((unsigned)(I32(o, 0x114) < 1) - 1u) & 100;
@@ -786,6 +788,10 @@ unsigned __fastcall rr_RiderRoadBoundsClass(int obj, int pos)
    suspension limit is a landing (a crash - RiderCollide + a sound for the player, a 6-word shake RiderApplyHit - on the jump sections
    (section+0x3c == 1) when hard enough), rising off a crest above the limit starts a jump (r+0x164 = 1 when fast enough). The last part
    smooths the pitch r+0xfc toward the new height offset (r+0x20) and keeps it within +-0x2000. */
+int rr_OnTheBeach(int sec, int x);   /* ai.c */
+/* a fall onto the beach below the coast road: an eighth of the bike's meter (as a solid-scenery hit) */
+static int BeachFallDamage(int ctl)
+{   int d = I32(ctl, 0x2ec) / 8; return d < 1 ? 1 : d; }
 RR_REPLACE_FAST(RiderPitchSmooth, rr_RiderPitchSmooth, 4);
 void __fastcall rr_RiderPitchSmooth(int r)
 {
@@ -821,17 +827,28 @@ void __fastcall rr_RiderPitchSmooth(int r)
             if (step * 0x4600 <= over) {
                 if (kind == 4) {
                     who = r;
-                    if (*(char *)(I32(r, 0x140) + 0x3c) == 1) {
+                    if (*(char *)(I32(r, 0x140) + 0x3c) == 1 && r == g_playerRider && rr_OnTheBeach(I32(r, 0x140), I32(r, 0x28) >> 8))
+                        RiderCollide(r, 0x2000000, BeachFallDamage(r), 2);   /* down the slope onto the beach: a crash, not the end */
+                    else if (*(char *)(I32(r, 0x140) + 0x3c) == 1) {
                         RiderCollide(r, 0x2000000, 0x2000000, 2);
-                        if (r == g_playerRider)
-                            RaceStateSet(5, 0xb4);
+                        if (r == g_playerRider) {
+                            { char m[120]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "race over: a hard landing (rider) at piece %d lat %d - over %d, ground %d", I32(r, 0x1c) >> 8, I32(r, 0x28) >> 8, over, ground);
+                              dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+                            RaceStateSet(5, 0xb4); }
                     }
                 } else {
                     if (kind != 8 || *(char *)(I32(r, 0x140) + 0x3c) != 1)
                         goto landed;
+                    if (I32(r, 0x1c4) == g_playerRider && rr_OnTheBeach(I32(r, 0x140), I32(r, 0x28) >> 8))
+                        RiderCollide(I32(r, 0x1c4), 0x2000000, BeachFallDamage(I32(r, 0x1c4)), 2);   /* the bike down onto the beach: a crash */
+                    else {
                     RiderCollide(I32(r, 0x1c4), 0x2000000, 0x2000000, 2);
-                    if (I32(r, 0x1c4) == g_playerRider)
-                        RaceStateSet(5, 0xb4);
+                    if (I32(r, 0x1c4) == g_playerRider) {
+                        { char m[120]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "race over: a hard landing (bike) at piece %d lat %d - over %d, ground %d; section kind %d edges %d..%d walls %d/%d/%d %d/%d/%d", I32(r, 0x1c) >> 8, I32(r, 0x28) >> 8, over, ground,
+                            *(char *)(I32(r, 0x2c) + 0x3c), I32(I32(r, 0x2c), 0xe0), I32(I32(r, 0x2c), 0xe4), I32(I32(r, 0x2c), 0x14c), I32(I32(r, 0x2c), 0x150), I32(I32(r, 0x2c), 0x154), I32(I32(r, 0x2c), 0x158), I32(I32(r, 0x2c), 0x15c), I32(I32(r, 0x2c), 0x160));
+                          dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+                        RaceStateSet(5, 0xb4); }
+                    }
                     who = I32(r, 0x1c4);
                 }
                 rec[5] = 0x50;
@@ -969,7 +986,9 @@ void __fastcall rr_RiderOffRoad(int r)
            only held off it (no sideways speed), free to ride on along it or away (zeroing the speed every frame of the touch held the bike there for good) */
         int rr_PlayerGhost(void); static int (__stdcall *cliff)(unsigned, int, int *, int *); static int looked, touch[2]; int clo, chi, w = r == g_playerRider ? 0 : 1;
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); cliff = m ? (int (__stdcall *)(unsigned, int, int *, int *))GetProcAddress(m, "RR_CliffLimits") : 0; looked = 1; }
-        if (cliff && !rr_PlayerGhost() && cliff((unsigned)I32(r, 0x1c), I32(r, 0x28) >> 8, &clo, &chi) && (hi > chi || lo < clo) && chi - clo > 2 * (I32(r, 0x174) >> 8)) {
+        if (cliff && !rr_PlayerGhost() && !((unsigned)sec >= 0x10000u && (U8(sec, 0x36) & 3) == 2) && cliff(   /* (carriageway A's ground only: on a split road's B its
+                                                                                   lateral is B's own - A's buildings there blocked the rider for nothing, user note 2026-12-03
+                                                                                   City 2976 "i seem to be blocked by something ivisible") */(unsigned)I32(r, 0x1c), I32(r, 0x28) >> 8, &clo, &chi) && (hi > chi || lo < clo) && chi - clo > 2 * (I32(r, 0x174) >> 8)) {
             int into = (hi > chi && I32(r, 0xf0) > 0) || (lo < clo && I32(r, 0xf0) < 0);
             I32(r, 0x28) = hi > chi ? chi * 0x100 - I32(r, 0x174) : I32(r, 0x174) + clo * 0x100;
             if (into) { I32(r, 0xf0) = 0;
