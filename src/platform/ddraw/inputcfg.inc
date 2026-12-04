@@ -13,18 +13,18 @@
 static BYTE *g_icBlob, *g_icKeymap;
 __declspec(dllexport) void __stdcall RR_InputSetup(BYTE *blob, BYTE *keymap){ g_icBlob=blob; g_icKeymap=keymap; }
 
-static const int g_icSlot[IC_ROWS] = { 0,1,2,9,3,10,4,5,6,7,8 };                       /* row -> slot of the 22-byte table */
-static const BYTE g_icDefId[IC_ROWS] = { 0x94,0x96,0x93,0x95,0x84,0x81,0x6e,0x85,0x0d,0x20,0x64 };   /* the game's own defaults (key ids) */
-static const int g_icDefVk[IC_ROWS] = { VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_HOME,VK_PRIOR,'N',VK_INSERT,VK_RETURN,VK_SPACE,'D' };
-static const char *const g_icLabel[IC_ROWS] = { "Accelerate","Brake","Turn left","Turn right","Lean 1","Lean 2","Nitro boost","Swing","Kick","Backhand","Dismount" };
-static const COLORREF g_icCol[IC_ROWS] = { RGB(80,200,90),RGB(220,70,60),RGB(70,150,240),RGB(240,160,50),RGB(170,110,230),RGB(220,110,200),RGB(255,230,70),RGB(60,210,210),RGB(240,120,120),RGB(150,200,60),RGB(200,200,200) };
+static const int g_icSlot[IC_ROWS] = { 0,1,2,9,3,10,4,5,6,7,8,-1 };   /* (Block: not in the table) */                       /* row -> slot of the 22-byte table */
+static const BYTE g_icDefId[IC_ROWS] = { 0x94,0x96,0x93,0x95,0x84,0x81,0x6e,0x85,0x0d,0x20,0x64,0 };   /* the game's own defaults (key ids) */
+static const int g_icDefVk[IC_ROWS] = { VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_HOME,VK_PRIOR,'N',VK_INSERT,VK_RETURN,VK_SPACE,'D','B' };
+static const char *const g_icLabel[IC_ROWS] = { "Accelerate","Brake","Turn left","Turn right","Lean 1","Lean 2","Nitro boost","Swing","Kick","Backhand","Dismount","Block" };
+static const COLORREF g_icCol[IC_ROWS] = { RGB(80,200,90),RGB(220,70,60),RGB(70,150,240),RGB(240,160,50),RGB(170,110,230),RGB(220,110,200),RGB(255,230,70),RGB(60,210,210),RGB(240,120,120),RGB(150,200,60),RGB(200,200,200),RGB(120,170,255) };
 
 static int IcIdToVk(BYTE id)
 {   int vk, pass; if(!g_icKeymap || !id) return 0;
     for(pass=0;pass<2;pass++) for(vk=1;vk<256;vk++){ int pad=(vk>=0x60 && vk<=0x6f); if(g_icKeymap[vk]==id && (pass==1 || !pad)) return vk; }
     return 0; }
 static int IcActVk(int row)
-{   BYTE id; if(row<0 || row>=IC_ROWS) return 0; if(!g_icBlob || !g_icKeymap) return g_icDefVk[row];
+{   BYTE id; if(row<0 || row>=IC_ROWS) return 0; if(row==IC_BLOCK) return g_icBlockVk; if(!g_icBlob || !g_icKeymap) return g_icDefVk[row];
     id=g_icBlob[g_icSlot[row]*2+1]; return id ? IcIdToVk(id) : 0; }
 
 static const char *IcVkName(int vk, char *buf)
@@ -46,14 +46,18 @@ static void IcSetKey(IcState *s,int row,int vk)
 {   BYTE id; int o; char t[96]; if(!g_icBlob || !g_icKeymap){ IcMsg(s,"Key table not available"); return; }
     id = (vk>0 && vk<256) ? g_icKeymap[vk] : 0;
     if(!id){ IcMsg(s,"That key cannot be used in the game"); return; }
-    for(o=0;o<IC_ROWS;o++) if(o!=row && g_icBlob[g_icSlot[o]*2+1]==id){ g_icBlob[g_icSlot[o]*2+1]=g_icBlob[g_icSlot[row]*2+1]; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; }
+    if(row==IC_BLOCK){   /* Block: its own key; a game control on that key gets Block's old one */
+        for(o=0;o<IC_GAME_ROWS;o++) if(g_icBlob[g_icSlot[o]*2+1]==id){ BYTE oid=g_icKeymap[g_icBlockVk]; if(oid){ g_icBlob[g_icSlot[o]*2+1]=oid; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); } else _snprintf(t,sizeof t,"%s has no key now",g_icLabel[o]), g_icBlob[g_icSlot[o]*2+1]=0; IcMsg(s,t); break; }
+        g_icBlockVk=vk; return; }
+    if(g_icKeymap[g_icBlockVk]==id){ int ov=IcIdToVk(g_icBlob[g_icSlot[row]*2+1]); g_icBlockVk=ov?ov:'B'; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[IC_BLOCK]); IcMsg(s,t); }
+    for(o=0;o<IC_GAME_ROWS;o++) if(o!=row && g_icBlob[g_icSlot[o]*2+1]==id){ g_icBlob[g_icSlot[o]*2+1]=g_icBlob[g_icSlot[row]*2+1]; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; }
     g_icBlob[g_icSlot[row]*2+1]=id; g_icBlob[g_icSlot[row]*2]=0; }
 static void IcSetPad(IcState *s,int row,int pi)
 {   int o; char t[96]; if(pi<0){ g_padAct[row]=-1; return; }
     for(o=0;o<IC_ROWS;o++) if(o!=row && g_padAct[o]==pi){ g_padAct[o]=g_padAct[row]; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; }
     g_padAct[row]=pi; }
 static void IcResetTab(IcState *s)
-{   int i; if(s->tab==0){ if(g_icBlob) for(i=0;i<IC_ROWS;i++){ g_icBlob[g_icSlot[i]*2]=0; g_icBlob[g_icSlot[i]*2+1]=g_icDefId[i]; } }
+{   int i; if(s->tab==0){ if(g_icBlob) for(i=0;i<IC_GAME_ROWS;i++){ g_icBlob[g_icSlot[i]*2]=0; g_icBlob[g_icSlot[i]*2+1]=g_icDefId[i]; } g_icBlockVk=g_icDefVk[IC_BLOCK]; }
     else for(i=0;i<IC_ROWS;i++) g_padAct[i]=g_padActDef[i];
     IcMsg(s,"Defaults restored"); }
 static void IcSave(void)
@@ -88,7 +92,7 @@ static const IcKey g_icKeys[] = {
  {0x6f,"/",202,0,10,10},{0x6a,"*",212,0,10,10},{0x6d,"-",222,0,10,10},{0x67,"7",192,10,10,10},{0x68,"8",202,10,10,10},{0x69,"9",212,10,10,10},{0x6b,"+",222,10,10,20},
  {0x64,"4",192,20,10,10},{0x65,"5",202,20,10,10},{0x66,"6",212,20,10,10},{0x61,"1",192,30,10,10},{0x62,"2",202,30,10,10},{0x63,"3",212,30,10,10},{0x60,"0",192,40,20,10},{0x6e,".",212,40,10,10} };
 
-static int IcRowOfVk(int vk){ int r; if(!g_icBlob || !g_icKeymap || vk<=0 || vk>=256) return -1; for(r=0;r<IC_ROWS;r++){ BYTE id=g_icBlob[g_icSlot[r]*2+1]; if(id && id==g_icKeymap[vk]) return r; } return -1; }
+static int IcRowOfVk(int vk){ int r; if(!g_icBlob || !g_icKeymap || vk<=0 || vk>=256) return -1; if(vk==g_icBlockVk) return IC_BLOCK; for(r=0;r<IC_GAME_ROWS;r++){ BYTE id=g_icBlob[g_icSlot[r]*2+1]; if(id && id==g_icKeymap[vk]) return r; } return -1; }
 
 static void IcDrawKeyboard(HDC dc,int ox,int oy,int unit,int ky,int sel,DWORD now)
 {   int i, selVk=IcActVk(sel>=0&&sel<IC_ROWS?sel:0); HFONT f=CreateFontA(13,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_ARIAL)), old=(HFONT)SelectObject(dc,f);
@@ -210,7 +214,7 @@ static int IcKeyDown(IcState *s,int vk)
     if(vk==VK_ESCAPE) return 1;
     if(vk==VK_UP){ s->sel=(s->sel+IC_SEL_N-1)%IC_SEL_N; return 0; } if(vk==VK_DOWN){ s->sel=(s->sel+1)%IC_SEL_N; return 0; }
     if(vk==VK_TAB || vk==VK_LEFT || vk==VK_RIGHT){ s->tab=!s->tab; return 0; }
-    if(vk==VK_DELETE && s->sel<IC_ROWS){ if(s->tab==0){ if(g_icBlob){ g_icBlob[g_icSlot[s->sel]*2+1]=0; IcSetKey(s,s->sel,g_icDefVk[s->sel]); } } else g_padAct[s->sel]=-1; return 0; }
+    if(vk==VK_DELETE && s->sel<IC_ROWS){ if(s->tab==0){ if(s->sel==IC_BLOCK) IcSetKey(s,IC_BLOCK,g_icDefVk[IC_BLOCK]); else if(g_icBlob){ g_icBlob[g_icSlot[s->sel]*2+1]=0; IcSetKey(s,s->sel,g_icDefVk[s->sel]); } } else g_padAct[s->sel]=-1; return 0; }
     if(vk==VK_RETURN || vk==VK_SPACE){
         if(s->sel==IC_ROWS){ IcResetTab(s); return 0; }
         if(s->sel==IC_ROWS+1) return 1;
@@ -251,6 +255,9 @@ __declspec(dllexport) int __stdcall RR_InputConfig(BYTE *blob, BYTE *keymap)
     if(g_hwnd) InvalidateRect(g_hwnd,NULL,FALSE);
     if(g_primary && !prevModal) Present(g_primary);
     ModalEatClick(); LOG("inputcfg: closed"); return 1; }
+
+/* race\arsenal.c (each race start): the Block row's key (a virtual key) - the controller types it for the pad's Block input */
+__declspec(dllexport) int __stdcall RR_BlockKey(void){ if(!g_ctlIniRead) CtlLoadIni(); return g_icBlockVk; }
 
 /* test hook: RR_TEST_INPUTCFG=1 opens the screen once, 4 s after the start of the time clock, with a built-in table when the game did not give us one */
 static void IcTestHook(void)

@@ -132,7 +132,7 @@ static int FreeKey(int skip)
 {
     static const char keys[] = "HMJKLGBV";
     int i;
-    for (i = 0; keys[i]; i++) if (keys[i] != skip && !(&rec_sndPlayerEngine.tbl_joyBindings[0])[(unsigned char)keys[i]]) return keys[i];
+    for (i = 0; keys[i]; i++) if (keys[i] != skip && keys[i] != g_arsenal.blockKey && !(&rec_sndPlayerEngine.tbl_joyBindings[0])[(unsigned char)keys[i]]) return keys[i];   /* (nor the block key) */
     return skip == 'H' ? 'J' : 'H';
 }
 /* the block / parry key: the first of B, N, V, G, L, K, J, M, H no control and neither item key uses (every race) */
@@ -202,7 +202,7 @@ void rr_ArsenalHud(RrCourseProgress *p)
     p->healAge = g_healT ? (int)(RaceT() + 1 - g_healT) : -1;
     p->scanner = BigGame() && g_scanOn;
     {   unsigned t = RaceT();
-        p->blockKey = g_arsenal.blockKey ? g_arsenal.blockKey : 'B';
+        p->blockKey = g_arsenal.blockKey ? (unsigned char)g_arsenal.blockKey : 'B';
         p->guarding = g_guardHeld;
         p->guardAge = g_guardFxT && t + 1 >= g_guardFxT ? (int)(t + 1 - g_guardFxT) : -1; p->guardKind = g_guardFxKind;
         p->wpnAge = BigGame() && g_wpnEvT && t + 1 >= g_wpnEvT ? (int)(t + 1 - g_wpnEvT) : -1; p->wpnEvent = g_wpnEv; }
@@ -245,9 +245,15 @@ static void RaceBegin(void)
     int i;
     g_bountyOwn = 0; g_bountyDone = 0; g_bountyIn = 0; g_bountyHitT = 0;
     g_arsenal.bigGame = BigGame();
+    {   /* the block key: Configure Input's Block row (the shim's RR_BlockKey; the pad's Block input types it), else the first free one */
+        static int (__stdcall *bk)(void); static int looked; int k = 0;
+        if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; bk = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_BlockKey") : 0; }
+        if (bk) k = bk();
+        g_arsenal.blockKey = (char)(k > 0 && k < 256 ? k : 0);
+    }
     g_arsenal.medKey = (char)FreeKey(0);
     g_arsenal.adrKey = (char)FreeKey(g_arsenal.medKey);
-    g_arsenal.blockKey = (char)GuardKey(g_arsenal.medKey, g_arsenal.adrKey);
+    if (!g_arsenal.blockKey) g_arsenal.blockKey = (char)GuardKey(g_arsenal.medKey, g_arsenal.adrKey);
     g_adrUntil = 0; g_healT = 0; g_scanOn = 0;
     g_wpnEvT = 0; g_wpnEv = 0; g_wpnBroke = 0; g_wpnStolen = 0;
     GuardReset();
@@ -283,6 +289,12 @@ void rr_ArsenalPlayerTick(int self)
     if (start || w != last) { if (w >= 0) { I32(self, 0x1c8) = w; I32(self, 0x1d4) = w; } last = w; lastSelf = self;
         if (BigGame()) { char b[96]; int e = g_arsenal.s.equipped; sprintf(b, "race: player carries %s (class %d, damage %d%%, reach %d)", RraName(&g_arsenal.s, e), w, RraDamage(&g_arsenal.s, e), RraReach(&g_arsenal.s, e)); ArsLog(b); } }
     lastT = t;
+    if (BigGame() && g_arsenal.s.equipped == RRA_SHIELD && !RraBroken(&g_arsenal.s, RRA_SHIELD) && I32(self, 0x1c8) == 1) {
+        /* the Stop Sign is swung only backhanded (user, 2026-12-05: "with the shield ... they both should do the backhand attack"): the swing key
+           (input bit 0x20) is a backhand (0x80) - the attack and its pose, the backhand boost */
+        unsigned *in = (unsigned *)&rec_featureAccum1.g_inputBits;
+        if (*in & 0x20) { static int logged; *in = (*in & ~0x20u) | 0x80; if (logged < 3) { logged++; ArsLog("race: the Stop Sign's swing made a backhand"); } }
+    }
     GuardTick();
     if (BigGame()) Supplies(self);
 }

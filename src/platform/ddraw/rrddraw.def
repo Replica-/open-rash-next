@@ -38,6 +38,7 @@ RR_HitFx=_RR_HitFx@4
 RR_WeaponFrame=_RR_WeaponFrame@12
 RR_PlayerWeapon=_RR_PlayerWeapon@0
 RR_ArsenalBind=_RR_ArsenalBind@4
+RR_BlockKey=_RR_BlockKey@0
 RR_WeaponShop=_RR_WeaponShop@0
 RR_FramePos=_RR_FramePos@16
 RR_FancyCountdown=_RR_FancyCountdown@0

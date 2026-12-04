@@ -403,13 +403,14 @@ static void ExQuad(float x0,float y0,float x1,float y1,float wd,SDL_FColor c)   
 static void ExDot(float x,float y,float r,SDL_FColor c){ SDL_FRect f; f.x=x-r; f.y=y-r; f.w=r*2; f.h=r*2; SDL_SetRenderDrawColorFloat(g_ren,c.r,c.g,c.b,c.a); SDL_RenderFillRect(g_ren,&f); }
 /* the Big Game item HUD (race\arsenal.c through RR_GpuCourseProgress), top left of the window: the bounty, medikits, adrenaline, nitro, the police
    scanner - lines of the debug font, scaled with the window height, on a dark plate */
+static const char *IcVkName(int vk, char *buf);   /* (inputcfg.inc: a key's name) */
 static void GpuItemHud(int w,int h)
 {   char ln[11][48]; SDL_Color col[11]; int n=0, i, mw=0; float s=h/400.0f; SDL_FRect bg; const RrCourseProgress *p=&g_cmProg; (void)w;
     if(!g_cmHaveProg || (p->medikits<0 && !p->blockKey)) return;
     if(s<1) s=1;
     if(p->blockKey){   /* the guard (every race): the key, bright while held; a turned blow flashes */
         if(p->guardAge>=0 && p->guardAge<(p->guardKind==2?45:24)){ strcpy(ln[n],p->guardKind==2?"PARRY!":"BLOCKED"); col[n]=p->guardKind==2?(SDL_Color){255,(Uint8)((p->guardAge/3)&1?255:200),90,255}:(SDL_Color){200,210,230,255}; n++; }
-        else { _snprintf(ln[n],48,"BLOCK [%c]",(char)p->blockKey); col[n]=p->guarding?(SDL_Color){255,255,255,255}:(SDL_Color){140,150,170,255}; n++; } }
+        else { char kn[24]; IcVkName(p->blockKey,kn); CharUpperA(kn); _snprintf(ln[n],48,"BLOCK [%s]",kn); col[n]=p->guarding?(SDL_Color){255,255,255,255}:(SDL_Color){140,150,170,255}; n++; } }
     if(p->medikits<0) goto draw;
     if(p->target>=0){ _snprintf(ln[n],48,p->targetDone?"%s: DONE":"GET %s",p->targetName); CharUpperA(ln[n]); col[n]=p->targetDone?(SDL_Color){120,235,120,255}:(SDL_Color){255,70,60,255}; n++; }
     _snprintf(ln[n],48,"MEDIKIT %d [%c]",p->medikits,(char)p->medKey); col[n]=(SDL_Color){150,220,255,255}; n++;

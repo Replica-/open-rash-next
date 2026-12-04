@@ -21,16 +21,18 @@ static const char *g_ctlName[CB_N] = { "DPAD_UP","DPAD_DOWN","DPAD_LEFT","DPAD_R
 static int g_ctlVk[CB_N] = { 38,40,37,39, 13,27, 0,0, 0,0, 13,27,32,0x64, 40,38, 38,40,37,39 };   /* menu defaults: pad = arrows, A/Start = Enter, B/Back = Esc, X = Space, Y = NumPad4, RT = up, LT = down */
 
 /* ---- game actions that a pad input can be bound to (the rows of the "Configure Input" screen, see inputcfg.inc) ---- */
-enum { IC_ROWS = 11 };
-static const char *const g_icIni[IC_ROWS] = { "ACCELERATE","BRAKE","TURN_LEFT","TURN_RIGHT","LEAN_1","LEAN_2","NITRO","SWING","KICK","BACKHAND","DISMOUNT" };
+enum { IC_ROWS = 12, IC_GAME_ROWS = 11, IC_BLOCK = 11 };   /* rows 0..10: the game's own controls (its 22-byte table); 11: Block - the shim's own (race\arsenal.c's block / parry
+                                                             key, user 2026-12-05 "the block button needs a mapping on the controller page"): its key g_icBlockVk, saved in controller.ini */
+static const char *const g_icIni[IC_ROWS] = { "ACCELERATE","BRAKE","TURN_LEFT","TURN_RIGHT","LEAN_1","LEAN_2","NITRO","SWING","KICK","BACKHAND","DISMOUNT","BLOCK" };
+static int g_icBlockVk = 'B';                 /* the Block row's keyboard key (KEY_BLOCK in controller.ini) */
 /* pad inputs (what the player presses on the controller) */
 enum { PI_A, PI_B, PI_X, PI_Y, PI_LB, PI_RB, PI_LT, PI_RT, PI_DU, PI_DD, PI_DL, PI_DR, PI_SU, PI_SD, PI_SL, PI_SR, PI_RSU, PI_RSD, PI_RSL, PI_RSR, PI_LS, PI_RS, PI_START, PI_BACK, PI_N };
 static const char *const g_piName[PI_N] = { "A","B","X","Y","LB","RB","LT","RT","D-pad Up","D-pad Down","D-pad Left","D-pad Right","Left stick Up","Left stick Down","Left stick Left","Left stick Right",
                                            "Right stick Up","Right stick Down","Right stick Left","Right stick Right","Left stick click","Right stick click","Start","Back" };
 static const char *const g_piIni[PI_N] = { "A","B","X","Y","LB","RB","LT","RT","DPAD_UP","DPAD_DOWN","DPAD_LEFT","DPAD_RIGHT","STICK_UP","STICK_DOWN","STICK_LEFT","STICK_RIGHT",
                                           "RSTICK_UP","RSTICK_DOWN","RSTICK_LEFT","RSTICK_RIGHT","LS","RS","START","BACK" };
-static const int g_padActDef[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS };   /* defaults: RT / LT = gas / brake, left stick = steer, LB / RB = lean left / right, Y = nitro, X = punch (swing), B = kick, A = backhand, left stick click = dismount */
-static int g_padAct[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS };   /* action row -> pad input (-1 = none), edited on the Configure Input screen */
+static const int g_padActDef[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS, PI_RS };   /* (Block: the right stick click) */   /* defaults: RT / LT = gas / brake, left stick = steer, LB / RB = lean left / right, Y = nitro, X = punch (swing), B = kick, A = backhand, left stick click = dismount */
+static int g_padAct[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS, PI_RS };   /* action row -> pad input (-1 = none), edited on the Configure Input screen */
 static const int g_cbToPi[CB_N] = { PI_DU, PI_DD, PI_DL, PI_DR, PI_START, PI_BACK, PI_LS, PI_RS, PI_LB, PI_RB, PI_A, PI_B, PI_X, PI_Y, PI_LT, PI_RT, PI_SU, PI_SD, PI_SL, PI_SR };
 static const WORD g_piMask[PI_N] = { 0x1000,0x2000,0x4000,0x8000,0x0100,0x0200,0,0,0x0001,0x0002,0x0004,0x0008,0,0,0,0,0,0,0,0,0x0040,0x0080,0x0010,0x0020 };
 static int IcActVk(int row);                 /* inputcfg.inc: the keyboard key the player has set for that action (0 = none) */
@@ -49,14 +51,16 @@ static int CtlKeyVk(const char *k)
     if(!k[1] && k[0]>='0' && k[0]<='9') return k[0];
     return KeyVk(k);
 }
+static int g_ctlIniRead;
 static void CtlLoadIni(void)
 {   FILE *f=fopen("controller.ini","r"); char line[200];
-    if(!f) return;
+    g_ctlIniRead=1; if(!f) return;
     while(fgets(line,sizeof line,f)){ char *eq,*k; int i; if(line[0]=='#'||line[0]==';') continue; eq=strchr(line,'='); if(!eq) continue; *eq=0; k=eq+1;
         { char *e=k+strlen(k); while(e>k && (e[-1]=='\n'||e[-1]=='\r'||e[-1]==' '||e[-1]=='\t')) *--e=0; while(*k==' '||*k=='\t') k++; }
         { char *e=line+strlen(line); while(e>line && (e[-1]==' '||e[-1]=='\t')) *--e=0; }
         for(i=0;i<IC_ROWS;i++) if(!_stricmp(line,g_icIni[i])){ int p=-1, j; if(_stricmp(k,"NONE")) for(j=0;j<PI_N;j++) if(!_stricmp(k,g_piIni[j])){ p=j; break; } g_padAct[i]=p; break; }
         if(i<IC_ROWS) continue;
+        if(!_stricmp(line,"KEY_BLOCK")){ int v=CtlKeyVk(k); if(v>0 && v<256) g_icBlockVk=v; continue; }
         for(i=0;i<CB_N;i++) if(!_stricmp(line,g_ctlName[i])){ g_ctlVk[i]=CtlKeyVk(k); break; } }
     fclose(f);
 }
@@ -67,6 +71,7 @@ static void CtlSaveIni(void)
     fputs("# Game controller mapping, written by the Configure Input screen (Restroom). Delete a line to get its default back.\n",f);
     fputs("# Race actions: ACTION=INPUT   (INPUT: A B X Y LB RB LT RT LS RS START BACK DPAD_UP/DOWN/LEFT/RIGHT STICK_UP/DOWN/LEFT/RIGHT RSTICK_UP/DOWN/LEFT/RIGHT NONE)\n",f);
     for(i=0;i<IC_ROWS;i++) fprintf(f,"%s=%s\n",g_icIni[i],g_padAct[i]>=0?g_piIni[g_padAct[i]]:"NONE");
+    fprintf(f,"# The Block key on the keyboard (a decimal virtual-key code)\nKEY_BLOCK=%d\n",g_icBlockVk);
     fputs("# Menu navigation: NAME=KEY (key names or a decimal virtual-key code, NONE)\n",f);
     for(i=0;i<CB_N;i++){ int v=g_ctlVk[i];   /* single digits would read back as the keys 0..9 */
         if(!v) fprintf(f,"%s=NONE\n",g_ctlName[i]); else if(v==8) fprintf(f,"%s=BACK\n",g_ctlName[i]); else if(v==9) fprintf(f,"%s=TAB\n",g_ctlName[i]); else fprintf(f,"%s=%d\n",g_ctlName[i],v); }
