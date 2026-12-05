@@ -84,6 +84,11 @@ typedef struct RrCourseProgress {
     int wpnCond;                            /* the carried weapon's condition, percent (0 = broken; -1 = none: bare knuckles, not a Big Game) */
     int wpnAge, wpnEvent;                   /* race ticks since the last weapon event (-1 = none): 1 broke, 2 stolen, 3 not taken (owned), 4 not taken (two carried) */
     char wpnName[24];                       /* the weapon of the condition / the event */
+    int wpnIdx, brass;                      /* the weapon carried (arsenal_api.h g_rraWeapons; its picture), 1 = brass knuckles */
+    int itemSel;                            /* the item HUD's selection: 0 medikit, 1 adrenaline */
+    int useKey, nextKey;                    /* Use item / Next item keys */
+    int itemNoAge;                          /* race ticks since a Use item found nothing to use (-1 = none) */
+    int nitroPacks, jailCards;              /* the other things on board */
 } RrCourseProgress;
 
 /* True-3D world (analysis\TRUE3D_PROJECT.md M4; game side src\render\world3d_feed.c, shim src\platform\ddraw\world3d.inc).

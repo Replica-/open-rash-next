@@ -1572,6 +1572,7 @@ queue:
             a = (I32(r, 0x100) < -0x1000 || 0x251c < speed) ? 3 : 2;
         else
             a = 2;
+        { int rr_ArsenalWheelie(void); if (r == g_playerRider && rr_ArsenalWheelie()) a = 4; }   /* (the nitro wheelie: the pulling-away pose, race\arsenal.c) */
         AnimModeWithFallback(anim, a);
     }
     if (r == g_playerRider) {

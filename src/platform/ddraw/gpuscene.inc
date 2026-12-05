@@ -361,7 +361,8 @@ __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
     if(HrQuad(q)) return;
     if(!(tx=GpuTexFor(q))) return;
     if(!W3Sprite(q,tx)) GpuEmitQuad(q,tx);
-    else if(q->objKind==RRO_PLAYER && !(q->objFlags&RRQ_SHADOW) && WpClubSprite(q->riderSprite)) WpNunOverlay(q->riderSprite,q->w,q->h); }   /* (the nunchucks: drawn live over him, weapons.inc) */
+    else {
+        if(q->objKind==RRO_PLAYER && !(q->objFlags&RRQ_SHADOW) && WpClubSprite(q->riderSprite)) WpNunOverlay(q->riderSprite,q->w,q->h); } }   /* (the nunchucks: drawn live over him, weapons.inc) */
 
 /* ---------------------------------------------------------------- course map + FPS counter (Video Options, GPU races) */
 /* The course comes from the game at the race start (RR_GpuCourse, src\road\road_build.c): per segment the curve of the road, its width and, on split
@@ -371,7 +372,7 @@ __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
    start is at the bottom and the finish at the top and fitted into a panel on the right of the race view.  Every frame RR_GpuCourseProgress gives the
    riders' distances to the finish line (the game's own values). */
 static int g_w3fork;   /* world3d.inc: 1 = forks off (the left road only), 0 = both roads */
-static float *g_cmX, *g_cmY, *g_cmBX, *g_cmBY; static unsigned char *g_cmSplit; static int g_cmN, g_cmFinish = -1;
+static float *g_cmX, *g_cmY, *g_cmBX, *g_cmBY, g_cmOff[RRC_MAX], g_cmRamp[RRC_MAX]; static unsigned char *g_cmSplit; static int g_cmN, g_cmFinish = -1;
 static RrCourseProgress g_cmProg; static int g_cmHaveProg;
 static int CourseMapWanted(void){ char *e=getenv("RR_COURSE_MAP"); if(e && *e) return *e=='1' && GpuWanted(); return GpuWanted() && g_vid.map; }
 static int FpsWanted(void){ char *e=getenv("RR_FPS"); if(e && *e) return *e=='1'; return g_vid.fps; }
@@ -386,11 +387,16 @@ __declspec(dllexport) void __stdcall RR_GpuCourse(const RrCourseMap *m)
     for(i=0;i<n;i++){ double w=m->width[i]>0?m->width[i]:(wn?wsum/wn:1000.0), seg=w*2.0/1.4;   /* 2 road widths per segment (3 looked too straight against the game), bends x 1.4 (user: still too straightened) */
         h+=m->curve[i]/seg; x+=sin(h); y+=cos(h);
         g_cmX[i]=(float)x; g_cmY[i]=(float)y; g_cmSplit[i]=m->sep[i]>0?1:(m->sep[i]<0?2:0);   /* split road: which side the second carriageway is on */
-        g_cmBX[i]=(float)x; g_cmBY[i]=(float)y; }   /* split roads are drawn as a second line beside the first at draw time (the game's offset integration is made for 33 segments of view and drifts over a long split) */
+        {   /* the fork (user, 2026-12-05 "it should show forks"): the second carriageway at the game's lateral offset from the first (map units: a segment's length
+               = seg lateral units), across the heading - to the right for a positive offset; a road at least 1.5 units out so a narrow split still reads as two */
+            double o=m->sep[i]/seg; g_cmOff[i]=(float)(o<0?-o:o);
+            g_cmBX[i]=(float)x; g_cmBY[i]=(float)y; } }
+    {   int a=-1; for(i=0;i<=n;i++){ int sp=i<n && g_cmSplit[i]; if(sp && a<0) a=i; if(!sp && a>=0){ int k; for(k=a;k<i;k++){ float r=(k-a+1)/10.0f, q=(i-k)/10.0f; g_cmRamp[k]=r<q?(r<1?r:1):(q<1?q:1); } a=-1; } } }   /* (10 segments in, 10 out) */
     g_cmFinish=m->finish>=0 && m->finish<n ? m->finish : n-1;
     ax=g_cmX[g_cmFinish]-g_cmX[0]; ay=g_cmY[g_cmFinish]-g_cmY[0]; ang=(float)atan2(ax,ay); ca=(float)cos(ang); sa=(float)sin(ang);   /* turn start -> finish to point up */
     for(i=0;i<n;i++){ float px=g_cmX[i], py=g_cmY[i]; g_cmX[i]=px*ca-py*sa; g_cmY[i]=px*sa+py*ca; px=g_cmBX[i]; py=g_cmBY[i]; g_cmBX[i]=px*ca-py*sa; g_cmBY[i]=px*sa+py*ca; }
     g_cmN=n; LOG("course map: %d segments, finish at %d",n,g_cmFinish);
+    { int ns=0; float mx=0; for(i=0;i<n;i++) if(m->sep[i]!=0){ ns++; if(fabsf(m->sep[i])>mx) mx=fabsf(m->sep[i]); } LOG("course map: %d split segments, offset up to %.0f",ns,mx); }
     { double sa=0, sabs=0, mx=0, smin=0, smax=0, sl=0; for(i=0;i<n;i++){ double c=m->curve[i]; sa+=c; sabs+=fabs(c); if(fabs(c)>mx) mx=fabs(c); sl+=c; if(sl<smin) smin=sl; if(sl>smax) smax=sl; }
       LOG("course map stats: width avg %.1f, curve sum %.1f, sum|c| %.1f, max|c| %.1f, slope range %.1f..%.1f",wn?wsum/wn:0.0,sa,sabs,mx,smin,smax); } }
 __declspec(dllexport) void __stdcall RR_GpuCourseProgress(const RrCourseProgress *p){ if(p){ g_cmProg=*p; g_cmHaveProg=1; } }
@@ -401,72 +407,184 @@ static void ExQuad(float x0,float y0,float x1,float y1,float wd,SDL_FColor c)   
     v[0].position.x=x0+nx; v[0].position.y=y0+ny; v[1].position.x=x1+nx; v[1].position.y=y1+ny; v[2].position.x=x1-nx; v[2].position.y=y1-ny; v[3].position.x=x0-nx; v[3].position.y=y0-ny;
     for(k=0;k<4;k++){ v[k].color=c; v[k].tex_coord.x=v[k].tex_coord.y=0; } SDL_RenderGeometry(g_ren,NULL,v,4,idx,6); }
 static void ExDot(float x,float y,float r,SDL_FColor c){ SDL_FRect f; f.x=x-r; f.y=y-r; f.w=r*2; f.h=r*2; SDL_SetRenderDrawColorFloat(g_ren,c.r,c.g,c.b,c.a); SDL_RenderFillRect(g_ren,&f); }
-/* the Big Game item HUD (race\arsenal.c through RR_GpuCourseProgress), top left of the window: the bounty, medikits, adrenaline, nitro, the police
-   scanner - lines of the debug font, scaled with the window height, on a dark plate */
 static const char *IcVkName(int vk, char *buf);   /* (inputcfg.inc: a key's name) */
-static void GpuItemHud(int w,int h)
-{   char ln[11][48]; SDL_Color col[11]; int n=0, i, mw=0; float s=h/400.0f; SDL_FRect bg; const RrCourseProgress *p=&g_cmProg; (void)w;
-    if(!g_cmHaveProg || (p->medikits<0 && !p->blockKey)) return;
-    if(s<1) s=1;
-    if(p->blockKey){   /* the guard (every race): the key, bright while held; a turned blow flashes */
-        if(p->guardAge>=0 && p->guardAge<(p->guardKind==2?45:24)){ strcpy(ln[n],p->guardKind==2?"PARRY!":"BLOCKED"); col[n]=p->guardKind==2?(SDL_Color){255,(Uint8)((p->guardAge/3)&1?255:200),90,255}:(SDL_Color){200,210,230,255}; n++; }
-        else { char kn[24]; IcVkName(p->blockKey,kn); CharUpperA(kn); _snprintf(ln[n],48,"BLOCK [%s]",kn); col[n]=p->guarding?(SDL_Color){255,255,255,255}:(SDL_Color){140,150,170,255}; n++; } }
-    if(p->medikits<0) goto draw;
-    if(p->target>=0){ _snprintf(ln[n],48,p->targetDone?"%s: DONE":"GET %s",p->targetName); CharUpperA(ln[n]); col[n]=p->targetDone?(SDL_Color){120,235,120,255}:(SDL_Color){255,70,60,255}; n++; }
-    _snprintf(ln[n],48,"MEDIKIT %d [%c]",p->medikits,(char)p->medKey); col[n]=(SDL_Color){150,220,255,255}; n++;
-    if(p->healAge>=0 && p->healAge<60){ strcpy(ln[n],"+HEALTH"); col[n]=(SDL_Color){120,255,120,255}; n++; }
-    if(p->wpnAge>=0 && p->wpnAge<120 && p->wpnEvent>=1 && p->wpnEvent<=4){   /* a weapon event: broke / stolen / not taken (4 s) */
-        static const char *const ev[5]={ "", "%s BROKE!", "STOLE %s", "ALREADY GOT %s", "HANDS FULL" };
-        _snprintf(ln[n],48,ev[p->wpnEvent],p->wpnName); CharUpperA(ln[n]);
-        col[n]=p->wpnEvent==1?(SDL_Color){255,(Uint8)((p->wpnAge/4)&1?90:40),60,255}:p->wpnEvent==2?(SDL_Color){255,220,90,255}:(SDL_Color){200,200,210,255}; n++; }
-    if(p->wpnCond==0 && !(p->wpnAge>=0 && p->wpnAge<120)){ _snprintf(ln[n],48,"%s BROKEN",p->wpnName); CharUpperA(ln[n]); col[n]=(SDL_Color){190,90,80,255}; n++; }   /* (fists until mended) */
-    if(p->wpnCond>0){ _snprintf(ln[n],48,"%s %d%%",p->wpnName,p->wpnCond); CharUpperA(ln[n]); col[n]=p->wpnCond>50?(SDL_Color){200,230,200,255}:p->wpnCond>20?(SDL_Color){255,210,90,255}:(SDL_Color){255,(Uint8)((GetTickCount()/250)&1?110:60),60,255}; n++; }
-    if(p->adrLeft>0){ _snprintf(ln[n],48,"ADRENALINE %ds",(p->adrLeft+29)/30); col[n]=(SDL_Color){255,(Uint8)((GetTickCount()/200)&1?220:120),60,255}; n++; }
-    else if(p->adrenaline>0){ _snprintf(ln[n],48,"ADRENALINE %d [%c]",p->adrenaline,(char)p->adrKey); col[n]=(SDL_Color){255,200,90,255}; n++; }
-    if(p->nitro>=0){ _snprintf(ln[n],48,"NITRO %d",p->nitro); col[n]=(SDL_Color){120,200,255,255}; n++; }
-    if(p->scanner){ if(p->cop>=0 && p->cop<p->nRivals){ float d=(p->rival[p->cop]-p->player)*256.0f/85600.0f; _snprintf(ln[n],48,"COP %.1fmi %s",d<0?-d:d,d<0?"AHEAD":"BEHIND"); } else strcpy(ln[n],"SCANNER: NO COPS"); col[n]=(SDL_Color){180,180,255,255}; n++; }
-draw:
-    for(i=0;i<n;i++){ ln[i][47]=0; if((int)strlen(ln[i])>mw) mw=(int)strlen(ln[i]); }
-    bg.x=6; bg.y=6; bg.w=(mw*8+10)*s; bg.h=(n*11+6)*s; SDL_SetRenderDrawColor(g_ren,10,12,24,150); SDL_RenderFillRect(g_ren,&bg);
-    SDL_SetRenderScale(g_ren,s,s);
-    for(i=0;i<n;i++){ SDL_SetRenderDrawColor(g_ren,col[i].r,col[i].g,col[i].b,255); SDL_RenderDebugText(g_ren,6/s+5,6/s+4+i*11,ln[i]); }
-    SDL_SetRenderScale(g_ren,1,1); SDL_SetRenderDrawColor(g_ren,255,255,255,255); }
+/* (Configure Input's own rows, controller.inc: 11 Block, 12 Use item, 13 Next item, 14 Medikit, 15 Adrenaline) */
+/* ---- HUD lettering: GDI text (the dash's Impact) made into textures, kept in a small cache (the item HUD, the course map) ---- */
+typedef struct HudTx { SDL_Texture *t; char s[48]; int px, w, h, font; DWORD used; } HudTx;
+static HudTx g_hudTx[96];
+static SDL_Texture *HudTextTex(const char *str, int px, int font, int *tw, int *th)   /* white letters, alpha = coverage (colour them with SDL_SetTextureColorMod) */
+{   int i, k = -1, W, H, x, y; DWORD now = GetTickCount(), oldest = 0xffffffffu; HDC dc; HBITMAP bm, ob; HFONT f, of; BITMAPINFO bi; DWORD *bits; SIZE sz;
+    for (i = 0; i < 96; i++) if (g_hudTx[i].t && g_hudTx[i].px == px && g_hudTx[i].font == font && !strcmp(g_hudTx[i].s, str)) { g_hudTx[i].used = now; *tw = g_hudTx[i].w; *th = g_hudTx[i].h; return g_hudTx[i].t; }
+    for (i = 0; i < 96; i++) { if (!g_hudTx[i].t) { k = i; break; } if (g_hudTx[i].used < oldest) { oldest = g_hudTx[i].used; k = i; } }
+    if (g_hudTx[k].t) { SDL_DestroyTexture(g_hudTx[k].t); g_hudTx[k].t = NULL; }
+    dc = CreateCompatibleDC(NULL); if (!dc) return NULL;
+    f = CreateFontA(-px, 0, 0, 0, font == RR_FONT_IMPACT ? FW_NORMAL : FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, RrFont(font)); of = (HFONT)SelectObject(dc, f);
+    GetTextExtentPoint32A(dc, str, (int)strlen(str), &sz); W = sz.cx + 4; H = sz.cy + 2; if (W < 1) W = 1; if (H < 1) H = 1;
+    memset(&bi, 0, sizeof bi); bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    if (!bm) { SelectObject(dc, of); DeleteObject(f); DeleteDC(dc); return NULL; }
+    ob = (HBITMAP)SelectObject(dc, bm); memset(bits, 0, (size_t)W * H * 4);
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255, 255, 255)); TextOutA(dc, 2, 1, str, (int)strlen(str)); GdiFlush();
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) { DWORD c = bits[y * W + x]; DWORD a = ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) / 3; bits[y * W + x] = (a << 24) | 0xffffff; }
+    g_hudTx[k].t = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, W, H);
+    if (g_hudTx[k].t) { SDL_UpdateTexture(g_hudTx[k].t, NULL, bits, W * 4); SDL_SetTextureBlendMode(g_hudTx[k].t, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(g_hudTx[k].t, SDL_SCALEMODE_LINEAR); }
+    SelectObject(dc, ob); DeleteObject(bm); SelectObject(dc, of); DeleteObject(f); DeleteDC(dc);
+    lstrcpynA(g_hudTx[k].s, str, sizeof g_hudTx[k].s); g_hudTx[k].px = px; g_hudTx[k].font = font; g_hudTx[k].w = W; g_hudTx[k].h = H; g_hudTx[k].used = now;
+    *tw = W; *th = H; return g_hudTx[k].t; }
+/* text at (x, y) (al: 0 left, 1 centre, 2 right), px tall, with a dark drop shadow; returns its width */
+static float HudText(float x, float y, const char *str, int px, int font, SDL_Color c, int al)
+{   int tw, th; SDL_FRect r; SDL_Texture *t;
+    if (!str || !*str || px < 4) return 0;
+    if (!(t = HudTextTex(str, px, font, &tw, &th))) return 0;
+    r.w = (float)tw; r.h = (float)th; r.x = al == 1 ? x - tw / 2.0f : al == 2 ? x - tw : x; r.y = y;
+    SDL_SetTextureColorMod(t, 0, 0, 0); SDL_SetTextureAlphaMod(t, (Uint8)(c.a * 3 / 4)); { SDL_FRect s = r; s.x += px / 14.0f + 1; s.y += px / 14.0f + 1; SDL_RenderTexture(g_ren, t, NULL, &s); }
+    SDL_SetTextureColorMod(t, c.r, c.g, c.b); SDL_SetTextureAlphaMod(t, c.a); SDL_RenderTexture(g_ren, t, NULL, &r);
+    return (float)tw; }
+/* a rounded HUD plate: dark glass, a thin light rim (the dash's chrome) */
+static void HudPlate(float x, float y, float w, float h, float rad, SDL_FColor fill, SDL_FColor rim)
+{   SDL_Vertex v[64]; int idx[64 * 3], n = 0, ni = 0, k, c; float cx[4] = { x + w - rad, x + rad, x + rad, x + w - rad }, cy[4] = { y + rad, y + rad, y + h - rad, y + h - rad };
+    if (rad < 1) rad = 1;
+    v[n].position.x = x + w / 2; v[n].position.y = y + h / 2; v[n].color = fill; v[n].tex_coord.x = v[n].tex_coord.y = 0; n++;
+    for (c = 0; c < 4; c++) for (k = 0; k <= 6; k++) { float a = (c * 90 + k * 15) * 3.14159265f / 180; v[n].position.x = cx[c] + cosf(a) * rad; v[n].position.y = cy[c] - sinf(a) * rad; v[n].color = fill; v[n].tex_coord.x = v[n].tex_coord.y = 0; n++; }
+    for (k = 1; k < n; k++) { idx[ni++] = 0; idx[ni++] = k; idx[ni++] = k + 1 < n ? k + 1 : 1; }
+    SDL_RenderGeometry(g_ren, NULL, v, n, idx, ni);
+    for (k = 1; k < n; k++) { int j = k + 1 < n ? k + 1 : 1; ExQuad(v[k].position.x, v[k].position.y, v[j].position.x, v[j].position.y, 1.2f, rim); } }
+/* the shop's picture of an item (data\mod\shop\<key>.png) as a texture, kept */
+static SDL_Texture *HudPic(const char *key, int *w, int *h)
+{   static struct { char k[24]; SDL_Texture *t; int w, h; } c[24]; static int n; int i; char p[MAX_PATH]; SDL_Surface *s;
+    for (i = 0; i < n; i++) if (!strcmp(c[i].k, key)) { *w = c[i].w; *h = c[i].h; return c[i].t; }
+    if (n >= 24) return NULL;
+    lstrcpynA(c[n].k, key, sizeof c[n].k); c[n].t = NULL; c[n].w = c[n].h = 1;
+    _snprintf(p, sizeof p, "mod\\shop\\%s.png", key); p[sizeof p - 1] = 0;
+    if ((s = SDL_LoadPNG(p)) != NULL) { c[n].t = SDL_CreateTextureFromSurface(g_ren, s); c[n].w = s->w; c[n].h = s->h; SDL_DestroySurface(s);
+        if (c[n].t) { SDL_SetTextureBlendMode(c[n].t, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(c[n].t, SDL_SCALEMODE_LINEAR); } }
+    *w = c[n].w; *h = c[n].h; return c[n++].t; }
+static void IcHudLabel(int r, char *b, int n);   /* (inputcfg.inc: what to press for Configure Input row r - the pad's input or the key) */
+/* one item tile: the picture fitted in a square of side T at (x, y), dimmed when there are none; a count bottom right, the key / pad input top left */
+static void HudTile(float x, float y, float T, const char *key, int count, int sel, int row, float shake, int dim)
+{   int pw, ph; SDL_Texture *t = HudPic(key, &pw, &ph); SDL_FRect r; float f; char b[24];
+    x += shake;
+    HudPlate(x, y, T, T, T * 0.16f, sel ? (SDL_FColor){ 0.30f, 0.24f, 0.05f, 0.80f } : (SDL_FColor){ 0.04f, 0.05f, 0.10f, 0.62f },
+             sel ? (SDL_FColor){ 1, 0.85f, 0.25f, 1 } : (SDL_FColor){ 0.62f, 0.64f, 0.72f, 0.75f });
+    if (t) { f = (T * 0.80f) / (pw > ph ? pw : ph); r.w = pw * f; r.h = ph * f; r.x = x + (T - r.w) / 2; r.y = y + (T - r.h) / 2;
+        SDL_SetTextureColorMod(t, dim ? 110 : 255, dim ? 110 : 255, dim ? 120 : 255); SDL_SetTextureAlphaMod(t, dim ? 150 : 255); SDL_RenderTexture(g_ren, t, NULL, &r); }
+    if (count >= 0) { _snprintf(b, sizeof b, "%d", count); b[sizeof b - 1] = 0; HudText(x + T - T * 0.06f, y + T - T * 0.42f, b, (int)(T * 0.36f), RR_FONT_IMPACT, count ? (SDL_Color){ 255, 255, 255, 255 } : (SDL_Color){ 160, 160, 170, 220 }, 2); }
+    if (row >= 0) { IcHudLabel(row, b, sizeof b); HudText(x + T * 0.07f, y + T * 0.02f, b, (int)(T * 0.22f), RR_FONT_ARIAL, (SDL_Color){ 190, 215, 255, 230 }, 0); } }
+/* the Big Game item HUD (race\arsenal.c through RR_GpuCourseProgress), top left of the window (user, 2026-12-05 "introduce a hud top left corner which has items
+   listed there with their actual pictures"): a row of tiles - the weapon carried (its condition), medikits, adrenaline, nitro, jail cards, the scanner - the
+   selected one (Use item) framed in gold with the Use item / Next item inputs under it; below, the race's messages (block, parry, the bounty, the scanner) */
+static void GpuItemHud(int w, int h)
+{   const RrCourseProgress *p = &g_cmProg; float s = h / 480.0f, T, x, y, gap, ty; char b[64], k1[16], k2[16]; int n = 0, big; DWORD now = GetTickCount();
+    SDL_Color yel = { 255, 220, 70, 255 }, wht = { 240, 240, 245, 255 }, red = { 255, 80, 60, 255 }, grn = { 120, 240, 120, 255 }, blu = { 160, 190, 255, 255 }, gry = { 170, 175, 190, 230 };
+    (void)w;
+    if (!g_cmHaveProg || (p->medikits < 0 && !p->blockKey)) return;
+    if (s < 0.75f) s = 0.75f;
+    big = p->medikits >= 0;   /* (a Big Game: the items; any race: the block line) */
+    T = 46 * s; gap = 6 * s; x = 10 * s; y = 10 * s;
+    if (big) {
+        float x0 = x;
+        {   /* the weapon: its picture, the condition under it; bare knuckles: the fist */
+            static const char *const key[RRA_N] = { "bare_knuckles", "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield" };
+            int wi = p->wpnIdx >= 0 && p->wpnIdx < RRA_N ? p->wpnIdx : 0, broken = p->wpnCond == 0;
+            HudTile(x, y, T, wi == 0 && p->brass ? "brass_knuckles" : key[wi], -1, 0, -1, 0, broken);
+            if (p->wpnCond > 0) { SDL_FColor c = p->wpnCond > 50 ? (SDL_FColor){ 0.35f, 0.9f, 0.4f, 1 } : p->wpnCond > 20 ? (SDL_FColor){ 1, 0.8f, 0.2f, 1 } : (SDL_FColor){ 1, 0.25f, 0.2f, (now / 250) & 1 ? 1.0f : 0.5f };
+                ExQuad(x + T * 0.12f, y + T * 0.9f, x + T * 0.88f, y + T * 0.9f, 3.0f * s, (SDL_FColor){ 0, 0, 0, 0.7f });
+                ExQuad(x + T * 0.12f, y + T * 0.9f, x + T * (0.12f + 0.76f * p->wpnCond / 100.0f), y + T * 0.9f, 2.2f * s, c); }
+            if (broken) { ExQuad(x + T * 0.2f, y + T * 0.2f, x + T * 0.8f, y + T * 0.8f, 3 * s, (SDL_FColor){ 1, 0.2f, 0.15f, 0.9f }); ExQuad(x + T * 0.8f, y + T * 0.2f, x + T * 0.2f, y + T * 0.8f, 3 * s, (SDL_FColor){ 1, 0.2f, 0.15f, 0.9f }); }
+            x += T + gap * 2; }
+        {   /* medikit, adrenaline: the selectable ones */
+            float sh = p->itemNoAge >= 0 && p->itemNoAge < 12 ? (float)((p->itemNoAge & 2) ? 3 : -3) * s : 0;
+            HudTile(x, y, T, "medikit", p->medikits, p->itemSel == 0, 14, p->itemSel == 0 ? sh : 0, p->medikits <= 0);
+            if (p->healAge >= 0 && p->healAge < 45) HudPlate(x, y, T, T, T * 0.16f, (SDL_FColor){ 0.3f, 1, 0.4f, 0.35f * (1 - p->healAge / 45.0f) }, (SDL_FColor){ 0.4f, 1, 0.5f, 1 });
+            x += T + gap;
+            HudTile(x, y, T, "adrenaline_shot", p->adrenaline, p->itemSel == 1, 15, p->itemSel == 1 ? sh : 0, p->adrenaline <= 0 && p->adrLeft <= 0);
+            if (p->adrLeft > 0) {   /* the shot running: a draining bar, the seconds */
+                float f = p->adrLeft / (float)RRA_ADREN_TICKS; HudPlate(x, y + T * (1 - f), T, T * f, 2, (SDL_FColor){ 1, 0.55f, 0.1f, (now / 200) & 1 ? 0.35f : 0.22f }, (SDL_FColor){ 1, 0.6f, 0.1f, 0 });
+                _snprintf(b, sizeof b, "%ds", (p->adrLeft + 29) / 30); b[sizeof b - 1] = 0; HudText(x + T / 2, y + T * 0.30f, b, (int)(T * 0.40f), RR_FONT_IMPACT, yel, 1); }
+            {   /* under the two: Use item / Next item */
+                IcHudLabel(12, k1, sizeof k1); IcHudLabel(13, k2, sizeof k2);
+                _snprintf(b, sizeof b, "USE %s   NEXT %s", k1, k2); b[sizeof b - 1] = 0;
+                HudText(x - T - gap, y + T + 2 * s, b, (int)(11 * s), RR_FONT_ARIAL, gry, 0); }
+            x += T + gap * 2; }
+        if (p->nitro >= 0) { HudTile(x, y, T, "nitro_pack", p->nitro, 0, -1, 0, p->nitro <= 0); x += T + gap; }
+        if (p->jailCards > 0) { HudTile(x, y, T, "jail_card", p->jailCards, 0, -1, 0, 0); x += T + gap; }
+        if (p->scanner) { HudTile(x, y, T, "police_scanner", -1, 0, -1, 0, 0); x += T + gap; }
+        (void)x0;
+        ty = y + T + 16 * s; }
+    else ty = y;
+    /* the messages, one a line */
+    {   int px = (int)(17 * s); float lh = px * 1.05f;
+#define LINE(str, col) do { HudText(x0l, ty + n * lh, (str), px, RR_FONT_IMPACT, (col), 0); n++; } while (0)
+        float x0l = 10 * s;
+        if (p->blockKey) {
+            if (p->guardAge >= 0 && p->guardAge < (p->guardKind == 2 ? 45 : 24)) LINE(p->guardKind == 2 ? "PARRY!" : "BLOCKED", p->guardKind == 2 ? ((p->guardAge / 3) & 1 ? yel : wht) : wht);
+            else { IcHudLabel(11, k1, sizeof k1); _snprintf(b, sizeof b, "BLOCK  %s", k1); b[sizeof b - 1] = 0; LINE(b, p->guarding ? wht : gry); } }
+        if (big) {
+            if (p->target >= 0) { _snprintf(b, sizeof b, p->targetDone ? "%s: DONE" : "GET %s", p->targetName); b[sizeof b - 1] = 0; CharUpperA(b); LINE(b, p->targetDone ? grn : red); }
+            if (p->healAge >= 0 && p->healAge < 60) LINE("+HEALTH", grn);
+            if (p->wpnAge >= 0 && p->wpnAge < 120 && p->wpnEvent >= 1 && p->wpnEvent <= 4) {
+                static const char *const ev[5] = { "", "%s BROKE!", "STOLE %s", "ALREADY GOT %s", "HANDS FULL" };
+                _snprintf(b, sizeof b, ev[p->wpnEvent], p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); LINE(b, p->wpnEvent == 1 ? ((p->wpnAge / 4) & 1 ? red : wht) : p->wpnEvent == 2 ? yel : wht); }
+            else if (p->wpnCond == 0) { _snprintf(b, sizeof b, "%s BROKEN", p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); { SDL_Color dr = { 200, 100, 90, 255 }; LINE(b, dr); } }
+            if (p->scanner) { if (p->cop >= 0 && p->cop < p->nRivals) { float d = (p->rival[p->cop] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "COP %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); } else strcpy(b, "SCANNER: NO COPS"); b[sizeof b - 1] = 0; LINE(b, blu); } }
+#undef LINE
+    }
+    SDL_SetRenderDrawColor(g_ren, 255, 255, 255, 255); }
 static void W3GrPanel(int w, int h);   /* (world3d.inc: the F10 grass panel) */
 static void GpuDrawExtras(int w,int h)
 {   SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_BLEND);
     GpuItemHud(w,h);
     if(g_cmN>1 && CourseMapWanted()){
-        float pw=w*0.19f*0.7f, ph=135, px=w-pw-10, py=34, minx=1e30f, maxx=-1e30f, miny=1e30f, maxy=-1e30f, sc, ox, oy, pidx; int i, step, last=g_cmN-1;
-        SDL_FRect bg; SDL_FColor road={0.80f,0.80f,0.85f,1}, done={0.35f,0.90f,0.35f,1}, fin={1,0.15f,0.15f,1}, me={1,0.92f,0.1f,1}, them={1,0.45f,0.2f,1};
+        /* the course map (user, 2026-12-05: "make the ingame map abit more accurate (eg. it should show forks) and also reflect the level start and end you are on
+           more accurately ... fit into the racing hud style"): this race only - its start line (segment 0: the map is built from the player's start) to its
+           finish - on a HUD plate; the forks' second road where it runs; a green start line, a chequered finish; the distance to go and the race's length in the
+           dash's lettering */
+        float s=h/480.0f, pw, ph, px, py, minx=1e30f, maxx=-1e30f, miny=1e30f, maxy=-1e30f, sc, ox, oy, pidx, mw, mh; int i, step, last=g_cmFinish>1?g_cmFinish:g_cmN-1, fork=!g_w3fork;
+        SDL_FColor edge={0.02f,0.02f,0.05f,0.85f}, road={0.78f,0.79f,0.84f,1}, done={1.0f,0.62f,0.12f,1}, me={1,0.92f,0.1f,1}, them={0.95f,0.35f,0.25f,1};
+        SDL_Color wht={240,240,245,255}, gry={170,175,190,230};
         char t[64];
-        for(i=0;i<=last;i++){ float xs[2]={g_cmX[i],g_cmBX[i]}, ys[2]={g_cmY[i],g_cmBY[i]}; int k; for(k=0;k<(g_cmSplit[i] && !g_w3fork?2:1);k++){ if(xs[k]<minx)minx=xs[k]; if(xs[k]>maxx)maxx=xs[k]; if(ys[k]<miny)miny=ys[k]; if(ys[k]>maxy)maxy=ys[k]; } }
-        sc=(pw-16)/((maxx-minx)>1?(maxx-minx):1); if((ph-40)/((maxy-miny)>1?(maxy-miny):1)<sc) sc=(ph-40)/((maxy-miny)>1?(maxy-miny):1);
-        ox=px+pw/2-(minx+maxx)/2*sc; oy=py+8+(ph-40)/2+(miny+maxy)/2*sc;   /* y up */
+        if(s<0.75f) s=0.75f; if(last>g_cmN-1) last=g_cmN-1;
+        pw=120*s; ph=170*s; px=w-pw-10*s; py=30*s;
+        for(i=0;i<=last;i++){ float xs[2]={g_cmX[i],g_cmBX[i]}, ys[2]={g_cmY[i],g_cmBY[i]}; int k; for(k=0;k<(g_cmSplit[i] && fork?2:1);k++){ if(xs[k]<minx)minx=xs[k]; if(xs[k]>maxx)maxx=xs[k]; if(ys[k]<miny)miny=ys[k]; if(ys[k]>maxy)maxy=ys[k]; } }
+        mw=pw-18*s; mh=ph-66*s;   /* (the line's room: the plate less its margins and the two text lines under it) */
+        sc=mw/((maxx-minx)>1?(maxx-minx):1); if(mh/((maxy-miny)>1?(maxy-miny):1)<sc) sc=mh/((maxy-miny)>1?(maxy-miny):1);
+        ox=px+pw/2-(minx+maxx)/2*sc; oy=py+12*s+mh/2+(miny+maxy)/2*sc;   /* y up */
 #define MX(v) (ox+(v)*sc)
 #define MY(v) (oy-(v)*sc)
-        bg.x=px; bg.y=py; bg.w=pw; bg.h=ph; SDL_SetRenderDrawColor(g_ren,10,12,24,150); SDL_RenderFillRect(g_ren,&bg);
+        HudPlate(px,py,pw,ph,10*s,(SDL_FColor){0.04f,0.05f,0.10f,0.62f},(SDL_FColor){0.62f,0.64f,0.72f,0.75f});
         pidx = g_cmHaveProg ? g_cmFinish - g_cmProg.player : 0; if(pidx<0) pidx=0; if(pidx>last) pidx=(float)last;
-        step = g_cmN>1200 ? 2 : 1;
-        for(i=0;i+step<=last;i+=step){ SDL_FColor c=(i<pidx)?done:road; int j=i+step;
-            ExQuad(MX(g_cmX[i]),MY(g_cmY[i]),MX(g_cmX[j]),MY(g_cmY[j]),2.2f,c);
-            if(g_cmSplit[i] && g_cmSplit[j] && !g_w3fork){   /* (forks off: no second road on the map either) */ float x0=MX(g_cmX[i]), y0=MY(g_cmY[i]), x1=MX(g_cmX[j]), y1=MY(g_cmY[j]), dx=x1-x0, dy=y1-y0, l=(float)sqrt(dx*dx+dy*dy), sg=g_cmSplit[i]==1?5.0f:-5.0f;
-                if(l>1e-4f) ExQuad(x0-dy/l*sg,y0+dx/l*sg,x1-dy/l*sg,y1+dx/l*sg,1.6f,c); } }   /* split road: the second carriageway 5 px beside the first */
-        {   /* finish line: a bar across the road */
-            int f=g_cmFinish>0?g_cmFinish:1; float dx=g_cmX[f]-g_cmX[f-1], dy=g_cmY[f]-g_cmY[f-1], l=(float)sqrt(dx*dx+dy*dy); if(l<1e-4f){ dx=0; dy=1; l=1; }
-            ExQuad(MX(g_cmX[f])-dy/l*6,MY(g_cmY[f])-dx/l*6,MX(g_cmX[f])+dy/l*6,MY(g_cmY[f])+dx/l*6,3,fin); }
-        if(g_cmHaveProg){ for(i=0;i<g_cmProg.nRivals;i++){ float r=g_cmFinish-g_cmProg.rival[i]; int k; if(r<0||r>last) continue; k=(int)r; ExDot(MX(g_cmX[k]),MY(g_cmY[k]),2.0f,them); }
+        step = last>1200 ? 2 : 1;
+        {   int pass; float bx0=0, by0=0; int have0=0;
+            for(pass=0;pass<2;pass++){ have0=0;   /* a dark edge under, then the road over it: the first carriageway and the fork's second */
+            for(i=0;i+step<=last;i+=step){ int j=i+step; SDL_FColor c=pass?((i<pidx)?done:road):edge; float wd=(pass?2.6f:5.0f)*s, x0=MX(g_cmX[i]), y0=MY(g_cmY[i]), x1=MX(g_cmX[j]), y1=MY(g_cmY[j]);
+                ExQuad(x0,y0,x1,y1,wd,c);
+                if(fork && g_cmSplit[j]){   /* the fork's road: from where it leaves (the ramp) to where it comes back */
+                    float dx=x1-x0, dy=y1-y0, l=(float)sqrt(dx*dx+dy*dy), d=g_cmOff[j]*sc, sg=g_cmSplit[j]==1?1.0f:-1.0f, bx, by;
+                    if(d<6*s) d=6*s; if(d>26*s) d=26*s; d*=g_cmRamp[j]*sg;
+                    if(l>1e-4f){ bx=x1-dy/l*d; by=y1+dx/l*d; if(have0) ExQuad(bx0,by0,bx,by,wd*0.85f,c); else ExQuad(x0,y0,bx,by,wd*0.85f,c); bx0=bx; by0=by; have0=1; } }
+                else if(have0){ ExQuad(bx0,by0,x1,y1,wd*0.85f,c); have0=0; } } } }
+        {   /* the start line: green across the road; the finish: a chequered bar */
+            int f=last>0?last:1, k; float dx=g_cmX[1]-g_cmX[0], dy=g_cmY[1]-g_cmY[0], l=(float)sqrt(dx*dx+dy*dy), L=6*s;
+            if(l<1e-4f){ dx=0; dy=1; l=1; }
+            ExQuad(MX(g_cmX[0])-dy/l*L,MY(g_cmY[0])-dx/l*L,MX(g_cmX[0])+dy/l*L,MY(g_cmY[0])+dx/l*L,3*s,(SDL_FColor){0.25f,0.95f,0.35f,1});
+            dx=g_cmX[f]-g_cmX[f-1]; dy=g_cmY[f]-g_cmY[f-1]; l=(float)sqrt(dx*dx+dy*dy); if(l<1e-4f){ dx=0; dy=1; l=1; }
+            for(k=0;k<6;k++){ float a0=-L+2*L*k/6, a1=-L+2*L*(k+1)/6; SDL_FColor c=(k&1)?(SDL_FColor){0.05f,0.05f,0.05f,1}:(SDL_FColor){1,1,1,1};
+                ExQuad(MX(g_cmX[f])+dy/l*a0,MY(g_cmY[f])+dx/l*a0,MX(g_cmX[f])+dy/l*a1,MY(g_cmY[f])+dx/l*a1,4*s,c); } }
+        if(g_cmHaveProg){ for(i=0;i<g_cmProg.nRivals;i++){ float r=g_cmFinish-g_cmProg.rival[i]; int k; if(r<0||r>last) continue; k=(int)r; ExDot(MX(g_cmX[k]),MY(g_cmY[k]),1.8f*s,them); }
             if(g_cmProg.target>=0 && g_cmProg.target<g_cmProg.nRivals){   /* a Big Game bounty's target (race\arsenal.c): a blinking red ring, grey once taken out */
                 float r=g_cmFinish-g_cmProg.rival[g_cmProg.target]; if(r>=0 && r<=last){ int k=(int)r; float x=MX(g_cmX[k]), y=MY(g_cmY[k]);
                     SDL_FColor ring=g_cmProg.targetDone?(SDL_FColor){0.6f,0.6f,0.65f,1}:(SDL_FColor){1,0.1f,0.1f,(GetTickCount()/300)&1?1.0f:0.55f}, core={0.05f,0.05f,0.08f,1};
-                    ExDot(x,y,5.0f,ring); ExDot(x,y,2.5f,core); ExDot(x,y,1.5f,ring); } }
+                    ExDot(x,y,4.5f*s,ring); ExDot(x,y,2.3f*s,core); ExDot(x,y,1.3f*s,ring); } }
             if(g_cmProg.scanner && g_cmProg.cop>=0 && g_cmProg.cop<g_cmProg.nRivals){   /* a police scanner: the police flashing blue / red */
-                float r=g_cmFinish-g_cmProg.rival[g_cmProg.cop]; if(r>=0 && r<=last){ int k=(int)r; SDL_FColor c=(GetTickCount()/250)&1?(SDL_FColor){0.2f,0.4f,1,1}:(SDL_FColor){1,0.15f,0.15f,1}; ExDot(MX(g_cmX[k]),MY(g_cmY[k]),3.5f,c); } }
-            { int k=(int)pidx; ExDot(MX(g_cmX[k]),MY(g_cmY[k]),3.5f,me); } }
+                float r=g_cmFinish-g_cmProg.rival[g_cmProg.cop]; if(r>=0 && r<=last){ int k=(int)r; SDL_FColor c=(GetTickCount()/250)&1?(SDL_FColor){0.2f,0.4f,1,1}:(SDL_FColor){1,0.15f,0.15f,1}; ExDot(MX(g_cmX[k]),MY(g_cmY[k]),3.0f*s,c); } }
+            { int k=(int)pidx; ExDot(MX(g_cmX[k]),MY(g_cmY[k]),3.6f*s,(SDL_FColor){0,0,0,0.9f}); ExDot(MX(g_cmX[k]),MY(g_cmY[k]),2.6f*s,me); } }
 #undef MX
 #undef MY
-        SDL_SetRenderDrawColor(g_ren,255,255,255,255);
-        if(g_cmHaveProg){ _snprintf(t,sizeof t,"END %.1fmi",g_cmProg.miles>0?g_cmProg.miles:0.0f); t[sizeof t-1]=0; SDL_RenderDebugText(g_ren,px+6,py+ph-26,t); }
-        _snprintf(t,sizeof t,"RACE %.1fmi",g_cmFinish*256.0f/85600.0f); t[sizeof t-1]=0; SDL_SetRenderDrawColor(g_ren,170,170,190,255); SDL_RenderDebugText(g_ren,px+6,py+ph-14,t); }
+        {   /* the distance to go (big) and the race's length */
+            float ml=g_cmHaveProg && g_cmProg.miles>0 ? g_cmProg.miles : (g_cmHaveProg?0.0f:g_cmFinish*256.0f/85600.0f);
+            _snprintf(t,sizeof t,"%.1f MI",ml); t[sizeof t-1]=0; HudText(px+pw/2,py+ph-52*s,t,(int)(22*s),RR_FONT_IMPACT,wht,1);
+            _snprintf(t,sizeof t,"TO GO  -  RACE %.1f MI",g_cmFinish*256.0f/85600.0f); t[sizeof t-1]=0; HudText(px+pw/2,py+ph-24*s,t,(int)(10*s),RR_FONT_ARIAL,gry,1); }
+        SDL_SetRenderDrawColor(g_ren,255,255,255,255); }
     if(FpsWanted()){
         static DWORD t0; static int frames, fps; char t[24]; DWORD now=GetTickCount(); SDL_FRect bg;
         frames++; if(!t0) t0=now; if(now-t0>=500){ fps=(int)(frames*1000/(now-t0)); frames=0; t0=now; }

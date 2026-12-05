@@ -4499,6 +4499,101 @@ static void SamplePchNotes(const char *path)
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     LOG("pchnotes: %d towns, %d side streets", nt, nj);
     if (path) LOG("pchnotes: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, the user's notes of 2026-12-05 (CE_PCHNOTES6 = the path to save to; CE_PN6SKIP bits skip parts - tests): on the course as it is (t5.rrc after CE_PCHNOTES).
+   NOT idempotent (heights are added): run it on t5.rrc.bak_20261205_beforenotes6 */
+static double PchHillH(int k) { double t = k * 0.045, hh = 700 + 550 * sin(t) + 300 * sin(t * 2.7 + 1.3); return hh < 250 ? 250 : hh; }   /* (SampleHillsBehind's height at piece k) */
+static int PchForkSwap(int k0)   /* the fork from k0 on (user, 2026-12-05 "swap and mirror the fork paths please. the beach can only happen on the right fork here"): A (the left
+                                     lanes) takes B's way mirrored - out to the LEFT, inland - and B (the right lanes) A's way along the coast; the beach and the sea on B's right, A's right
+                                     (now between the two) the course's own ground.  The game keeps its lanes (A left, B right); only the ways and the painting change.  Returns the pieces */
+{   int ks = k0, ke, k, nc = 0, n, *na; double ax0, az0, ax1, az1, L = g_c.L, (*T)[2], px, pz; long slope, slope0, slopeE;
+    while (ks < g_c.n && g_c.piece[ks].layout != 2) ks++;
+    for (ke = ks; ke < g_c.n && g_c.piece[ke].layout == 2; ke++) {}
+    if (ks >= g_c.n || ke >= g_c.n || ke - ks < 40) { LOG("pchnotes6: no fork from %d", k0); return 0; }
+    n = ke - ks; T = (double (*)[2])malloc(sizeof(double) * 2 * (n + 8)); na = (int *)malloc(sizeof(int) * n);
+    if (!T || !na) { free(T); free(na); return 0; }
+    C3_Frames(&g_c); C3_FramesB(&g_c); ax0 = g_c.frame[ke].x; az0 = g_c.frame[ke].z;
+    {   long s = 0; for (k = ks; k < ks + 60 && k < ke; k += 6) { int j; for (s = 0, j = ks; j <= k; j++) s += g_c.piece[j].halfB.curve - g_c.piece[j].halfA.curve;
+            LOG("pchnotes6: was piece %d splitX %d splitSlope %d (sum B-A %ld) fit %d", k, g_c.piece[k].splitX, g_c.piece[k].splitSlope, s, g_c.bfit ? g_c.bfit[k] : -1); } }
+    (void)T; (void)px; (void)pz;
+    for (slope = 0, k = 0; k < ks; k++) slope += g_c.piece[k].halfA.curve;
+    slope0 = slope; for (slopeE = slope, k = ks; k < ke; k++) slopeE += g_c.piece[k].halfA.curve;   /* (the slope at the join: kept) */
+    {   /* A's way: its old way plus the editor's own fork sweep (PlanForkDh, flattened and fitted: out and back) to the LEFT, as wide as B's swing was - B's way mirrored
+           in shape - plus two smooth bends (sin, sin 2x of the heading: none at either end) that bring it back onto the join exactly (Newton's method); a turn over the
+           game's limit (90) carried on to the next piece */
+        double maxB = 0, sc = 0, lo = 0, hi = 2.5, cw[2] = { 0, 0 }, ex = 0, ez = 0; int it, sv = g_forkFlat, q; long *sA = (long *)malloc(sizeof(long) * n);
+        if (!sA) { free(T); free(na); return 0; }
+        for (k = ks; k < ke; k++) { const C3Frame *fa = &g_c.frame[k], *fb = &g_c.frameB[k]; double lat = (fb->x - fa->x) * cos(fa->heading) - (fb->z - fa->z) * sin(fa->heading); if (!(g_c.bdead && g_c.bdead[k]) && fabs(lat) > maxB) maxB = fabs(lat); }
+        for (q = 0, slope = slope0; q < n; q++) { slope += g_c.piece[ks + q].halfA.curve; sA[q] = slope; }
+        g_forkFlat = 1; PlanForkFlatFit(n);
+        for (it = 0; it < 50; it++) { double m = 0, y = 0; sc = (lo + hi) / 2;   /* (the sweep's size: its widest point B's widest) */
+            for (q = 0; q < n; q++) { y += L * sin(sc * PlanForkDh(PlanForkPct(q, n)) * 0.1 * 3.14159265358979 / 180); if (fabs(y) > m) m = fabs(y); }
+            if (m > maxB) hi = sc; else lo = sc; }
+#define PCH_SIM(c0, c1, X, Z, NC) { long s_ = slope0; double x_ = g_c.frame[ks].x, z_ = g_c.frame[ks].z; int q_; NC = 0; \
+            for (q_ = 0; q_ < n; q_++) { double t_ = (q_ + 1.0) / n, h_ = -sc * PlanForkDh(PlanForkPct(q_, n)) * 0.1 * 3.14159265358979 / 180 + (c0) * sin(3.14159265358979 * t_) + (c1) * sin(2 * 3.14159265358979 * t_); \
+                long w_ = sA[q_] + (long)floor(h_ * L + 0.5), c_ = w_ - s_; if (q_ == n - 1) c_ = slopeE - s_; \
+                if (c_ > 90) { c_ = 90; NC++; } if (c_ < -90) { c_ = -90; NC++; } na[q_] = (int)c_; s_ += c_; x_ += L * sin((double)s_ / L); z_ += L * cos((double)s_ / L); } \
+            X = x_; Z = z_; }
+        for (it = 0; it < 40; it++) {
+            double J[2][2], r[3][2], dd = 0.002, det, s0, s1, mg; int m, ncx;
+            for (m = 0; m < 3; m++) { double xx, zz; PCH_SIM(cw[0] + (m == 1 ? dd : 0), cw[1] + (m == 2 ? dd : 0), xx, zz, ncx); r[m][0] = xx - ax0; r[m][1] = zz - az0; }
+            ex = r[0][0]; ez = r[0][1];
+            if (sqrt(ex * ex + ez * ez) < 3) break;
+            for (m = 0; m < 2; m++) { J[0][m] = (r[m + 1][0] - ex) / dd; J[1][m] = (r[m + 1][1] - ez) / dd; }
+            det = J[0][0] * J[1][1] - J[0][1] * J[1][0]; if (fabs(det) < 1e-9) break;
+            s0 = (J[1][1] * ex - J[0][1] * ez) / det; s1 = (-J[1][0] * ex + J[0][0] * ez) / det; mg = sqrt(s0 * s0 + s1 * s1);
+            if (mg > 0.15) { s0 *= 0.15 / mg; s1 *= 0.15 / mg; }   /* (damped: 0.15 of a radian a step at most) */
+            cw[0] -= s0; cw[1] -= s1; }
+        {   double xx, zz; PCH_SIM(cw[0], cw[1], xx, zz, nc); ex = xx - ax0; ez = zz - az0; }
+#undef PCH_SIM
+        g_forkFlat = sv; free(sA);
+        LOG("pchnotes6: A's new way: the sweep left %.2f (B's widest %.0f), closing bends %.3f / %.3f rad, %d turns at the limit, off the join by %.0f", sc, maxB, cw[0], cw[1], nc, sqrt(ex * ex + ez * ez)); }
+    for (k = ks; k < ke; k++) { RoadSection *a = &g_c.piece[k].halfA, *b = &g_c.piece[k].halfB; int ca = a->curve;
+        a->curve = na[k - ks]; Derive(a, 0xb8);
+        b->curve = ca; Derive(b, 0xb8);   /* (B: A's old way - its slope off the new A is how far the new A turned away from it) */
+        if (g_ra.ext && k < g_ra.next) { RrcExtra *x = &g_ra.ext[k];   /* (the sea side: A's right painting to B's right, A's right cleared - the course's own ground) */
+#define SWR(f) memcpy(&x->f[1][1], &x->f[0][1], sizeof x->f[0][1]); memset(&x->f[0][1], 0, sizeof x->f[0][1])
+            SWR(band); SWR(bandSet); SWR(cell); SWR(cellSet);
+#undef SWR
+            x->bld[1][1] = x->bld[0][1]; x->bld[0][1] = 0; x->walk[1][1] = x->walk[0][1]; x->walk[0][1] = 0; }
+        BlockSync(k); }
+    for (k = ks; k < ke; k++) { RoadPiece *pc = &g_c.piece[k]; int first = k == ks;   /* (B's place beside A, as the game keeps it - PlanForkFields: a track's own fork has its original's) */
+        pc->splitSlope = (first ? 0 : g_c.piece[k - 1].splitSlope) + pc->halfB.curve - pc->halfA.curve;
+        pc->splitX = first ? 0 : g_c.piece[k - 1].splitX + g_c.piece[k - 1].splitSlope; BlockSync(k); }
+    free(T); free(na);
+    C3_Frames(&g_c); ax1 = g_c.frame[ke].x; az1 = g_c.frame[ke].z;
+    SampleFrames();
+    LOG("pchnotes6: fork %d..%d swapped and mirrored (%d curves at the limit); A at the join moved %.0f (%.0f, %.0f); B nearest A %.0f", ks, ke, nc, sqrt((ax1 - ax0) * (ax1 - ax0) + (az1 - az0) * (az1 - az0)), ax1 - ax0, az1 - az0, SampleForkGap(ks, ke));
+    return ke - ks; }
+static void PchTown(int a, int b)   /* a beach town on a .. b - 1, as SamplePchNotes's */
+{   int n = b - a, j;
+    ClearRange(a, b); SampleBeachSide(a, n, 1, 1); SampleEdges(a, b); SampleHillsBehind(a, n, 0); SamplePaint(3, "BEACH HOUSES", a, n, 0, 0, 2);
+    for (j = a + 14; j + 14 < b; j += 24) { SamplePaint(0, "JUNCTION", j, 2, 0, 0, 6); SampleCells(2, "SIDE STREET", j, 2, 0, 0, 0, 2); SamplePaint(2, "STOP SIGN", j + 2, 1, 0, 0, 0); } }
+static void SamplePchNotes6(const char *path)
+{   static const int town[4][2] = { { 936, 1014 }, { 1014, 1062 }, { 1062, 1274 }, { 1712, 1902 } };
+    int skip = getenv("CE_PN6SKIP") ? atoi(getenv("CE_PN6SKIP")) : 0, t, j, k, nv = 0;
+    if (!g_ra.ext || g_c.n < 1600) { LOG("pchnotes6: no course"); return; }
+    g_noRedraw = 1;
+    if (!(skip & 1)) { PchTown(1014, 1062); LOG("pchnotes6: beach town 1014..1062 (\"turn this stretch into beach please\" - the empty band and the fields between the two towns)"); }
+    if (!(skip & 2)) {   /* the side streets cut a notch in the dunes behind the houses ("is this corrupt? can you fix instances"): a valley eased into the dunes either side of each street */
+        TerrBegin();
+        for (t = 0; t < 4; t++) for (j = town[t][0] + 14; j + 14 < town[t][1]; j += 24) { for (k = j - 6; k < j + 8; k++) if (k >= 0 && k < g_c.n && g_c.piece[k].layout != 2 && TerrRec(k)) {
+                double d = fabs(k + 0.5 - (j + 1.0)) / 7.0, f = d < 1 ? 0.85 * (0.5 + 0.5 * cos(3.14159265358979 * d)) : 0, hh = PchHillH(k);
+                if (f <= 0) continue; VtxAdd(k, 0, 3, -(int)(hh * 0.35 * f)); VtxAdd(k, 0, 4, -(int)(hh * f)); BlockSync(k); }
+            nv++; }
+        TerrEnd(); LOG("pchnotes6: %d side streets given a valley in the dunes", nv); }
+    if (!(skip & 4)) {   /* 939 ("put a wall there of trees please and close the gap"): the dunes behind the first town eased in from 918 - redwoods on them - not a cut face */
+        TerrBegin(); for (k = 918; k < 936; k++) if (g_c.piece[k].layout != 2 && TerrRec(k)) { double e = (k - 918 + 0.5) / 18.0; e = e * e * (3 - 2 * e);
+            VtxAdd(k, 0, 3, (int)(PchHillH(k) * 0.35 * e)); VtxAdd(k, 0, 4, (int)(PchHillH(k) * e)); BlockSync(k); } TerrEnd();
+        SampleCells(2, "REDWOOD", 914, 22, 0, 0, 2, 4); SampleCells(2, "REDWOOD", 936, 10, 0, 0, 3, 4);
+        LOG("pchnotes6: redwoods on the dunes' start 914..946, the dunes eased in over 918..936"); }
+    if (!(skip & 8)) {   /* 1274..1278 ("a texture that naturally goes from sand to grass"): the dunes eased out over 1274..1292, SANDGRASS between the sand and the grass */
+        TerrBegin(); for (k = 1274; k < 1292; k++) if (g_c.piece[k].layout != 2 && TerrRec(k)) { double e = (1292 - k - 0.5) / 18.0; e = e * e * (3 - 2 * e);
+            VtxAdd(k, 0, 3, (int)(PchHillH(k) * 0.35 * e)); VtxAdd(k, 0, 4, (int)(PchHillH(k) * e)); BlockSync(k); } TerrEnd();
+        SampleCells(2, "SANDGRASS", 1268, 12, 0, 0, 1, 4); SampleCells(2, "SANDGRASS", 1280, 6, 0, 0, 3, 4);
+        LOG("pchnotes6: sand to grass 1268..1286 (SANDGRASS), the dunes eased out over 1274..1292"); }
+    if (!(skip & 16)) PchForkSwap(1396);
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    if (path) LOG("pchnotes6: saved as %s: %d", path, SaveRrcTo(path)); }
 /* Pacific Highway (user, 2026-11-28: "For pacific highway I want it to start on the beach please then the rest of the level"): the track's own road, its first stretch after the
    start a beach - the sea on the side the coast drops to further on (its walls of negative height), else the left - the level as long as before (CE_PCH) */
 /* the City's bridge (user, 2026-11-29: "in the city map can you actually put in a part where you have to go over a large bridge and has water on both sides of the bridge ... like san
@@ -5470,6 +5565,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PCH") && g_open) SamplePch(getenv("CE_PCH"));
     if (getenv("CE_CITYBRIDGE2") && g_open) SampleCityBridge2(getenv("CE_CITYBRIDGE2"));   /* (the City's level 4: a cable-stayed bridge, saved there) */
     if (getenv("CE_CITYBRIDGE") && g_open) SampleCityBridge(getenv("CE_CITYBRIDGE"));   /* (the City: a bridge past level 1's finish, saved there) */   /* (Pacific Highway: its start a beach, saved there) */
+    if (getenv("CE_PCHNOTES6") && g_open) SamplePchNotes6(getenv("CE_PCHNOTES6"));   /* (Pacific Highway: the notes of 2026-12-05, saved there) */
     if (getenv("CE_PCHNOTES") && g_open) SamplePchNotes(getenv("CE_PCHNOTES"));   /* (Pacific Highway: the notes of 2026-11-29, saved there) */
     if (getenv("CE_SIERRA5") && g_open) { int k; SampleSierra5(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("sierra5: saved as %s: %d", getenv("CE_SIERRA5"), SaveRrcTo(getenv("CE_SIERRA5"))); }   /* (the notes of 2026-11-30 02:08 on - saved there) */
     if (getenv("CE_SIERRA4") && g_open) { int k; SampleSierra4(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("sierra4: saved as %s: %d", getenv("CE_SIERRA4"), SaveRrcTo(getenv("CE_SIERRA4"))); }   /* (the notes of 2026-11-30 on the saved course - saved there; NOT idempotent) */

@@ -140,6 +140,7 @@ typedef struct RrArsenal {
     char medKey;                            /* the medikit key's letter (decided at each race start: a key no control uses) */
     char adrKey;                            /* the adrenaline key's letter */
     char blockKey;                          /* the block / parry key's letter (every race, not only a Big Game) */
+    char useKey, nextKey;                   /* Use item / Next item (Configure Input) */
 } RrArsenal;
 
 /* the player's strength (percent of the class) and reach (tenths of 0x1000) with weapon w */

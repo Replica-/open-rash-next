@@ -271,7 +271,13 @@ static void WpSignQuad(const W3Spr *like, const WpImg *m, float gx, float gy, fl
     s = &g_w3s[g_w3ns++]; *s = *like;
     for (k = 0; k < 4; k++) { float t = (k == 0 || k == 1) ? 1.0f : -1.0f, w = (k == 0 || k == 3) ? -1.0f : 1.0f;   /* (0 top left, 1 top right, 2 bottom right, 3 bottom left: the top towards the club's tip) */
         s->x[k] = gx + ax * Lw * t + nx * hw * w; s->y[k] = gy + ay * Lw * t + ny * hw * w; s->u[k] = w < 0 ? 0.0f : 1.0f; s->v[k] = t > 0 ? 0.0f : 1.0f; }
-    s->t = tex; s->tx = NULL; s->id = 0; s->oflags = 0; }
+    s->t = tex; s->tx = NULL; s->id = 0; s->oflags = 0;
+    {   /* the club held behind him (the follow-through down his back, the wind-up over the shoulder): the sign is behind the rider, not pasted over his back
+           (user, 2026-12-05 "the shield was all messed up") - the grip within the middle of his picture; out at his side (the strike) it stays in front.
+           (One depth for the rider's polygons: the order in g_w3s decides - the sign goes before his picture) */
+        float x0 = like->x[0], x1 = like->x[0]; int q;
+        for (q = 1; q < 4; q++) { if (like->x[q] < x0) x0 = like->x[q]; if (like->x[q] > x1) x1 = like->x[q]; }
+        if (g_w3ns >= 2 && gx > x0 + (x1 - x0) * 0.22f && gx < x1 - (x1 - x0) * 0.22f) { W3Spr t = g_w3s[g_w3ns - 1]; g_w3s[g_w3ns - 1] = g_w3s[g_w3ns - 2]; g_w3s[g_w3ns - 2] = t; } } }
 static void WpNunOverlay(int spr, int w, int h)
 {   int i, k, sign; float umin, umax, vmin, vmax, gx, gy, tx, ty, L, ang, r; W3Spr like; const float *U, *V;
     if (g_w3ns < 1 || w <= 0 || h <= 0) return;

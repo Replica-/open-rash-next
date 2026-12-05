@@ -39,6 +39,9 @@ static char g_note[400], g_noteTitle[48];   /* a message for the next menu scree
 static int g_bountyOwn, g_bountyDone, g_bountyIn;    /* this race: the target's rider record, taken out, in the race */
 static unsigned g_bountyHitT;           /* race time of the player's last hit on the target (+1; 0 = none) */
 
+static int g_wheelie;                   /* the player's nitro wheelie is on (rr_ArsenalPlayerTick; rider.c shows it) */
+int rr_ArsenalWheelie(void) { return g_wheelie; }
+
 static void ArsLog(const char *t)
 {
     static int on = -1;
@@ -165,31 +168,52 @@ static unsigned RaceT(void) { return (*(unsigned *)&rec_featureAccum1.g_raceTime
 static int Adrenal(void) { return g_adrUntil && RaceT() < g_adrUntil; }
 /* rr_ArsenalPlayerTick: the medikit key (an edge) = one kit, health full again (rider record +0x34 full, +0x38 the cap the regeneration climbs to,
    +0x3c now: the race set-up fills all three the same, RiderPutOnGrid); the adrenaline key = one shot, RRA_ADREN_TICKS of harder hits dealt, softer taken */
+static int g_itemSel;          /* the item HUD's selection: 0 medikit, 1 adrenaline (Use item uses it, Next item moves it) */
+static unsigned g_itemNoT;     /* race time a Use item found nothing to do (+1): the HUD shakes the tile */
+static int UseMedikit(int rec)
+{
+    char b[96];
+    if (!g_arsenal.s.medikits || !rec || I32(rec, 0x3c) >= I32(rec, 0x34)) return 0;
+    sprintf(b, "race: medikit used (health %d of %d)", I32(rec, 0x3c), I32(rec, 0x34)); ArsLog(b);
+    I32(rec, 0x38) = I32(rec, 0x34);
+    I32(rec, 0x3c) = I32(rec, 0x34);
+    g_arsenal.s.medikits--;
+    g_healT = RaceT() + 1;
+    return 1;
+}
+static int UseAdrenaline(void)
+{
+    if (!g_arsenal.s.adrenaline || Adrenal()) return 0;
+    g_adrUntil = RaceT() + RRA_ADREN_TICKS;
+    g_arsenal.s.adrenaline--;
+    ArsLog("race: adrenaline shot");
+    return 1;
+}
 static void Supplies(int self)
 {
-    static int wasM, wasA;
+    static int was[4];
     BYTE keys[256];
-    int dm = 0, da = 0, rec = I32(self, 0x1e0);
-    char b[96];
+    int d[4] = { 0, 0, 0, 0 }, e[4], i, rec = I32(self, 0x1e0);
+    char k4[4];
     {   /* test switch RR_HURT=1: the player's health halved once, 10 s into the race (something for a medikit to mend) */
         static int hurt = -1; char e[4];
         if (hurt < 0) hurt = GetEnvironmentVariableA("RR_HURT", e, sizeof e) > 0;
         if (hurt == 1 && rec && RaceT() > 300) { I32(rec, 0x3c) = I32(rec, 0x38) = I32(rec, 0x34) / 2; hurt = 2; ArsLog("race: RR_HURT: health halved"); }
     }
-    if (GetKeyboardState(keys)) { dm = (keys[(unsigned char)g_arsenal.medKey] & 0x80) != 0; da = (keys[(unsigned char)g_arsenal.adrKey] & 0x80) != 0; }
-    if (dm && !wasM && g_arsenal.s.medikits && rec && I32(rec, 0x3c) < I32(rec, 0x34)) {
-        sprintf(b, "race: medikit used (health %d of %d)", I32(rec, 0x3c), I32(rec, 0x34)); ArsLog(b);
-        I32(rec, 0x38) = I32(rec, 0x34);
-        I32(rec, 0x3c) = I32(rec, 0x34);
-        g_arsenal.s.medikits--;
-        g_healT = RaceT() + 1;
+    /* the keys (Configure Input; the pad's D-pad types them): Medikit, Adrenaline (quick use), Use item, Next item - each on its press */
+    k4[0] = g_arsenal.medKey; k4[1] = g_arsenal.adrKey; k4[2] = g_arsenal.useKey; k4[3] = g_arsenal.nextKey;
+    if (GetKeyboardState(keys)) for (i = 0; i < 4; i++) d[i] = k4[i] && (keys[(unsigned char)k4[i]] & 0x80) != 0;
+    {   /* test switch RR_ITEMTEST=1: at 12 s Next item, at 13 s Use item, at 14 s Medikit (the item keys without a keyboard) */
+        static int it = -1; char e[4]; unsigned t = RaceT();
+        if (it < 0) it = GetEnvironmentVariableA("RR_ITEMTEST", e, sizeof e) > 0;
+        if (it) { if (t >= 360 && t < 364) d[3] = 1; if (t >= 390 && t < 394) d[2] = 1; if (t >= 420 && t < 424) d[0] = 1; }
     }
-    if (da && !wasA && g_arsenal.s.adrenaline && !Adrenal()) {
-        g_adrUntil = RaceT() + RRA_ADREN_TICKS;
-        g_arsenal.s.adrenaline--;
-        ArsLog("race: adrenaline shot");
-    }
-    wasM = dm; wasA = da;
+    for (i = 0; i < 4; i++) { e[i] = d[i] && !was[i]; was[i] = d[i]; }
+    if (e[0]) UseMedikit(rec);
+    if (e[1]) UseAdrenaline();
+    if (e[3]) { g_itemSel ^= 1; ArsLog(g_itemSel ? "race: item: adrenaline picked" : "race: item: medikit picked"); }
+    if (e[2] && !(g_itemSel == 0 ? UseMedikit(rec) : UseAdrenaline())) g_itemNoT = RaceT() + 1;
+    if (g_itemSel == 0 ? !g_arsenal.s.medikits && g_arsenal.s.adrenaline : !g_arsenal.s.adrenaline && !Adrenal() && g_arsenal.s.medikits) g_itemSel ^= 1;   /* (none left: onto the other) */
 }
 /* render\gpu_scene.c (every race frame): the item HUD - what the player has on board (medikits -1 = not a Big Game: no HUD) */
 void rr_ArsenalHud(RrCourseProgress *p)
@@ -201,6 +225,10 @@ void rr_ArsenalHud(RrCourseProgress *p)
     p->adrLeft = Adrenal() ? (int)(g_adrUntil - RaceT()) : 0;
     p->healAge = g_healT ? (int)(RaceT() + 1 - g_healT) : -1;
     p->scanner = BigGame() && g_scanOn;
+    p->itemSel = g_itemSel; p->useKey = (unsigned char)g_arsenal.useKey; p->nextKey = (unsigned char)g_arsenal.nextKey;
+    p->itemNoAge = g_itemNoT ? (int)(RaceT() + 1 - g_itemNoT) : -1;
+    p->nitroPacks = g_arsenal.s.nitroPacks; p->jailCards = g_arsenal.s.jailCards; p->brass = g_arsenal.s.dmgLv[0] > 0;
+    p->wpnIdx = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0;
     {   unsigned t = RaceT();
         p->blockKey = g_arsenal.blockKey ? (unsigned char)g_arsenal.blockKey : 'B';
         p->guarding = g_guardHeld;
@@ -245,21 +273,31 @@ static void RaceBegin(void)
     int i;
     g_bountyOwn = 0; g_bountyDone = 0; g_bountyIn = 0; g_bountyHitT = 0;
     g_arsenal.bigGame = BigGame();
-    {   /* the block key: Configure Input's Block row (the shim's RR_BlockKey; the pad's Block input types it), else the first free one */
-        static int (__stdcall *bk)(void); static int looked; int k = 0;
-        if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; bk = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_BlockKey") : 0; }
-        if (bk) k = bk();
-        g_arsenal.blockKey = (char)(k > 0 && k < 256 ? k : 0);
+    {   /* the keys of Configure Input's own rows (the shim's RR_ItemKey: 0 Block, 1 Use item, 2 Next item, 3 Medikit, 4 Adrenaline - the pad types them), else free ones */
+        static int (__stdcall *ik)(int); static int looked; int k[5] = { 0, 0, 0, 0, 0 }, i;
+        if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; ik = m ? (int (__stdcall *)(int))GetProcAddress(m, "RR_ItemKey") : 0; }
+        for (i = 0; i < 5; i++) { if (ik) k[i] = ik(i); if (k[i] <= 0 || k[i] >= 256) k[i] = 0; }
+        g_arsenal.blockKey = (char)k[0]; g_arsenal.useKey = (char)k[1]; g_arsenal.nextKey = (char)k[2];
+        g_arsenal.medKey = (char)k[3]; g_arsenal.adrKey = (char)k[4];
     }
-    g_arsenal.medKey = (char)FreeKey(0);
-    g_arsenal.adrKey = (char)FreeKey(g_arsenal.medKey);
+    if (!g_arsenal.medKey) g_arsenal.medKey = (char)FreeKey(0);
+    if (!g_arsenal.adrKey) g_arsenal.adrKey = (char)FreeKey(g_arsenal.medKey);
     if (!g_arsenal.blockKey) g_arsenal.blockKey = (char)GuardKey(g_arsenal.medKey, g_arsenal.adrKey);
     g_adrUntil = 0; g_healT = 0; g_scanOn = 0;
-    g_wpnEvT = 0; g_wpnEv = 0; g_wpnBroke = 0; g_wpnStolen = 0;
+    g_wpnEvT = 0; g_wpnEv = 0; g_wpnBroke = 0; g_wpnStolen = 0; g_itemNoT = 0;
+    if (!g_arsenal.s.medikits && g_arsenal.s.adrenaline) g_itemSel = 1; else if (g_arsenal.s.medikits) g_itemSel = 0;
     GuardReset();
     {   /* test switch RR_ARS_WEAPON=<w>: the player owns and carries weapon w from this race on */
         char e[8];
         if (BigGame() && GetEnvironmentVariableA("RR_ARS_WEAPON", e, sizeof e) > 0) { int w = 0, i; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) w = w * 10 + e[i] - '0'; if (w > 0 && w < RRA_N) { g_arsenal.s.owned |= (unsigned short)(1 << w); g_arsenal.s.equipped = (unsigned char)w; } }
+    }
+    {   /* test switch RR_ARS_ITEMS=<medikits>,<adrenaline>,<nitro packs>,<jail cards>,<scanners>: the player holds those from this race on */
+        char e[32], *q = e; int v[5] = { -1, -1, -1, -1, -1 }, i;
+        if (BigGame() && GetEnvironmentVariableA("RR_ARS_ITEMS", e, sizeof e) > 0) {
+            for (i = 0; i < 5 && *q; i++) { v[i] = 0; while (*q >= '0' && *q <= '9') v[i] = v[i] * 10 + *q++ - '0'; if (*q == ',') q++; }
+            if (v[0] >= 0) g_arsenal.s.medikits = (unsigned char)v[0]; if (v[1] >= 0) g_arsenal.s.adrenaline = (unsigned char)v[1]; if (v[2] >= 0) g_arsenal.s.nitroPacks = (unsigned char)v[2];
+            if (v[3] >= 0) g_arsenal.s.jailCards = (unsigned char)v[3]; if (v[4] >= 0) g_arsenal.s.scanners = (unsigned char)v[4];
+            if (!g_arsenal.s.medikits && g_arsenal.s.adrenaline) g_itemSel = 1; }
     }
     if (BigGame() && g_arsenal.s.scanners) { g_arsenal.s.scanners--; g_scanOn = 1; ArsLog("race: police scanner on"); }   /* (one a race) */
     if (!BigGame() || !g_arsenal.s.bountyChar) return;
@@ -289,6 +327,21 @@ void rr_ArsenalPlayerTick(int self)
     if (start || w != last) { if (w >= 0) { I32(self, 0x1c8) = w; I32(self, 0x1d4) = w; } last = w; lastSelf = self;
         if (BigGame()) { char b[96]; int e = g_arsenal.s.equipped; sprintf(b, "race: player carries %s (class %d, damage %d%%, reach %d)", RraName(&g_arsenal.s, e), w, RraDamage(&g_arsenal.s, e), RraReach(&g_arsenal.s, e)); ArsLog(b); } }
     lastT = t;
+    {   /* the nitro wheelie (user, 2026-12-05 "possible to do a wheelie when nitro is used only temporarily or until the player tries to turn?"): a nitro shot
+           (the bike's charges, g_hudFlashCount, one down) lifts the front for up to 2.5 s; steering (input bits 4 / 8) puts it down at once.  The game's
+           own wheelie - its pulling-away pose, animation 4 (rider sprite 41 at the race start: user, "a sprite was already there to handle the wheelie?
+           when you start a race it does a wheelie") - chosen by rider.c while g_wheelie is on.  Every race, every bike with nitro.  Test switch
+           RR_WHEELIE=1: a wheelie every 6 s */
+        static int lastCh, test = -1; static unsigned upT, downT;
+        int ch = rec_hudScoreStep.g_hudFlashCount; unsigned in = (*(unsigned *)&rec_featureAccum1.g_inputBits);
+        if (test < 0) { char e[4]; test = GetEnvironmentVariableA("RR_WHEELIE", e, sizeof e) > 0 && e[0] == '1'; }
+        if (start) upT = downT = 0;
+        else if ((ch < lastCh && ch >= 0) || (test && t > 90 && t % 180 == 0)) { upT = t + 1; downT = t + 75; ArsLog("race: nitro wheelie"); }
+        lastCh = ch;
+        if (upT && (in & 0xc) && t + 1 > upT + 4) { if (downT > t) downT = t; }   /* (a turn: down - after the first few ticks of it) */
+        if (upT && t >= downT) { upT = 0; ArsLog("race: wheelie down"); }
+        g_wheelie = upT != 0;
+    }
     if (BigGame() && g_arsenal.s.equipped == RRA_SHIELD && !RraBroken(&g_arsenal.s, RRA_SHIELD) && I32(self, 0x1c8) == 1) {
         /* the Stop Sign is swung only backhanded (user, 2026-12-05: "with the shield ... they both should do the backhand attack"): the swing key
            (input bit 0x20) is a backhand (0x80) - the attack and its pose, the backhand boost */

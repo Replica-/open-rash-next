@@ -8,7 +8,9 @@ Open Rash Next does not include the game's content (graphics, sounds, music, vid
 
 Every race is drawn as a real 3D world by the graphics card (Direct3D 11), at your window's own resolution, with a long draw distance: the road
 ahead, the hills and the scenery stay visible far into the distance. Widescreen is automatic: in a window or on a screen wider than 4:3 the race
-shows a wider field of view instead of stretching the picture, and a **course map** can be shown beside it. With the widescreen art mod installed
+shows a wider field of view instead of stretching the picture, and a **course map** can be shown beside it: this race's stretch from the green
+start bar to the chequered finish, forks drawn as two roads, the part you have ridden in orange, the rivals and the police as dots, and the
+miles to go. With the widescreen art mod installed
 (see below), the races get **slightly upscaled** sprites and textures, an HD sky and **clouds drifting across it**.
 Gameplay never depends on the view: races play out exactly as in the original.
 
@@ -17,6 +19,41 @@ Gameplay never depends on the view: races play out exactly as in the original.
 ![The Sierra Nevada](docs/screenshots/true3d_sierra.jpg)
 
 ![Napa Valley](docs/screenshots/true3d_napa.jpg)
+
+### The courses
+Every track is one long road raced at every level (each level goes further), rebuilt in the **Course Editor** with new scenery:
+
+- **The Peninsula:** a city start, then miles of **suburbs** - houses with lawns, driveways and picket fences, big street trees, people on the
+  footpaths - then open country, woods and the coast.
+
+![The Peninsula's suburbs](docs/screenshots/true3d_suburbs.jpg)
+
+- **Pacific Highway:** it starts on the beach, and the coast road runs through **beach towns**: a boardwalk, umbrellas and towels on the sand,
+  lifeguard towers, surf, beach houses with sand dunes behind them, side streets with stop signs, palms and gulls. At one fork the inland road
+  swings away over the hills while the other keeps to the beach.
+
+![A Pacific Highway beach town](docs/screenshots/true3d_beach_town.jpg)
+
+- **The City:** two **bridges** over the bay - a red suspension bridge on level 2 and a white cable-stayed bridge on level 4, with lamps along
+  the deck - trams in their own lane, a warehouse district and skyscrapers.
+
+![The suspension bridge](docs/screenshots/true3d_bridge.jpg)
+
+![The cable-stayed bridge](docs/screenshots/true3d_bridge_stayed.jpg)
+
+- **The Sierra Nevada:** redwood forest, lakes and cliffs, and snow higher up the mountain.
+
+## In the race
+
+- **Items:** a HUD in the top left shows what you carry, with its picture: your weapon (with a bar for its condition, or a red X when it is
+  broken), medikits, adrenaline shots, nitro, jail cards and the police scanner. **Use item** uses the selected one and **Next item** picks the
+  next; **Medikit** and **Adrenaline** use one at once. By default they are on the D-pad (Up, Right, Left, Down) and on U, I, H and J.
+- **Weapons wear and break:** every hit wears your weapon down; repair it or sell it at Hurt Hardware. You carry two weapons at most, and a rival
+  who knocks you off can take yours.
+- **Block and parry:** hold **Block** (B, or the right stick's click) to guard against a swing; time it to parry.
+- **Nitro wheelie:** a nitro shot lifts the front wheel for a moment, until you steer.
+
+![The item HUD in a race](docs/screenshots/race_items.jpg)
 
 ## Time of day, weather and lighting
 
@@ -81,13 +118,15 @@ Big Game's hub has Der Panzer Klub, Olley's Skoot-A-Rama, **Hurt Hardware** and 
 ![The Street](docs/screenshots/menu_street.jpg)
 
 ### Hurt Hardware
-A shop for your Big Game rider: weapons and their upgrades (damage, reach, backhand), gear (boots, an armoured vest), supplies (medikits,
-nitro packs, adrenaline shots, police scanners), insurance and charms. Schmooze can also offer you a bounty on another rider.
+A shop for your Big Game rider: weapons and their upgrades (damage, reach, backhand) - with an Exotic counter of pool cue, baseball bat,
+nunchucks, sledgehammer and stop sign - gear (boots, an armoured vest), supplies (medikits, nitro packs, adrenaline shots, jail cards,
+police scanners), insurance and charms. Worn weapons can be repaired and old ones sold. Schmooze can also offer you a bounty on another rider.
 
 ![Hurt Hardware](docs/screenshots/menu_shop.jpg)
 
 ### Restroom
-Load Game, Save Game, New Game, Player Name, Video Options, Game Options, Sound Mix and Configure Input.
+Load Game, Save Game, New Game, Player Name, Video Options, Game Options, Sound Mix and Configure Input (a keyboard page and a controller
+page: every action - steering, attacks, Block, Use item, Next item, Medikit, Adrenaline - can be rebound).
 
 ![Restroom](docs/screenshots/menu_restroom.jpg)
 
