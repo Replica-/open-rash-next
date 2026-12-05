@@ -518,8 +518,10 @@ static void TownPeds(const int *cur, int obj)
     last = ab;
     for (sd = 0; sd < 2; sd++) {
         unsigned h = (unsigned)(ab >> 8) * 2654435761u ^ (unsigned)sd * 0x27d4eb2du ^ 0x51ed270bu; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
-        if (h % (unsigned)rate) continue;
-        if (spot(ab, sd, &lat) <= 0) continue;
+        {   int tk = spot(ab, sd, &lat); if (tk <= 0) continue;
+            if (tk == 3 && rate == TP_RATE) { if (((ab >> 8) + sd) & 1) continue; }   /* (the Peninsula: one every other piece, the sides staggered - more, and evenly spaced, not in clumps;
+                                                                     user, 2026-12-05 "can you add abit more pedistrains space them out abit") */
+            else if (h % (unsigned)rate) continue; }
         for (i = 0; i < TP_Q && s_tq[i].obj; i++) ;
         if (i < TP_Q) { s_tq[i].obj = obj; s_tq[i].pos = pos; s_tq[i].ab = ab; s_tq[i].lat = lat; s_tq[i].h = h; }
         {   static int on = -1, nl; char e[4], t[120]; void (__stdcall *dl)(const char *);

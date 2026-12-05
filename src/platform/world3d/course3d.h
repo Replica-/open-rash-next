@@ -1087,6 +1087,11 @@ static int C3_CabCode(const RxAssets *ra, int k, int h, int side);   /* (below) 
 static void C3_StreetProp1(C3Course *c, int k, int left, double u0, double u1, double h0, double v0, double v1, double g0, int houses, int slot, int nslot);
 static int C3_SpriteNamed(const C3Course *c, RxAssets *ra, const char *name, int *t, int *ax, int *ay, float *unit);   /* (below: a sprite of the course's own sets by name) */
 static void C3_Billboard(C3Course *c, double p, double x, double ground, int t, int ax, int ay, float unit, int mirror, const RxAssets *ra);
+static void C3_BillboardEx(C3Course *c, double p, double x, double ground, int t, int ax, int ay, float unit, int mirror, const RxAssets *ra, int cut);
+static void C3_TreePit(C3Course *c, double p, double x, double half, double g);   /* (below: the City's tree pit, its leaves) */
+static void C3_Leaves(C3Course *c, double p, double x, double half, double g, double curb, unsigned col);
+static unsigned C3_LeafColour(const RxAssets *ra, int t);
+#define C3_RIM 6.0
 static int C3_PropSprite(C3Course *c, double pp, double x, double y, const char *name, int mirror)   /* the course's own sprite `name` standing at (pp, x), ground y: 1, else 0 (none: the
                                                                     caller builds its own) - the Peninsula's street and yard props (user, 2026-12-01 "convert the props more into sprites
                                                                     if they are not already") */
@@ -1140,17 +1145,35 @@ static int C3_CliffTopGreen(C3Course *c, int k, int side, const C3Row *r0, const
     return any; }
 static const char *const k_c3BinSpr[] = { "TRSHBNA", "TRSHBNB", "TRASHA", "TRASHB", NULL }, *const k_c3CairnSpr[] = { "ROCKS", "TRSHBNA", "TRASHA", NULL };
 static void C3_StreetProps(C3Course *c, int k, int left, double u0, double u1, double h0, double v0, double v1, double g0, int houses)   /* (houses: the suburbs - hydrants, lamps, post boxes, bus stops) */
-{   int i, n = houses ? 1 : 3;   /* (a city pavement: up to three a piece - user note 2026-11-29 "put props on the concrete please more props like whats in city") */
-    for (i = 0; i < n; i++) C3_StreetProp1(c, k, left, u0, u1, h0, v0, v1, g0, houses, i, n); }
+{   int i, n = houses || g_c3GroundTrack == 3 ? 1 : 3;   /* (a city pavement: up to three a piece - user note 2026-11-29 "put props on the concrete please more props like whats in city";
+                                                           the Peninsula one - user, 2026-12-05 "too many repeated props please and way too dense with props at the start") */
+    for (i = 0; i < n; i++) C3_StreetProp1(c, k, left, u0, u1, h0, v0, v1, g0, houses, i, n);
+    if (g_c3GroundTrack == 3 && !houses && !c->noGround && !getenv("RR_NOPATHP")) {   /* the Peninsula city's planters (user, 2026-12-05 "these sides look abit empty feels like they need planters"): the game's
+                                                                                       flower box by the kerb about every other piece, half a piece from the piece's other prop */
+        unsigned r = (unsigned)k * 2246822519u ^ (left ? 0x7f4a7c15u : 0x3c6ef372u), q = (unsigned)k * 0x27d4eb2du ^ (left ? 0x165667b1u : 0x85ebca77u); double tp, pp, ui, uo, y, xs, sg = left ? -1 : 1;
+        r ^= r >> 15; r *= 2654435761u; r ^= r >> 13; q ^= q >> 15; q *= 0x9e3779b1u; q ^= q >> 13;
+        if (((k + left) & 1) || q % 100 >= 85) return;   /* (every other piece, the two sides staggered; now and then one missing) */
+        tp = 0.15 + 0.7 * ((r >> 8) % 1000) / 1000.0; tp = tp < 0.5 ? tp + 0.42 : tp - 0.42; pp = k + tp;   /* (the other prop's place, as C3_StreetProp1 picks it: half a piece away) */
+        ui = u0 + (v0 - u0) * tp; uo = u1 + (v1 - u1) * tp; y = h0 + (g0 - h0) * tp;
+        if (fabs(uo - ui) < 140) return;
+        {   int tt, ax, ay; float un; RxAssets *ra = c->skRa; double w = fabs(uo - ui), half = w * 0.184 < 52 ? w * 0.184 : 52;   /* (a tree pit as the City's: C3_PitAtCurb's size and place) */
+            if (!ra || g_c3Editor || half < 15 || !C3_SpriteNamed(c, ra, "TREE", &tt, &ax, &ay, &un)) return;
+            xs = ui + sg * (10 + C3_RIM + half);
+            C3_TreePit(c, pp, xs, half, y); C3_Leaves(c, pp, xs, half, y, ui, C3_LeafColour(ra, tt));
+            C3_BillboardEx(c, pp, xs, y, tt, ax, ay, un, !left, ra, 1); C3_Obst(c, pp, xs, half + C3_RIM); } } }
 static void C3_StreetProp1(C3Course *c, int k, int left, double u0, double u1, double h0, double v0, double v1, double g0, int houses, int slot, int nslot)
 {   unsigned r = (unsigned)k * 2246822519u ^ (left ? 0x7f4a7c15u : 0x3c6ef372u) ^ (unsigned)slot * 0x9e3779b9u; double sg = left ? -1 : 1, pp, t, ui, uo, x, y; int kd;
     {   static int off = -1; if (off < 0) off = getenv("RR_NOPATHP") != NULL; if (off) return; }
     if (c->noGround) return;
     r ^= r >> 15; r *= 2654435761u; r ^= r >> 13;
-    if (r % 100 >= (unsigned)(houses ? 50 : 62)) return;
+    if (r % 100 >= (unsigned)(g_c3GroundTrack == 3 ? (houses ? 35 : 40) : houses ? 50 : 62)) return;   /* (the Peninsula: fewer - user, 2026-12-05) */
     pp = k + (slot + 0.15 + 0.7 * ((r >> 8) % 1000) / 1000.0) / nslot; t = pp - k; ui = u0 + (v0 - u0) * t; uo = u1 + (v1 - u1) * t; y = h0 + (g0 - h0) * t;
     if (fabs(uo - ui) < 140) return;
     x = ui + sg * 55; kd = (int)((r >> 20) % 8); if (houses) { static const int hk[4] = { 0, 3, 6, 7 }; kd = hk[kd & 3]; }
+    if (g_c3GroundTrack == 3) {   /* the Peninsula: never the same kind on two pieces running (a piece's kind steps 3 .. 5 on from the last one's: "too many repeated props") */
+        unsigned q = (unsigned)k * 0x45d9f3bu ^ (left ? 0x2545f491u : 0x6a09e667u); int base = (int)((unsigned)(k / 8) * 2654435761u >> 27) % 8;
+        q ^= q >> 16; kd = (base + 3 * (k % 8) + (int)(q % 3)) % 8;   /* (k % 8 three apart, plus 0..2: two pieces running differ by 1..5, never 0 mod 8) */
+        if (houses) { static const int hk[4] = { 0, 3, 6, 7 }; kd = hk[(base + k) % 4]; } }   /* (the suburbs' four: in turn - hydrant, lamp, post box, bus stop) */
     if (g_c3GroundTrack == 3) {   /* the Peninsula: the game's own pictures (its sets: HYDRNT, NWSRCK, LAMPPST, TRSHBN, BENCH, MAIL, BNCHMUN; PHONE / FLOWRBX for the meter) */
         static const char *const nm[8][2] = { { "HYDRNTA", "HYDRNTB" }, { "PHONE", "FLOWRBX" }, { "NWSRCKA", "NWSRCKB" }, { "LAMPPST", "PRKGLMP" }, { "TRSHBNA", "TRSHBNB" }, { "BENCH", "BENCH" }, { "MAIL", "MAIL" }, { "BNCHMUN", "BNCHMUN" } };
         static const double xo[8] = { 55, 60, 90, 55, 75, 100, 80, 95 }, ob[8] = { 14, 20, 24, 10, 18, 50, 20, 40 };
@@ -3193,7 +3216,7 @@ static double C3_SpriteX(const RoadSection *s, double x)
 /* a tree or bush standing on a city sidewalk (user: "like a normal city would have"): a small tree pit at the curb, the tree moved into it - a square
    of dark soil a little below a raised concrete rim, the rest of the footpath free for the pedestrians.  p = piece position, x = lateral (the pit's
    middle), half = half its side, g = the sidewalk's height there.  Lateral units; along the road p +- size / L */
-#define C3_RIM 6.0     /* the rim's width (a footpath is ~250 units wide, 20 high) */
+/* (C3_RIM 6.0, above:) the rim's width (a footpath is ~250 units wide, 20 high) */
 static void C3_PitTop(C3Course *c, double p0, double p1, double x0, double x1, double y, unsigned rgba)   /* a level quad, facing up */
 {   float a[3], b[3], cc[3], d[3];
     C3_Point(c, p0, x0, y, a); C3_Point(c, p0, x1, y, b); C3_Point(c, p1, x1, y, cc); C3_Point(c, p1, x0, y, d);

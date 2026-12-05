@@ -180,6 +180,37 @@ static int GpuPedVar(const RrGpuQuad *q, int w, int h)
     if (force >= 0) return force <= GP_NVAR ? force : 0;
     r = q->objId * 2654435761u; r ^= r >> 15; r *= 2246822519u; r ^= r >> 13;
     return (r % 10u) < 3u ? 0 : 1 + (int)((r >> 8) % GP_NVAR); }
+/* new pedestrians (user, 2026-12-05 "generate a few new pedestrians please in the old style / sprite style", "put them in the game please"): data\mod\peds\ped<n>.png
+   (made like the originals - analysis\wear\peds\spritify.py: a photo cut out, ~32x68, the originals' colours, a shadow at the feet) drawn in place of a standing pedestrian
+   (GpuPedVar's: 1 in 3 of them, by its record), the picture fitted into the original's texture, bottom aligned.  Test switch RR_NEWPED=<n>: every one ped<n>, 0 = none */
+#define GP_NNEW 8
+static DWORD *g_gpNewPx[GP_NNEW + 1]; static int g_gpNewW[GP_NNEW + 1], g_gpNewH[GP_NNEW + 1], g_gpNewN = -1;
+static void GpuNewPedLoad(void)
+{   int i; g_gpNewN = 0;
+    for (i = 1; i <= GP_NNEW; i++) { char p[MAX_PATH]; SDL_Surface *s, *c; _snprintf(p, sizeof p, "mod\\peds\\ped%d.png", i); p[sizeof p - 1] = 0;
+        if ((s = SDL_LoadPNG(p)) == NULL) break;
+        c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s); if (!c) break;
+        if ((g_gpNewPx[i] = (DWORD *)malloc((size_t)c->w * c->h * 4)) != NULL) { int y; for (y = 0; y < c->h; y++) memcpy(g_gpNewPx[i] + (size_t)y * c->w, (BYTE *)c->pixels + (size_t)y * c->pitch, (size_t)c->w * 4);
+            g_gpNewW[i] = c->w; g_gpNewH[i] = c->h; g_gpNewN = i; }
+        SDL_DestroySurface(c); }
+    LOG("new pedestrians: %d pictures (mod\\peds)", g_gpNewN); }
+static int GpuNewPed(const RrGpuQuad *q, int w, int h)   /* 0, or which new pedestrian this standing pedestrian is drawn as */
+{   unsigned r; static int force = -2;
+    if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || w < 8 || h < w * 1.4) return 0;
+    if (g_gpNewN < 0) GpuNewPedLoad();
+    if (force == -2) { const char *e = getenv("RR_NEWPED"); force = e && *e ? atoi(e) : -1; }
+    if (force >= 0) return force <= g_gpNewN ? force : 0;
+    if (g_gpNewN <= 0) return 0;
+    r = q->objId * 0x9e3779b1u ^ 0x5bd1e995u; r ^= r >> 16; r *= 0x85ebca6bu; r ^= r >> 13;
+    return (r % 3u) ? 0 : 1 + (int)((r >> 8) % (unsigned)g_gpNewN); }
+static void GpuNewPedFit(DWORD *px, int w, int h, int n)   /* the new picture into the texture: as tall as it fits (the shadow at the bottom), centred, nearest */
+{   const DWORD *s = g_gpNewPx[n]; int sw = g_gpNewW[n], sh = g_gpNewH[n], x, y; double f = (double)h / sh;
+    if (!s) return;
+    if (sw * f > w) f = (double)w / sw;
+    {   int dw = (int)(sw * f + 0.5), dh = (int)(sh * f + 0.5), x0 = (w - dw) / 2, y0 = h - dh;
+        memset(px, 0, (size_t)w * h * 4);
+        for (y = 0; y < dh; y++) for (x = 0; x < dw; x++) { int sx = (int)(x / f), sy = (int)(y / f); DWORD p; if (sx >= sw) sx = sw - 1; if (sy >= sh) sy = sh - 1;
+            p = s[(size_t)sy * sw + sx]; if ((p >> 24) >= 128 && x0 + x >= 0 && x0 + x < w && y0 + y >= 0) px[(size_t)(y0 + y) * w + x0 + x] = p | 0xFF000000u; } } }
 static void GpuPedTint(DWORD *px, int w, int h, int var)   /* (below the head - the top fifth: face, hair - the clothes: coloured ones turned to the outfit's hue; dark ones
                                                              coloured too in every other outfit; light grey / white as they are) */
 {   static const float dh[GP_NVAR] = { 0.17f, 0.33f, 0.50f, 0.62f, 0.78f, 0.90f, 0.42f }, dv[GP_NVAR] = { 1.0f, 0.85f, 1.1f, 0.75f, 1.0f, 1.15f, 0.6f }; int i, x, y; float hh, ss, vv;
@@ -211,7 +242,7 @@ static GpuTex *GpuTexFor(const RrGpuQuad *q)
     int wpn=(q->objKind==RRO_PLAYER && WpClubSprite(q->riderSprite))?WpPlayerPic(q->riderSprite):0; if(wpn>0) hs^=0x9e3779b9u*(unsigned)wpn;   /* the player swinging the club: drawn as the chosen weapon (weapons.inc) - a texture of its own per choice */
     int cv=0, cc=0; if(q->objKind==RRO_CAR && q->name[0] && !(q->flags&RRG_SNAP) && HdTexOn() && _strnicmp(q->name,"TAXI",4) && _strnicmp(q->name,"POLICE",6)) GpuCarPick(q->objId,HdCarVariants(q->name),&cv,&cc);
     if(cv) hs^=0x7f4a7c15u*(unsigned)cv; if(cc) hs^=0x5bd1e995u*(unsigned)cc;
-    int pv=GpuPedVar(q,w,h); if(pv) hs^=0x27d4eb2fu*(unsigned)pv;   /* (a pedestrian in another outfit: a texture of its own) */   /* (a traffic car in one of its family's other pictures / another paint: a texture of its own; taxis and police cars keep their livery) */
+    int pn=GpuNewPed(q,w,h), pv=pn?0:GpuPedVar(q,w,h); if(pv) hs^=0x27d4eb2fu*(unsigned)pv; if(pn) hs^=0x2c1b3c6du*(unsigned)pn;   /* (a new pedestrian: GpuNewPed) */   /* (a pedestrian in another outfit: a texture of its own) */   /* (a traffic car in one of its family's other pictures / another paint: a texture of its own; taxis and police cars keep their livery) */
     unsigned k=((((unsigned)(size_t)q->bits[0]>>4)*2654435761u) ^ hs ^ (unsigned)(w*7+h*13+key))%GPU_TEXSLOTS, i; GpuTex *e, *freeSlot=NULL; DWORD *px;
     for(i=0;i<64;i++){ e=&g_gt2[(k+i)%GPU_TEXSLOTS];
         if(!e->bits){ if(!freeSlot) freeSlot=e; break; }
@@ -251,6 +282,7 @@ static GpuTex *GpuTexFor(const RrGpuQuad *q)
         free(rp); }
     if(cc && !e->hd) GpuCarPaint(px,w,h,px,w,h,cc);   /* (no HD picture: the original texture repainted) */
     if(pv) GpuPedTint(px,w,h,pv);   /* (a pedestrian's outfit) */
+    if(pn) GpuNewPedFit(px,w,h,pn);   /* (one of the new pedestrians instead) */
     for(l=0;l<RRG_MAXMIP+4;l++){ DWORD *nx; int nw, nh; e->lv[l]=GpuUpload(px,w,h); e->nl=l+1; if(!e->lv[l] || (w==1 && h==1)) break; nx=GpuHalve(px,w,h,&nw,&nh); free(px); px=nx; w=nw; h=nh; if(!px) break; }
     free(px); return e; }
 
