@@ -185,8 +185,17 @@ static int GpuPedVar(const RrGpuQuad *q, int w, int h)
    (GpuPedVar's: 1 in 3 of them, by its record), the picture fitted into the original's texture, bottom aligned.  Test switch RR_NEWPED=<n>: every one ped<n>, 0 = none */
 #define GP_NNEW 8
 static DWORD *g_gpNewPx[GP_NNEW + 1]; static int g_gpNewW[GP_NNEW + 1], g_gpNewH[GP_NNEW + 1], g_gpNewN = -1;
+static DWORD *g_gpNewHd[GP_NNEW + 1]; static int g_gpNewHdW[GP_NNEW + 1], g_gpNewHdH[GP_NNEW + 1];   /* (mod\peds\hd\ped<n>.png: the same at 4x from the photos, drawn smooth when HD art
+                                                                                                    is on - user, 2026-12-05 "use the up scaled version of the new pedestrians ... dont use the
+                                                                                                    pixelated ones, they dont match the HD textures"; analysis\wear\peds\hdped.py) */
 static void GpuNewPedLoad(void)
 {   int i; g_gpNewN = 0;
+    for (i = 1; i <= GP_NNEW; i++) { char p[MAX_PATH]; SDL_Surface *s, *c; _snprintf(p, sizeof p, "mod\\peds\\hd\\ped%d.png", i); p[sizeof p - 1] = 0;
+        if ((s = SDL_LoadPNG(p)) == NULL) continue;
+        c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s); if (!c) continue;
+        if ((g_gpNewHd[i] = (DWORD *)malloc((size_t)c->w * c->h * 4)) != NULL) { int y; for (y = 0; y < c->h; y++) memcpy(g_gpNewHd[i] + (size_t)y * c->w, (BYTE *)c->pixels + (size_t)y * c->pitch, (size_t)c->w * 4);
+            g_gpNewHdW[i] = c->w; g_gpNewHdH[i] = c->h; }
+        SDL_DestroySurface(c); }
     for (i = 1; i <= GP_NNEW; i++) { char p[MAX_PATH]; SDL_Surface *s, *c; _snprintf(p, sizeof p, "mod\\peds\\ped%d.png", i); p[sizeof p - 1] = 0;
         if ((s = SDL_LoadPNG(p)) == NULL) break;
         c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s); if (!c) break;
@@ -203,8 +212,17 @@ static int GpuNewPed(const RrGpuQuad *q, int w, int h)   /* 0, or which new pede
     if (g_gpNewN <= 0) return 0;
     r = q->objId * 0x9e3779b1u ^ 0x5bd1e995u; r ^= r >> 16; r *= 0x85ebca6bu; r ^= r >> 13;
     return (r % 3u) ? 0 : 1 + (int)((r >> 8) % (unsigned)g_gpNewN); }
-static void GpuNewPedFit(DWORD *px, int w, int h, int n)   /* the new picture into the texture: as tall as it fits (the shadow at the bottom), centred, nearest */
+static void GpuNewPedFit(DWORD *px, int w, int h, int n, int hd)   /* the new picture into the texture: as tall as it fits (the shadow at the bottom), centred, nearest - with
+                                                                       HD art (hd: the texture is the 4x one) the 4x picture, each texel the mean of the picture's under it */
 {   const DWORD *s = g_gpNewPx[n]; int sw = g_gpNewW[n], sh = g_gpNewH[n], x, y; double f = (double)h / sh;
+    if (hd && g_gpNewHd[n]) { const DWORD *q = g_gpNewHd[n]; int qw = g_gpNewHdW[n], qh = g_gpNewHdH[n], dw, dh, x0, y0; f = (double)h / qh; if (qw * f > w) f = (double)w / qw;
+        dw = (int)(qw * f + 0.5); dh = (int)(qh * f + 0.5); x0 = (w - dw) / 2; y0 = h - dh;
+        memset(px, 0, (size_t)w * h * 4);
+        for (y = 0; y < dh; y++) for (x = 0; x < dw; x++) { int sx0 = (int)(x / f), sx1 = (int)((x + 1) / f), sy0 = (int)(y / f), sy1 = (int)((y + 1) / f), u, v, na = 0, nc = 0; double r = 0, g = 0, b = 0;
+            if (sx1 <= sx0) sx1 = sx0 + 1; if (sy1 <= sy0) sy1 = sy0 + 1; if (sx1 > qw) sx1 = qw; if (sy1 > qh) sy1 = qh;
+            for (v = sy0; v < sy1; v++) for (u = sx0; u < sx1; u++) { DWORD p = q[(size_t)v * qw + u]; na++; if ((p >> 24) >= 128) { nc++; r += (p >> 16) & 255; g += (p >> 8) & 255; b += p & 255; } }
+            if (nc * 2 >= na && nc && x0 + x >= 0 && x0 + x < w && y0 + y >= 0) px[(size_t)(y0 + y) * w + x0 + x] = 0xFF000000u | ((DWORD)(r / nc) << 16) | ((DWORD)(g / nc) << 8) | (DWORD)(b / nc); }
+        return; }
     if (!s) return;
     if (sw * f > w) f = (double)w / sw;
     {   int dw = (int)(sw * f + 0.5), dh = (int)(sh * f + 0.5), x0 = (w - dw) / 2, y0 = h - dh;
@@ -282,7 +300,8 @@ static GpuTex *GpuTexFor(const RrGpuQuad *q)
         free(rp); }
     if(cc && !e->hd) GpuCarPaint(px,w,h,px,w,h,cc);   /* (no HD picture: the original texture repainted) */
     if(pv) GpuPedTint(px,w,h,pv);   /* (a pedestrian's outfit) */
-    if(pn) GpuNewPedFit(px,w,h,pn);   /* (one of the new pedestrians instead) */
+    if(pn && HdTexOn() && !e->hd && g_gpNewHd[pn]){ DWORD *nx=(DWORD*)malloc((size_t)16*w*h*4); if(nx){ free(px); px=nx; w*=4; h*=4; e->hd=2; } }   /* (the original had no 4x picture: the texture made 4x for the new one) */
+    if(pn) GpuNewPedFit(px,w,h,pn,e->hd);   /* (one of the new pedestrians instead) */
     for(l=0;l<RRG_MAXMIP+4;l++){ DWORD *nx; int nw, nh; e->lv[l]=GpuUpload(px,w,h); e->nl=l+1; if(!e->lv[l] || (w==1 && h==1)) break; nx=GpuHalve(px,w,h,&nw,&nh); free(px); px=nx; w=nw; h=nh; if(!px) break; }
     free(px); return e; }
 
@@ -583,7 +602,7 @@ static void GpuDrawExtras(int w,int h)
         ox=px+pw/2-(minx+maxx)/2*sc; oy=py+12*s+mh/2+(miny+maxy)/2*sc;   /* y up */
 #define MX(v) (ox+(v)*sc)
 #define MY(v) (oy-(v)*sc)
-        HudPlate(px,py,pw,ph,10*s,(SDL_FColor){0.04f,0.05f,0.10f,0.62f},(SDL_FColor){0.62f,0.64f,0.72f,0.75f});
+        /* (no plate behind the map: user, 2026-12-05 "get rid of the dark background here and frame" - the line keeps its dark edge, the text its shadow) */
         pidx = g_cmHaveProg ? g_cmFinish - g_cmProg.player : 0; if(pidx<0) pidx=0; if(pidx>last) pidx=(float)last;
         step = last>1200 ? 2 : 1;
         {   int pass; float bx0=0, by0=0; int have0=0;
@@ -614,8 +633,13 @@ static void GpuDrawExtras(int w,int h)
 #undef MY
         {   /* the distance to go (big) and the race's length */
             float ml=g_cmHaveProg && g_cmProg.miles>0 ? g_cmProg.miles : (g_cmHaveProg?0.0f:g_cmFinish*256.0f/85600.0f);
-            _snprintf(t,sizeof t,"%.1f MI",ml); t[sizeof t-1]=0; HudText(px+pw/2,py+ph-52*s,t,(int)(22*s),RR_FONT_IMPACT,wht,1);
-            _snprintf(t,sizeof t,"TO GO  -  RACE %.1f MI",g_cmFinish*256.0f/85600.0f); t[sizeof t-1]=0; HudText(px+pw/2,py+ph-24*s,t,(int)(10*s),RR_FONT_ARIAL,gry,1); }
+            /* (stacked by their measured heights, the small line fitted to the map's width: user, 2026-12-05 "fix the overlapping text" - fixed offsets let the big line run into it) */
+            int fs=(int)(10*s), tw=0, th=0, bw=0, bh=0; float yb=py+ph-4*s;
+            _snprintf(t,sizeof t,"TO GO  -  RACE %.1f MI",g_cmFinish*256.0f/85600.0f); t[sizeof t-1]=0;
+            if(HudTextTex(t,fs,RR_FONT_ARIAL,&tw,&th) && tw>pw-4*s){ fs=(int)(fs*(pw-4*s)/tw); if(fs<6) fs=6; HudTextTex(t,fs,RR_FONT_ARIAL,&tw,&th); }
+            HudText(px+pw/2,yb-th,t,fs,RR_FONT_ARIAL,gry,1);
+            _snprintf(t,sizeof t,"%.1f MI",ml); t[sizeof t-1]=0; HudTextTex(t,(int)(22*s),RR_FONT_IMPACT,&bw,&bh);
+            HudText(px+pw/2,yb-th-bh+bh*0.12f,t,(int)(22*s),RR_FONT_IMPACT,wht,1); }
         SDL_SetRenderDrawColor(g_ren,255,255,255,255); }
     if(FpsWanted()){
         static DWORD t0; static int frames, fps; char t[24]; DWORD now=GetTickCount(); SDL_FRect bg;

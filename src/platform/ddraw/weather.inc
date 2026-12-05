@@ -162,7 +162,12 @@ static void WxUpdate(void)
     WxSound(WxWeather(), (g_wxPause ? 0.25f : WxHeavy() ? 1.0f : 0.8f) * (1 - 0.7f * g_wxShelter) * WxSnowShare());   /* (quieter in the pause, louder when heavy) */
     g_wxTime += dt;   /* (on in the pause too: the rain / snow, clouds, water and a setting changed there keep moving behind the panel - only the day stands still) */
     if (!WxTod() && !g_wxPause) g_wxClock = fmod(g_wxClock + dt / (g_vid.dayMin * 60.0), 1.0);
-    WxCompute((float)dt); }
+    WxCompute((float)dt);
+    {   /* a tunnel (user note 2026-12-06, Pacific Highway 4919: "can you make this tunnel have very little light so the bike needs to turn its light on while riding through it"): under its
+           roof the light falls to a fifth over ~0.4 s - the bikes' headlights full on (WxDark: world3d.inc W3Lights' cones) - and comes back as the camera leaves it */
+        static float tun; int i; tun += ((g_w3InTunnel ? 1.0f : 0.0f) - tun) * (float)(dt * 2.5 > 1 ? 1 : dt * 2.5);
+        if (getenv("RR_TUNNELDARK")) tun = (float)atof(getenv("RR_TUNNELDARK"));   /* (test switch RR_TUNNELDARK=<0..1>) */
+        if (tun > 0.001f) { for (i = 0; i < 3; i++) g_wx.tint[i] *= 1 - 0.8f * tun; if (g_wx.dark < tun) g_wx.dark = tun; } } }
 static float WxDark(void) { return g_w3On ? g_wx.dark : 0; }   /* how much the lights show (world3d.inc W3Lights) */
 /* the riders' shadows (world3d.inc W3Shadows): the sun's bearing from the view's forward (radians, + = right) - where WxSky draws it on the panorama,
    which turns once round with the view every g_hsPeriod columns - and the shadow's length per unit of height (1 / tan elevation); returns how dark it

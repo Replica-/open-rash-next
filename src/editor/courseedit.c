@@ -4594,6 +4594,126 @@ static void SamplePchNotes6(const char *path)
     if (!(skip & 16)) PchForkSwap(1396);
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     if (path) LOG("pchnotes6: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway's coast (user, 2026-12-05 "have a coastal line on the right hand side ... do all coastal from this point onwards. leave the cliffs as is, where there is
+   terrain put beaches with people and beaches without people"): from piece k0 to the end, the right side of every open-ground piece (half A; not a fork, a junction, a wall /
+   cliff piece, a hole or a bridge; a fork's pieces too - below) the coast - its ground flattened to the road's level (ClearRange's, the right side alone: its buildings off), the verge a sand path, P0 and
+   P1 sand - BEACH (umbrellas, towels, people) and plain sand (SANDW) by turns, ~90 pieces each - P2 SURF, past P2 WATER (the sea on to the horizon), sloping down to it.  The
+   left side as it was.  CE_PCHCOAST="<k0> <path>"; CE_PCHCOASTDRY=1: only logs the stretches */
+static void SamplePchCoast(const char *arg)
+{   int k0 = 0, k, e, sd = 1, ds, d, i, nr = 0, np = 0, ne = 0, dry = getenv("CE_PCHCOASTDRY") != NULL; char path[512] = ""; char *ok; RoadSection dn;
+    sscanf(arg, "%d %511[^\n]", &k0, path);
+    if (!g_open || !g_ra.ext || k0 < 1 || k0 >= g_c.n) { LOG("pchcoast: bad start %d", k0); return; }
+    if ((d = BlockDonor(k0, 2, 0, &ds)) < 0) { LOG("pchcoast: no terrain to take the ground from"); return; }
+    dn = g_c.piece[d].halfA;
+    ok = (char *)calloc((size_t)g_c.n + 1, 1); if (!ok) return;
+    for (k = k0; k < g_c.n - 2 && k < g_ra.next; k++) { const RoadSection *s = &g_c.piece[k].halfA; int c, bad = 0;
+        if (dry && k % 25 == 0) LOG("pchcoast: piece %d kind %d side %d layout %d jct %d wall %d %d %d / %d %d %d hgt P3 %d", k, s->kind, C3_SideKind(&g_ra, s, k, 0, sd), g_c.piece[k].layout, C3_JctAt(&g_ra, k),
+            s->wall[0], s->wall[1], s->wall[2], s->wall[3], s->wall[4], s->wall[5], (int)VtxGet(k, sd, 4) - (int)VtxGet(k, sd, 1));
+        if ((getenv("CE_PCHCOASTNOFORK") && SampleSplitIn(k, 1)) || C3_JctAt(&g_ra, k) || s->kind != SEC_PROFILE || C3_SideKind(&g_ra, s, k, 0, sd) != SEC_PROFILE) continue;
+        for (c = 0; c <= 4 && !bad; c++) if (SampleCellIs(k, sd, c, C3_GHOLE) || SampleCellIs(k, sd, c, C3_GDHOLE) || SampleCellIs(k, sd, c, C3_GBRIDGE) || SampleCellIs(k, sd, c, C3_GSIDEST)) bad = 1;
+        if (!bad) ok[k] = g_c.piece[k].layout == 2 ? 2 : 1; }
+    g_noRedraw = 1;
+    for (k = k0; k < g_c.n; k = e) { int n, a;
+        e = k + 1; if (!ok[k]) continue; while (e < g_c.n && ok[e] == ok[k]) e++;
+        n = e - k; if (n < 12) { LOG("pchcoast: %d..%d too short - left", k, e); continue; }
+        nr++; np += n;
+        if (dry) { LOG("pchcoast: stretch %d..%d (%d)%s", k, e, n, ok[k] == 2 ? " fork" : ""); continue; }
+        if (ok[k] == 2) {   /* a fork (user, 2026-12-06 "this one definitely needs to be coast line on the right fork please it should just continue into the fork"): B's right the
+                               coast as above, at the road's level (from A's right edge where B leaves it: on from the beach before, back into the beach after); A's right (between
+                               the two roads) B's left mirrored ("Fork A right hand side should just match the style of the Fork B left hand side. keep it simple"), its heights eased
+                               in from the road's level over 16 pieces at either end ("smooth these heights please and dont do random cliffs") */
+            int sh = g_half;
+            TerrBegin();
+            for (i = k; i < e; i++) { RoadSection *s = &g_c.piece[i].halfB, *sa = &g_c.piece[i].halfA; RrcExtra *x = &g_ra.ext[i]; int j; double t = (i - k < e - 1 - i ? i - k : e - 1 - i) / 16.0, ez;
+                if (!TerrRec(i)) continue;
+                BlockSideTerrain(s, x, 1, sd, &dn, ds);
+                for (j = 0; j < 3; j++) { s->profile[(j * 2 + sd) * 2] = (int)(s->outerR + 500 + 1500 * j); s->profile[(j * 2 + sd) * 2 + 1] = 0; }
+                x->bld[1][sd] = 0; x->walk[1][sd] = 0; x->gutter[1][sd] = 2; x->fac[1][sd] = 0; x->edge[1][sd] = 0; x->lift[1][sd][0] = x->lift[1][sd][1] = 0; x->cell[1][sd][0] = x->cell[1][sd][1] = 0;
+                if (t > 1) t = 1; ez = t * t * (3 - 2 * t);
+                for (j = 0; j < 3; j++) { sa->profile[(j * 2 + 1) * 2] = (int)(sa->outerR + (s->outerL - s->profile[(j * 2) * 2])); sa->profile[(j * 2 + 1) * 2 + 1] = (int)(s->profile[(j * 2) * 2 + 1] * ez); }
+                sa->sideTex[1] = s->sideTex[0]; sa->sideArg[1] = s->sideArg[0];
+                memcpy(&x->band[0][1], &x->band[1][0], sizeof x->band[0][1]); memcpy(&x->bandSet[0][1], &x->bandSet[1][0], sizeof x->bandSet[0][1]);
+                memcpy(&x->cell[0][1], &x->cell[1][0], sizeof x->cell[0][1]); memcpy(&x->cellSet[0][1], &x->cellSet[1][0], sizeof x->cellSet[0][1]);
+                x->bld[0][1] = x->bld[1][0]; x->walk[0][1] = x->walk[1][0]; x->gutter[0][1] = x->gutter[1][0]; x->fac[0][1] = x->fac[1][0]; x->edge[0][1] = x->edge[1][0];
+                x->lift[0][1][0] = (int)(x->lift[1][0][0] * ez); x->lift[0][1][1] = (int)(x->lift[1][0][1] * ez);
+                BlockSync(i); }
+            TerrEnd();
+            g_fpFlat = 1; SamplePaint(4, "SANDPATH", k, n, 1, sd, 0); g_fpFlat = 0;
+            for (a = k; a < e; ) { int b = a + 90 - ((a - k0) % 90), busy = ((a - k0) / 90) % 2 == 0; if (b > e) b = e;
+                SampleCells(2, busy ? "BEACH" : "SANDW", a, b - a, 1, sd, 1, 2); if (!busy) ne += b - a; a = b; }
+            SamplePaint(2, "SURF", k, n, 1, sd, 3); SamplePaint(2, "WATER", k, n, 1, sd, 4);
+            g_half = 1; TerrBegin(); for (i = k; i < e; i++) if (TerrRec(i)) { VtxAdd(i, sd, 3, -40); VtxAdd(i, sd, 4, -110); BlockSync(i); } TerrEnd(); g_half = sh;
+            LOG("pchcoast: the coast on fork %d..%d (B's right; A's right B's left mirrored, eased in)", k, e); continue; }
+        TerrBegin();
+        for (i = k; i < e; i++) { RoadSection *s = &g_c.piece[i].halfA; RrcExtra *x = &g_ra.ext[i]; int j;
+            if (!TerrRec(i)) continue;
+            BlockSideTerrain(s, x, 0, sd, &dn, ds);
+            for (j = 0; j < 3; j++) { s->profile[(j * 2 + sd) * 2] = (int)(s->outerR + 500 + 1500 * j); s->profile[(j * 2 + sd) * 2 + 1] = 0; }
+            x->bld[0][sd] = 0; x->walk[0][sd] = 0; x->gutter[0][sd] = 2; x->fac[0][sd] = 0; x->edge[0][sd] = 0; x->lift[0][sd][0] = x->lift[0][sd][1] = 0; x->cell[0][sd][0] = x->cell[0][sd][1] = 0;
+            BlockSync(i); }
+        TerrEnd();
+        g_fpFlat = 1; SamplePaint(4, "SANDPATH", k, n, 0, sd, 0); g_fpFlat = 0;
+        for (a = k; a < e; ) { int b = a + 90 - ((a - k0) % 90), busy = ((a - k0) / 90) % 2 == 0; if (b > e) b = e;
+            SampleCells(2, busy ? "BEACH" : "SANDW", a, b - a, 0, sd, 1, 2); if (!busy) ne += b - a; a = b; }
+        SamplePaint(2, "SURF", k, n, 0, sd, 3); SamplePaint(2, "WATER", k, n, 0, sd, 4);
+        TerrBegin(); for (i = k; i < e; i++) if (TerrRec(i)) { VtxAdd(i, sd, 3, -40); VtxAdd(i, sd, 4, -110); BlockSync(i); } TerrEnd();
+        LOG("pchcoast: the coast on %d..%d", k, e); }
+    free(ok);
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pchcoast: %d stretches, %d pieces (%d of them empty sand)%s", nr, np, ne, dry ? " - dry run" : "");
+    if (path[0] && !dry) LOG("pchcoast: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, the user's notes of 2026-12-06 (CE_PCHNOTES7 = the path to save to; CE_PN7SKIP bits skip parts; NOT idempotent - heights are added: run it on the course after
+   CE_PCHCOAST):
+   1 the tunnel (4918 .. 4950) on to 4975 ("extend the tunnel please") - the pieces walls + tunnel arch, the arch's textures the tunnel's;
+   2 3464 .. 3475, between the coast's end and the cliffs ("replace these textures please here past this segment here - maybe the red mountains and cliffs, also make it more cliffy
+     on both sides. use sprites for props to add more boulders"): the left a red cliff rising to the cliffs' height (CLIFF on P1 on out, eased in), the right a sea cliff down to the
+     water, the verges and P0 red sand (SANDR: dirt - the game strews rocks on it);
+   4 the road after level 5's finish straightened ("just get rid of the loop at the end please make it straight") */
+static void SamplePchNotes7(const char *path)
+{   int skip = getenv("CE_PN7SKIP") ? atoi(getenv("CE_PN7SKIP")) : 0, k, n = 0;
+    if (!g_ra.ext || g_c.n < 5000) { LOG("pchnotes7: no course"); return; }
+    g_noRedraw = 1;
+    if (!(skip & 1)) { const RoadSection *t = &g_c.piece[4950].halfA;
+        if (t->kind != SEC_WALL_SPLIT) LOG("pchnotes7: piece 4950 is no tunnel (kind %d) - not extended", t->kind);
+        else { for (k = 4951; k < 4976; k++) { RoadSection *s = &g_c.piece[k].halfA; if (g_c.piece[k].layout == 2 || (s->kind != SEC_WALL1 && s->kind != SEC_WALL2 && s->kind != SEC_WALL_SPLIT)) break;
+                s->kind = SEC_WALL_SPLIT; s->kindArg[1] = t->kindArg[1]; Derive(s, 0x3c); Derive(s, 0x39); BlockSync(k); n++; }
+            LOG("pchnotes7: the tunnel on from 4951 over %d pieces (to %d)", n, 4951 + n); } }
+    if (!(skip & 2)) { int a = 3464, b = 3476, sd; n = 0;
+        for (k = a; k < b; k++) if (g_c.piece[k].layout != 2 && g_c.piece[k].halfA.kind == SEC_PROFILE) n++;
+        LOG("pchnotes7: %d..%d - %d terrain pieces", a, b, n);
+        for (sd = 0; sd < 2; sd++) { g_fpFlat = 1; SamplePaint(4, "SANDR", a, b - a, 0, sd, 0); g_fpFlat = 0; SampleCells(2, "SANDR", a, b - a, 0, sd, 1, 1); }
+        SampleCells(5, "CLIFF", a, b - a, 0, 0, 2, 4); SampleCells(5, "SEA CLIFF", a, b - a, 0, 1, 3, 4);
+        TerrBegin();
+        for (k = a; k < b; k++) { double e = (k - a + 1.0) / 6.0; if (e > 1) e = 1; e = e * e * (3 - 2 * e);
+            if (g_c.piece[k].layout == 2 || g_c.piece[k].halfA.kind != SEC_PROFILE || !TerrRec(k)) continue;
+            VtxAdd(k, 0, 2, (int)(250 * e)); VtxAdd(k, 0, 3, (int)(900 * e)); VtxAdd(k, 0, 4, (int)(1250 * e));
+            VtxAdd(k, 1, 3, (int)(-350 * e)); VtxAdd(k, 1, 4, (int)(-700 * e)); BlockSync(k); }
+        TerrEnd(); LOG("pchnotes7: %d..%d red cliffs left, a sea cliff right, red sand verges", a, b); }
+    if (!(skip & 4)) { int f5 = g_lvFin[4] > 0 ? g_lvFin[4] : 5359, a = f5 + 12; long sum = 0; n = 0;
+        for (k = a; k < g_c.n; k++) { RoadSection *s = &g_c.piece[k].halfA; if (k % 20 == 0) LOG("pchnotes7: after the finish: piece %d curve %d hill %d", k, s->curve, s->hill);
+            sum += s->curve; if (s->curve) { s->curve = 0; Derive(s, 0xb8); if (g_c.piece[k].layout != 2) g_c.piece[k].halfB = *s; BlockSync(k); n++; } }
+        SampleFrames(); LOG("pchnotes7: the road after the finish (%d on) straight - %d bends taken out (%ld turn in all)", a, n, sum); }
+    if (!(skip & 8)) { int a, ne = 0;   /* 8 a beach meeting a drop to the sea ("make the water from the beach match abit mroe naturally here", 4534): its water (past P2) and its surf eased
+                                           down over 10 pieces to the drop's sea level - the painted water stood above the sea there, its edge a band across it */
+        TerrBegin();
+        for (a = 2347; a < g_c.n - 1; a++) { int nb, dir, j; const RoadSection *w;
+            if (g_c.piece[a].layout == 2 || !SampleCellIs(a, 1, 3, C3_GSURF)) continue;
+            for (dir = -1; dir <= 1; dir += 2) { nb = a + dir; if (nb < 0 || nb >= g_c.n || SampleCellIs(nb, 1, 3, C3_GSURF)) continue;
+                w = &g_c.piece[nb].halfA; LOG("pchnotes7: beach end %d, next %d kind %d right wall %d %d %d", a, nb, w->kind, w->wall[3], w->wall[4], w->wall[5]);
+                if ((w->kind == SEC_WALL1 || w->kind == SEC_WALL2) && w->wall[5] > -150 && w->wall[5] < 150) {   /* (the cliffs beside it flat at the road's level - 4533: a drop to the water given them, the
+                                                                                               beach's water's depth, easing out over 10 pieces into their own) */
+                    int q, nd = 0; for (q = 0; q < 10; q++) { int kk = nb + dir * q; RoadSection *ws; double t = 1 - q / 10.0; int want;
+                        if (kk < 0 || kk >= g_c.n || g_c.piece[kk].layout == 2) break; ws = &g_c.piece[kk].halfA; if (ws->kind != SEC_WALL1 && ws->kind != SEC_WALL2) break;
+                        t = t * t * (3 - 2 * t); want = (int)(-220 * t + ws->wall[5] * (1 - t)); if (want < ws->wall[5]) { ws->wall[5] = want; Derive(ws, 0x160); BlockSync(kk); nd++; } }
+                    LOG("pchnotes7: the cliffs from %d given a drop to the beach's water (%d pieces)", nb, nd); }
+                if ((w->kind != SEC_WALL1 && w->kind != SEC_WALL2 && w->kind != SEC_WALL_SPLIT) || w->wall[5] >= -50) continue;
+                for (j = 0; j < 10; j++) { int kk = a - dir * j; double t = 1 - j / 10.0, d; if (kk < 0 || kk >= g_c.n || !SampleCellIs(kk, 1, 3, C3_GSURF) || g_c.piece[kk].layout == 2 || !TerrRec(kk)) break;
+                    t = t * t * (3 - 2 * t); d = (w->wall[5] - (VtxGet(kk, 1, 4) - VtxGet(kk, 1, 0))) * t; if (d > 0) continue;
+                    VtxAdd(kk, 1, 4, (int)d); VtxAdd(kk, 1, 3, (int)(d * 0.5)); BlockSync(kk); }
+                ne++; LOG("pchnotes7: the beach's water at %d eased to the drop's sea at %d (depth %d)", a, nb, w->wall[5]); } }
+        TerrEnd(); LOG("pchnotes7: %d beach ends eased into the sea", ne); }
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    if (path) LOG("pchnotes7: saved as %s: %d", path, SaveRrcTo(path)); }
 /* Pacific Highway (user, 2026-11-28: "For pacific highway I want it to start on the beach please then the rest of the level"): the track's own road, its first stretch after the
    start a beach - the sea on the side the coast drops to further on (its walls of negative height), else the left - the level as long as before (CE_PCH) */
 /* the City's bridge (user, 2026-11-29: "in the city map can you actually put in a part where you have to go over a large bridge and has water on both sides of the bridge ... like san
@@ -5478,6 +5598,33 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         free(sg); free(mn);
         for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
         LOG("tram3: %d TRAM lanes cleared (%d..%d), %d painted, sides changed at %d junctions: saved as %s: %d", nc, k0, k1, np, nj, out, out[0] ? SaveRrcTo(out) : -1); }
+    if (getenv("CE_TRAM4") && g_open && g_ra.ext) {   /* "<k0> <k1> <minrun> <path>": CE_TRAM3's line, longer (user, 2026-12-05 "make the tram tracks more longer please they can go
+                                         past intersections. the ones you have done end too quickly in the city"): the rails run on through a junction (painted across it) and
+                                         change sides only at the first junction <minrun> or more pieces into the run - stopping 3 pieces short of that one, starting 3 past it */
+        int k0 = 0, k1 = -1, minrun = 250, k, j, d, side = 0, start, nc = 0, np = 0, nsw = 0, seg = 0, *sg, *mn, *sw; char out[512] = ""; unsigned tram = RRC_BAND | RRC_GEN | 2u;
+        sscanf(getenv("CE_TRAM4"), "%d %d %d %511[^\n]", &k0, &k1, &minrun, out);
+        if (k0 < 0) k0 = 0; if (k1 > g_c.n - 1) k1 = g_c.n - 1; if (k1 > g_ra.next - 1) k1 = g_ra.next - 1;
+        sg = (int *)calloc((size_t)g_c.n + 1, sizeof(int)); mn = (int *)malloc(sizeof(int) * ((size_t)g_c.n + 2)); sw = (int *)calloc((size_t)g_c.n + 1, sizeof(int));
+#define CE_JCT(q) (C3_JctAt(&g_ra, (q)) || (g_c.piece[(q)].halfA.kind == SEC_OPEN && (g_c.piece[(q)].halfA.kindFlags & 0x20)))
+        for (k = k0; k <= k1; k++) for (j = 0; j < 8; j++) if (g_ra.ext[k].lane[0][j] == tram) { g_ra.ext[k].lane[0][j] = 0; nc++; }
+        if (sg && mn && sw) { for (k = 0; k <= g_c.n; k++) mn[k] = 99;
+            for (k = k0, start = k0; k <= k1; k++) if (CE_JCT(k)) { int e = k; while (e + 1 <= k1 && CE_JCT(e + 1)) e++;   /* (pass 1: the junctions where the side changes) */
+                if (k - start >= minrun) { for (d = k; d <= e; d++) sw[d] = 1; start = e + 1; nsw++; }
+                k = e; }
+            for (k = k0; k <= k1; k++) { const RoadSection *q = &g_c.piece[k].halfA; int nearS = 0;   /* (pass 2: each piece's stretch, each stretch's fewest lanes on its side) */
+                sg[k] = -1;
+                if (sw[k]) { if (k == k0 || !sw[k - 1]) { side ^= 1; seg++; } continue; }
+                for (d = -3; d <= 3 && !nearS; d++) if (k + d >= 0 && k + d < g_c.n && sw[k + d]) nearS = 1;
+                if (nearS || g_c.piece[k].layout == 2) continue;
+                sg[k] = seg * 2 + side; if (!CE_JCT(k)) { int n = side ? q->lanesL : q->lanesR; if (n < mn[seg]) mn[seg] = n; } }
+            for (k = k0; k <= k1; k++) { const RoadSection *q = &g_c.piece[k].halfA; int L = q->lanesL, R = q->lanesR, s2, m;   /* (pass 3: the paint - CE_TRAM3's lane) */
+                if (sg[k] < 0) continue; s2 = sg[k] & 1; m = mn[sg[k] >> 1];
+                if (s2) j = L >= 2 ? (m >= 3 ? L - 2 : L - 1) : -1; else j = R >= 2 ? (m >= 3 ? L + 1 : L) : -1;
+                if (j >= 1 && j < L + R - 1 && j < 8) { g_ra.ext[k].lane[0][j] = (unsigned short)tram; np++; } } }
+#undef CE_JCT
+        free(sg); free(mn); free(sw);
+        for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
+        LOG("tram4: %d TRAM lanes cleared (%d..%d), %d painted, sides changed at %d junctions (runs of %d+): saved as %s: %d", nc, k0, k1, np, nsw, minrun, out, out[0] ? SaveRrcTo(out) : -1); }
     if (getenv("CE_TRAM2") && g_open && g_ra.ext) {   /* "<period> <path>": the tram line moved (user, 2026-12-02 City "the tram needs to be on the 2nd lane to the right, alternate sides every
                                          so often so 2nd lane from the left or 2nd lane from the right. make it abruptly end dont try to merge it into nothing"): over the pieces now painted
                                          TRAM (CE_TRAMLANE's line), in turns of <period> pieces - the second lane from the right (the riders' way), then the second from the left (the oncoming
@@ -5565,7 +5712,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PCH") && g_open) SamplePch(getenv("CE_PCH"));
     if (getenv("CE_CITYBRIDGE2") && g_open) SampleCityBridge2(getenv("CE_CITYBRIDGE2"));   /* (the City's level 4: a cable-stayed bridge, saved there) */
     if (getenv("CE_CITYBRIDGE") && g_open) SampleCityBridge(getenv("CE_CITYBRIDGE"));   /* (the City: a bridge past level 1's finish, saved there) */   /* (Pacific Highway: its start a beach, saved there) */
-    if (getenv("CE_PCHNOTES6") && g_open) SamplePchNotes6(getenv("CE_PCHNOTES6"));   /* (Pacific Highway: the notes of 2026-12-05, saved there) */
+    if (getenv("CE_PCHNOTES6") && g_open) SamplePchNotes6(getenv("CE_PCHNOTES6"));
+    if (getenv("CE_PCHCOAST") && g_open) SamplePchCoast(getenv("CE_PCHCOAST"));
+    if (getenv("CE_PCHNOTES7") && g_open) SamplePchNotes7(getenv("CE_PCHNOTES7"));   /* (Pacific Highway: the notes of 2026-12-06 - after CE_PCHCOAST) */   /* (Pacific Highway: the coast on the right from a piece on) */   /* (Pacific Highway: the notes of 2026-12-05, saved there) */
     if (getenv("CE_PCHNOTES") && g_open) SamplePchNotes(getenv("CE_PCHNOTES"));   /* (Pacific Highway: the notes of 2026-11-29, saved there) */
     if (getenv("CE_SIERRA5") && g_open) { int k; SampleSierra5(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("sierra5: saved as %s: %d", getenv("CE_SIERRA5"), SaveRrcTo(getenv("CE_SIERRA5"))); }   /* (the notes of 2026-11-30 02:08 on - saved there) */
     if (getenv("CE_SIERRA4") && g_open) { int k; SampleSierra4(); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("sierra4: saved as %s: %d", getenv("CE_SIERRA4"), SaveRrcTo(getenv("CE_SIERRA4"))); }   /* (the notes of 2026-11-30 on the saved course - saved there; NOT idempotent) */

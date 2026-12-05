@@ -111,7 +111,13 @@ void __fastcall rr_PlayerControlTick(int self)
            +0xec, 0 .. ~16000 at full) */
         int rr_CourseEditCobble(unsigned pos, int lat, int half); static void (__stdcall *cob)(float);
         int rr_CourseEditOnRoad(unsigned pos, int lat, int half); static void (__stdcall *asph)(float); static int lookedA;
-        if (I32(ctl, 0x2f4) == 0 && rr_CourseEditCobble((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, PlayerOnB(ctl))) {
+        static int (__stdcall *wood)(unsigned, int); static void (__stdcall *plank)(float); static int lookedW;
+        if (!lookedW) { HMODULE sh = GetModuleHandleA("rrddraw.dll"), m = GetModuleHandleA("rrdsound.dll"); lookedW = 1;
+            wood = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_WoodBridgeAt") : 0; plank = m ? (void (__stdcall *)(float))GetProcAddress(m, "RR_Planks") : 0; }
+        if (wood && plank && I32(ctl, 0x2f4) == 0 && I32(ctl, 0xec) > 300 && !PlayerOnB(ctl) && wood((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8))
+            plank((float)I32(ctl, 0xec) / 16000.0f);   /* a wooden bridge's planks: their bumpy rumble (rrdsound.dll RR_Planks; user, 2026-12-05 "when riding over a wooden bridge it
+                                                          should make the noise on the tyres like bumpy") */
+        else if (I32(ctl, 0x2f4) == 0 && rr_CourseEditCobble((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, PlayerOnB(ctl))) {
             if (!cob) { HMODULE m = GetModuleHandleA("rrdsound.dll"); cob = m ? (void (__stdcall *)(float))GetProcAddress(m, "RR_Cobble") : 0; }
             if (cob) cob((float)I32(ctl, 0xec) / 16000.0f); }
         else if (I32(ctl, 0x2f4) == 0 && I32(ctl, 0xec) > 300 && rr_CourseEditOnRoad((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, PlayerOnB(ctl))) {   /* the tarmac: the tyres' roar

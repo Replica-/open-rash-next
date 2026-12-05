@@ -401,8 +401,13 @@ void rr_CourseEditApply(int *p)
                                                          the next course block - on track 1 level 1 at piece 992 - so the edits came back a second time further on) */
     if (k < 0 || k >= g_rrcHdr.n) return;
     half = sec - piece == 0x194 ? 1 : 0;   /* (RoadPiece halfA at 0x30, halfB at 0x194) */
-    if (!half && sec[0x36] == 7 && (g_rrc[k].used & 2)) half = 1;   /* (a split's piece built as a single road - half 7, A's sections there say 0xd: the rider on B, the
+    if (!half && sec[0x36] == 7 && (g_rrc[k].used & 2)) {   /* (a split's piece built as a single road - half 7, A's sections there say 0xd: the rider on B, the
                                                                 game builds B as single pieces in the A slot - B's edits; A's on it bent B as A, True 3D lost the game's B: world3d.inc W3Track) */
+        const RoadSection *g = (const RoadSection *)sec, *fa = (const RoadSection *)g_rrc[k].a, *fb = (const RoadSection *)g_rrc[k].b;   /* (but which road it is: the one whose lane
+                                                                edges the game built - A's single pieces too, forks off: Pacific Highway 1483 .. 1699, B's lanes put on A's road and every rider on
+                                                                the dirt beside the 3D road; user, 2026-12-05 "the bikers all ride on the sand here") */
+        int da = abs(g->laneEdgeL - fa->laneEdgeL) + abs(g->laneEdgeR - fa->laneEdgeR), db = abs(g->laneEdgeL - fb->laneEdgeL) + abs(g->laneEdgeR - fb->laneEdgeR);
+        if (db < da) half = 1; }
     if (!(g_rrc[k].used & (1u << half))) return;
     src = half ? g_rrc[k].b : g_rrc[k].a;
     frame[0] = *(int *)(sec + 0x44); frame[1] = *(int *)(sec + 0x54);   /* (the sprites' draw-time caches stay the game's) */

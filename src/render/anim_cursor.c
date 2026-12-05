@@ -466,7 +466,10 @@ static void TownPedsAge(void)
 static int TownPedsYoung(int slot)   /* slot the most lately loaded (the two youngest: a fifth of their copies' time ahead of the rider hidden, the slot reloaded) */
 {   int s, older = 0; for (s = 0; s < 4; s++) if (s != slot && s_slotAge[s] > s_slotAge[slot]) older++; return older < 1; }
 static void TownPedsNote(int src, int pos, unsigned e0, unsigned e1)
-{   int i = g_tpRecN++ % TP_REC; g_tpRec[i].src = src; g_tpRec[i].pos = pos; g_tpRec[i].kind = (unsigned char)(e0 & 0xf); g_tpRec[i].code = (unsigned char)(e0 >> 8); g_tpRec[i].a4 = (unsigned char)(e1 >> 24);
+{   int i;
+    if ((e0 & 0xf) == 10) return;   /* (kind 10: the flag girl at the start line - never one of the towns' pedestrians; user, 2026-12-05 "the flag waving person can only exist twice
+                                       on a track, once at the start, and once at the end") */
+    i = g_tpRecN++ % TP_REC; g_tpRec[i].src = src; g_tpRec[i].pos = pos; g_tpRec[i].kind = (unsigned char)(e0 & 0xf); g_tpRec[i].code = (unsigned char)(e0 >> 8); g_tpRec[i].a4 = (unsigned char)(e1 >> 24);
     g_tpRec[i].set = TP_SETS[(e0 >> 14) & 3];
     if (g_tpRec[i].set > 0 && (e0 & 0xf) < 0xb) TpPrivMem(g_tpRec[i].set, 1); }   /* (its set's own copy - road\debris.c) */
 #define TP_Q 96

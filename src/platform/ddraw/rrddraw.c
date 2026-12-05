@@ -199,16 +199,20 @@ static void DumpGpu(unsigned long label)   /* RR_DUMP_GPU: read back the SDL ren
 /* P = screenshot: what the window shows now (the whole output, HUD + position overlay included) -> <RR_SHOT_DIR or screenshots>\shot_<date>_<time>.png,
    opened in the default image viewer without taking the focus from the game (the game window is brought back after the viewer starts).  Only while
    the game window has the focus; never in tests (headless / scripted).  Uses the key P (Road Rash itself does not bind it by default). */
+static void GameNote(const DWORD *px, int w, int h);   /* gamenote.inc */
 static DWORD WINAPI ShotOpen(LPVOID p)
 {   char *path=(char*)p; ShellExecuteA(NULL,"open",path,NULL,NULL,SW_SHOWNOACTIVATE); Sleep(700); if(g_hwnd) SetForegroundWindow(g_hwnd); free(path); return 0; }
 static void ShotKey(void)
 {   static int was, dirDone; static char dir[MAX_PATH]; int down; DWORD *px; int w=g_w,h=g_h; SDL_Surface *s; char path[MAX_PATH+64]; SYSTEMTIME t;
+    {   static int tn; if(!tn && getenv("RR_TESTNOTE") && g_posRoad && *g_posRoad>0x3000){ tn=1; SDL_GetCurrentRenderOutputSize(g_ren,&w,&h);   /* (test switch RR_TESTNOTE=<text>: one note sent by itself, 48 pieces in) */
+            if((px=(DWORD*)malloc((size_t)w*h*4))!=NULL){ if(ReadPixelsArgb(px,w,h)==0) GameNote(px,w,h); free(px); } return; } }
     if(g_headless || getenv("RR_SCRIPT") || !RrOurFocus()) { was=0; return; }
     down=(GetAsyncKeyState('P')&0x8000)!=0; if(!down || was){ was=down; return; } was=1;
     if(!dirDone){ char *e=getenv("RR_SHOT_DIR"); strncpy(dir,(e&&*e)?e:"screenshots",MAX_PATH-1); CreateDirectoryA(dir,NULL); dirDone=1; }
     SDL_GetCurrentRenderOutputSize(g_ren,&w,&h);
     if(!(px=(DWORD*)malloc((size_t)w*h*4))) return;
     if(ReadPixelsArgb(px,w,h)!=0){ LOG("screenshot: %s",SDL_GetError()); free(px); return; }
+    if(!getenv("RR_PSHOT")){ GameNote(px,w,h); free(px); return; }   /* P = a note for Claude on the picture (gamenote.inc; user, 2026-12-05) - RR_PSHOT=1: the old plain screenshot */
     GetLocalTime(&t); _snprintf(path,sizeof path-1,"%s\\shot_%04d%02d%02d_%02d%02d%02d_%03d.png",dir,t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,t.wMilliseconds); path[sizeof path-1]=0;
     if((s=SDL_CreateSurfaceFrom(w,h,SDL_PIXELFORMAT_ARGB8888,px,w*4))!=NULL){
         if(SDL_SavePNG(s,path)){ char *full=(char*)malloc(MAX_PATH+64); HANDLE th; LOG("screenshot: %s",path);
@@ -222,6 +226,7 @@ static volatile int *g_posRoad, *g_posLat, *g_posTrack;
 static volatile int *g_posFin;   /* (the game's rr_levelFinPos: every level's finish, road positions - index 1..5, 0 = not met) */
 __declspec(dllexport) void __stdcall RR_SetFinishPtr(volatile int *fin){ g_posFin=fin; }
 __declspec(dllexport) void __stdcall RR_SetRoadPosPtrs(volatile int *road, volatile int *lat, volatile int *track){ g_posRoad=road; g_posLat=lat; g_posTrack=track; }
+#include "gamenote.inc"   /* P: a note for Claude on the game's picture */
 static unsigned **g_ringPP; static int *g_ringNP;   /* the game's road ring (src\road\road_ring.h rr_ring / rr_ringN): test switch RR_SHOT_LAYOUT */
 __declspec(dllexport) void __stdcall RR_SetRingPtrs(unsigned **ring, int *n){ g_ringPP=ring; g_ringNP=n; }
 static int RingLayout(int seg)   /* layout (1 single, 2 split) of the ring's piece at road segment seg; 0 = not in the ring */

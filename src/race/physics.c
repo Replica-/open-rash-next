@@ -293,21 +293,23 @@ static int ForkSteered(int o)
 /* every frame (the position update below): keep the rider on the chosen carriageway - before the fork eased over the last 16 pieces (forks off: the
    3D road narrows to A there, course3d.h C3_OneRoadWidth, the same smooth step), inside the split within its lane edges, after the join (forks off) inside
    the road as it widens back over 40 pieces: a sixth of the excess per frame (the AI steers back out every frame, a once-per-piece pull lost) */
-static void ForkKeep(int o)
+static void ForkKeep(int o, int soft)   /* soft (unused now: 0): the player - only the lead-in before a split, a gentle pull (a 20th of the excess per frame) */
 {   int cur = I32(o, 0x140), w = ForkWanted(), i, s, d = 0, ahead = 0, line = 0, x, lim, n; double t, sm;
     if (!cur) return;
+    if (soft && (ForkEnv() || *(char *)(I32(cur, 0x28) + 0x1c) == 2)) return;
     if (*(char *)(I32(cur, 0x28) + 0x1c) == 2) {   /* inside the split: within the carriageway's own lane edges (less a margin) - the AI otherwise rode off it */
         int lo = (I32(cur, 0xe0) + 60) << 8, hi = (I32(cur, 0xe4) - 60) << 8; x = I32(o, 0x28);
         if (ForkEnv()) return;   /* (RR_FORK: the player chose the road at the split and rides it freely - verge and grass too, as without the switch; user, 2026-11-23 "i couldnt ride on the grass" on B) */
         if (lo < hi) { if (x < lo) I32(o, 0x28) = x + (lo - x) / 3; else if (x > hi) I32(o, 0x28) = x - (x - hi) / 3; }
         return; }
     for (i = 1, s = I32(cur, 8); i <= 16 && s; i++, s = I32(s, 8)) if (*(char *)(I32(s, 0x28) + 0x1c) == 2) { d = i; ahead = 1; line = I32(s, 0xe4); break; }
-    if (!d && !ForkEnv()) for (i = 1, s = I32(cur, 0x18); i <= 40 && s; i++, s = I32(s, 0x18)) if (*(char *)(I32(s, 0x28) + 0x1c) == 2) { d = i; line = I32(s, 0xe4); break; }
+    if (!d && !ForkEnv() && !soft) for (i = 1, s = I32(cur, 0x18); i <= 40 && s; i++, s = I32(s, 0x18)) if (*(char *)(I32(s, 0x28) + 0x1c) == 2) { d = i; line = I32(s, 0xe4); break; }
     if (!d) return;
     n = ahead ? 16 : 40; t = (double)d / n; sm = t * t * (3 - 2 * t);
     x = I32(o, 0x28);
-    if (w == 1) { lim = (int)(line + (I32(cur, 0xe4) - line) * sm) - 120; if (x > lim << 8) I32(o, 0x28) = x - (x - (lim << 8)) / 6; }
-    else { lim = (int)(line + (I32(cur, 0xe0) - line) * sm) + 120; if (x < lim << 8) I32(o, 0x28) = x + ((lim << 8) - x) / 6; } }
+    {   int dv = soft ? 20 : 6;
+        if (w == 1) { lim = (int)(line + (I32(cur, 0xe4) - line) * sm) - 120; if (x > lim << 8) I32(o, 0x28) = x - (x - (lim << 8)) / dv; }
+        else { lim = (int)(line + (I32(cur, 0xe0) - line) * sm) + 120; if (x < lim << 8) I32(o, 0x28) = x + ((lim << 8) - x) / dv; } } }
 /* the rider crossed a segment boundary: record the old / new position, switch to the next / previous section and raise the event for the player */
 RR_REPLACE_FAST(RiderSegmentCross, rr_RiderSegmentCross, 8);
 void __fastcall rr_RiderSegmentCross(int o, int delta)
@@ -321,9 +323,16 @@ void __fastcall rr_RiderSegmentCross(int o, int delta)
     I32(o, 0x134) = (int)oldp;
     I32(o, 0x1c) = (int)newp;
     I32(o, 0x138) = (int)newp;
-    if (ForkWanted() && ForkSteered(o)) ForkKeep(o);
+    if (ForkWanted() && ForkSteered(o)) ForkKeep(o, 0);
+    if (o == g_playerRider) { static int px = -0x7fffffff; char e[16];   /* (test switch RR_PLAYERX=<lateral>: the player held there - the tyres' spray on sand / earth off the road, world3d.inc W3Splash) */
+        if (px == -0x7fffffff) { px = -0x7ffffffe; if (GetEnvironmentVariableA("RR_PLAYERX", e, sizeof e) > 0) { int i = e[0] == '-', v = 0; for (; e[i] >= '0' && e[i] <= '9'; i++) v = v * 10 + e[i] - '0'; px = e[0] == '-' ? -v : v; } }
+        if (px != -0x7ffffffe) I32(o, 0x28) = px << 8; }
     if (((newp ^ oldp) & 0xffffff00u) == 0) return;
     cur = I32(o, 0x140);
+    if (o == g_playerRider && cur) { static int on = -1; char e[4], t[160]; void (__stdcall *dl)(const char *);   /* (RR_FORKLOG=1: the player each piece - lateral, its section's lane edges / outer edges, split or not) */
+        if (on < 0) on = GetEnvironmentVariableA("RR_FORKLOG", e, sizeof e) > 0;
+        if (on && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
+            wsprintfA(t, "fork: player piece %d x %d le %d %d edge %d %d lay %d", (int)(newp >> 8), I32(o, 0x28) >> 8, I32(cur, 0xe0), I32(cur, 0xe4), I32(cur, 0xdc - 4), I32(cur, 0xdc), *(char *)(I32(cur, 0x28) + 0x1c)); dl(t); } }
     I32(o, 0x13c) = cur;
     if ((int)(oldp & 0xffffff00u) < (int)(newp & 0xffffff00u)) {
         int fw = ForkWanted() && ForkIsPlayer(o);   /* (the easing toward the chosen side: ForkKeep, every frame) */
@@ -334,6 +343,11 @@ void __fastcall rr_RiderSegmentCross(int o, int delta)
             int line = (int)next[0x39], x = I32(o, 0x28);
             if (ForkWanted() == 1 && x > (line - 60) << 8) I32(o, 0x28) = (line - 60) << 8;
             if (ForkWanted() == 2 && x < (line + 60) << 8) I32(o, 0x28) = (line + 60) << 8; }
+        {   static int on = -1; char e[4], t[200]; void (__stdcall *dl)(const char *);   /* (test switch RR_FORKLOG=1: each rider entering a split - its lateral, the split line, both halves' lane edges) */
+            if (on < 0) on = GetEnvironmentVariableA("RR_FORKLOG", e, sizeof e) > 0;
+            if (on && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
+                wsprintfA(t, "fork: rider %x player %d at %d x %d fw %d want %d line %d next le %d %d half %d other le %d %d half %d", o, o == g_playerRider, (int)(newp >> 8), I32(o, 0x28) >> 8, fw, ForkWanted(), (int)next[0x39],
+                    (int)next[0x38], (int)next[0x39], *(unsigned char *)((char *)next + 0x36), (int)other[0x38], (int)other[0x39], *(unsigned char *)((char *)other + 0x36)); dl(t); } }
         if (fw ? ForkWanted() == 1 : I32(o, 0x28) >> 8 < (int)next[0x39]) {
             if (o != g_playerRider) goto commit;
             ev = 0;

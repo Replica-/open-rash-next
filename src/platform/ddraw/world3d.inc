@@ -736,6 +736,43 @@ static void W3GrAdd(W3GrTri **arr, int *nn, int *capp, W3GrTri *T, int depth)
         T->rad = sqrtf(r2); T->sra = sqrtf(T->area); T->dkey = -1e30f; }   /* (dmax: W3GrDensMax) */
     if (*nn == *capp) { W3GrTri *n2 = (W3GrTri *)realloc(*arr, sizeof(W3GrTri) * (*capp = *capp ? *capp * 2 : 4096)); if (!n2) return; *arr = n2; }
     (*arr)[(*nn)++] = *T; }
+/* the course's sand and dirt (user, 2026-12-05 "when riding on sand or dirt terrain make sure that particles spit up from the tyre please"): the ground triangles that are
+   no grass, textured in a warm colour (sand, earth - the average's red well above its blue; not asphalt, concrete, wood, brick by the picture's name) - W3Splash throws
+   that colour up off the rear tyre as it does off grass and dry dirt (W3GroundAt).  Collected with the grass (W3GrassCollect, the course file's), by road piece */
+typedef struct W3SoTri { float a[3], b[3], c[3], col[3]; int piece; } W3SoTri;
+static W3SoTri *g_w3so; static int g_w3nso, g_w3socap, *g_w3soStart; static unsigned *g_w3texAvg;
+static int W3SoilTex(int t)   /* 1: picture t is sand / earth */
+{   const char *nm = g_w3a.tex[t].name; unsigned c; int r, g, b; static const char *const no[] = { "ROAD", "WOOD", "PLNK", "PLANK", "BOARD", "DECK", "BRICK", "BRK", "COBB", "PAVE", "CONC", "TILE", "ROOF", "WALL", "TRAM", "RAIL", "PIER" }; int i;
+    if (!g_w3texAvg || !(c = g_w3texAvg[t])) return 0;
+    for (i = 0; i < (int)(sizeof no / sizeof no[0]); i++) if (strstr(nm, no[i])) return 0;
+    r = c & 255; g = (c >> 8) & 255; b = (c >> 16) & 255;
+    return r >= 80 && r - b >= 28 && r >= g; }
+static void W3SoilAdd(const C3Vert *A, const C3Vert *B, const C3Vert *C, int t, int pc)
+{   W3SoTri *T; unsigned c; float vr, vg, vb;
+    if (!W3SoilTex(t)) return;
+    if (g_w3nso == g_w3socap) { W3SoTri *n2 = (W3SoTri *)realloc(g_w3so, sizeof(W3SoTri) * (g_w3socap = g_w3socap ? g_w3socap * 2 : 4096)); if (!n2) { g_w3socap = g_w3nso; return; } g_w3so = n2; }
+    T = &g_w3so[g_w3nso++]; c = g_w3texAvg[t];
+    T->a[0] = A->x; T->a[1] = A->y; T->a[2] = A->z; T->b[0] = B->x; T->b[1] = B->y; T->b[2] = B->z; T->c[0] = C->x; T->c[1] = C->y; T->c[2] = C->z; T->piece = pc;
+    vr = vg = vb = 1.0f; (void)A;   /* (the picture's own colour: the vertex's shading made the spray a dark grey smudge on bright sand) */
+    T->col[0] = (c & 255) / 255.0f * vr; T->col[1] = ((c >> 8) & 255) / 255.0f * vg; T->col[2] = ((c >> 16) & 255) / 255.0f * vb; }
+static int W3SoCmp(const void *a, const void *b) { return ((const W3SoTri *)a)->piece - ((const W3SoTri *)b)->piece; }
+static void W3SoilIndex(void)
+{   int k, i = 0;
+    free(g_w3soStart); g_w3soStart = NULL;
+    if (!g_w3nso || !(g_w3soStart = (int *)malloc(sizeof(int) * (g_w3c.n + 2)))) return;
+    qsort(g_w3so, g_w3nso, sizeof(W3SoTri), W3SoCmp);
+    for (k = 0; k <= g_w3c.n + 1; k++) { while (i < g_w3nso && g_w3so[i].piece < k) i++; g_w3soStart[k] = i; } }
+static int W3SoilAt(float x, float z, int kc, float *col)   /* 1: (x, z) is on sand / earth (near piece kc) - its colour */
+{   int i, lo = kc - 40, hi = kc + 80;
+    if (!g_w3soStart) return 0;
+    if (lo < 0) lo = 0; if (hi > g_w3c.n) hi = g_w3c.n; if (hi < lo) return 0;
+    for (i = g_w3soStart[lo]; i < g_w3soStart[hi]; i++) { const W3SoTri *T = &g_w3so[i]; float d1, d2, d3; int neg, pos;
+        if ((x < T->a[0] && x < T->b[0] && x < T->c[0]) || (x > T->a[0] && x > T->b[0] && x > T->c[0]) || (z < T->a[2] && z < T->b[2] && z < T->c[2]) || (z > T->a[2] && z > T->b[2] && z > T->c[2])) continue;
+        d1 = (x - T->b[0]) * (T->a[2] - T->b[2]) - (T->a[0] - T->b[0]) * (z - T->b[2]); d2 = (x - T->c[0]) * (T->b[2] - T->c[2]) - (T->b[0] - T->c[0]) * (z - T->c[2]);
+        d3 = (x - T->a[0]) * (T->c[2] - T->a[2]) - (T->c[0] - T->a[0]) * (z - T->a[2]); neg = d1 < 0 || d2 < 0 || d3 < 0; pos = d1 > 0 || d2 > 0 || d3 > 0;
+        if (neg && pos) continue;
+        col[0] = T->col[0]; col[1] = T->col[1]; col[2] = T->col[2]; return 1; }
+    return 0; }
 static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp)
 {   int i;
     for (i = 0; i + 2 < cc->nv; i += 3) {
@@ -758,10 +795,11 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
                 g_w3texGreen[t] = 0;
                 if (rgba) { for (k = 0; k < x->w * x->h; k += 3) if (rgba[k] >> 24) { r += rgba[k] & 255; g += (rgba[k] >> 8) & 255; b += (rgba[k] >> 16) & 255; n2++; } }
                 if (n2) g_w3texGreen[t] = (unsigned char)W3IsGreen((unsigned)(r / n2) | ((unsigned)(g / n2) << 8) | ((unsigned)(b / n2) << 16));
+                if (n2 && g_w3texAvg) g_w3texAvg[t] = 0xff000000u | (unsigned)(r / n2) | ((unsigned)(g / n2) << 8) | ((unsigned)(b / n2) << 16);
                 if (g_w3texGreen[t] == 1 && g_w3grPx) g_w3grPx[t] = W3GrBlur(rgba, x->w, x->h); else free(rgba); }
             green = g_w3texGreen ? g_w3texGreen[t] == 1 : 0;
             if (green && C3_TexMowed(&g_w3a, t)) green = 0; }   /* (mowed grass: course3d.h C3_TexMowed) */
-        if (!green) continue;
+        if (!green) { if (arr == &g_w3gr && t >= 0 && t < g_w3a.ntex) W3SoilAdd(A, B, C, t, cc->vpiece ? cc->vpiece[i] : 0); continue; }
         {   W3GrTri TT, *T = &TT; int pc = cc->vpiece ? cc->vpiece[i] : 0; const C3Frame *F;
             T->a[0] = A->x; T->a[1] = A->y; T->a[2] = A->z; T->b[0] = B->x; T->b[1] = B->y; T->b[2] = B->z; T->c[0] = C->x; T->c[1] = C->y; T->c[2] = C->z;
             T->ua = A->u; T->va = A->v; T->ub = B->u; T->vb = B->v; T->uc = C->u; T->vc = C->v; T->piece = pc;
@@ -862,12 +900,15 @@ static void W3GrassInit(void)
 {   int i, cap = 0;
     free(g_w3gr); g_w3gr = NULL; g_w3ngr = 0; g_w3ngrL = 0;
     for (i = 0; i < g_w3grNpx; i++) free(g_w3grPx[i]); free(g_w3grPx); g_w3grPx = NULL; g_w3grNpx = 0; free(g_w3texGreen); g_w3texGreen = NULL;
+    g_w3nso = 0; free(g_w3soStart); g_w3soStart = NULL; free(g_w3texAvg); g_w3texAvg = NULL;
     if (getenv("RR_W3NOGRASS")) return;
     if (g_w3a.ntex > 0 && (g_w3texGreen = (unsigned char *)calloc(g_w3a.ntex, 1)) != NULL) { memset(g_w3texGreen, 2, g_w3a.ntex); if ((g_w3grPx = (unsigned **)calloc(g_w3a.ntex, sizeof(unsigned *))) != NULL) g_w3grNpx = g_w3a.ntex; }
+    if (g_w3a.ntex > 0) g_w3texAvg = (unsigned *)calloc(g_w3a.ntex, sizeof(unsigned));
     W3GrSpFlush(0); W3GrSpFlush(1);   /* (the tufts worked out: another course's) */
     W3GrassCollect(&g_w3c, &g_w3gr, &g_w3ngr, &cap);
     W3GrassIndex();   /* (by road piece: each frame only the pieces in view are looked at) */
-    LOG("world3d: grass on %d ground triangles", g_w3ngr);
+    W3SoilIndex();
+    LOG("world3d: grass on %d ground triangles, sand / earth on %d", g_w3ngr, g_w3nso);
     W3GrBake(); }   /* (this course's tufts, all of them now - while loading) */
 static void W3GrassLive(void)   /* the live stretch was built again (W3Live): nothing for the grass now - its tufts are the course's, baked (W3GrBake; the live stretch's
                                    ground gives the same tufts at the same heights - its triangles had been collected again every step, ~75000, 2.5 ms, and their far tufts
@@ -1827,6 +1868,12 @@ static void W3ObstDumpLive(void)   /* (test switch RR_OBSTDUMP=<k0>[,<k1>]: the 
     if (k0 < 0 || g_w3lo < 0 || !g_w3l.nob || g_w3l.obN < g_w3l.n) return;
     for (k = done; k <= k1 && k < g_w3hi - 20 && k < g_w3l.n; k = ++done) if (k >= g_w3lo) for (i = 0; i < g_w3l.nob[k]; i++)
         LOG("obstlive: piece %d (A %d..%d) at %.2f x %.0f r %.0f", k, g_w3l.piece[k].halfA.edgeL, g_w3l.piece[k].halfA.edgeR, g_w3l.ob[k][i][0], g_w3l.ob[k][i][1], g_w3l.ob[k][i][2]); }
+/* RR_WoodBridgeAt: 1 = road position pos is on a wooden bridge's deck (course3d.h C3_OnWoodBridge - Napa's streams) - the planks' rumble (race\player_control.c, rrdsound.dll RR_Planks) */
+__declspec(dllexport) int __stdcall RR_WoodBridgeAt(unsigned pos, int lat)
+{   int on; static int last = -1; (void)lat; if (!g_w3c.piece || g_w3c.n <= 0) return 0;
+    on = C3_OnWoodBridge(&g_w3c, &g_w3a, pos / 256.0);
+    if (on && (int)(pos >> 8) / 8 != last) { last = (int)(pos >> 8) / 8; LOG("world3d: the player on a wooden bridge at %.2f", pos / 256.0); }
+    return on; }
 __declspec(dllexport) int __stdcall RR_ObstacleAt(unsigned pos, int lat)
 {   {   static int lg = -1, m; char e[8] = ""; if (lg < 0) { const char *v = getenv("RR_OBSTLOG"); lg = v && v[0] == '2'; } (void)e;   /* (RR_OBSTLOG=2: the bike every 30 calls) */
         if (lg && !(m++ % 30)) { int k = (int)(pos >> 8); LOG("obstacle trace: bike %.2f x %d, live %d..%d (%d here), whole course %d here", pos / 256.0, lat, g_w3lo, g_w3hi,
@@ -3018,6 +3065,7 @@ static int W3GroundAt(float x, float z, float *col)
                 col[0] = (c & 255) / 255.0f * 0.9f; col[1] = ((c >> 8) & 255) / 255.0f * 0.9f; col[2] = ((c >> 16) & 255) / 255.0f * 0.9f; }
             else { col[0] = 0.22f; col[1] = 0.40f; col[2] = 0.14f; }
             return 3; } }
+    if (W3SoilAt(x, z, (g_w3cam.viewPos - g_w3Piece0) >> 8, col)) return 2;   /* (sand / earth: thrown up as dirt) */
     return 0; }
 static void W3Splash(const R3Frame *f, double vp, int w)
 {   static unsigned s = 9917; static double last = -1; static struct { unsigned id; float in; } was[32]; static void (__stdcall *snd)(float, float); static int init;
@@ -3033,8 +3081,10 @@ static void W3Splash(const R3Frame *f, double vp, int w)
         for (j = i; j < g_w3ns; j++) if (g_w3s[j].id == sp->id && !W3IsGameShadow(&g_w3s[j])) for (k = 0; k < 4; k++) if (g_w3P[8 * j + 4 + k] > fy) { fy = g_w3P[8 * j + 4 + k]; fx = (g_w3P[8 * j] + g_w3P[8 * j + 1] + g_w3P[8 * j + 2] + g_w3P[8 * j + 3]) / 4; }
         if (fy < -1e8f) continue;
         W3Unproj(f, fx, fy, sp->dObj > 30 ? sp->dObj : 30, foot);   /* the tyres on the ground */
+        if (sp->kind == RRO_PLAYER) W3Brake(sp->id, vp + sp->objDepth - 1.0, WxSeconds());   /* (the player's speed: tracked here - its brake light is the game's own, W3PlayerBrake, so W3Brake never saw
+                                                                       it and the player's tyres threw nothing up; user, 2026-12-05 "when riding on sand or dirt terrain make sure that particles spit up") */
         v = W3Speed(sp->id); pd = getenv("RR_W3SPLASHALL") ? 1.0f : f->puddles > 0 ? W3PuddleAt(foot[0], foot[2], f->puddles) : 0;   /* (test switch RR_W3SPLASHALL=1: every tyre in a puddle) */
-if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % atoi(getenv("RR_W3LOGL")) == 0) LOG("w3splash v %.1f puddle %.2f at %.0f,%.0f drops %d", v, pd, foot[0], foot[2], g_blN); }
+if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % atoi(getenv("RR_W3LOGL")) == 0) { float cc[3]; int g2 = W3GroundAt(foot[0], foot[2], cc); LOG("w3splash v %.1f puddle %.2f at %.0f,%.0f drops %d ground %d spray %d dObj %d", v, pd, foot[0], foot[2], g_blN, g2, g_vid.spray, (int)sp->dObj); } }
         for (j = 0; j < 32; j++) if (was[j].id == sp->id) { slot = j; break; }
         if (slot < 0) { for (j = 0; j < 32 && was[j].id; j++) {} slot = j < 32 ? j : (int)(sp->id % 32); was[slot].id = sp->id; was[slot].in = 0; }
         if (snd && pd > 0.5f && was[slot].in <= 0.5f && v > 1.5) {   /* into a puddle: the sound (the player full, a rider nearby quieter) */
@@ -3090,6 +3140,26 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
    just off the road's edge, by turns a red road flare (a flickering red glow, sparks and a wisp of smoke off it) and a sparkler fountain (gold sparks thrown up and falling,
    drawn as short streaks).  The posts within W3_FLARENEAR pieces ahead of the camera burn; in the blood's particles (W3Drop kinds 6 spark, 7 glow, 8 smoke).  Drawing only;
    RR_NOFLARES=1 off, RR_FLARETEST=1 every piece from the start on is a finish's ---- */
+/* ---- the waterfalls' mist (user note 2026-12-06 piece 3481: "some water spray or cluods where the water crashes down"): at each Pacific Coast Highway fall (course3d.h
+   C3_Waterfalls) from 80 pieces ahead to 5 behind the camera, soft white puffs (W3Drop kind 8: rising slowly, spreading, faint) at the cliff's foot in the basin and, where the
+   water goes on over the drop, at the sea below; RR_NOFALLMIST=1 off ---- */
+static void W3FallMist(double vp)
+{   static double last = -1; static unsigned s = 0x6a11u; static float acc[2 * C3_FALLLV][2]; double now = WxSeconds(), dt = last < 0 ? 0 : now - last; int i, e;
+    static int off = -1; if (off < 0) off = getenv("RR_NOFALLMIST") != NULL;
+    last = now; if (off || dt <= 0 || dt > 0.1 || !g_c3FallTex || g_c3GroundTrack != 5 || !g_w3c.n || !g_w3c.piece || g_c3fallN <= 0) return;
+    for (i = 0; i < g_c3fallN && i < 2 * C3_FALLLV; i++) { int f = g_c3fall[i]; const float *m = g_c3fallMist[i];
+        if (f < vp - 5 || f > vp + 80 || f + 2 >= g_w3c.n) continue;
+        for (e = 0; e < 2; e++) { double u, y;
+            if (e == 0) { u = m[0]; y = m[1]; }
+            else { if (m[3] >= 0) continue; u = m[2]; y = m[3]; }
+            acc[i][e] += (float)(dt * (e ? 16 : 22));
+            for (; acc[i][e] >= 1 && g_blN < BL_N - 16; acc[i][e] -= 1) { W3Drop *d = &g_bl[g_blN++]; float P[3], sh = 0.92f + 0.08f * GfRnd(&s);
+                C3_PointF(&g_w3c, W3Fr(), f + 0.15 + 1.7 * GfRnd(&s), u + (GfRnd(&s) - 0.3) * 160, y + 10 + 40 * GfRnd(&s), P);
+                d->p[0] = P[0]; d->p[1] = P[1]; d->p[2] = P[2];
+                d->v[0] = (GfRnd(&s) - 0.5f) * 90; d->v[2] = (GfRnd(&s) - 0.5f) * 90; d->v[1] = 50 + 110 * GfRnd(&s);
+                d->max = d->life = 1.4f + 1.2f * GfRnd(&s); d->size = 70 + 70 * GfRnd(&s); d->water = 8;
+                d->col[0] = 0.93f * sh; d->col[1] = 0.96f * sh; d->col[2] = 1.0f * sh; }
+            if (acc[i][e] > 2) acc[i][e] = 2; } } }
 static volatile int *g_posFin;   /* (rrddraw.c: the game's rr_levelFinPos) */
 #define W3_FLAREK 15    /* (pieces before the finish: at the line itself - user, 2026-12-02 "the flares and fireworks are way too far out from the finish line they should be at the finish line and much larger and higher"; it had been 160) */
 #define W3_FLARENEAR 70.0   /* (seen burning from this far: the line is seen coming) */
@@ -3406,6 +3476,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     if (g_pfN) W3ParrySpawn(vp);   /* sparks off a blocked / parried blow */
     W3Splash(&f, vp, w);   /* rain: water from the tyres in puddles; dirt / grass off the tarmac */
     W3Flares(vp);   /* the finish's flares and sparklers (above) */
+    W3FallMist(vp);   /* mist where the waterfalls crash down (above) */
     if (f.snow > 0) { TkUpdate(&f, vp, eye, fwd); f.tracks = g_tkSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
     else g_tkInit = 0;
     { PF_T0(pfR); R3_Render(&g_w3r, &f); PF_ADD(PF_RENDER, pfR); }

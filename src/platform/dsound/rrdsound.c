@@ -65,6 +65,11 @@ __declspec(dllexport) void __stdcall RR_Cobble(float speed){ g_cobSpd=speed<0?0:
    swelling slowly with the road's grain; it fades out when the calls stop (~0.15 s) */
 static volatile float g_asSpd; static volatile DWORD g_asT;
 __declspec(dllexport) void __stdcall RR_Asphalt(float speed){ g_asSpd=speed<0?0:(speed>1?1:speed); g_asT=GetTickCount(); }
+/* the player's tyres on a wooden bridge's planks (user, 2026-12-05 "when riding over a wooden bridge it should make the noise on the tyres like bumpy"): RR_Planks(speed 0..1) every
+   frame the bike is on the deck (race\player_control.c, the ddraw shim's RR_WoodBridgeAt) - a bumpy hollow rumble: each joint a woody knock (a damped ~150 Hz thud with a short
+   click), the front tyre then the rear 40 ms on, 6 .. 28 joints a second with speed, over a low hollow drone; it fades out when the calls stop (~0.15 s) */
+static volatile float g_plSpd; static volatile DWORD g_plT;
+__declspec(dllexport) void __stdcall RR_Planks(float speed){ g_plSpd=speed<0?0:(speed>1?1:speed); g_plT=GetTickCount(); }
 /* a tram's bell (the ddraw shim's world3d.inc, a tram near the player - user, 2026-11-20 "when its near the player it should make a ding ding noise"): RR_Ding(volume
    0..1, pan 0 left .. 1 right) - two strikes 0.32 s apart, each a struck bell: inharmonic partials of ~1.1 kHz, the higher ones dying faster */
 static volatile float g_dingVol, g_dingPan=0.5f; static volatile LONG g_dingReq;
@@ -93,6 +98,20 @@ static void AmbMix(float *acc,int frames)
                 cbR=cbR*0.9985f+w*0.02f; cbR2+=(cbR-cbR2)*0.01f; /* rumble */
                 v=((cbA-cbB)*cbTh*3.0f+(w-cbW)*cbCl*0.35f+cbR2*1.4f)*cbL*0.9f;
                 cbTh*=0.9975f; cbCl*=0.992f;
+                acc[i*2]+=(float)(v*cg); acc[i*2+1]+=(float)(v*cg); } } }
+    {   static float plL, plPh, plE, plC, plRear, plW, plN, plD, plD2; static double plTh; static unsigned ps=4242; float tgt=(GetTickCount()-g_plT<150)?g_plSpd:0;   /* (the planks: RR_Planks) */
+        if(tgt>0.01f || plL>0.0005f){ double cg=MasterGain(); float dkE=(float)exp(-1.0/(OUT_RATE*0.045)), dkC=(float)exp(-1.0/(OUT_RATE*0.008));
+            for(i=0;i<frames;i++){ float w, v; plL+=(tgt-plL)*0.0015f;
+                ps=ps*1664525u+1013904223u; w=((ps>>9)&0xffff)/32768.0f-1;
+                plPh+=(6.0f+22.0f*plL)/OUT_RATE;   /* joints a second */
+                if(plPh>=1){ plPh-=1+(((ps>>5)&255)/255.0f-0.5f)*0.12f; plE+=0.75f+((ps>>13)&255)/900.0f; plC+=0.6f; plRear=0.040f; }   /* the front tyre over a joint */
+                if(plRear>0){ plRear-=1.0f/OUT_RATE; if(plRear<=0){ plE+=0.55f; plC+=0.45f; } }   /* (the rear, 40 ms on) */
+                if(plE>1.6f) plE=1.6f; if(plC>1.2f) plC=1.2f;
+                plTh+=(140.0+30.0*plL)/OUT_RATE; if(plTh>=1) plTh-=1;
+                plW+=(w-plW)*0.30f; plN+=(plW-plN)*0.08f;   /* (the click: a band of noise ~0.6 .. 2 kHz) */
+                plD+=(w-plD)*0.004f; plD2+=(plD-plD2)*0.004f;   /* (the drone: the deck's low hollow rumble) */
+                v=((float)sin(plTh*6.283185307)*plE*0.55f+(plW-plN)*plC*0.9f+(plD-plD2)*6.0f)*plL*0.8f;
+                plE*=dkE; plC*=dkC;
                 acc[i*2]+=(float)(v*cg); acc[i*2+1]+=(float)(v*cg); } } }
     {   static float asL, asA, asB, asC, asD, asH, asG, asGt; float tgt=(GetTickCount()-g_asT<150)?g_asSpd:0;   /* (the tarmac: RR_Asphalt) */
         if(tgt>0.01f || asL>0.0005f){ double cg=MasterGain();
