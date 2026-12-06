@@ -333,6 +333,9 @@ static int C3_SideWalk(const RxAssets *ra, const RoadSection *s, int k, int h, i
 /* the edits that shape a side: its buildings (C3_SideBld, & 7) | 8 = a footpath (C3_SideWalk) | 16 = its road edge painted (RrcExtra.edge: user, 2026-11-18 "i still cant
    paint curbs" - a terrain side has none, its edge at road level: a kerb then, C3_KERB high) */
 static int C3_SideCells(const RxAssets *ra, const RoadSection *s, int k, int h, int side, int g);
+#define C3_PCHCLOSE 368    /* the Pacific Coast Highway's first stretch of beach huts (pieces 8..367): the low cliff behind them close in, a rock face - not the gentle
+                              slope (C3_CliffGentle) - user note 2026-12-06 piece 48 "change this into what it was before", "bring the cliff in closer ... all the way in that first part" */
+#define C3_EDCLOSE 0x1000  /* (C3_SideEd: such a side - C3_Side draws its P1 / P2 close behind the huts, in the game and the editor's P3D alike) */
 static int C3_SideEd(const RxAssets *ra, const RoadSection *s, int k, int h, int side)
 {
     int e = C3_SideBld(ra, s, k, h, side) | (C3_SideWalk(ra, s, k, h, side) ? 8 : 0);
@@ -340,6 +343,7 @@ static int C3_SideEd(const RxAssets *ra, const RoadSection *s, int k, int h, int
     if (ra && ra->ext && k >= 0 && k < ra->next && C3_SideKind(ra, s, k, h, side) == SEC_PROFILE && (ra->ext[k].edge[h & 1][side & 1] & RRC_BAND)) e |= 16;   /* (an original course: no extras) */
     if (!g_c3Editor) e |= (C3_SideCells(ra, s, k, h, side, 2) | C3_SideCells(ra, s, k, h, side, 14)) << 6;   /* (the game: its holes - a hole ends square at its piece's end, a wall closing it: user, 2026-11-19
                                                                               "should just go all the way down on 52"; bits 6.. read by nothing else) */
+    if (g_c3GroundTrack == 5 && k < C3_PCHCLOSE && (e & 7) && C3_SideCells(ra, s, k, h, side, 5) == 16) e |= C3_EDCLOSE;   /* (5: C3_GCLIFF) */
     return e;
 }
 /* a side that ends square at piece k1 (user, 2026-11-17: "these should just be straight ... really they should just be rectangles"): an edited side (terrain painted
@@ -381,6 +385,9 @@ static void C3_Side(const RoadSection *sec, int s, int kind, int ed, double *u, 
         if (bld == 4) for (i = 0; i < 3; i++) { t[i] = outer + s * 1500.0 * (i + 1); th[i] = top; }   /* (from P0: flat from the verge's edge) */
         else if (bld > 0) for (i = bld; i < 3; i++) { double ph = th[i], run = 1500.0; th[i] = th[bld - 1];
             if (g_c3GroundTrack == 5 && i > bld && ph > th[i] + 300) { if ((ph - th[i]) * C3_HILLRUN > run) run = (ph - th[i]) * C3_HILLRUN; th[i] = ph; }
+            if (ed & C3_EDCLOSE) run = i > bld ? 800.0 : 1500.0;   /* (the first stretch: sand behind the huts - they stand C3_BLDG deep from the verge, so P1 1500 past P0 leaves
+                                                                         about 500 clear (user note 2026-12-06 piece 48 "the beach is intersecting the houses ... give a bit of space") - a short bank, the
+                                                                         cliff; the editor's own view too, so P3D and T3D agree) */
             t[i] = t[i - 1] + s * run; }   /* (the Pacific Coast Highway: past the buildings' band its own raised point - the hill behind the beach huts up to the cliffs, user note
                                               2026-12-03 piece 366 "just make the p2 higher to approximately close the gap"; as far out as it is high x C3_HILLRUN, not always 1500 - a
                                               +1500 hill stood as a rock wall: user, 2026-12-06 seen from 1642 "the cliff sticks out too much it should be smoothed and more gradual") */
@@ -529,7 +536,7 @@ static double C3_CliffTall(int k)   /* how much higher a cliff stands at piece k
 static int C3_CliffGentle(const RxAssets *ra, const RoadSection *sec, int k, int h, int side)   /* a low cliff (past P2 only) behind buildings on the Pacific Coast Highway: a gentle
                                                                      slope, and its top rising less (C3_CliffRow, C3_CliffCap) - not a rock wall over the houses */
 {   static int off = -1; if (off < 0) off = getenv("RR_CLIFFWALL") != NULL;
-    return !off && g_c3GroundTrack == 5 && !g_c3Editor && C3_SideBld(ra, sec, k, h, side) > 0 && C3_SideCells(ra, sec, k, h, side, C3_GCLIFF) == 16; }   /* (test switch RR_CLIFFWALL=1: as before) */
+    return !off && g_c3GroundTrack == 5 && !g_c3Editor && k >= C3_PCHCLOSE && C3_SideBld(ra, sec, k, h, side) > 0 && C3_SideCells(ra, sec, k, h, side, C3_GCLIFF) == 16; }   /* (test switch RR_CLIFFWALL=1: as before) */
 static void C3_CliffRow(const RxAssets *ra, const RoadSection *sec, int k, int h, int side, C3Row *row)
 {
     int m, c, i, n = 0; double sg = side ? 1 : -1, base[7], ease = 1;

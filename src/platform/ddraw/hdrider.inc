@@ -64,6 +64,22 @@ static int HrOn(void) { return g_w3On && HrWanted(); }
    the game's frame; the game's thread only uploads the finished levels (HrTex).  Jobs: a lock-free ring (state 0 free, 1 queued, 2 working, 3 done,
    4 failed), written by the game's thread before it is queued, by the worker before it is done.  The decoded pictures and their LRU are the worker's only */
 static HrPic *g_hrLoaded[HR_LOADED]; static int g_hrNLoaded; static unsigned g_hrClock;
+/* (worker, HrLoad) each picture's tyre row - the lowest opaque row under its middle (HrQuad sets the pose on the road by it): worked out here, where the
+   picture's pixels are the worker's own; HrQuad read them on the game's thread while the worker could free them (its LRU, HrLoad) - a rare crash, read
+   past a freed px (test_3d highway_win, 2026-12-06) */
+static void HrFootFind(HrPic *p)
+{   int W = 4 * p->w, H = 4 * p->h, x, y, f = 0, xa = W * 3 / 10, xb = W * 7 / 10;
+    static int wide = -1; if (wide < 0) { const char *e = getenv("RR_HRFOOTWIDE"); wide = e && *e == '1'; }
+    if (p->lab) { double sx = 0; int nb = 0, bc;   /* the swings (140..142, 155..161: an arm and a weapon out to one side) have the bike well off the tile's middle - the middle's
+    lowest row was the arm's, the pose taken for floating and the whole bike pushed 10..20 pixels down into the road (user, 2026-12-04 "the animation is offsetting the
+    entire bike"): the window then round the bike's own middle (part map 5), as wide */
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (p->lab[y * W + x] == 5 && (p->px[y * W + x] >> 24) > 128) { sx += x; nb++; }
+    if (nb > 200 && ((bc = (int)(sx / nb)) < W * 42 / 100 || bc > W * 58 / 100)) { xa = bc - W / 5; xb = bc + W / 5; if (xa < 0) xa = 0; if (xb > W) xb = W; } }
+    for (y = H - 1; y >= 0 && !f; y--) for (x = wide ? 0 : xa; x < (wide ? W : xb); x++) if ((p->px[y * W + x] >> 24) > 128) { f = y + 1; break; }   /* (test switch RR_HRFOOTWIDE=1: the lowest row across the
+    whole width - a leaning pose's tyre reaches lower left or right of the middle (9 / 14 / 15 / 20: 41..52 rows), but placed by that the leaning bike stood ~9 pixels
+    higher on the road than the game draws it and looked to float over its shadow; the middle's row puts it where the game has it, and its shadow is slid onto the
+    road instead: world3d.inc W3Sprites, the riders' shadows, user 2026-12-03 "the more it leans the more it floats off the ground") */
+    p->foot = f ? f : -1; }
 static int HrLoad(HrPic *p, const char *pic, const char *lab)   /* (worker) 1 = loaded (a missing / wrong file is not tried again) */
 {   char a[MAX_PATH + 32], b[MAX_PATH + 32]; DWORD *l; int i, n;
     if (p->px) { p->used = ++g_hrClock; return 1; }
@@ -74,7 +90,7 @@ static int HrLoad(HrPic *p, const char *pic, const char *lab)   /* (worker) 1 = 
     if (!(p->px = HdLoad(a, p->w, p->h))) { p->bad = 1; return 0; }
     if (!(l = HdLoad(b, p->w, p->h)) || !(p->lab = (BYTE *)malloc((size_t)16 * p->w * p->h))) { free(l); free(p->px); p->px = NULL; p->bad = 1; return 0; }
     for (i = 0, n = 16 * p->w * p->h; i < n; i++) { int v = ((l[i] & 255) + 20) / 40; p->lab[i] = (BYTE)(v < HR_PARTS ? v : 0); }
-    free(l); p->used = ++g_hrClock; g_hrLoaded[g_hrNLoaded++] = p;
+    free(l); if (!p->foot) HrFootFind(p); p->used = ++g_hrClock; g_hrLoaded[g_hrNLoaded++] = p;
     return 1; }
 static HrMid *HrMidFor(int a, int b)
 {   int i; for (i = 0; i < g_hrNMid; i++) if (g_hrMid[i].a == a && g_hrMid[i].b == b) return &g_hrMid[i]; return NULL; }
@@ -285,18 +301,7 @@ static int HrQuad(const RrGpuQuad *q)
            (W3OrigAt) as the upright pose's (HR_FOOTREF: 3's, measured with RR_HRFOOTLOG=1 on City - 252 floated 3 units, the leaning 14 / 19 12); it was 252 / 253 lowered by 4 alone.  Test switch RR_HRDROP=0: as the game has them */
         static int on = -1; double ocx, ory, osc;
         if (on < 0) { const char *e = getenv("RR_HRDROP"); on = !(e && *e == '0'); }
-        if (on && !p->foot && p->px && p->w > 0 && p->h > 0) { int W = 4 * p->w, H = 4 * p->h, x, y, f = 0, xa = W * 3 / 10, xb = W * 7 / 10;
-            static int wide = -1; if (wide < 0) { const char *e = getenv("RR_HRFOOTWIDE"); wide = e && *e == '1'; }
-            if (p->lab) { double sx = 0; int nb = 0, bc;   /* the swings (140..142, 155..161: an arm and a weapon out to one side) have the bike well off the tile's middle - the middle's
-                lowest row was the arm's, the pose taken for floating and the whole bike pushed 10..20 pixels down into the road (user, 2026-12-04 "the animation is offsetting the
-                entire bike"): the window then round the bike's own middle (part map 5), as wide */
-                for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (p->lab[y * W + x] == 5 && (p->px[y * W + x] >> 24) > 128) { sx += x; nb++; }
-                if (nb > 200 && ((bc = (int)(sx / nb)) < W * 42 / 100 || bc > W * 58 / 100)) { xa = bc - W / 5; xb = bc + W / 5; if (xa < 0) xa = 0; if (xb > W) xb = W; } }
-            for (y = H - 1; y >= 0 && !f; y--) for (x = wide ? 0 : xa; x < (wide ? W : xb); x++) if ((p->px[y * W + x] >> 24) > 128) { f = y + 1; break; }   /* (test switch RR_HRFOOTWIDE=1: the lowest row across the
-                whole width - a leaning pose's tyre reaches lower left or right of the middle (9 / 14 / 15 / 20: 41..52 rows), but placed by that the leaning bike stood ~9 pixels
-                higher on the road than the game draws it and looked to float over its shadow; the middle's row puts it where the game has it, and its shadow is slid onto the
-                road instead: world3d.inc W3Sprites, the riders' shadows, user 2026-12-03 "the more it leans the more it floats off the ground") */
-            ((HrPic *)p)->foot = f ? f : -1; }
+        /* (the tyre row: HrFootFind, on the worker) */
         if (on && p->foot > 0 && q->objKind == RRO_PLAYER && W3OrigAt(q->objDepth, &ocx, &ory, &osc)) {
             float y0 = q2.y[0], y1 = q2.y[0], ty, d; for (k = 1; k < 4; k++) { if (q2.y[k] < y0) y0 = q2.y[k]; if (q2.y[k] > y1) y1 = q2.y[k]; }
             ty = y0 + (y1 - y0) * (float)p->foot / (4.0f * p->h); d = (float)ory - ty;
