@@ -362,7 +362,10 @@ static int C3_SideBreak(const RxAssets *ra, const RoadSection *s0, int k0, int h
 /* one side (s = -1 left, +1 right) of a section, from the road edge outwards: 7 points (edge at road level, edge top, outer, 3 terrain, far); kind: that side's;
    ed: its edits (C3_SideEd) - & 7 buildings from that band on (C3_SideBld; 4 from P0): the terrain beyond its inner point flat, a building's depth (C3_BLDG) a band;
    & 4 a footpath: road edge -> outer edge at kerb height */
-#define C3_DROPSKIP 0.4   /* (C3_Strip: the Pacific Coast Highway drop's gentle top shows the verge's picture from this far across a copy on - past its road-edge stripe) */
+#define C3_DROPSKIP 0.25  /* (C3_Strip: the Pacific Coast Highway drop's gentle top shows only the middle of the verge's picture, from this far across a copy ... */
+#define C3_DROPEND 0.6    /* ... to this far - and the verge itself ends there: the picture's road-edge stripe and dark shoulder take 0..0.17 of a copy, and on the right the
+                             picture is drawn mirrored (the stripe at 0.83..1), so the old 0..1 verge had a stripe along its outer edge and a top past 0.7 the dark band - the
+                             line along the drop, user notes 2026-12-06 / 07 piece 2228 "weird line markings here on the verge?", "remove the incorrect line on the verge") */
 #define C3_HILLRUN 3.5  /* (C3_Side: a raised point behind buildings on the Pacific Coast Highway lies this many times its height out - a slope of about 16 degrees) */
 static void C3_Side(const RoadSection *sec, int s, int kind, int ed, double *u, double *h, int *mat)
 {
@@ -2074,13 +2077,14 @@ static void C3_Strip(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int k
                 && !getenv("RR_DROPLINE")) {   /* (the Pacific Coast Highway's drop to the sea, its gentle top in the verge's picture (C3_Build): that picture begins with the road's edge
                                                   stripe - a second stripe out on the ground, user note 2026-12-06 piece 2228 "weird line markings here on the verge?".  The copy starts
                                                   C3_DROPSKIP of a copy in; test switch RR_DROPLINE=1: as before) */
-                float i0 = (float)C3_DROPSKIP, o0 = (float)(C3_DROPSKIP + q0 * (0.95 - C3_DROPSKIP)), o1 = (float)(C3_DROPSKIP + q1 * (0.95 - C3_DROPSKIP));   /* (within one copy: past the stripe, and short of
-                                                                     the copy's far edge - filtered across it, the next copy's stripe showed as a seam) */
+                float i0 = (float)C3_DROPSKIP, o0 = (float)(C3_DROPSKIP + (q0 < 1 ? q0 : 1) * (C3_DROPEND - C3_DROPSKIP)), o1 = (float)(C3_DROPSKIP + (q1 < 1 ? q1 : 1) * (C3_DROPEND - C3_DROPSKIP));
+                                                                  /* (within one copy: past the stripe, and short of the copy's far edge - filtered across it, the next copy's stripe showed as a
+                                                                     seam; a top wider than a copy (q > 1) ran past it into the next copy's stripe - a pale line out on the dirt, 2228 user 2026-12-07) */
                 if (i < C3_NP / 2) { uv[2] = i0; uv[4] = i0; uv[0] = o0; uv[6] = o1; }
                 else { uv[0] = i0; uv[6] = i0; uv[2] = o0; uv[4] = o1; } }
             if (wall && !g_c3Editor && g_c3GroundTrack == 5 && (i == C3_NP - 5 || i == 3) && tex[i] >= 0 && tex[i] == tex[i == 3 ? 2 : C3_NP - 4] && !getenv("RR_DROPLINE")) {   /* (the verge
                                                                      before such a top: one copy across, short of its far edge - tiled, the next copy's stripe ran along it) */
-                if (i < C3_NP / 2) { uv[0] = 0.95f; uv[6] = 0.95f; } else { uv[2] = 0.95f; uv[4] = 0.95f; } }
+                if (i < C3_NP / 2) { uv[0] = uv[6] = (float)C3_DROPEND; } else { uv[2] = uv[4] = (float)C3_DROPEND; } }
             int pcl = !g_c3Editor && ra && ra->nground > C3_GCLIFF && tex[i] == ra->ground0 + C3_GCLIFF && fabs(r0->h[i + 1] - r0->h[i]) > 300 && fabs(r1->h[i + 1] - r1->h[i]) > 300
                 && fabs(r0->h[i + 1] - r0->h[i]) > fabs(r0->u[i + 1] - r0->u[i]) * 0.8;   /* (a painted CLIFF's face: jagged rock as the original's walls - user, 2026-11-29 "more jagged") */
             if (pcl || (wall && (r0->h[i] == 0) != (r0->h[i + 1] == 0) && r0->h[i] >= 0 && r0->h[i + 1] >= 0 && (r0->h[i] > 300 || r0->h[i + 1] > 300))) {
