@@ -377,7 +377,9 @@ static void InitVideo(void)
         SetWindowPos(g_hwnd,HWND_BOTTOM,0,0,g_w,g_h,SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_FRAMECHANGED); SetActiveWindow(g_hwnd); SetFocus(g_hwnd);
         SendMessageA(g_hwnd,WM_ACTIVATEAPP,TRUE,(LPARAM)GetCurrentThreadId()); SendMessageA(g_hwnd,WM_ACTIVATE,WA_ACTIVE,0); SendMessageA(g_hwnd,WM_SETFOCUS,0,0); }   /* fake app activation: the game skips its credits when it is not the active app */
     if (g_quiet && g_hwnd) { g_headless=0;   /* quiet GPU mode: keep the off-screen no-activate window, but go on to create the SDL renderer */
-        if ((e=getenv("RR_QUIET_SIZE"))) { int qw=0, qh=0; if (sscanf(e,"%dx%d",&qw,&qh)==2 && qw>=320 && qh>=240 && qw<=7680 && qh<=4320) SetWindowPos(g_hwnd,HWND_BOTTOM,0,0,qw,qh,SWP_NOACTIVATE); } }   /* test switch: the renderer's output size (e.g. 1920x1080 to check the GPU renderer at a high resolution) */
+        {   int qw=0, qh=720; if ((e=getenv("RR_QUIET_SIZE"))) { if (sscanf(e,"%dx%d",&qw,&qh)!=2 || qh<240 || qh>4320) qh=720; }
+            qw=(qh*16/9+1)&~1; SetWindowPos(g_hwnd,HWND_BOTTOM,0,0,qw,qh,SWP_NOACTIVATE); } }   /* test switch: the renderer's output height (e.g. 1080 to check the GPU renderer at a high resolution) - its width
+                                                                                                    always 16:9: tests are widescreen only (user, 2026-12-07 "you should only be testing in widescreen please make it mandatory") */
     else if (g_headless || !g_hwnd) { PcAfterVidLoad(); return; }
     VidGfxPreset(VidOnDeck());   /* the True 3D detail defaults (High, or Steam Deck on a Deck) - quiet / test runs too, which read no video.ini */
     { char *wm=getenv("RR_WINDOW"); g_vidLegacy=(wm && *wm); if(g_quiet || g_vidLegacy) { g_vidPersist=0; if(getenv("RR_VIDEOINI")) { int sc0=g_vid.scale; VidLoad(); g_vid.scale=sc0; } } else { VidLoad(); VidApply(); }   /* (test switch RR_VIDEOINI=<file>: a headless run with those detail settings - a player's video.ini; window and menu scale left as the test has them) */ PcAfterVidLoad(); if((e=getenv("RR_MENUSCALE")) && *e) g_vid.scale=VidClamp(atoi(e),VS_ASPECT,VS_WIDE); if((e=getenv("RR_FILTER")) && *e) g_vid.filter=*e==49; }   /* RR_MENUSCALE / RR_FILTER: tests; video.ini + Restroom > Video Options (winscale.inc); RR_WINDOW keeps the plain fixed window below */
@@ -452,9 +454,10 @@ static void FrameSync(void)   /* the SDL frame texture follows the frame width g
 __declspec(dllexport) int __stdcall RR_RaceBegin(void)
 {   int tw=0, th=0, ws=0; char *e;
     if((e=getenv("RR_RACEVIEW")) && *e) g_vid.race=VidClamp(atoi(e),RV_WIDE,RV_STRETCH);   /* tests */
+    if(g_quiet) g_vid.race=RV_WIDE;   /* (test runs: always Widescreen, whatever RR_RACEVIEW says - user, 2026-12-07; the window is 16:9 too, above) */
     g_inRace=1; g_wsDirty=1;
     if(g_vid.race==RV_WIDE && GpuWanted()){
-        if((e=getenv("RR_WIDE_W")) && *e) ws=atoi(e); else { VcTarget(&tw,&th); if(th>0) ws=(int)(g_h*(float)tw/th+0.5f); }
+        if((e=getenv("RR_WIDE_W")) && *e) ws=atoi(e); else if(g_quiet) ws=g_h*16/9; else { VcTarget(&tw,&th); if(th>0) ws=(int)(g_h*(float)tw/th+0.5f); }
         ws&=~3; if(ws>1280) ws=1280; if(ws<644) ws=0; }
     g_wantW=ws; return ws; }
 

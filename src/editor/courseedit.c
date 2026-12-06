@@ -267,8 +267,8 @@ static void Extract(const char *rrx, const char *edits)
     o += sprintf(o, "RR_EXTRACT=%s", rrx) + 1; o += sprintf(o, "RR_AUTORACE=%d", g_track) + 1; o += sprintf(o, "RR_LEVEL=5") + 1;   /* (level 5: the whole road - the others finish on it earlier) */
     o += sprintf(o, "RR_CONFIG=%s", cfg) + 1;
     if (edits) o += sprintf(o, "RR_COURSEEDITFILE=%s", edits) + 1; else o += sprintf(o, "RR_COURSEEDIT=0") + 1;
-    { static const char *const fixed[] = { "RR_HEADLESS=1", "RR_AUDIO=off", "RR_DETERMINISTIC=1", "RR_NOREGIMPORT=1", "RR_ONEROAD=0", "RR_SEED=1" };   /* (the whole course, its forks) */
-      for (i = 0; i < 6; i++) o += sprintf(o, "%s", fixed[i]) + 1; }
+    { static const char *const fixed[] = { "RR_HEADLESS=1", "RR_AUDIO=off", "RR_DETERMINISTIC=1", "RR_NOREGIMPORT=1", "RR_SEED=1" };   /* (the whole course, its forks) */
+      for (i = 0; i < 5; i++) o += sprintf(o, "%s", fixed[i]) + 1; }
     *o = 0;
     RunAndWait(g_gameExe, env, 1); DeleteFileA(cfg);
     { char live[MAX_PATH + 8]; sprintf(live, "%s.live", rrx); DeleteFileA(live); } }
@@ -318,7 +318,7 @@ static int OpenCourse(int track, int level)
     {   char hd[MAX_PATH]; _snprintf(hd, sizeof hd - 1, "%s\\mod\\widescreen\\hd", g_dataDir); hd[sizeof hd - 1] = 0; g_c3GroundTrack = g_track; C3_GroundArt(&g_ra, hd); }   /* (REDWOOD ...: ground_art.h; the track's own pictures first) */
     CityArt(&g_ra);
     free(g_ra.ext); g_ra.ext = (RrcExtra *)calloc(g_c.n + 1, sizeof(RrcExtra)); g_ra.next = g_ra.ext ? g_c.n : 0;   /* (the extras: none painted yet - LoadRrc) */
-    g_c.L = CE_L; C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame; g_c.forkPick = 0;   /* (the forks: both carriageways) */
+    g_c.L = CE_L; C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame;
     g_orig = (RoadPiece *)malloc(sizeof(RoadPiece) * g_c.n); memcpy(g_orig, g_c.piece, sizeof(RoadPiece) * g_c.n);
     g_n0 = g_c.n; g_ext = (RoadPiece *)malloc(sizeof(RoadPiece) * g_c.n); memcpy(g_ext, g_c.piece, sizeof(RoadPiece) * g_c.n);
     g_src = (int *)malloc(sizeof(int) * g_c.n); for (i = 0; i < g_c.n; i++) g_src[i] = i;
@@ -479,7 +479,7 @@ static void CityArt(RxAssets *ra)
 static void GameCourseLoad(const char *rrx)   /* the course file the game built from the edits (the game's renderer shows it): where it differs from the editor's values -> G */
 {   FreeGame();
     if (!C3_LoadRrx(&g_gc, rrx) || !RX_Load(&g_gra, rrx)) { FreeGame(); return; }
-    g_gra.rockTex = -1; CityArt(&g_gra); g_gc.L = CE_L; C3_Frames(&g_gc); C3_FramesB(&g_gc); g_gc.fr = g_gc.frame; g_gc.forkPick = 0;
+    g_gra.rockTex = -1; CityArt(&g_gra); g_gc.L = CE_L; C3_Frames(&g_gc); C3_FramesB(&g_gc); g_gc.fr = g_gc.frame;
     g_haveGame = 1;
     {   int k, i, npc = 0, first = -1; char fl[200] = ""; unsigned char fd[sizeof g_fld / sizeof g_fld[0]];   /* where the game's course differs from the editor's */
         memset(fd, 0, sizeof fd); free(g_gameDiff); g_gameDiff = (unsigned char *)calloc(g_c.n + 1, 1);
@@ -635,7 +635,7 @@ static void ViewerStart(void)
     if (getenv("RR_LOG")) o += sprintf(o, "RR_LOG=%.400s", getenv("RR_LOG")) + 1;   /* (the editor started with RR_LOG: the game renderer logs there too - finding its problems) */
     if (getenv("CE_GAMEENV")) { const char *p = getenv("CE_GAMEENV");   /* (tests: "A=1;B=2" - more switches for the game renderer, e.g. debug colours: cam_shots -GameEnv) */
         while (*p) { const char *e = strchr(p, ';'); int n = e ? (int)(e - p) : (int)strlen(p); if (n > 0 && n < 400) o += sprintf(o, "%.*s", n, p) + 1; p += n; if (*p == ';') p++; } }
-    { static const char *const fixed[] = { "RR_HEADLESS=2", "RR_AUDIO=off", "RR_NOREGIMPORT=1", "RR_ONEROAD=0", "RR_SEED=1", "RR_NOCOPS=1", "RR_W3MESH=0",   /* (no compiled mesh: the live stretch takes the edits) */
+    { static const char *const fixed[] = { "RR_HEADLESS=2", "RR_AUDIO=off", "RR_NOREGIMPORT=1", "RR_SEED=1", "RR_NOCOPS=1", "RR_W3MESH=0",   /* (no compiled mesh: the live stretch takes the edits) */
                                            "RR_WEATHER=0", "RR_TOD=2", "RR_FOG=1" };   /* (always sunny - clear, midday, no fog - whatever the game's settings: user, 2026-11-19; weather.inc WxEnv) */
       for (i = 0; i < (int)(sizeof fixed / sizeof fixed[0]); i++) o += sprintf(o, "%s", fixed[i]) + 1; }
     *o = 0;
@@ -4811,6 +4811,85 @@ static void SamplePchNotes11(const char *path)
     LOG("pchnotes11: %d left cliff faces made steeper", n);
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     if (path) LOG("pchnotes11: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, editor notes of 2026-12-07 (CE_PCHNOTES12 = the path to save to; not idempotent - run once): (1) "bring the hill closer to the road please dont leave a gap
+   from 1274 all the way to the fork": the left of 1274..1399 lay flat ~2800 out before its hill (P0 at 2804 - at 1270 the hill starts 1224 out) - P0..P2 moved in together so
+   P0 is at 1224, eased in over the first 6 pieces; (2) "flatten down the cliffs please should be no cliffs in the water": the fork's road B (1400..1699) right side rose +300..+560
+   3000..6000 out, standing out of the sea beside it as a long brown wall - B's right P0..P2 at the sea side's heights before the fork (1396: -10 / -40 / -110), P1..P3 its water */
+static void SamplePchNotes12(const char *path)
+{   int k, v, n1 = 0, n2 = 0, h0 = g_half; double want[3];
+    if (!g_ra.ext || g_c.n < 1800) { LOG("pchnotes12: no course"); return; }
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = 1274; k <= 1399; k++) { double o2 = VtxOut(k, 0, 2), sh, w = 1;
+        if (!VtxOk(k, 0, 4) || o2 < 1500 || !TerrRec(k)) continue;
+        if (k - 1274 < 6) { w = (k - 1274 + 1) / 7.0; w = w * w * (3 - 2 * w); }
+        sh = (o2 - 1224) * w;
+        for (v = 2; v <= 4; v++) VtxOutSet(k, 0, v, VtxOut(k, 0, v) - sh);
+        BlockSync(k); n1++; }
+    for (v = 2; v <= 4; v++) want[v - 2] = VtxGet(1396, 1, v) - VtxGet(1396, 1, 0);
+    g_half = 1;
+    for (k = 1400; k <= 1705 && k < g_ra.next; k++) { int c;
+        if (g_c.piece[k].layout != 2 || !VtxOk(k, 1, 4) || !TerrRec(k)) continue;
+        for (v = 2; v <= 4; v++) { double d = want[v - 2] - (VtxGet(k, 1, v) - VtxGet(k, 1, 0)); if (fabs(d) >= 1) VtxAdd(k, 1, v, (int)floor(d + 0.5)); }
+        for (c = 2; c <= 4; c++) { unsigned short *sa, *sb, *va = CellVal(&g_ra.ext[1396], 0, 1, c, &sa), *vb = CellVal(&g_ra.ext[k], 1, 1, c, &sb); *vb = *va; if (sb && sa) *sb = *sa; }
+        BlockSync(k); n2++; }
+    g_half = h0; TerrEnd();
+    LOG("pchnotes12: hill moved in on %d pieces (left of 1274..1399), fork B's right at the sea on %d pieces (want %.0f %.0f %.0f)", n1, n2, want[0], want[1], want[2]);
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    if (path) LOG("pchnotes12: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, 2026-12-07 ("the fork has like some weird asphalt texture it shoudl be grass"; CE_PCHNOTES13 = the path to save to): the ground between the forks' two roads -
+   the inner sides of A and B (C3_FitInner; else A's right, B's left), P0..P3 - the side's own ground (cell 0: the track's hill grass; A's left P0 there was a RAIL FENCE: copied,
+   a fence stood in the wedge - user, "the fence should be a safety rail not a fence") */
+static void SamplePchNotes13(const char *path)
+{   int k, c, n = 0, h;
+    if (!g_ra.ext || g_c.n < 3400) { LOG("pchnotes13: no course"); return; }
+    for (k = 0; k < g_c.n && k < g_ra.next; k++) {
+        if (g_c.piece[k].layout != 2) continue;
+        for (h = 0; h < 2; h++) { int fi = C3_FitInner(&g_c, k, h), sd = fi >= 0 ? fi : !h;
+            for (c = 1; c <= 4; c++) { unsigned short *ss, *sv = CellVal(&g_ra.ext[k], h, sd, c, &ss); *sv = 0; if (ss) *ss = 0; } }
+        BlockSync(k); n++; }
+    LOG("pchnotes13: the ground between the roads grass on %d fork pieces", n);
+    Redraw(); g_dirty = 1;
+    if (path) LOG("pchnotes13: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway's forks made the editor's (CE_TRACKFORKS, 2026-12-07; CE_PCHNOTES15 = the path to save to): each road's objects on its inner side or on its lanes taken out
+   (a tree of A's stood in B's lanes at 1420 - the demo rider hit it; "theres a car in the middle of the grass there"), a guard rail on both inner sides */
+static void SamplePchNotes15(const char *path)
+{   int k, h, j, n = 0, no = 0;
+    if (!g_ra.ext || g_c.n < 3400) { LOG("pchnotes15: no course"); return; }
+    for (k = 0; k < g_c.n && k < g_ra.next; k++) {
+        if (g_c.piece[k].layout != 2) continue;
+        for (h = 0; h < 2; h++) { RoadSection *s = h ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; int fi = C3_FitInner(&g_c, k, h), sd = fi >= 0 ? fi : !h, m = 0;
+#define C3_KEEPX(x) (sd ? (x) < s->edgeL : (x) > s->edgeR)   /* (only the outer side, past the road's edge) */
+            for (j = 0; j < s->rowN && j < 8; j++) if (C3_KEEPX(s->rowX[j])) { s->rowX[m] = s->rowX[j]; s->rowH[m] = s->rowH[j]; m++; } else no++;
+            s->rowN = (unsigned char)m; m = 0;
+            for (j = 0; j < s->spriteN && j < 2; j++) if (C3_KEEPX(s->sprite[j].x)) s->sprite[m++] = s->sprite[j]; else no++;
+            s->spriteN = (unsigned char)m;
+#undef C3_KEEPX
+            RailSide(k, h, sd, 1, 0); }
+        BlockSync(k); n++; }
+    LOG("pchnotes15: %d fork pieces: %d objects off the inner sides / lanes, rails on both inner sides", n, no);
+    Redraw(); g_dirty = 1;
+    if (path) LOG("pchnotes15: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, game note 1918 of 2026-12-07 ("straighten this please the shadows look odd also remove the holes"; CE_PCHNOTES14 = the path to save to): the left's rising
+   walls from 1918 to 2300 wandered piece by piece (foot 474 .. 725 out, top 964 .. 1401, height 850 .. 1260 within 40 pieces - a wavy face, its facets lit every which way) -
+   foot, top and height averaged along each run of them over +-12 pieces (twice): one straight, even face */
+static void SamplePchNotes14(const char *path)
+{   enum { A = 1918, B = 2300, W = 12 }; int k, pass, n = 0, f;
+    static double v[3][B - A + 1]; static char on[B - A + 1];
+    if (!g_ra.ext || g_c.n < 2400) { LOG("pchnotes14: no course"); return; }
+    for (k = A; k <= B; k++) { const RoadSection *s = &g_c.piece[k].halfA; int sk = C3_SideKind(&g_ra, s, k, 0, 0);
+        on[k - A] = g_c.piece[k].layout != 2 && sk >= SEC_WALL1 && sk <= SEC_WALL_SPLIT && s->wall[2] > 300;
+        for (f = 0; f < 3; f++) v[f][k - A] = s->wall[f]; }
+    for (pass = 0; pass < 2; pass++) { static double o[3][B - A + 1];
+        for (k = A; k <= B; k++) { int j, m = 0; double sm[3] = { 0, 0, 0 };
+            if (!on[k - A]) continue;
+            for (j = k - W; j <= k + W; j++) if (j >= A && j <= B && on[j - A]) { int q; for (q = 0; q < 3; q++) sm[q] += v[q][j - A]; m++; }
+            for (f = 0; f < 3; f++) o[f][k - A] = sm[f] / m; }
+        for (k = A; k <= B; k++) if (on[k - A]) for (f = 0; f < 3; f++) v[f][k - A] = o[f][k - A]; }
+    g_noRedraw = 1;
+    for (k = A; k <= B; k++) if (on[k - A]) { RoadSection *s = &g_c.piece[k].halfA; for (f = 0; f < 3; f++) s->wall[f] = (int)floor(v[f][k - A] + 0.5); BlockSync(k); n++; }
+    LOG("pchnotes14: %d left cliff pieces straightened", n);
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    if (path) LOG("pchnotes14: saved as %s: %d", path, SaveRrcTo(path)); }
 /* CE_SIDEDUMP="<k0> <k1> <side>": each piece's side - its kind, vertices' heights (from the road's edge) and distances out, ground cells - to the log */
 static void SideDump(const char *arg)
 {   int a = 0, b = 0, sd = 0, k, v, h0 = g_half, hb = 0; if (sscanf(arg, "%d %d %d %d", &a, &b, &sd, &hb) < 2) return;   /* (a 4th number 1: carriageway B) */
@@ -5652,7 +5731,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
                 ks--;
                 if (ok) { int street = g_c.piece[ks].halfA.kind == SEC_OPEN;
                     PlanFlattenAt(ks + (e - ks) / 2); C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame;
-                    g_noRedraw = 1; SampleForkSeparate(ks, e - 1, 4000); g_noRedraw = 0;
+                    if (!getenv("CE_TFNOSEP")) { g_noRedraw = 1; SampleForkSeparate(ks, e - 1, 4000); g_noRedraw = 0; }   /* (CE_TFNOSEP=1: B where the track had it - Pacific Highway's along the coast) */
                     if (street && g_ra.ext) { for (i = ks; i < e && i < g_ra.next; i++) { RrcExtra *x = &g_ra.ext[i]; x->sideKind[0][1] = x->sideKind[1][0] = 2; x->bld[0][1] = x->bld[1][0] = 0; x->walk[0][1] = x->walk[1][0] = 0; }
                         SampleCells(2, "LAWN", ks, e - ks, 0, 1, 0, 4); SampleCells(2, "LAWN", ks, e - ks, 1, 0, 0, 4); g_half = 0; }
                     nf++; }
@@ -5822,6 +5901,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_CITYBRIDGE") && g_open) SampleCityBridge(getenv("CE_CITYBRIDGE"));   /* (the City: a bridge past level 1's finish, saved there) */   /* (Pacific Highway: its start a beach, saved there) */
     if (getenv("CE_PCHNOTES6") && g_open) SamplePchNotes6(getenv("CE_PCHNOTES6"));
     if (getenv("CE_PCHCOAST") && g_open) SamplePchCoast(getenv("CE_PCHCOAST"));
+    if (getenv("CE_PCHNOTES15") && g_open) SamplePchNotes15(getenv("CE_PCHNOTES15"));   /* (Pacific Highway: the forks' inner sides cleared, guard rails) */
+    if (getenv("CE_PCHNOTES14") && g_open) SamplePchNotes14(getenv("CE_PCHNOTES14"));   /* (Pacific Highway: the left cliff 1918..2300 straightened) */
+    if (getenv("CE_PCHNOTES13") && g_open) SamplePchNotes13(getenv("CE_PCHNOTES13"));   /* (Pacific Highway: grass between the forks' roads) */
+    if (getenv("CE_PCHNOTES12") && g_open) SamplePchNotes12(getenv("CE_PCHNOTES12"));   /* (Pacific Highway: the hill in at 1274..1399, fork B's right at the sea - editor notes 2026-12-07) */
     if (getenv("CE_PCHNOTES11") && g_open) SamplePchNotes11(getenv("CE_PCHNOTES11"));   /* (Pacific Highway: the left cliffs 1918..2300 steeper - note 1946) */
     if (getenv("CE_PCHNOTES10") && g_open) SamplePchNotes10(getenv("CE_PCHNOTES10"));   /* (Pacific Highway: the hill seen from 1642 made gradual) */
     if (getenv("CE_SIDEDUMP") && g_open) SideDump(getenv("CE_SIDEDUMP"));

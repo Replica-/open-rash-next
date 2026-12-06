@@ -822,45 +822,13 @@ unsigned __fastcall rr_SegmentMidpoint(int *a, int *b, int *c, int unused, int *
    bytes each, lane links at +0x38..+0x44 backward / +0x48..+0x54 forward of each half). Fills the halves, links them with the previous
    (forward) or next (backward) block according to the link kinds (single <-> single, split, merge), builds the section records
    (RoadSectionFill), joins the lanes (RoadSectionLimits) and for split roads lays out the second half (RoadShoulderBuild). */
-/* True 3D (Video Options > Race 3D, forks off): ONE road - the course's split roads are never built.  Where the course data has a split the block is
-   generated as a single road from its first carriageway's section source (A, +0x28), with no split / merge link (1..5 -> 0, as on any single piece), so
-   no rider, car or view ever meets a fork.  A widens on the right before a split (room for B) and after the join (B's lanes merge away): the right side
-   (road edge, outer edge, extent; the lane edges stay - lanes are drawn up to the road edge) is kept to A's width at the split, blending (smooth step) back
-   into the course's own width over the OR_IN pieces before the fork and the OR_OUT pieces after the join (the widths: OneRoadScan at the race start).
-   rr_oneRoad: rr_RoadRingBuild (the shim's RR_OneRoad; the course extractor: RR_ONEROAD=1, render\world3d_feed.c) */
-#define OR_IN 16
-#define OR_OUT 40
-#define OR_MAX 64
-int rr_oneRoad;
-static int g_orScan;   /* OneRoadScan running: the course as it is */
-typedef struct OneSplit { int fork, join, w[2][3]; } OneSplit;   /* first split piece, first piece after it (road positions); A's edge R / outer R / extent R at each end */
-static OneSplit g_orSplit[OR_MAX]; static int g_orN;
-static void OneRoadClamp(unsigned key, int *sec)
-{
-    int i, pos = (int)(key & 0xffffff00u);
-    for (i = 0; i < g_orN; i++) {
-        const OneSplit *s = &g_orSplit[i]; int d, n, end, f; double t, sm;
-        if (pos >= s->fork - OR_IN * 0x100 && pos < s->fork) { d = (s->fork - pos) >> 8; n = OR_IN; end = 0; }
-        else if (pos >= s->join && pos < s->join + OR_OUT * 0x100) { d = ((pos - s->join) >> 8) + 1; n = OR_OUT; end = 1; }
-        else continue;
-        t = (double)d / n; sm = t * t * (3 - 2 * t);
-        for (f = 0; f < 3; f++) {
-            static const int off[3] = { 0xdc, 0xec, 0xd4 };
-            double lim = s->w[end][f] + (I32(sec, off[f]) - s->w[end][f]) * sm;
-            if (I32(sec, off[f]) > lim) I32(sec, off[f]) = (int)lim;
-        }
-        return;
-    }
-}
-
 RR_REPLACE_FAST(RoadBlockBuild, rr_RoadBlockBuild, 8);
 void __fastcall rr_RoadBlockBuild(unsigned key, int d)
 {
     int *b, *h, *nb;
     int o, t, side;
-    int nh = I32(d, 0x1c), fh = I32(d, 4), link = *(char *)(d + 0xb), one = rr_oneRoad && !g_orScan;
+    int nh = I32(d, 0x1c), fh = I32(d, 4), link = *(char *)(d + 0xb);
 
-    if (one) { nh = 1; fh = 0; if (link >= 1 && link <= 5) link = 0; }
     {   static int lo = -2, hi; char e[32]; int pc = (int)(key >> 8);   /* (test switch RR_RBLOG=<from>-<to>: each ring block built on those pieces - halves, link, followed road, direction) */
         if (lo == -2) { lo = -1; if (GetEnvironmentVariableA("RR_RBLOG", e, sizeof e) > 0) { char *q = e; lo = hi = 0; while (*q >= '0' && *q <= '9') lo = lo * 10 + *q++ - '0'; if (*q) q++; while (*q >= '0' && *q <= '9') hi = hi * 10 + *q++ - '0'; } }
         if (lo >= 0 && pc >= lo && pc <= hi) RgDropLog(100 + nh * 10 + link, (const unsigned *)d, fh * 1000 + *(char *)(d + 10)); }
@@ -1008,7 +976,6 @@ void __fastcall rr_RoadBlockBuild(unsigned key, int d)
     RoadSectionFill(b[fh + 3], fh * 500 + 0x28 + d, *(char *)(d + 10));
     if (1 < (char)b[7])
         RoadSectionFill(b[4 - fh], fh * -500 + 0x21c + d, *(char *)(d + 10));
-    if (one && g_orN) OneRoadClamp(key, (int *)b[3]);   /* (the single road: A's width beside the course's splits) */
     nb = b;
     if (*(char *)(d + 10) != 0)
         nb = (int *)b[1];
@@ -1166,48 +1133,6 @@ static int ScratchRing(int *course, unsigned back)
     RoadGenTurnTo((int)g_mapCur, (int)back);
     g_courseLength = 0;
     return 1;
-}
-
-/* one road (rr_oneRoad, above rr_RoadBlockBuild): the course's splits with A's width at each end - the whole course generated as it is (g_orScan) into the
-   scratch ring, from `back` to 40 pieces past the finish */
-static void OneRoadScan(int *course, unsigned back)
-{
-    unsigned *saveRing = rr_ring; int saveN = rr_ringN, n, in = 0; unsigned pos;
-    g_orN = 0;
-    if (!ScratchRing(course, back)) return;
-    g_orScan = 1;
-    for (pos = back, n = 0; n < 16384; pos += 0x100, n++) {
-        int *node, *a, w[3];
-        RoadBlockBuild(pos, (int)g_mapCur);
-        RoadGenStep((int)g_mapCur, 0x100);
-        node = RR_RING(pos); a = (int *)node[3];
-        if (!a) break;
-        w[0] = a[0xe4 / 4] < a[0xdc / 4] ? a[0xe4 / 4] : a[0xdc / 4];   /* (a split's last piece has the joined road's edge already: its lane edge is A's) */
-        w[1] = a[0xec / 4]; w[2] = a[0xd4 / 4];
-        if ((char)node[7] == 2) {
-            if (!in && g_orN < OR_MAX) { in = 1; g_orSplit[g_orN].fork = (int)pos; memcpy(g_orSplit[g_orN].w[0], w, sizeof w); g_orN++; }
-            if (in) memcpy(g_orSplit[g_orN - 1].w[1], w, sizeof w);
-        } else if (in) { in = 0; g_orSplit[g_orN - 1].join = (int)pos; }
-        if (g_courseLength != 0 && (int)(pos - (unsigned)g_courseLength) > OR_OUT * 0x100) break;
-    }
-    if (in) g_orSplit[g_orN - 1].join = (int)pos;
-    g_orScan = 0;
-    rr_ring = saveRing; rr_ringN = saveN;
-    ShadowEnd();
-    {   HMODULE sh = GetModuleHandleA("rrddraw.dll"); void (__stdcall *dl)(const char *) = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
-        char m[96]; int i;
-        if (dl) { wsprintfA(m, "one road (True 3D, no forks): %d split(s) in the course", g_orN); dl(m); }
-        for (i = 0; dl && i < g_orN; i++) { wsprintfA(m, "one road: split %d..%d, A right edge %d -> %d", g_orSplit[i].fork >> 8, g_orSplit[i].join >> 8, g_orSplit[i].w[0][0], g_orSplit[i].w[1][0]); dl(m); } }
-}
-static int OneRoadWanted(void)
-{
-    extern int rr_gpuRace;
-    char e[4]; HMODULE sh; int (__stdcall *f)(void);
-    if (GetEnvironmentVariableA("RR_ONEROAD", e, sizeof e) > 0) return e[0] == '1';   /* (the course extractor of a True 3D race) */
-    /* OFF unless RR_ONEROAD=1 (2026-11-10): True 3D races with one road crash where the course has splits (stale sprite-slot caches of the draw state,
-       rr_ScenerySpriteDraw / SoundParamsCopy: Napa level 5 frame 5180, Peninsula ~48 482) - True 3D takes the left road at forks instead (RR_ForkPick), as before */
-    (void)rr_gpuRace; (void)sh; (void)f;
-    return 0;
 }
 
 /* ---- test switch RR_EXTRACT=<file> (true-3D project, analysis\TRUE3D_PROJECT.md M1) ----
@@ -1474,9 +1399,6 @@ void __fastcall rr_RoadRingBuild(int *course, int start)
     g_ringPos_as_int = start;
     RoadGenTurnTo((int)&(*(char *)&rec_ringCursorFar.g_ringCursorFar), (int)g_roadRingBack);
     RoadGenTurnTo((int)&(*(char *)&rec_ringCursorA.g_ringCursorA), (int)g_roadRingBack);
-    rr_oneRoad = OneRoadWanted();   /* True 3D: one road, no forks (above rr_RoadBlockBuild) */
-    g_orN = 0;
-    if (rr_oneRoad) OneRoadScan(course, g_roadRingBack);
     q = rr_ringN > 128 ? g_ringRecs : &tbl_ringRecords;
     p = ring;
     do {

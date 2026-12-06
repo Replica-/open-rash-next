@@ -274,24 +274,19 @@ void __fastcall rr_RiderScrollStep(int self, int a, int b)
 /* test switch RR_FORK=A|B (quick manual tests of the split roads): the player's bike / rider take that carriageway.  Over the last 16 pieces before a
    split the lateral position (+0x28, 24.8) is eased toward the chosen side of the split line (section +0xe4 of the first split piece's A half), and at
    the split itself the choice is forced.  Changes the race (never set in tests) */
-/* Also hardware mode's Video Options > Forks = Off: the shim says A (RR_ForkPick, world3d.inc) and EVERY rider takes the left road */
 static int ForkEnv(void)
 {   static int w = -1; char e[4];
     if (w < 0) { w = 0; if (GetEnvironmentVariableA("RR_FORK", e, sizeof e) > 0) w = (e[0] == 'A' || e[0] == 'a') ? 1 : ((e[0] == 'B' || e[0] == 'b') ? 2 : 0); }
     return w; }
-static int ForkShim(void)
-{   static int init; static int (__stdcall *f)(void);
-    if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"); init = 1; f = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_ForkPick") : 0; }
-    return f ? f() : 0; }
-static int ForkWanted(void) { int w = ForkEnv(); return w ? w : ForkShim(); }
+static int ForkWanted(void) { return ForkEnv(); }   /* (forks are always on - user, 2026-12-07: no Forks = Off any more) */
 static int ForkIsPlayer(int o) { return ForkEnv() ? g_playerRider != 0 && (o == g_playerRider || o == I32(g_playerRider, 0x2fc)) : 1; }   /* (RR_FORK: the player only; forks off: every rider) */
 /* the riders whose lateral position is eased / snapped toward the chosen carriageway: RR_FORK = the player; forks off = the AI riders only - the player
    rides freely (the clamp felt like an invisible wall, user 2026-11-08), only the choice at the split is forced for everyone */
 static int ForkSteered(int o)
 {   int player = g_playerRider != 0 && (o == g_playerRider || o == I32(g_playerRider, 0x2fc));
-    return ForkEnv() ? player : !player; }
+    return ForkEnv() ? player : (!player || g_demoMode); }   /* (Demo Mode: the player's bike is driven by the AI - steered as theirs, or it rode B's grass at Pacific Highway 1402; user note, 2026-12-07) */
 /* every frame (the position update below): keep the rider on the chosen carriageway - before the fork eased over the last 16 pieces (forks off: the
-   3D road narrows to A there, course3d.h C3_OneRoadWidth, the same smooth step), inside the split within its lane edges, after the join (forks off) inside
+   3D road narrowed to A there, the same smooth step), inside the split within its lane edges, after the join (forks off) inside
    the road as it widens back over 40 pieces: a sixth of the excess per frame (the AI steers back out every frame, a once-per-piece pull lost) */
 static void ForkKeep(int o, int soft)   /* soft (unused now: 0): the player - only the lead-in before a split, a gentle pull (a 20th of the excess per frame) */
 {   int cur = I32(o, 0x140), w = ForkWanted(), i, s, d = 0, ahead = 0, line = 0, x, lim, n; double t, sm;

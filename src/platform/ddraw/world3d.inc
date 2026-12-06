@@ -25,31 +25,24 @@ static R3Batch g_w3b[4096]; static int g_w3nb; static C3Batch g_w3cb[4096];
    file's differ: they come from time-animated records), its mesh rebuilt whenever that stretch or its decoration changes and drawn instead of the
    static mesh's pieces g_w3lo .. g_w3hi - 1 */
 static C3Course g_w3l; static R3Batch g_w3lb[4096]; static int g_w3lnb, g_w3lo = -1, g_w3hi = -1; static void W3ObstDumpLive(void);
-static R3Batch g_w3sb[8192]; static int g_w3snb;   /* the static batches without that stretch */
+static R3Batch g_w3sb[8192]; static int g_w3snb;
+static void W3FarStatic(void); static R3Batch g_w3fb[1024]; static int g_w3fnb;   /* the far land's runs of the static batches (course3d.h C3_FarLand: piece n) - drawn whatever stretch is live */   /* the static batches without that stretch */
 static char g_w3meshTag[24];   /* on the segment tracker line (W3MeshTag) */
 static int g_w3compiled;   /* this race: 1 = the compiled mesh (cut each frame: W3StaticCut), 0 = built on the fly (the static mesh + the live stretch, W3Live) */
-/* g_w3fork (declared in gpuscene.inc): 1 = forks off, every split is the left road A only (True 3D, a course without the Course Editor's forks), 0 = both roads */
 static int g_w3off, g_w3offB, g_w3camB;   /* g_w3camB: the camera follows B (W3Track; the game keeps its half flag on B long after B has rejoined A); the game's road position + g_w3off pieces = the file's piece on road A (g_w3offB: on road B) (W3Track) */
 static int g_w3On, g_w3Init, g_w3FadeIn; static void W3StartPal(Pal *p); static int W3GroundY(float x, float z, int k0, unsigned stamp, float *y); static int g_w3Piece0;
-/* the game asks which carriageway every rider must take at a split (race/physics.c): 1 = A, 0 = their own choice (the original) */
-__declspec(dllexport) int __stdcall RR_ForkPick(void) { return g_w3On ? g_w3fork : 0; }
-static int g_w3forkWant;   /* (the course has the Course Editor's forks: True 3D with forks on - road\course_edit.c CeForksTell, before RR_World3DLoad) */
+static int g_w3forkWant;   /* (the course has the Course Editor's forks: B on its own fitted path - road\course_edit.c CeForksTell, before RR_World3DLoad; forks are always on - user, 2026-12-07) */
 __declspec(dllexport) void __stdcall RR_SetForks(int on) { g_w3forkWant = on; }
 static int g_w3edRec[128], g_w3nEd;   /* (the Course Editor's forks: first piece, the piece after the last - road\course_edit.c CeForksTell) */
 __declspec(dllexport) void __stdcall RR_SetForkPieces(int n, const int *rec) { int i; g_w3nEd = n < 0 ? 0 : n > 64 ? 64 : n; for (i = 0; i < 2 * g_w3nEd; i++) g_w3edRec[i] = rec[i]; }
 static int W3EdFork(int k)   /* piece k is on one of the Course Editor's forks */
 {   int i; if (!g_w3forkWant) return 0; for (i = 0; i < g_w3nEd; i++) if (k >= g_w3edRec[2 * i] && k < g_w3edRec[2 * i + 1]) return 1; return 0; }
-/* the game asks at the race start (road\road_build.c, before it builds the road): True 3D with forks off -> it builds ONE road, the course's splits never
-   exist (its course file too: world3d\t<track>_l<level>_1r.rrx).  (The test switch RR_NOFORK is gone - user, 2026-11-29) */
-__declspec(dllexport) int __stdcall RR_World3DWanted(void);
-__declspec(dllexport) int __stdcall RR_OneRoad(void) { return RR_World3DWanted(); }
 static int g_w3texGen;   /* +1 whenever the renderer's textures are dropped (race start): textures made later (car models) know they must be made again */
 static RrWorld3DCam g_w3cam; static int g_w3HaveCam;
 static SDL_Texture *g_w3tex; static int g_w3tw, g_w3th;
 
 __declspec(dllexport) int __stdcall RR_World3DWanted(void)
 {   const char *nm;
-    g_w3fork = 0;   /* (until RR_World3DLoad) */
     if (!g_gpuOn || !g_ren) return 0;   /* (RR_HEADLESS=1: no renderer - the race runs, nothing is drawn) */
     nm = SDL_GetRendererName(g_ren); return nm && !strcmp(nm, "direct3d11"); }
 
@@ -519,7 +512,7 @@ static void W3Live(void)
                                                                     two pieces' margin at the far end for the two frames it waits */
         g_w3l.skirtCapFrom = lo + RRW_LIVE + q; { int kc = (g_w3cam.viewPos - g_w3Piece0) >> 8; if (kc < 0) kc = 0; if (kc > g_w3c.n - 1) kc = g_w3c.n - 1; g_w3l.skirtTop = (g_w3l.frame ? g_w3l.frame[kc].y : 0) + 2500; W3SkirtCam(kc); }
         g_w3l.skirtEnd = getenv("RR_W3SHORTSKIRT") ? lo + RRW_LIVE + q : hi + 2; g_w3l.detailEnd = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q;
-        g_w3pendNb = W3LiveBuild(lo, hi, 0, lb, 4096); g_w3pendLo = lo; g_w3pendHi = hi; g_w3livePend = 1; g_w3snb = 0;
+        g_w3pendNb = W3LiveBuild(lo, hi, 0, lb, 4096); g_w3pendLo = lo; g_w3pendHi = hi; g_w3livePend = 1; W3FarStatic();
         {   static int pr = -1; if (pr < 0) pr = getenv("RR_LIVEPROF") != NULL; if (pr) LOG("liveprof %d..%d: spread step, %d vertices", lo, hi, g_w3l.nv); }
         return; }
     if (changed || lo != g_w3lo || hiNeed > g_w3hi || g_w3lo < 0) {
@@ -545,7 +538,7 @@ static void W3Live(void)
             if (pr) { LARGE_INTEGER f; double m; QueryPerformanceFrequency(&f); m = f.QuadPart / 1000.0;
                 LOG("liveprof %d..%d: build %.2f (%d pieces new, changed %d) hydrants %.2f upload %.2f grass %.2f ms, %d vertices", lo, hi, (s1.QuadPart - s0.QuadPart) / m, nbu, changed,
                     (s2.QuadPart - s1.QuadPart) / m, (s3.QuadPart - s2.QuadPart) / m, (s4.QuadPart - s3.QuadPart) / m, g_w3l.nv); } (void)s5; }
-        g_w3snb = 0;   /* (no static batches: the one mesh reaches the draw distance - above) */
+        W3FarStatic();   /* (no static batches but the far land: the one mesh reaches the draw distance - above) */
         QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq); sum += (double)(t1.QuadPart - t0.QuadPart) / fq.QuadPart; nr++;
         if (changed) nch++;
         if (getenv("RR_W3LOG") && (double)(t1.QuadPart - t0.QuadPart) / fq.QuadPart > 0.1) LOG("world3d live: slow rebuild %d..%d: %.0f ms, %d vertices", lo, hi, (double)(t1.QuadPart - t0.QuadPart) * 1000 / fq.QuadPart, g_w3l.nv);   /* (test switch RR_W3LOG=1: a rebuild that stalls the race) */
@@ -800,7 +793,12 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
                 g_w3texGreen[t] = 0;
                 if (rgba) { for (k = 0; k < x->w * x->h; k += 3) if (rgba[k] >> 24) { r += rgba[k] & 255; g += (rgba[k] >> 8) & 255; b += (rgba[k] >> 16) & 255; n2++; } }
                 if (n2) g_w3texGreen[t] = (unsigned char)W3IsGreen((unsigned)(r / n2) | ((unsigned)(g / n2) << 8) | ((unsigned)(b / n2) << 16));
+                if (n2 && g_w3hdTrack == 5 && (!_strnicmp(x->name, "HILL", 4) || !_strnicmp(x->name, "TOP", 3))) g_w3texGreen[t] = _strnicmp(x->name, "HILL40", 6) != 0;   /* (Pacific Highway: every hill
+                                                         grass grows tufts - the grey-green HILL41A failed the green test; their tufts take the ground's own colour - user, 2026-12-07 "they should all have the
+                                                         tuffs"; the HILL40 pictures are no grass: "hill400 is not, hill40a is not hill40b, hill40c is not") */
+                if (!_strnicmp(x->name, "SURF", 4)) g_w3texGreen[t] = 0;   /* (the sea's foam is no grass) */
                 if (n2 && g_w3texAvg) g_w3texAvg[t] = 0xff000000u | (unsigned)(r / n2) | ((unsigned)(g / n2) << 8) | ((unsigned)(b / n2) << 16);
+                if (getenv("RR_GRASSLOG") && n2) LOG("grasslog: %.8s avg %.0f %.0f %.0f green %d mowed %d", x->name, r / n2, g / n2, b / n2, g_w3texGreen[t], C3_TexMowed(&g_w3a, t));   /* (test switch RR_GRASSLOG=1: each ground picture's grass test) */
                 if (g_w3texGreen[t] == 1 && g_w3grPx) g_w3grPx[t] = W3GrBlur(rgba, x->w, x->h); else free(rgba); }
             green = g_w3texGreen ? g_w3texGreen[t] == 1 : 0;
             if (green && C3_TexMowed(&g_w3a, t)) green = 0; }   /* (mowed grass: course3d.h C3_TexMowed) */
@@ -1244,7 +1242,7 @@ static unsigned long long W3MeshKey(const char *path)
     if (GetFileAttributesExA(path, GetFileExInfoStandard, &fa)) { W3K(&fa.nFileSizeLow, 4); W3K(&fa.ftLastWriteTime, 8); }
     W3K(&g_w3a.ntex, 4);
     for (i = 0; i < g_w3a.ntex; i++) { const RxTex *x = &g_w3a.tex[i]; W3K(x->name, 8); W3K(&x->w, 4); W3K(&x->h, 4); W3K(&x->facade, 4); W3K(&x->shopV, 4); W3K(&x->storyV, 4); W3K(&x->key, 4); W3K(&x->alpha, 4); }
-    W3K(&g_w3c.n, 4); W3K(&g_w3c.noGround, 4); W3K(&g_w3c.forkPick, 4);
+    W3K(&g_w3c.n, 4); W3K(&g_w3c.noGround, 4);
 #undef W3K
     return h; }
 static void W3MeshName(const char *path, char *out, int n) { _snprintf(out, n - 1, "%s.g%d.mesh", path, !g_w3c.noGround); out[n - 1] = 0; }   /* (Ground detail on / off: rocks, fallen leaves are in the mesh) */
@@ -1312,6 +1310,14 @@ static int W3MeshLoad(const char *path, unsigned long long key)   /* 1 = g_w3c's
     fclose(f);
     if (ok) LOG("world3d: %s: the compiled race (%d vertices) - not built", fn, g_w3c.nv);
     return ok; }
+static void W3FarLand(void)   /* after the whole course's build: the far land under it (course3d.h C3_FarLand); the edge points dropped (the live stretch's copies never record) */
+{   C3_FarLand(&g_w3c, &g_w3a); free(g_w3c.farPt); g_w3c.farPt = NULL; g_w3c.nFar = g_w3c.capFar = g_w3c.farRec = 0; }
+static void W3FarRuns(void)   /* the far land's run of each background batch (its vertices last in them: piece n) */
+{   int i; g_w3fnb = 0;
+    for (i = 0; i < g_w3nb && g_w3fnb < (int)(sizeof g_w3fb / sizeof g_w3fb[0]); i++) if (g_w3cb[i].tex >= C3_BG - 1) { int b = C3_BatchCut(&g_w3c, &g_w3cb[i], g_w3c.n), e = g_w3cb[i].first + g_w3cb[i].count;
+        if (e > b) { g_w3fb[g_w3fnb] = g_w3b[i]; g_w3fb[g_w3fnb].first = b; g_w3fb[g_w3fnb].count = e - b; g_w3fnb++; } }
+    if (g_w3fnb) g_c3FarLand = 1; }
+static void W3FarStatic(void) { memcpy(g_w3sb, g_w3fb, sizeof(R3Batch) * g_w3fnb); g_w3snb = g_w3fnb; }   /* the live stretch's static batches: only the far land */
 /* this frame's static batches: the stretch from the ring's back to the draw distance (nothing behind the ring - like the original's view - and no far
    part of the course that a bend brings near the camera); the skirts only round the camera, as far as the game's ring reaches (far off, a skirt above
    the camera is a sheet over the sky: course3d.h C3_Skirt).  A lookup in the compiled mesh (pieces in order within each batch), nothing built */
@@ -1320,8 +1326,9 @@ static void W3StaticCut(void)
     if (lo < 0) lo = 0;
     g_w3snb = 0;
     for (i = 0; i < g_w3nb && g_w3snb < (int)(sizeof g_w3sb / sizeof g_w3sb[0]); i++) {
-        int b = C3_BatchCut(&g_w3c, &g_w3cb[i], lo), e = C3_BatchCut(&g_w3c, &g_w3cb[i], g_w3cb[i].tex >= C3_BG - 1 ? kSk : kEnd);
-        if (e > b) { g_w3sb[g_w3snb] = g_w3b[i]; g_w3sb[g_w3snb].first = b; g_w3sb[g_w3snb].count = e - b; g_w3snb++; } } }
+        int b = C3_BatchCut(&g_w3c, &g_w3cb[i], lo), e = C3_BatchCut(&g_w3c, &g_w3cb[i], g_w3cb[i].tex >= C3_BG - 1 ? (kSk < g_w3c.n ? kSk : g_w3c.n) : (kEnd < g_w3c.n ? kEnd : g_w3c.n));
+        if (e > b) { g_w3sb[g_w3snb] = g_w3b[i]; g_w3sb[g_w3snb].first = b; g_w3sb[g_w3snb].count = e - b; g_w3snb++; } }
+    for (i = 0; i < g_w3fnb && g_w3snb < (int)(sizeof g_w3sb / sizeof g_w3sb[0]); i++) g_w3sb[g_w3snb++] = g_w3fb[i]; }
 
 /* race start: the course file + the game's own road (pieces 0 .. 127 must agree with the file) */
 static void W3BuildProgress(int done, int all) { LsStep(500 + (int)(400.0 * done / (all > 0 ? all : 1)), NULL); }   /* (the loading screen: the course's mesh 50-90 %) */
@@ -1356,14 +1363,13 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
         for (j = 0; j < s->spriteN && j < 2; j++) if ((t = RX_NarrTex(&g_w3a, i, 0, s->sprite[j].code, 4, 1, &ax, &ay)) >= 0)
             LOG("w3spr %d kind %d flags %x spr %s x %d", i, s->kind, s->kindFlags, g_w3a.tex[t].name, s->sprite[j].x);
     }
-    {   /* True 3D has no forks of the original's: every split road is its left road A only; a course with the Course Editor's forks has them on (both roads) */
-        g_w3fork = !g_w3forkWant;   /* (the editor's forks: on; the test switch RR_NOFORK is gone - user, 2026-11-29) */
-        g_w3c.forkPick = g_w3fork; g_w3c.soft = !g_w3fork; g_w3c.noGround = !g_vid.ground;   /* (True 3D detail > Ground detail: rocks, fallen leaves) */
-        {   const char *bt = getenv("RR_W3BTRUE"); if (!g_w3fork && (bt && *bt ? *bt == '1' : g_w3forkWant)) g_w3c.soft = 0; }   /* (a course with the Course Editor's forks: B on its
+    {   /* forks always on, every course (user, 2026-12-07 "all forks should be on all the time, remove the ability to switch them off"): both roads of every split */
+        g_w3c.soft = 1; g_w3c.noGround = !g_vid.ground;   /* (True 3D detail > Ground detail: rocks, fallen leaves) */
+        {   const char *bt = getenv("RR_W3BTRUE"); if (bt && *bt ? *bt == '1' : g_w3forkWant) g_w3c.soft = 0; }   /* (a course with the Course Editor's forks: B on its
                                                                                                                   own path as the editor draws it - course3d.h C3_FramesB - not built round the camera like
                                                                                                                   the original's view; test switch RR_W3BTRUE=1 / 0: so for any course / not) */
-        if (ViewerOn()) { g_w3c.forkPick = 0; g_w3c.soft = 0; }   /* (the Course Editor's viewer: the forks always seen - both carriageways, B on its own path: course3d.h C3_FramesB) */
-        LOG(g_w3fork ? "world3d: forks off - the left road only" : "world3d: forks on - the other carriageway as the original's view places it"); }
+        if (ViewerOn()) g_w3c.soft = 0;   /* (the Course Editor's viewer: the forks always seen - both carriageways, B on its own path: course3d.h C3_FramesB) */
+        LOG(g_w3c.soft ? "world3d: forks on - the other carriageway as the original's view places it" : "world3d: forks on - B on its own path"); }
     {   const char *b = strrchr(path, 0x5C), *b2 = strrchr(path, 0x2F); if (b2 > b) b = b2; b = b ? b + 1 : path;   /* t<track>_...: City (1) and Peninsula (3) are the towns */
         { static void HsCourse(int t); HsCourse(g_w3a.opt[3]); }   /* (the course's own horizon: hdsky.inc) */
         g_c3GroundTrack = b[0] == 0x74 && b[1] >= 0x31 && b[1] <= 0x35 ? b[1] - 0x30 : 0;   /* (its own ground pictures first: ground_art.h) */
@@ -1374,15 +1380,16 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
         int h2, s;
         for (h2 = 0; h2 < 2; h2++) { RoadSection *sc = h2 ? &g_w3c.piece[i].halfB : &g_w3c.piece[i].halfA;
             if (sc->kind == SEC_OPEN) for (s = 0; s < 2; s++) if (sc->shoulderH[s] > 0) sc->shoulderH[s] = (sc->shoulderH[s] * 9 + 5) / 10; } }
-    g_w3compiled = 0;
-    if (g_w3fork) {   /* forks off: the compiled race when there is one (or it is being compiled: RR_W3COMPILE=1), else built on the fly as ever */
+    g_w3compiled = 0; g_c3FarLand = 0;
+    if (!g_w3forkWant) {   /* the compiled race when there is one (or it is being compiled: RR_W3COMPILE=1), else built on the fly as ever - not on a course with the Course Editor's forks
+                              (their B offsets come from the game at the race start) */
         unsigned long long key = W3MeshKey(path);
         LsStep(500, "Loading the course's 3D mesh");
-        if (W3MeshLoad(path, key)) { g_w3c.L = W3_L; C3_Frames(&g_w3c); C3_FramesB(&g_w3c); g_w3c.fr = g_w3c.frame; C3_OneRoadWidth(&g_w3c); g_w3compiled = 1; }   /* (what C3_Build does besides the mesh) */
+        if (W3MeshLoad(path, key)) { g_w3c.L = W3_L; C3_Frames(&g_w3c); C3_FramesB(&g_w3c); g_w3c.fr = g_w3c.frame; g_w3compiled = 1; }   /* (what C3_Build does besides the mesh) */
         else if (getenv("RR_W3COMPILE")) {
-            g_w3c.skirts = 1; C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; g_w3c.skirts = 0;
+            g_w3c.skirts = 1; g_w3c.farRec = 1; C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; g_w3c.skirts = 0; W3FarLand();
             g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); W3MeshSave(path, key); g_w3compiled = 1; } }
-    if (!g_w3compiled) { LsStep(500, "Building the 3D course"); C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); }
+    if (!g_w3compiled) { LsStep(500, "Building the 3D course"); g_w3c.farRec = 1; C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; W3FarLand(); g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); }
     if (getenv("RR_W3FRAMES") && g_w3c.frame) { FILE *ff = fopen(getenv("RR_W3FRAMES"), "w"); int k; if (ff) { for (k = 0; k <= g_w3c.n; k++) fprintf(ff, "%d %.0f %.0f %.0f %.4f\n", k, g_w3c.frame[k].x, g_w3c.frame[k].y, g_w3c.frame[k].z, g_w3c.frame[k].heading); fclose(ff); } }   /* (test switch RR_W3FRAMES=<file>: the course's frames - its plan) */
     if (getenv("RR_HILLDUMP")) { int k0 = atoi(getenv("RR_HILLDUMP")), k1 = k0 + 40, k; const char *cm = strchr(getenv("RR_HILLDUMP"), ',');   /* (test switch RR_HILLDUMP=<k0>[,<k1>]: each piece's hill (height change) and height) */
         if (cm) k1 = atoi(cm + 1);
@@ -1395,15 +1402,16 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
     if (getenv("RR_W3LOGFIT") && g_w3c.bfit) { int k, s = -1; for (k = 0; k <= g_w3c.n; k++) { int on = k < g_w3c.n && g_w3c.piece[k].layout == 2; if (on && s < 0) s = k; if (!on && s >= 0) { int j, nf = 0; for (j = s; j <= k; j++) nf += g_w3c.bfit[j]; LOG("w3fit split %d..%d: bfit %d of %d", s, k - 1, nf, k - s + 1); s = -1; } } }   /* (test switch RR_W3LOGFIT=1: which splits B was fitted on its own path - C3_FramesB) */
     strcpy(g_w3meshTag, g_w3compiled ? "FIXED MESH" : "DYNAMIC MESH");   /* (user, 2026-11-15: on the segment tracker line, "dynamic mesh" vs "fixed mesh"; dynamic = built on the fly: the live stretch round the camera, W3Live) */
     W3GpuBatches(g_w3cb, g_w3nb, g_w3b);   /* (same order as g_w3cb: W3Live cuts them; the renderer draws the opaque ones first) */
+    W3FarRuns();
     R3_SetStatic(&g_w3r, (const R3Vert *)g_w3c.v, g_w3c.nv);
     memset(&g_w3l, 0, sizeof g_w3l);   /* the live copy: the file's pieces, g_w3c's frames */
     g_w3l.skirts = 1;   /* (the skirts round the camera only: course3d.h C3_Skirt) */
-    g_w3l.forkPick = g_w3c.forkPick; g_w3l.noGround = g_w3c.noGround;
+    g_w3l.noGround = g_w3c.noGround;
     g_w3l.bdead = g_w3c.bdead; g_w3l.bfit = g_w3c.bfit; g_w3l.pairA = g_w3c.pairA; g_w3l.pairB = g_w3c.pairB;   /* (shared, g_w3c's) */
     { int k; for (k = 0; k < g_w3pmN; k++) { free(g_w3pm[k].v); free(g_w3pm[k].rt); free(g_w3pm[k].rn); } free(g_w3pm); g_w3pm = NULL; g_w3pmN = 0; }   /* (a course loaded: no piece kept from the last - W3LiveBuild) */
     g_w3l.n = g_w3c.n; g_w3l.start = g_w3c.start; g_w3l.finish = g_w3c.finish; g_w3l.L = g_w3c.L; g_w3l.frame = g_w3c.frame; g_w3l.frameB = g_w3c.frameB; g_w3l.fr = g_w3l.frame;
     if ((g_w3l.piece = (RoadPiece *)malloc(sizeof(RoadPiece) * g_w3c.n)) != NULL) memcpy(g_w3l.piece, g_w3c.piece, sizeof(RoadPiece) * g_w3c.n);
-    if (!g_w3fork && g_w3c.frameB && g_w3c.soft) {   /* forks on: the live copy's own frames (C3_SoftFrames), side by side pairing, the game's ring per piece - not on a course
+    if (g_w3c.frameB && g_w3c.soft) {   /* forks on: the live copy's own frames (C3_SoftFrames), side by side pairing, the game's ring per piece - not on a course
                                                           with the Course Editor's forks (g_w3c.soft 0: B on its own path, C3_FramesB): round the camera B missed the join (its fitted
                                                           path turns and stretches B to meet it), was left out there and its cars stood on the grass - user, 2026-11-23 */
         int n1 = g_w3c.n + 1;
@@ -3190,12 +3198,16 @@ static void W3TunnelPlanes(R3Frame *f, double vp)
                 if (k1 > e + 1) k1 = e + 1;
                 for (k = k0; k <= k1; k++) for (sd = 0; sd < 2; sd++) { const RoadSection *rs = &g_w3c.piece[k <= e ? k : e].halfA; float hgt;
                     C3_PointF(&g_w3c, W3Fr(), k, sd ? rs->outerR : rs->outerL, 0, q3_);
-                    for (hgt = 0; hgt <= (float)C3_TUNNEL_ROOF; hgt += (float)C3_TUNNEL_ROOF) { float pt[3] = { q3_[0], q3_[1] + hgt, q3_[2] }, t = 0, d2 = 0;
+                    for (hgt = 0; hgt < 1; hgt += (float)C3_TUNNEL_ROOF) { float pt[3] = { q3_[0], q3_[1] + hgt, q3_[2] }, t = 0, d2 = 0;   /* (the sideways reach: the outer edges at the road) */
                         for (j = 0; j < 3; j++) t += (pt[j] - P[q][j]) * sab[j];
                         t = sl2 > 1 ? t / sl2 : 0; if (t < 0) t = 0; if (t > 1) t = 1;
-                        for (j = 0; j < 3; j++) { float dd = pt[j] - (P[q][j] + t * sab[j]); d2 += dd * dd; }
+                        for (j = 0; j < 3; j++) { if (j == 1) continue; { float dd = pt[j] - (P[q][j] + t * sab[j]); d2 += dd * dd; } }
                         if (d2 > rq * rq) rq = (float)sqrt(d2); } }
-                f->tunnelPath[q][3] = rq + 150; } } }
+                f->tunnelPath[q][3] = rq + 100; } } }
+    /* (a box, not a ball, round that line - render3d.h: sideways no further than the road's outer edges + 100, up no higher than the roof + 150.  The ball had to reach the roof
+       straight up, so sideways it reached as far: the cliff and the sea-side rock beside the portals fell in it - user notes 2026-12-07 pieces 612 "Shading is wrong on the outside
+       here", 2012 "tunnels should not be shaded on the outside") */
+    f->tunnel[1][3] = (float)C3_TUNNEL_ROOF + 150;
     f->tunnel[0][3] = 0.8f; f->tunnel[2][3] = 1100; }
 /* ---- the waterfalls' mist (user note 2026-12-06 piece 3481: "some water spray or cluods where the water crashes down"): at each Pacific Coast Highway fall (course3d.h
    C3_Waterfalls) from 80 pieces ahead to 5 behind the camera, soft white puffs (W3Drop kind 8: rising slowly, spreading, faint) at the cliff's foot in the basin and, where the

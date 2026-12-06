@@ -422,7 +422,6 @@ __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
    about one turn of total bending, which reads like the real roads), one step per segment; the second carriageway is drawn beside it at its offset.  The line is turned so that the
    start is at the bottom and the finish at the top and fitted into a panel on the right of the race view.  Every frame RR_GpuCourseProgress gives the
    riders' distances to the finish line (the game's own values). */
-static int g_w3fork;   /* world3d.inc: 1 = forks off (the left road only), 0 = both roads */
 static float *g_cmX, *g_cmY, *g_cmBX, *g_cmBY, g_cmOff[RRC_MAX], g_cmRamp[RRC_MAX]; static unsigned char *g_cmSplit; static int g_cmN, g_cmFinish = -1;
 static RrCourseProgress g_cmProg; static int g_cmHaveProg;
 static int CourseMapWanted(void){ char *e=getenv("RR_COURSE_MAP"); if(e && *e) return *e=='1' && GpuWanted(); return GpuWanted() && g_vid.map; }
@@ -590,7 +589,7 @@ static void GpuDrawExtras(int w,int h)
            more accurately ... fit into the racing hud style"): this race only - its start line (segment 0: the map is built from the player's start) to its
            finish - on a HUD plate; the forks' second road where it runs; a green start line, a chequered finish; the distance to go and the race's length in the
            dash's lettering */
-        float s=h/480.0f, pw, ph, px, py, minx=1e30f, maxx=-1e30f, miny=1e30f, maxy=-1e30f, sc, ox, oy, pidx, mw, mh; int i, step, last=g_cmFinish>1?g_cmFinish:g_cmN-1, fork=!g_w3fork;
+        float s=h/480.0f, pw, ph, px, py, minx=1e30f, maxx=-1e30f, miny=1e30f, maxy=-1e30f, sc, ox, oy, pidx, mw, mh; int i, step, last=g_cmFinish>1?g_cmFinish:g_cmN-1, fork=1;
         SDL_FColor edge={0.02f,0.02f,0.05f,0.85f}, road={0.78f,0.79f,0.84f,1}, done={1.0f,0.62f,0.12f,1}, me={1,0.92f,0.1f,1}, them={0.95f,0.35f,0.25f,1};
         SDL_Color wht={240,240,245,255}, gry={170,175,190,230};
         char t[64];
