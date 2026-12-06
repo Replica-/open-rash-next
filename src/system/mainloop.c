@@ -49,6 +49,10 @@ static int g_det;
 static volatile int g_sceneNow, g_sceneLast;   /* a 3D scene was drawn in this / the previous loop pass */
 static void (__stdcall *g_shimScene)(void); static int (__stdcall *g_shimDet)(void);
 static int g_quadCount;
+/* the Course Editor's AI drive (system\rewind.c): the shim's RR_RewindKey - -1 not an AI drive, 1 Down held (rewind), 0 not; RR_TakePaused - the performance-counter ticks the
+   game stood still since the last ask (P's note open, gamenote.inc): the race clock skips them, else the race ran that time off at 20 frames a pass afterwards */
+static int (__stdcall *g_shimRwKey)(void); static __int64 (__stdcall *g_shimPaused)(void);
+void rr_RewindSave(void); int rr_RewindStep(void); void rr_RewindDrop(void);
 /* the race world is on screen once a frame draws 30+ quads (the pre-race countdown and the menus draw only a few); that moment is "race frame 0" for the test scripts */
  RR_DATA(int, g_fbOffsetX); RR_DATA(int, g_fbOffsetY); RR_DATA(int, g_frameSurface);
 static int g_dbgScene = -1;
@@ -74,7 +78,8 @@ void __stdcall rr_MainLoop(void)
       if (sh) { void (__stdcall *rp)(volatile int *, volatile int *, volatile int *) = (void (__stdcall *)(volatile int *, volatile int *, volatile int *))GetProcAddress(sh, "RR_SetRoadPosPtrs"); if (rp) rp((volatile int *)&rec_stepSaved.g_camRoadPos, (volatile int *)&rec_stepSaved.g_camLateral, (volatile int *)&(*(int *)&rec_demoPage.g_raceTrack)); }   /* RR_SHOW_POS overlay */
       if (sh) { extern volatile int rr_levelFinPos[6]; void (__stdcall *fp)(volatile int *) = (void (__stdcall *)(volatile int *))GetProcAddress(sh, "RR_SetFinishPtr"); if (fp) fp(rr_levelFinPos); }   /* every level's finish (road_build.c): the segment tracker's "FINISH PASSED" */
       if (sh) { void (__stdcall *rg)(unsigned **, int *) = (void (__stdcall *)(unsigned **, int *))GetProcAddress(sh, "RR_SetRingPtrs"); if (rg) rg(&rr_ring, &rr_ringN); }   /* the road ring (shim test switch RR_SHOT_LAYOUT: pictures at forks / joins) */
-      g_shimScene = sh ? (void (__stdcall *)(void))GetProcAddress(sh, "RR_NoteSceneFrame") : 0; g_shimDet = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_DetOn") : 0; }
+      g_shimScene = sh ? (void (__stdcall *)(void))GetProcAddress(sh, "RR_NoteSceneFrame") : 0; g_shimDet = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_DetOn") : 0;
+      g_shimRwKey = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_RewindKey") : 0; g_shimPaused = sh ? (__int64 (__stdcall *)(void))GetProcAddress(sh, "RR_TakePaused") : 0; }
     (*(int *)&rec_Controls.g_mainLoopRunning) = 1;
     MusicFilesOpen();
     RaceTimersReset();
@@ -97,6 +102,15 @@ void __stdcall rr_MainLoop(void)
     PerfTimerStart();
 
     for (;;) {
+        if (!g_det && g_shimRwKey && g_sceneLast && g_shimRwKey() > 0) {   /* AI drive, Down held: a step back every 80 ms (the restored race drawn one frame on), the clock kept with it */
+            DWORD t0 = GetTickCount(); MSG m;
+            if (rr_RewindStep()) { g_sceneLast = 1; g_sceneNow = 0; g_quadCount = 0; GameFrameDraw(); g_frameCounter += 1; }
+            do { while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } Sleep(5); } while ((int)(GetTickCount() - t0) < 80);
+            QueryPerformanceCounter(&now); q = (((__int64)now.HighPart << 32) | now.LowPart) - (__int64)g_frameCounter * period;
+            rec_perfCounterStart.g_perfCounterStart = (unsigned)q; rec_perfCounterStart.g_perfCounterStartHigh = (int)(q >> 32); behind = 1;
+            if (g_shimPaused) g_shimPaused();
+            continue;
+        }
         bAhead = ((*(unsigned char *)&rec_sndPlayerEngine.g_viewBehind) == 0);
         do {
             step = bAhead ? behind : 1;
@@ -111,6 +125,7 @@ void __stdcall rr_MainLoop(void)
             GameFrameDraw();
             rr_StateLog(g_frameCounter);
             g_frameCounter += behind;
+            if (!g_det && g_shimRwKey && g_shimRwKey() >= 0) { if (g_sceneNow) rr_RewindSave(); else if (!g_sceneLast) rr_RewindDrop(); }   /* (AI drive: the saves to rewind to - races only) */
             if (skipTo > 0 && (rec_stepSaved.g_camRoadPos >> 8) < skipTo) {
                 behind = 20;             /* test switch RR_SKIP_TO=<segment>: fast-forward (20 game frames per presented frame) until the view reaches that road segment (the RR_SHOW_POS "SEG") */
             } else if (skipTo > 0) {
@@ -122,6 +137,8 @@ void __stdcall rr_MainLoop(void)
                 behind = 1;              /* deterministic test mode (RR_DETERMINISTIC=1), RACE ONLY (game mode 1; menus keep their wall-clock timers): exactly one game frame per presented frame */
             } else do {
                 QueryPerformanceCounter(&now);
+                if (g_shimPaused) { __int64 pz = g_shimPaused(); if (pz > 0) { __int64 st = (((__int64)rec_perfCounterStart.g_perfCounterStartHigh << 32) | rec_perfCounterStart.g_perfCounterStart) + pz;   /* (the note's time: not raced off) */
+                    rec_perfCounterStart.g_perfCounterStart = (unsigned)st; rec_perfCounterStart.g_perfCounterStartHigh = (int)(st >> 32); } }
                 {   /* RR_DEMO_ALL (the shim's RR_GameSpeed, percent; Up / Down): the race clock runs faster / slower - its start moves back by (speed - 1) x the real time since the last look */
                     static int (__stdcall *gs)(void); static int looked; static __int64 last; __int64 t = ((__int64)now.HighPart << 32) | now.LowPart;
                     if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); gs = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_GameSpeed") : 0; looked = 1; }

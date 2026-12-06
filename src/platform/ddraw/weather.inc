@@ -167,7 +167,7 @@ static void WxUpdate(void)
            roof the light falls to a fifth over ~0.4 s - the bikes' headlights full on (WxDark: world3d.inc W3Lights' cones) - and comes back as the camera leaves it */
         static float tun; int i; tun += ((g_w3InTunnel ? 1.0f : 0.0f) - tun) * (float)(dt * 2.5 > 1 ? 1 : dt * 2.5);
         if (getenv("RR_TUNNELDARK")) tun = (float)atof(getenv("RR_TUNNELDARK"));   /* (test switch RR_TUNNELDARK=<0..1>) */
-        if (tun > 0.001f) { for (i = 0; i < 3; i++) g_wx.tint[i] *= 1 - 0.8f * tun; if (g_wx.dark < tun) g_wx.dark = tun; } } }
+        (void)i; if (tun > 0.001f && g_wx.dark < tun) g_wx.dark = tun; } }   /* (the dark itself: in the world's shader, between the tunnel's openings - world3d.inc W3TunnelPlanes) */
 static float WxDark(void) { return g_w3On ? g_wx.dark : 0; }   /* how much the lights show (world3d.inc W3Lights) */
 /* the riders' shadows (world3d.inc W3Shadows): the sun's bearing from the view's forward (radians, + = right) - where WxSky draws it on the panorama,
    which turns once round with the view every g_hsPeriod columns - and the shadow's length per unit of height (1 / tan elevation); returns how dark it

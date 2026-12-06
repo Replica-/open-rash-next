@@ -200,6 +200,7 @@ static void DumpGpu(unsigned long label)   /* RR_DUMP_GPU: read back the SDL ren
    opened in the default image viewer without taking the focus from the game (the game window is brought back after the viewer starts).  Only while
    the game window has the focus; never in tests (headless / scripted).  Uses the key P (Road Rash itself does not bind it by default). */
 static void GameNote(const DWORD *px, int w, int h);   /* gamenote.inc */
+static volatile __int64 g_pausedQpc;   /* (gamenote.inc: how long the note stood the game still - RR_TakePaused) */
 static DWORD WINAPI ShotOpen(LPVOID p)
 {   char *path=(char*)p; ShellExecuteA(NULL,"open",path,NULL,NULL,SW_SHOWNOACTIVATE); Sleep(700); if(g_hwnd) SetForegroundWindow(g_hwnd); free(path); return 0; }
 static void ShotKey(void)
@@ -246,7 +247,26 @@ static void SpeedInit(void)
 {   int i, want=300, best=0; char *e=getenv("RR_SPEED"); if(g_speedIdx>=0) return; if(e && *e) want=atoi(e);
     for(i=1;i<(int)(sizeof g_speedSteps/sizeof g_speedSteps[0]);i++) if(abs(g_speedSteps[i]-want)<abs(g_speedSteps[best]-want)) best=i;
     g_speedIdx=best; }
-__declspec(dllexport) int __stdcall RR_GameSpeed(void){ if(ViewerOn()) return ViewerSpeed(); if(!SpeedOn()) return 100; SpeedInit(); SpeedKey(); return g_speedSteps[g_speedIdx]; }   /* (the keys are read here too: paused, nothing presents) */
+/* the Course Editor's AI drive (RR_TESTDRIVE=ai; user, 2026-12-06 "while driving AI mode P should also pause the game. also i should be able to rewind by pushing Down and
+   go faster by pushing up"): Up steps the game speed up through g_speedSteps (x1 .. x8, wrapping back to x1 past the top), Down held rewinds (src\system\rewind.c, from
+   mainloop.c; the speed back to x1); neither reaches the race (HookGKS).  P's note stands the race still (RR_TakePaused).  Not in tests (headless / scripted) */
+static int AiDriveOn(void){ static int on=-1; if(on<0){ char *e=getenv("RR_TESTDRIVE"); on=e && (*e=='a'||*e=='A') && ((!getenv("RR_HEADLESS") && !getenv("RR_SCRIPT")) || getenv("RR_REWINDTEST")); } return on; }
+static int RewindTest(void)   /* test switch RR_REWINDTEST=<ms>,<ms>: Down held from that long after the first race scene, for that long */
+{   static int t0=-1, at, len; static DWORD first; char *e=getenv("RR_REWINDTEST"); DWORD now;
+    if(!e) return 0; if(t0<0){ at=atoi(e); len=strchr(e,',')?atoi(strchr(e,',')+1):3000; t0=0; }
+    if(!g_lastSceneTick) return 0; now=GetTickCount(); if(!first) first=now;
+    return (int)(now-first)>=at && (int)(now-first)<at+len; }
+static int g_aiIdx=2;   /* (x1) */
+static void AiKeys(void)
+{   static int wu; int u, n=(int)(sizeof g_speedSteps/sizeof g_speedSteps[0]);
+    if(!RrOurFocus()){ wu=0; return; }
+    u=(GetAsyncKeyState(VK_UP)&0x8000)!=0;
+    if(u && !wu){ g_aiIdx=g_aiIdx<n-1?g_aiIdx+1:2; LOG("AI drive speed %d%%",g_speedSteps[g_aiIdx]); }
+    if(GetAsyncKeyState(VK_DOWN)&0x8000) g_aiIdx=2;
+    wu=u; }
+__declspec(dllexport) int __stdcall RR_RewindKey(void){ if(!AiDriveOn()) return -1; if(getenv("RR_REWINDTEST")){ int on=RewindTest(); static int was; if(on!=was){ was=on; LOG("rewind test: Down %s",on?"held":"released"); } return on; } return RrOurFocus() && (GetAsyncKeyState(VK_DOWN)&0x8000) ? 1 : 0; }
+__declspec(dllexport) __int64 __stdcall RR_TakePaused(void){ __int64 p=g_pausedQpc; g_pausedQpc=0; return p; }
+__declspec(dllexport) int __stdcall RR_GameSpeed(void){ if(ViewerOn()) return ViewerSpeed(); if(AiDriveOn()){ AiKeys(); return g_speedSteps[g_aiIdx]; } if(!SpeedOn()) return 100; SpeedInit(); SpeedKey(); return g_speedSteps[g_speedIdx]; }   /* (the keys are read here too: paused, nothing presents) */
 /* Q (demo): stop everything - every other running copy of the game (OpenRash.exe; the tests' stage copies RoadRash.exe, headless runs included) is
    terminated, then this one exits at once */
 static void QuitAll(void)
@@ -267,11 +287,12 @@ static void SpeedKey(void)
 static void ShowRoadPos(void)
 {   static int want=-1; char t[160]; SDL_FRect bg; SDL_BlendMode bm; int r;
     if(want<0){ char *e=getenv("RR_SHOW_POS"); want=(e && *e) ? (*e=='1') : 2; }   /* 2 = no switch: Video Options > Segment tracker decides (it can change at any time) */
-    if(!(want==2 ? (g_vid.segpos || SpeedOn()) : (want || SpeedOn())) || !g_posRoad || !g_posLat || !g_posTrack || !g_lastSceneTick || (int)(GetTickCount()-g_lastSceneTick)>500) return;   /* races only: a 3D scene was drawn just now */
+    if(!(want==2 ? (g_vid.segpos || SpeedOn() || AiDriveOn()) : (want || SpeedOn() || AiDriveOn())) || !g_posRoad || !g_posLat || !g_posTrack || !g_lastSceneTick || (int)(GetTickCount()-g_lastSceneTick)>500) return;   /* races only: a 3D scene was drawn just now */
     r=*g_posRoad; _snprintf(t,sizeof t,"%s  T%d SEG %d.%02d X %d",g_w3On?"TRUE 3D":"GPU PSEUDO 3D",*g_posTrack,r>>8,(r&255)*100/256,*g_posLat); t[sizeof t-1]=0;
     { const char *mt=g_w3On?W3MeshTag():NULL; if(mt){ size_t l=strlen(t); _snprintf(t+l,sizeof t-l,"  %s",mt); t[sizeof t-1]=0; } }   /* (FIXED / DYNAMIC MESH: a compiled race or built on the fly, world3d.inc) */
     if(g_posFin){ int l, np=0; for(l=1;l<=5;l++) if(g_posFin[l]>0 && r>=g_posFin[l]){ size_t n=strlen(t); _snprintf(t+n,sizeof t-n,"%sL%d",np++?",":"  FINISH PASSED: ",l); } t[sizeof t-1]=0; { static int lastNp=-1; if(np!=lastNp){ lastNp=np; LOG("segment tracker: %s (finishes %d %d %d %d %d)",t,g_posFin[1]>>8,g_posFin[2]>>8,g_posFin[3]>>8,g_posFin[4]>>8,g_posFin[5]>>8); } } }   /* (the levels' finish lines behind the player - user, 2026-11-30) */
-    if(SpeedOn()){ int sp=RR_GameSpeed(); size_t l=strlen(t); _snprintf(t+l,sizeof t-l,"  SPEED x%d.%d (Up/Down, Q quit)",sp/100,sp%100/10); t[sizeof t-1]=0; }
+    if(AiDriveOn()){ int sp=g_speedSteps[g_aiIdx]; size_t l=strlen(t); _snprintf(t+l,sizeof t-l,"  %s x%d.%d (Up faster, hold Down rewind, P note)",RR_RewindKey()>0?"REWIND":"SPEED",sp/100,sp%100/10); t[sizeof t-1]=0; }
+    else if(SpeedOn()){ int sp=RR_GameSpeed(); size_t l=strlen(t); _snprintf(t+l,sizeof t-l,"  SPEED x%d.%d (Up/Down, Q quit)",sp/100,sp%100/10); t[sizeof t-1]=0; }
     bg.x=4; bg.y=4; bg.w=(float)strlen(t)*8+8; bg.h=14;
     SDL_GetRenderDrawBlendMode(g_ren,&bm); SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(g_ren,0,0,0,140); SDL_RenderFillRect(g_ren,&bg);

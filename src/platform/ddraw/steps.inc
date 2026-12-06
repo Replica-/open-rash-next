@@ -105,6 +105,9 @@ static DWORD WINAPI StepThread(LPVOID p)
             char path[MAX_PATH + 64]; sprintf(path, "%s/%s.bmp", g_dumpDir, a1);
             AcquireSRWLockShared(&g_surfLk); if (g_lastShown && g_dumpDir[0]) DumpBmp(g_lastShown, path); ReleaseSRWLockShared(&g_surfLk);
             StepOut("%s shot", a1); }
+        else if (!_stricmp(cmd, "atpiece")) {   /* atpiece <n>: wait until the player's road position reaches piece n (up to 10 minutes) - shots at given places of a course */
+            DWORD t0 = GetTickCount(); int n = atoi(a1); while ((int)(GetTickCount() - t0) < 600000 && !(g_posRoad && (*g_posRoad >> 8) >= n)) Sleep(10);
+            StepOut("atpiece %d -> %d", n, g_posRoad ? *g_posRoad >> 8 : -1); }
         else if (!_stricmp(cmd, "race")) { DWORD t0 = GetTickCount(); while (!g_raceFrame0 && (int)(GetTickCount() - t0) < 120000) Sleep(50); StepOut(g_raceFrame0 ? "race_start" : "race_start TIMEOUT"); }
         else if (!_stricmp(cmd, "endrace")) {
             DWORD t0 = GetTickCount(); while ((int)(GetTickCount() - t0) < 900000) { Sleep(50); if (g_raceFrame0 && g_lastSceneTick && (int)(GetTickCount() - g_lastSceneTick) > 600) break; }

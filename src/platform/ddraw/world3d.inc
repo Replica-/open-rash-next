@@ -391,6 +391,11 @@ static int W3PieceBuild(int k, int sk)   /* piece k built and kept (sk: its skir
         free(cnt); }
     m->sk = sk; m->ok = 1; return 1; }
 static int W3PieceSk(int k, int skirtEnd, int detailEnd) { return (skirtEnd <= 0 || k < skirtEnd) | (detailEnd <= 0 || k < detailEnd) << 1; }
+static void W3PieceIdTint(const C3Batch *b, int nb)   /* test switch RR_PIECEID=1 (render3d.h psid): each vertex's colour its piece - red = piece & 255, green = piece >> 8, blue 200 on a skirt */
+{   int t, i; static int on = -1; if (on < 0) on = getenv("RR_PIECEID") != NULL; if (!on || !g_w3l.vpiece) return;
+    for (t = 0; t < nb; t++) for (i = b[t].first; i < b[t].first + b[t].count && i < g_w3l.nv; i++) { unsigned k = (unsigned)g_w3l.vpiece[i], rt = 0;
+        if (g_w3l.frame && (int)k < g_w3l.n) { const C3Frame *F = &g_w3l.frame[k]; rt = ((g_w3l.v[i].x - F->x) * cos(F->heading) - (g_w3l.v[i].z - F->z) * sin(F->heading)) > 0; }   /* (right of the road: + 50 blue) */
+        g_w3l.v[i].rgba = (g_w3l.v[i].rgba & 0xff000000u) | (k & 255u) | ((k >> 8) & 255u) << 8 | ((b[t].tex >= C3_BG - 1 ? 200u : 0u) + rt * 50u) << 16; } }
 static int W3LiveCached(void) { return !g_w3l.soft && !g_vwHold && !getenv("RR_W3NOPC"); }
 static int W3LiveBuild(int lo, int hi, int changed, C3Batch *out, int max)   /* the stretch built into g_w3l and batched (out: its batches); returns how many */
 {   int k, all = changed || !W3LiveCached(), *cnt = NULL, tlo = 0x7fffffff, thi = -1, nt, t, n = 0, total = 0;
@@ -508,7 +513,7 @@ static void W3Live(void)
                     LOG("w3soft  A edges %d %d lanes %d %d outer %d %d kind %d (file %d %d / %d %d) B edges %d %d outer %d %d kind %d; y A %.0f B %.0f", a->edgeL, a->edgeR, a->laneEdgeL, a->laneEdgeR, a->outerL, a->outerR, a->kind,
                         fa->edgeL, fa->edgeR, fa->outerL, fa->outerR, b->edgeL, b->edgeR, b->outerL, b->outerR, b->kind, g_w3l.frame[k].y, g_w3l.frameB[k].y); } } } } }
     if (g_w3livePend == 1) {   /* the step's second frame: the new stretch to the GPU (user, 2026-12-01 "make fps more stable": the step's 8 ms in one frame - now ~4, ~2, ~2.5) */
-        W3GpuBatches(lb, g_w3pendNb, g_w3lb); g_w3lnb = g_w3pendNb; W3HydHideLive(); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv); g_w3livePend = 2; return; }
+        W3GpuBatches(lb, g_w3pendNb, g_w3lb); g_w3lnb = g_w3pendNb; W3HydHideLive(); W3PieceIdTint(lb, g_w3pendNb); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv); g_w3livePend = 2; return; }
     if (g_w3livePend == 2) { g_w3lo = g_w3pendLo; g_w3hi = g_w3pendHi; W3GrassLive(); g_w3livePend = 0; W3ObstDumpLive(); return; }   /* (the third: its grass) */
     if (!changed && g_w3lo >= 0 && W3LiveCached() && !getenv("RR_W3ONESTEP") && (lo != g_w3lo || hiNeed + 2 > g_w3hi)) {   /* a plain step: spread (test switch RR_W3ONESTEP=1: all in one frame) -
                                                                     two pieces' margin at the far end for the two frames it waits */
@@ -533,7 +538,7 @@ static void W3Live(void)
         g_w3l.skirtEnd = getenv("RR_W3SHORTSKIRT") ? lo + RRW_LIVE + q : hi + 2; g_w3l.detailEnd = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q; nb = W3LiveBuild(lo, hi, changed, lb, 4096);
             QueryPerformanceCounter(&s1);
         W3GpuBatches(lb, nb, g_w3lb); g_w3lnb = nb;
-        W3HydHideLive(); QueryPerformanceCounter(&s2); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv);   /* (broken hydrants stay gone) */
+        W3HydHideLive(); W3PieceIdTint(lb, nb); QueryPerformanceCounter(&s2); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv);   /* (broken hydrants stay gone) */
             QueryPerformanceCounter(&s3);
         g_w3lo = lo; g_w3hi = hi; W3GrassLive(); W3ObstDumpLive();   /* (grass on the live ground) */
             QueryPerformanceCounter(&s4); s5 = s4;
@@ -3140,6 +3145,58 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
    just off the road's edge, by turns a red road flare (a flickering red glow, sparks and a wisp of smoke off it) and a sparkler fountain (gold sparks thrown up and falling,
    drawn as short streaks).  The posts within W3_FLARENEAR pieces ahead of the camera burn; in the blood's particles (W3Drop kinds 6 spark, 7 glow, 8 smoke).  Drawing only;
    RR_NOFLARES=1 off, RR_FLARETEST=1 every piece from the start on is a finish's ---- */
+/* ---- a tunnel's darkness (user, 2026-12-06: "make the view out of the exit bright ... it should be not impacted by the tunnel brightness and also it should give some brightness
+   to the tunnel end"): the tunnel the camera is in, or the next one within 60 pieces ahead (6 behind) - its entrance (its first piece's start) and exit (its last piece's end)
+   with the road's way there; the world's shader darkens what lies between the two to a fifth, the daylight reaching 1100 in from either opening; what is seen through
+   them is lit as ever.  RR_TUNNELDARK=0 none ---- */
+static void W3TunnelPlanes(R3Frame *f, double vp)
+{   int kp = (int)floor(vp + W3_EYE - 1.0), k, s = -1, e, j; float a[3], b[3];
+    {   const char *t = getenv("RR_TUNNELDARK"); if (t && atof(t) <= 0) return; }
+    if (!g_w3c.piece || g_w3c.n < 4) return;
+    for (j = 0; j <= 66 && s < 0; j++) { k = j <= 6 ? kp - j : kp + (j - 6); if (k >= 0 && k < g_w3c.n && g_w3c.piece[k].halfA.kind == SEC_WALL_SPLIT && g_w3c.piece[k].layout != 2) s = k; }
+    if (s < 0) return;
+    for (e = s; e + 1 < g_w3c.n && g_w3c.piece[e + 1].halfA.kind == SEC_WALL_SPLIT; e++) {}
+    for (; s - 1 >= 0 && g_w3c.piece[s - 1].halfA.kind == SEC_WALL_SPLIT; s--) {}
+    if (e - s < 2 || e + 2 >= g_w3c.n) return;
+    C3_PointF(&g_w3c, W3Fr(), s, 0, 0, a); C3_PointF(&g_w3c, W3Fr(), s + 1, 0, 0, b);
+    for (j = 0; j < 3; j++) { f->tunnel[0][j] = a[j]; f->tunnel[1][j] = b[j] - a[j]; }
+    C3_PointF(&g_w3c, W3Fr(), e + 1, 0, 0, a); C3_PointF(&g_w3c, W3Fr(), e, 0, 0, b);
+    for (j = 0; j < 3; j++) { f->tunnel[2][j] = a[j]; f->tunnel[3][j] = a[j] - b[j]; }
+    for (k = 1; k <= 3; k += 2) { float l = (float)sqrt(f->tunnel[k][0] * f->tunnel[k][0] + f->tunnel[k][1] * f->tunnel[k][1] + f->tunnel[k][2] * f->tunnel[k][2]); if (l < 1) return; for (j = 0; j < 3; j++) f->tunnel[k][j] /= l; }
+    {   /* only the tube itself (user note 2026-12-06 piece 456: "The water on the right should not be dark"): the slab between the openings ran out sideways over the sea -
+           now a capsule round the entrance-exit line, wide enough for every piece's cross-section (outer edges, roof C3_TUNNEL_ROOF) + 150, and nothing below the road's lowest edge - 60 */
+        float ab[3], l2 = 0, r = 0, ylo = 1e30f, q[3]; int sd;
+        for (j = 0; j < 3; j++) { ab[j] = f->tunnel[2][j] - f->tunnel[0][j]; l2 += ab[j] * ab[j]; }
+        if (l2 < 1) return;
+        for (k = s; k <= e + 1; k++) for (sd = 0; sd < 2; sd++) {
+            const RoadSection *rs = &g_w3c.piece[k <= e ? k : e].halfA; float t = 0, d2 = 0, hgt;
+            C3_PointF(&g_w3c, W3Fr(), k, sd ? rs->outerR : rs->outerL, 0, q);
+            if (q[1] < ylo) ylo = q[1];
+            for (hgt = 0; hgt <= (float)C3_TUNNEL_ROOF; hgt += (float)C3_TUNNEL_ROOF) {
+                float pt[3] = { q[0], q[1] + hgt, q[2] }; t = 0; d2 = 0;
+                for (j = 0; j < 3; j++) t += (pt[j] - f->tunnel[0][j]) * ab[j];
+                t /= l2; if (t < 0) t = 0; if (t > 1) t = 1;
+                for (j = 0; j < 3; j++) { float dd = pt[j] - (f->tunnel[0][j] + t * ab[j]); d2 += dd * dd; }
+                if (d2 > r * r) r = (float)sqrt(d2); } }
+        f->tunnel[1][3] = r + 150; f->tunnel[3][3] = ylo - 60;
+        /* the tube along the tunnel's bends (user note 2026-12-06 piece 2008 "the outside of the tunnel should not be dark"): one capsule from the entrance to the exit had to be
+           as wide as the bend's sweep - the cliff and the shore beside the portal fell in it.  Now 8 points along the road's middle, each stretch a capsule wide enough for its
+           own pieces' cross-sections (outer edges, at the road and the roof) + 150 */
+        {   int q, n1 = e + 1 - s; float P[8][3], q3_[3];
+            for (q = 0; q < 8; q++) { int kq = s + (n1 * q + 3) / 7; const RoadSection *rs; if (kq > e + 1) kq = e + 1; rs = &g_w3c.piece[kq <= e ? kq : e].halfA;
+                C3_PointF(&g_w3c, W3Fr(), kq, (rs->outerL + rs->outerR) * 0.5, 0, P[q]); for (j = 0; j < 3; j++) f->tunnelPath[q][j] = P[q][j]; f->tunnelPath[q][3] = 0; }
+            for (q = 0; q < 7; q++) { int k0 = s + (n1 * q + 3) / 7, k1 = s + (n1 * (q + 1) + 3) / 7; float sab[3], sl2 = 0, rq = 0;
+                for (j = 0; j < 3; j++) { sab[j] = P[q + 1][j] - P[q][j]; sl2 += sab[j] * sab[j]; }
+                if (k1 > e + 1) k1 = e + 1;
+                for (k = k0; k <= k1; k++) for (sd = 0; sd < 2; sd++) { const RoadSection *rs = &g_w3c.piece[k <= e ? k : e].halfA; float hgt;
+                    C3_PointF(&g_w3c, W3Fr(), k, sd ? rs->outerR : rs->outerL, 0, q3_);
+                    for (hgt = 0; hgt <= (float)C3_TUNNEL_ROOF; hgt += (float)C3_TUNNEL_ROOF) { float pt[3] = { q3_[0], q3_[1] + hgt, q3_[2] }, t = 0, d2 = 0;
+                        for (j = 0; j < 3; j++) t += (pt[j] - P[q][j]) * sab[j];
+                        t = sl2 > 1 ? t / sl2 : 0; if (t < 0) t = 0; if (t > 1) t = 1;
+                        for (j = 0; j < 3; j++) { float dd = pt[j] - (P[q][j] + t * sab[j]); d2 += dd * dd; }
+                        if (d2 > rq * rq) rq = (float)sqrt(d2); } }
+                f->tunnelPath[q][3] = rq + 150; } } }
+    f->tunnel[0][3] = 0.8f; f->tunnel[2][3] = 1100; }
 /* ---- the waterfalls' mist (user note 2026-12-06 piece 3481: "some water spray or cluods where the water crashes down"): at each Pacific Coast Highway fall (course3d.h
    C3_Waterfalls) from 80 pieces ahead to 5 behind the camera, soft white puffs (W3Drop kind 8: rising slowly, spreading, faint) at the cliff's foot in the basin and, where the
    water goes on over the drop, at the sea below; RR_NOFALLMIST=1 off ---- */
@@ -3477,6 +3534,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     W3Splash(&f, vp, w);   /* rain: water from the tyres in puddles; dirt / grass off the tarmac */
     W3Flares(vp);   /* the finish's flares and sparklers (above) */
     W3FallMist(vp);   /* mist where the waterfalls crash down (above) */
+    W3TunnelPlanes(&f, vp);   /* a tunnel's darkness, between its openings (above) */
     if (f.snow > 0) { TkUpdate(&f, vp, eye, fwd); f.tracks = g_tkSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
     else g_tkInit = 0;
     { PF_T0(pfR); R3_Render(&g_w3r, &f); PF_ADD(PF_RENDER, pfR); }

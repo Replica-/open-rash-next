@@ -73,7 +73,9 @@ static int GnPost(const char *json)
 static void GameNote(const DWORD *px, int w, int h)   /* the overlay over the game window (px: what it shows, w x h ARGB), then the note sent */
 {   static int reg; static const char *const tn[5] = { "Pen", "Line", "Arrow", "Box", "Circle" }, *const cn[4] = { "Red", "Yellow", "Cyan", "White" };
     HINSTANCE in = GetModuleHandleA(NULL); RECT cr; POINT o = { 0, 0 }; HDC sc; MSG msg; BITMAPINFO bi; int i, relMouse = 0; RECT clip; BOOL hadClip;
+    LARGE_INTEGER qa, qb;
     if (!g_hwnd || g_gnOvl) return;
+    QueryPerformanceCounter(&qa);   /* (the time the note is open: the race stands still - RR_TakePaused, mainloop.c) */
     if (!reg) { WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.hInstance = in; wc.hCursor = LoadCursor(NULL, IDC_CROSS); wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH); wc.lpfnWndProc = GnProc; wc.lpszClassName = "RRNoteOverlay"; RegisterClassA(&wc);
         wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.lpfnWndProc = GnPanelProc; wc.lpszClassName = "RRNotePanel"; RegisterClassA(&wc); reg = 1;
         g_gnFont = CreateFontA(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI"); }
@@ -134,4 +136,5 @@ static void GameNote(const DWORD *px, int w, int h)   /* the overlay over the ga
     while (g_gnShown > 0) { ShowCursor(FALSE); g_gnShown--; }   /* (the cursor as the game had it) */
     if (relMouse) SDL_SetWindowRelativeMouseMode(g_win, true);
     if (hadClip) ClipCursor(&clip);
-    SetForegroundWindow(g_hwnd); }
+    SetForegroundWindow(g_hwnd);
+    QueryPerformanceCounter(&qb); g_pausedQpc += qb.QuadPart - qa.QuadPart; }

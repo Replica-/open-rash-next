@@ -139,6 +139,7 @@ static DWORD WINAPI HrWorker(void *arg)
         w = 4 * j->p->w; h = 4 * j->p->h;
         if (j->wpn & 0xffff) WpClubSwap(px, w, h, j->spr, j->wpn & 0xffff);   /* (the player's weapon on the club, as GpuTexFor does on the tile) */
         if (j->wpn >> 16) WpBackDraw(px, j->p->lab, w, h, j->wpn >> 16, j->p->wpa);   /* (the weapon on the back: weapons.inc) */
+        if (WpChainPose(j->spr)) WpChainLinks(px, j->p->lab, w, h);   /* (a chain swing: the whip drawn as a chain - weapons.inc) */
         for (j->nl = 0; j->nl < HR_LV; ) { DWORD *nx; int nw, nh; j->lv[j->nl] = px; j->lw[j->nl] = w; j->lh[j->nl] = h; j->nl++;
             if (w == 1 && h == 1) break; if (!(nx = GpuHalve(px, w, h, &nw, &nh))) break; px = nx; w = nw; h = nh; }
         QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq); j->ms = (float)((t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart);
@@ -216,6 +217,7 @@ static const DWORD *HrPreview(int spr, int row, int *w, int *h)
     free(l);
     i = next; next = (next + 1) % 8; free(kept[i].px);
     kept[i].spr = spr; kept[i].key = key; kept[i].px = HrPaint(&p, c);
+    if (kept[i].px && WpChainPose(spr)) WpChainLinks(kept[i].px, p.lab, *w, *h);   /* (as in the race: the whip drawn as a chain) */
     free(p.px); free(p.lab);
     return kept[i].px; }
 
@@ -231,7 +233,7 @@ static HrRider *HrRiderOf(const RrGpuQuad *q, int *changed)
     return r; }
 /* while a pose is held, the worker gets the poses that usually follow it ready (the in-between sets from it: their pictures and B's) */
 static void HrPrefetch(int cur, const unsigned *c, int bk)   /* (bk: the weapon on the back << 16 - none on a club pose) */
-{   int i, k; for (i = 0; i < g_hrNMid; i++) { HrMid *m = &g_hrMid[i]; int bb = WpClubSprite(m->b) ? 0 : bk; if (m->a != cur) continue;
+{   int i, k; for (i = 0; i < g_hrNMid; i++) { HrMid *m = &g_hrMid[i]; int bb = WpClubSprite(m->b) || WpChainPose(m->b) ? 0 : bk; if (m->a != cur) continue;
         for (k = 0; k < m->n; k++) HrMidTex(m, k, HrKey(c, 1000 + i * 4 + k, bk), c, 0, bk);
         HrSpriteTex(m->b, HrKey(c, m->b, bb), c, bb, 0); } }
 

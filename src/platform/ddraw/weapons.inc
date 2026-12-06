@@ -328,9 +328,39 @@ static void WpBackLoad(void)   /* (the main thread: the worker only looks at the
         lstrcpynA(m->name, key[i], sizeof m->name); m->w = c->w; m->h = c->h; m->px = (DWORD *)malloc((size_t)c->w * c->h * 4);
         if (m->px) for (y = 0; y < c->h; y++) memcpy(m->px + y * c->w, (BYTE *)c->pixels + (size_t)y * c->pitch, (size_t)c->w * 4);
         SDL_DestroySurface(c); } }
+/* the chain's swing poses (HiBob 81..89, 100..117: the HD Rider pack draws the chain as a thin grey whip there): no chain on the back while one is swung (user,
+   2026-12-06 "chain is still on back while waving the chain"), and the whip drawn as a chain - steel links, dark and bright by turns, a dark rim a pixel
+   out, as the game's own sprite has it (user, 2026-12-06 "replace the attack chain please with something that looks more like the sprite") */
+static int WpChainPose(int spr) { return (spr >= 81 && spr <= 89) || (spr >= 100 && spr <= 117); }
+static void WpChainLinks(DWORD *px, const BYTE *lab, int W, int H)   /* a 4x rider picture px (W x H ARGB) with its part map lab (hdrider.inc) */
+{   BYTE *m; int *dr, x, y, i, n = W * H, R = 10, yTop = (int)(H * 0.55f), steps;
+    if (!px || !lab || W <= 0 || H <= 0 || !(m = (BYTE *)calloc((size_t)n, 1))) return;
+    if (!(dr = (int *)malloc(sizeof(int) * (size_t)n))) { free(m); return; }
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) { DWORD c = px[y * W + x]; int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), a, dy, dx, nearPart = 0;
+        if ((c >> 24) < 100 || lab[y * W + x] != 0 || y >= yTop || mx - mn > 28 || mx < 90) continue;
+        for (dy = -3; dy <= 3 && !nearPart; dy++) for (dx = -3; dx <= 3; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < H && xx >= 0 && xx < W && (a = lab[yy * W + xx]) >= 1 && a <= 5) { nearPart = 1; break; } }
+        if (!nearPart) m[y * W + x] = 3; }   /* (3: grey, see-through-free, of no part - the chain or a grey bit of the bike / the visor) */
+    for (y = 0; y < H; y++) { int last = -1000000; for (x = 0; x < W; x++) { if (m[y * W + x] != 3 && (px[y * W + x] >> 24) >= 100) last = x; dr[y * W + x] = x - last; }
+        last = 1000000; for (x = W - 1; x >= 0; x--) { if (m[y * W + x] != 3 && (px[y * W + x] >> 24) >= 100) last = x; if (last - x < dr[y * W + x]) dr[y * W + x] = last - x; } }   /* (across: how far to the rider's body) */
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (m[y * W + x] == 3) { int dy, body = 0; for (dy = -R; dy <= R && !body; dy++) { int yy = y + dy; if (yy >= 0 && yy < H && dr[yy * W + x] <= R) body = 1; }
+        if (!body) m[y * W + x] = 1; }   /* (1: the chain - grey, more than R from the body) */
+    for (steps = 0; steps < 60; steps++) { int grew = 0; for (i = 0; i < n; i++) if (m[i] == 1) { int x0 = i % W, y0 = i / W, dy, dx; for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) { int yy = y0 + dy, xx = x0 + dx;
+            if (yy >= 0 && yy < H && xx >= 0 && xx < W && m[yy * W + xx] == 3) { m[yy * W + xx] = 4; grew = 1; } } }
+        for (i = 0; i < n; i++) if (m[i] == 4) m[i] = 1; if (!grew) break; }   /* (and the grey run on from it to the hand) */
+    for (i = 0; i < n; i++) if (m[i] == 1) {   /* small bits alone: not the chain */
+        int *st = dr, ns = 1, cnt = 0, k; st[0] = i; m[i] = 5;
+        while (ns > 0) { int p = st[--ns], x0 = p % W, y0 = p / W, dy, dx; cnt++; for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) { int yy = y0 + dy, xx = x0 + dx;
+            if (yy >= 0 && yy < H && xx >= 0 && xx < W && m[yy * W + xx] == 1 && ns < n) { m[yy * W + xx] = 5; st[ns++] = yy * W + xx; } } }
+        if (cnt < 80) for (k = 0; k < n; k++) if (m[k] == 5) m[k] = 3;
+        for (k = 0; k < n; k++) if (m[k] == 5) m[k] = 6; }
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) { i = y * W + x;
+        if (m[i] == 6) px[i] = ((((x + y) / 6) + ((x - y + 4096) / 6)) & 1) ? 0xffcdcdd2u : 0xff3a3c42u;
+        else if ((px[i] >> 24) < 128) { int dy, dx, nr = 0; for (dy = -1; dy <= 1 && !nr; dy++) for (dx = -1; dx <= 1; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < H && xx >= 0 && xx < W && m[yy * W + xx] == 6) { nr = 1; break; } }
+            if (nr) px[i] = 0xff222226u; } }
+    free(dr); free(m); }
 static int WpBackOf(const RrGpuQuad *q)   /* the weapon on rider q's back: an arsenal weapon number (arsenal_api.h), 0 = none */
 {   int w;
-    if (q->riderSprite < 0 || (q->objKind != RRO_PLAYER && q->objKind != RRO_RIDER) || WpClubSprite(q->riderSprite)) return 0;
+    if (q->riderSprite < 0 || (q->objKind != RRO_PLAYER && q->objKind != RRO_RIDER) || WpClubSprite(q->riderSprite) || WpChainPose(q->riderSprite)) return 0;
     WpBackLoad();
     if (q->objKind == RRO_PLAYER && WpBigGame()) w = RraBroken(&g_ars->s, g_ars->s.equipped) ? 0 : g_ars->s.equipped;   /* (broken: nothing on the back) */
     else { int cls; if ((size_t)q->objId < 0x10000u) return 0; cls = *(const int *)((size_t)q->objId + 0x1c8); w = cls == 1 ? 1 : cls == 2 ? 4 : 0; }
@@ -387,7 +417,8 @@ static void WpBackDraw(DWORD *px, const BYTE *lab, int W, int H, int back, float
             else c = 0xff000000u | ((DWORD)(sh + 30) << 16) | ((DWORD)(sh + 8) << 8) | (DWORD)(sh - 10 > 0 ? sh - 10 : 0);
             px[y * W + x] = c; } }
     /* the weapon: grip end over the right shoulder, the striking end down to the left hip */
-    Lw = S * (back == RRA_SHIELD ? 0.70f : back == RRA_NUNCHUCKS ? 0.60f : 0.95f); Ww = Lw * m->w / m->h;   /* (the shield: a sheet over most of the back; the nunchucks: their sticks
+    Lw = S * (back == RRA_SHIELD ? 0.70f : back == RRA_NUNCHUCKS ? 0.60f : back == 4 ? 0.55f : 0.95f); Ww = Lw * m->w / m->h;   /* (4, the bike chain: a coil over the back, smaller -
+                                                                    user, 2026-12-06 "chain is too big, reduce it please") */   /* (the shield: a sheet over most of the back; the nunchucks: their sticks
                                                                     as long as in the hand - WpNunSim's NUN_STICK) */
     if (Ww > tw * 0.9f) { Lw *= tw * 0.9f / Ww; Ww = tw * 0.9f; }   /* (a wide picture: smaller - a sledgehammer's head is the wide part) */
     ax = mir ? 0.42f : -0.42f; ay = 0.907f; nx = mir ? ay : -ay; ny = mir ? -ax : ax;   /* (grip -> tip: down and to the left; mirrored: to the right, the picture flipped across) */

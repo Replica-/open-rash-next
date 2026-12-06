@@ -17,7 +17,7 @@ static void W3Blood(int fw, int fh); static void W3Draw(int w, int h, const SDL_
 static const PALETTEENTRY *volatile g_cdPal;   /* the race start countdown (weather.inc RR_RaceCountdown): its frames drawn with the race palette, not the dimmed one */
 static Pal *GpuCdPal(void){ static Pal p; const PALETTEENTRY *e=g_cdPal; if(!e) return g_primary?g_primary->pal:NULL; memcpy(p.e,e,sizeof p.e); return &p; }
 static void WxUpdate(void); static void WxBatchMod(SDL_Texture *t, int on); static void WxParticles(int fw, int fh); static void WxLeaves(int fw, int fh); static void WxPanel(int w, int h); static void WxGlare(int fw, int fh); static void CdDraw(int fw, int fh);   /* weather.inc */
-static int WpClubSprite(int spr); static int WpPicture(void); static int WpPlayerPic(int spr); static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn);   /* weapons.inc */
+static int WpClubSprite(int spr); static int WpChainPose(int spr); static void WpChainLinks(DWORD *px, const BYTE *lab, int W, int H); static int WpPicture(void); static int WpPlayerPic(int spr); static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn);   /* weapons.inc */
 static int g_gpuOn;                    /* this race is drawn by the GPU renderer (RR_GpuRace at the race start) */
 static int g_gpuScene;                 /* a scene (background + polygon list) is ready to compose */
 static BYTE *g_gpuBg; static int g_gpuBgW, g_gpuBgH, g_gpuBgCap; static int g_gpuClip[4];
