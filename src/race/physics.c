@@ -809,6 +809,11 @@ void __fastcall rr_RiderPitchSmooth(int r)
     int ground, step, over, lift, lim, top, who, v, d;
 
     ground = (int)RoadLateralOffset(I32(r, 0x140), I32(r, 0x28), I32(r, 0x138));
+    if (r == g_playerRider && I32(r, 0x140)) { static int on = -1; char e[4], t[200]; void (__stdcall *dl)(const char *); int s = I32(r, 0x140);   /* (test switch RR_BIKELOG=1: the player every frame - piece, lateral, ground, height, half) */
+        if (on < 0) on = GetEnvironmentVariableA("RR_BIKELOG", e, sizeof e) > 0;
+        if (on && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
+            wsprintfA(t, "bike: p %d x %d gr %d y %d dy %d ht %d le %d %d half %d mode %d fl %x cv %d vx %d", I32(r, 0x138) >> 8, I32(r, 0x28) >> 8, ground, I32(r, 0x20), I32(r, 0xf4), I32(r, 0x38), I32(s, 0xe0), I32(s, 0xe4),
+                *(unsigned char *)(s + 0x36), *(char *)(s + 0x3c), *(unsigned char *)(s + 0x37), I32(s, 0xb8), I32(r, 0x10c)); dl(t); } }
     kind = (unsigned)I32(r, 0xc4);
     I32(r, 0x24) = ground;
     if (kind & 0x20) {

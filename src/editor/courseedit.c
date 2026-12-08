@@ -4714,6 +4714,53 @@ static void SamplePchNotes7(const char *path)
         TerrEnd(); LOG("pchnotes7: %d beach ends eased into the sea", ne); }
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     if (path) LOG("pchnotes7: saved as %s: %d", path, SaveRrcTo(path)); }
+/* a tunnel over the pieces a..b (user, 2026-12-09, Pacific Highway: "do another tunnel between 2241 - 2385 please. make it look like the other tunnels"; CE_TUNNEL="<a> <b>
+   <path>"; idempotent): each wall piece (kind 1 / 2, not a fork) made walls + tunnel arch as SamplePchNotes7's extension did - its footpath style (kindArg[1]) the nearest
+   tunnel's; the arch, rock cover and portals come from course3d.h C3_Tunnel on the pieces' own walls */
+static void SampleTunnel(const char *arg)
+{   int a = 0, b = -1, k, d = -1, n = 0, sk = 0; char path[512] = "";
+    sscanf(arg, "%d %d %511[^\n]", &a, &b, path);
+    if (!g_ra.ext || a < 1 || b < a || b >= g_c.n) { LOG("tunnel: bad range %d..%d", a, b); return; }
+    for (k = 0; k < g_c.n; k++) if (g_c.piece[k].halfA.kind == SEC_WALL_SPLIT && (k < a || k > b) && (d < 0 || abs(k - a) < abs(d - a))) d = k;
+    if (d < 0) { LOG("tunnel: the course has no tunnel to copy"); return; }
+    g_noRedraw = 1;
+    for (k = a; k <= b; k++) { RoadSection *s = &g_c.piece[k].halfA;
+        if (g_c.piece[k].layout == 2 || (s->kind != SEC_WALL1 && s->kind != SEC_WALL2 && s->kind != SEC_WALL_SPLIT)) { LOG("tunnel: piece %d skipped (kind %d layout %d)", k, s->kind, g_c.piece[k].layout); sk++; continue; }
+        s->kind = SEC_WALL_SPLIT; s->kindArg[1] = g_c.piece[d].halfA.kindArg[1]; Derive(s, 0x3c); Derive(s, 0x39); BlockSync(k); n++; }
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("tunnel: %d..%d - %d pieces a tunnel, %d skipped (style from the tunnel at %d)", a, b, n, sk, d);
+    if (path[0]) LOG("tunnel: saved as %s: %d", path, SaveRrcTo(path)); }
+/* every fork's B curves smoothed (user, 2026-12-09, Pacific Highway's first fork: "on first fork path b the player bike is still being pushed around by nothing. if you
+   ride in a straight line its still bouncing around"; CE_FORKSMOOTH=<path>; idempotent enough - a second run changes little): B's turn off A (B.curve - A.curve) jumped
+   piece to piece (-31, +20, ... - 1425..1450), which True 3D's B smooths over but the game's bend push (physics.c rr_RiderSectionRatesBlend, the section's +0xb8) does not -
+   the bike shoved sideways on a road that looks straight.  The offsets spread over a Gaussian (sigma 4 pieces, kept inside the fork, each piece's share renormalised so the
+   fork's whole turn - B's direction at the join - stays as it was), rounded with the remainder carried, clamped to CE_MAXCURVE */
+static void SampleForkSmooth(const char *path)
+{   int ks, ke, k, j, nf = 0; const double sig = 4.0; const int R = 12;
+    if (!g_ra.ext) { LOG("forksmooth: no course"); return; }
+    g_noRedraw = 1;
+    for (ks = 0; ks < g_c.n; ks = ke) { int n, po, pn; double *d, *o, w[25], carry = 0; long r0 = 0, r1 = 0, s0 = 0, s1 = 0;
+        if (g_c.piece[ks].layout != 2) { ke = ks + 1; continue; }
+        for (ke = ks; ke < g_c.n && g_c.piece[ke].layout == 2; ke++) ;
+        n = ke - ks; if (n < 8) continue;
+        d = (double *)calloc((size_t)n * 2, sizeof(double)); if (!d) break; o = d + n;
+        for (j = 0; j < n; j++) d[j] = g_c.piece[ks + j].halfB.curve - g_c.piece[ks + j].halfA.curve;
+        for (j = 0; j < n; j++) { double ws = 0; int i;   /* (each piece's offset spread over its neighbours inside the fork, the weights summing to 1: the whole kept) */
+            for (i = -R; i <= R; i++) { w[i + R] = (j + i >= 0 && j + i < n) ? exp(-0.5 * i * i / (sig * sig)) : 0; ws += w[i + R]; }
+            for (i = -R; i <= R; i++) if (w[i + R] > 0) o[j + i] += d[j] * w[i + R] / ws; }
+        for (j = 0, po = pn = 0; j < n; j++) { RoadPiece *pc = &g_c.piece[ks + j]; int ca = pc->halfA.curve, v = (int)floor(o[j] + carry + 0.5), b;
+            carry += o[j] - v; b = ca + v;
+            if (b > CE_MAXCURVE) b = CE_MAXCURVE; if (b < -CE_MAXCURVE) b = -CE_MAXCURVE;
+            if (j) { r0 += labs((long)(pc->halfB.curve - po)); r1 += labs((long)(b - pn)); }
+            po = pc->halfB.curve; pn = b;
+            s0 += pc->halfB.curve - ca; s1 += b - ca;
+            if (pc->halfB.curve != b) { pc->halfB.curve = b; Derive(&pc->halfB, 0xb8); BlockSync(ks + j); } }
+        free(d); nf++;
+        LOG("forksmooth: fork %d..%d (%d pieces): B's piece-to-piece curve change %ld -> %ld in all, its turn off A %ld -> %ld", ks, ke - 1, n, r0, r1, s0, s1); }
+    PlanForkFields();
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("forksmooth: %d forks", nf);
+    if (path && path[0]) LOG("forksmooth: saved as %s: %d", path, SaveRrcTo(path)); }
 /* Pacific Highway, the user's game notes of 2026-12-06 17:39 .. 17:47 (CE_PCHNOTES8 = the path to save to; idempotent): 1307 ("put a fence here too please or safety rail"):
    the left's guard rail from 1285 to 1335 (on the verge's middle), where the side is terrain with no buildings, footpath or water */
 static void SamplePchNotes8(const char *path)
@@ -6233,6 +6280,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_SIDEDUMP") && g_open) SideDump(getenv("CE_SIDEDUMP"));
     if (getenv("CE_PCHNOTES9") && g_open)SamplePchNotes9(getenv("CE_PCHNOTES9"));   /* (Pacific Highway: the "gap here" notes of 2026-12-06 - the hills eased) */
     if (getenv("CE_PCHRAILS") && g_open) SamplePchRails(getenv("CE_PCHRAILS"));   /* (Pacific Highway: guard rails on the turns beside the sea on the right - user 2026-12-07) */
+    if (getenv("CE_TUNNEL") && g_open) SampleTunnel(getenv("CE_TUNNEL"));   /* ("<a> <b> <path>": a tunnel over the wall pieces a..b, as the course's others) */
+    if (getenv("CE_FORKSMOOTH") && g_open) SampleForkSmooth(getenv("CE_FORKSMOOTH"));   /* (every fork's B curves smoothed, saved there) */
     if (getenv("CE_PCHNOTES8") && g_open) SamplePchNotes8(getenv("CE_PCHNOTES8"));   /* (Pacific Highway: the game notes of 2026-12-06 - the guard rail at 1307) */
     if (getenv("CE_PCHNOTES7") && g_open) SamplePchNotes7(getenv("CE_PCHNOTES7"));   /* (Pacific Highway: the notes of 2026-12-06 - after CE_PCHCOAST) */   /* (Pacific Highway: the coast on the right from a piece on) */   /* (Pacific Highway: the notes of 2026-12-05, saved there) */
     if (getenv("CE_PCHNOTES") && g_open) SamplePchNotes(getenv("CE_PCHNOTES"));   /* (Pacific Highway: the notes of 2026-11-29, saved there) */
