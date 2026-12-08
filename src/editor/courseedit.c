@@ -2030,7 +2030,7 @@ static void CellPts(const RoadSection *s, int k, int h, int side, double *u, dou
                                                                                             the outer edge, P0, P1, P2, 2000 past P2 */
 {   C3Row r; int i; C3_SectionAt(g_vra, s, k, h, 0, &r);
     for (i = 0; i < 5; i++) { int j = side ? 9 + i : 5 - i; u[i] = r.u[j]; hv[i] = r.h[j]; }
-    u[5] = u[4] + (side ? 2000 : -2000); hv[5] = hv[4]; }
+    u[5] = r.u[side ? 14 : 0]; hv[5] = r.h[side ? 14 : 0]; }   /* (P3: the mesh's own last point - C3_FAR past P2) */
 static int CellQuad(int j, int side, int c, double *u, double *h)   /* cell c of piece j's side: u, h = piece j's inner, outer, j + 1's outer, inner (square where the
                                                                        side ends: C3_SideBreak); 0 none.  Cell 5, the road edge (the kerb face, the gutter): a strip
                                                                        of road along it; 6 the road (its lanes on this side of the centre line) */
@@ -4890,16 +4890,302 @@ static void SamplePchNotes14(const char *path)
     LOG("pchnotes14: %d left cliff pieces straightened", n);
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     if (path) LOG("pchnotes14: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, editor note 2026-12-07 22:30 ("can you just do water for the entire right side of this entire race course please anything p3 and beyond please";
+   CE_PCHSEA = the path to save to): every piece's right side, P3 (past P2) WATER - on a fork each road's right where it is not the inner side (that stays grass, CE_PCHNOTES13) */
+static void SamplePchSea(const char *path)
+{   int k, h, n = 0, a = 0;
+    if (!g_ra.ext || g_c.n < 2400 || !SampleChoose(2, "WATER")) { LOG("pchsea: no course / no WATER"); return; }
+    g_noRedraw = 1; TerrBegin();
+    for (k = 0; k < g_c.n && k < g_ra.next; k++) for (h = 0; h < 2; h++) {
+        if (h && g_c.piece[k].layout != 2) continue;
+        if (g_c.piece[k].layout == 2 && C3_FitInner(&g_c, k, h) == 1) continue;
+        if (g_c.piece[k].layout == 2 && C3_FitInner(&g_c, k, h) < 0 && h == 0) continue;   /* (no fit: A's right is the inner side, as CE_PCHNOTES13) */
+        n++; if (SampleCellHas(k, h, 1, 4, C3_GWATER)) { a++; continue; }
+        g_half = h; PicPaintAt(k, 2, 4); }
+    g_half = 0; TerrEnd();
+    LOG("pchsea: %d right sides, %d already water, %d painted", n, a, n - a);
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    if (path) LOG("pchsea: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, editor note 2026-12-07 22:46 ("make the right water all the same height throughout the entire level. Lower it to match the segments 368, 369 height.
+   make the beach smooth into the new height across the map. if theres other types of terrain that arent cliffs then also smooth those into the water too ... make sure you
+   keep the cliffs"; CE_PCHSEALEVEL = the path to save to): the sea at 368 / 369 lies at -500 (the drops' feet: road 984 - 1484, 945 - 1445).  The right's sea there
+   everywhere - where the road itself runs lower (down to -2008 at 4399) 150 below the lowest road within 30 pieces, so it never floods it.  Drops to the sea (walls,
+   height < 0): their foot at it.  Terrain: its outer edge (P2's, where the P3 water starts) at it, eased down - a beach (BEACH / SURF on P0..P2) from the
+   verge's edge, other ground from P0's (the strip by the road kept).  Rising walls and sides with CLIFF / SEA CLIFF cells as they were.  On a fork B's right (A's is
+   the inner side) */
+static double PchSeaRel(int k, int hh)   /* the sea's height there from the road's (C3Frame y).  Game notes 2026-12-08 (1230 "just make the beach smooth out into the water please
+   not whatever this is" - the sea stepped where it followed the road's dips; user: "Do one level please -2158"): one level for the whole course, 150 below its lowest road */
+{   static double S = 1e30; double y = hh ? g_c.frameB[k].y : g_c.frame[k].y; int j;
+    if (S > 1e29) { for (j = 0; j < g_c.n; j++) { if (g_c.frame[j].y - 150 < S) S = g_c.frame[j].y - 150; if (g_c.piece[j].layout == 2 && g_c.frameB[j].y - 150 < S) S = g_c.frameB[j].y - 150; }
+        LOG("pchsealevel: the sea at %.0f", S); }
+    return S - y; }
+static void SamplePchSeaLevel(const char *path)
+{   int k, h, nd = 0, nt = 0, nb = 0, nk = 0, nw = 0, h0 = g_half; static const int beachG[2] = { C3_GBEACH, C3_GSURF };
+    if (!g_ra.ext || g_c.n < 2400 || !g_c.frame || !g_c.frameB) { LOG("pchsealevel: no course"); return; }
+    g_noRedraw = 1; TerrBegin();
+    {   /* (game note 2026-12-08 1224 "this cliff face is still here split level for the water.. there should be no split level water": 156 right sides (1274..1399,
+           1700..1711, 1902..1919) had WATER on P1 / P2 as well - water on the slope, part way up it, a face down to the sea.  Those cells now the beach's: P1 BEACH,
+           P2 SURF - the sand eased into the sea as their neighbours') */
+        int pass, nr = 0; static const char *const nm[2] = { "BEACH", "SURF" };
+        for (pass = 0; pass < 2; pass++) { if (!SampleChoose(2, nm[pass])) { LOG("pchsealevel: no %s", nm[pass]); continue; }
+            for (k = 0; k < g_c.n && k < g_ra.next; k++) for (h = 0; h < 2; h++) { const RoadSection *s = h ? &g_c.piece[k].halfB : &g_c.piece[k].halfA;
+                if (h && g_c.piece[k].layout != 2) continue;
+                if (g_c.piece[k].layout == 2 && (C3_FitInner(&g_c, k, h) == 1 || (C3_FitInner(&g_c, k, h) < 0 && h == 0))) continue;
+                if (!(C3_SideCells(&g_ra, s, k, h, 1, C3_GWATER) & 16) || !SampleCellHas(k, h, 1, 2 + pass, C3_GWATER)) continue;
+                g_half = h; PicPaintAt(k, 2, 2 + pass); nr++; if (getenv("CE_SEADBG")) LOG("pchsealevel: paint %d h %d c %d", k, h, 2 + pass); } }
+        g_half = h0; LOG("pchsealevel: %d water cells on P1 / P2 made beach / surf", nr); }
+    for (k = 0; k < g_c.n && k < g_ra.next; k++) for (h = 0; h < 2; h++) { RoadSection *s; int sk, v, beach = 0, g; double T;
+        if (h && g_c.piece[k].layout != 2) continue;
+        if (g_c.piece[k].layout == 2 && (C3_FitInner(&g_c, k, h) == 1 || (C3_FitInner(&g_c, k, h) < 0 && h == 0))) continue;   /* (the inner side) */
+        g_half = h; s = h ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; sk = C3_SideKind(&g_ra, s, k, h, 1); T = PchSeaRel(k, h);
+        if (sk >= SEC_WALL1 && sk <= SEC_WALL_SPLIT) {
+            if (s->wall[5] < 0) { int w = (int)floor(T + 0.5); if (w > -60) w = -60; if (w != s->wall[5] && TerrRec(k)) { s->wall[5] = w; BlockSync(k); nd++; } }
+            continue; }
+        if (!VtxOk(k, 1, 4) || !(C3_SideCells(&g_ra, s, k, h, 1, C3_GWATER) & 16)) continue;
+        if (C3_SideCells(&g_ra, s, k, h, 1, C3_GCLIFF) || C3_SideCells(&g_ra, s, k, h, 1, C3_GSEACLIFF)) { nk++; continue; }   /* (keep the cliffs) */
+        for (g = 0; g < 2; g++) if (C3_SideCells(&g_ra, s, k, h, 1, beachG[g]) & 14) beach = 1;
+        {   int vb = beach ? 1 : 2; double ob = VtxOut(k, 1, vb), hb = VtxGet(k, 1, vb), oe = VtxOut(k, 1, 4), ch = 0;
+            if (oe - ob < 50 || !TerrRec(k)) continue;
+            if (beach) {   /* (user 2026-12-08: "make the beaches p1-p2 outwards extend more to smooth the transition into the water for abit", then "make the beach a little
+                              bit less steep across the board and shorten the surf by half": P2's edge out to 3.25 x the fall (at least as it was, at most 11000 from the
+                              verge); P1's edge - where the SURF on P2 starts - 77.5 % of the way there (the surf 22.5 % of the beach, half the 45 % it had), else 55 %) */
+                double w = 3.25 * fabs(T - hb), o4, o3; int surf = SampleCellHas(k, h, 1, 3, C3_GSURF); if (w > 11000) w = 11000; o4 = ob + w; if (o4 < oe) o4 = oe;
+                if (o4 > oe + 1) { VtxOutSet(k, 1, 4, o4); ch = 1; nw++; oe = VtxOut(k, 1, 4); }
+                o3 = ob + (surf ? 0.775 : 0.55) * (oe - ob); if (!surf && o3 < VtxOut(k, 1, 3)) o3 = VtxOut(k, 1, 3);
+                if (fabs(o3 - VtxOut(k, 1, 3)) > 1) { VtxOutSet(k, 1, 3, o3); ch = 1; } }
+            for (v = vb + 1; v <= 4; v++) { double t = (VtxOut(k, 1, v) - ob) / (oe - ob), e, want; int d;
+                if (t < 0) t = 0; if (t > 1) t = 1; e = t * t * (3 - 2 * t); want = hb + (T - hb) * e;
+                d = (int)floor(want - VtxGet(k, 1, v) + 0.5); if (d) { VtxAdd(k, 1, v, d); ch = 1; } }
+            if (ch) { BlockSync(k); nt++; if (beach) nb++; } } }
+    g_half = h0; TerrEnd();
+    LOG("pchsealevel: %d drops to the sea level, %d terrain sides eased to it (%d beaches, %d widened), %d cliff sides kept", nd, nt, nb, nw, nk);
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    if (path) LOG("pchsealevel: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, game notes 2026-12-08 766 / 855 ("close the gaps here please its getting really closer", "close these gaps course extend p1-p3 onwards"): the left's
+   ground ended ~4000 out, past it the coarse far land and the bay by the 1230 stretch - from the road a flat pale strip behind the hills.  CE_PCHLEFTWIDE="<a> <b> <path>":
+   each profile side on the left from a to b out to 10000 (P2's edge; P1's as far in proportion), its heights kept - only as far as stays 6500 clear of every other stretch
+   of the road (80 pieces away and more), that reach eased over +-6 pieces so the edge runs smoothly */
+static void SamplePchLeftWide(const char *arg)
+{   enum { W = 6 }; int a = 0, b = 0, k, j, n = 0; char path[512] = ""; static double D[8192], E[8192];
+    sscanf(arg, "%d %d %511[^\n]", &a, &b, path);
+    if (!g_ra.ext || !g_c.frame || a < W || b >= g_c.n - W || b >= 8192 - W) { LOG("pchleftwide: bad range %d..%d", a, b); return; }
+    for (k = a - W; k <= b + W; k++) { const C3Frame *F = &g_c.frame[k]; double d, cs = cos(F->heading), sn = sin(F->heading);
+        D[k] = 0;
+        for (d = 1000; d <= 10000; d += 250) { double x = F->x - d * cs, z = F->z + d * sn; int ok = 1;
+            for (j = 0; j < g_c.n && ok; j++) { const C3Frame *G; double dx, dz; if (abs(j - k) < 80) continue;
+                G = &g_c.frame[j]; dx = G->x - x; dz = G->z - z; if (dx * dx + dz * dz < 6500.0 * 6500.0) ok = 0;
+                if (ok && g_c.piece[j].layout == 2 && g_c.frameB) { G = &g_c.frameB[j]; dx = G->x - x; dz = G->z - z; if (dx * dx + dz * dz < 6500.0 * 6500.0) ok = 0; } }
+            if (!ok) break; D[k] = d; } }
+    for (k = a; k <= b; k++) { double m = 1e30; for (j = k - W; j <= k + W; j++) if (D[j] < m) m = D[j]; E[k] = m; }   /* (the nearest stretch's reach round there) */
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = a; k <= b; k++) { const RoadSection *s = &g_c.piece[k].halfA; double o2, o3, o4, w, sum = 0; int m = 0;
+        for (j = k - W; j <= k + W; j++) if (j >= a && j <= b) { sum += E[j]; m++; } w = sum / m;
+        if (g_c.piece[k].layout == 2 || C3_SideKind(&g_ra, s, k, 0, 0) != SEC_PROFILE || !VtxOk(k, 0, 4)) continue;
+        o2 = VtxOut(k, 0, 2); o3 = VtxOut(k, 0, 3); o4 = VtxOut(k, 0, 4);
+        if (w < o4 + 250 || !TerrRec(k)) continue;
+        VtxOutSet(k, 0, 4, w); VtxOutSet(k, 0, 3, o2 + (o3 - o2) * (w - o2) / (o4 - o2)); BlockSync(k); n++; }
+    TerrEnd(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pchleftwide: %d left sides of %d..%d widened", n, a, b);
+    for (k = a; k <= b; k += 10) LOG("pchleftwide: %d reach %.0f edge %.0f", k, E[k], VtxOut(k, 0, 4));
+    if (path[0]) LOG("pchleftwide: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, game note 2026-12-08 931 ("hill gap here please do a sharp terrain raise maybe or a cliff with the same terrain"): the hill behind the left's beach huts
+   (course3d.h C3_SectionAt: past the huts' band P2's own height, out as far as it is high) is P2's height of each piece - ~1000 at 980 .. 1050, ~0 at 950 .. 975: the hill
+   stopped short, the mountains seen past its end over the beach.  CE_PCHHILL="<a> <b> <path>": each left profile side from a to b its P2 height at least the highest
+   within +-15 pieces, eased over +-6 (heights only ever raised): the hill runs on along the beach */
+static void SamplePchHill(const char *arg)
+{   enum { M = 15, W = 6 }; int a = 0, b = 0, k, j, n = 0; char path[512] = ""; static int on[8192]; static double h[8192], mx[8192];
+    sscanf(arg, "%d %d %511[^\n]", &a, &b, path);
+    if (a < M + W || b >= g_c.n - M - W || b >= 8192 - M - W) { LOG("pchhill: bad range %d..%d", a, b); return; }
+    for (k = a - M - W; k <= b + M + W; k++) { const RoadSection *s = &g_c.piece[k].halfA; on[k] = g_c.piece[k].layout != 2 && s->kind == SEC_PROFILE; h[k] = on[k] ? s->profile[9] : 0; }
+    for (k = a - W; k <= b + W; k++) { double m = -1e30; for (j = k - M; j <= k + M; j++) if (on[j] && h[j] > m) m = h[j]; mx[k] = m; }
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = a; k <= b; k++) { RoadSection *s = &g_c.piece[k].halfA; double sm = 0; int m = 0, want;
+        if (!on[k]) continue;
+        for (j = k - W; j <= k + W; j++) if (mx[j] > -1e29) { sm += mx[j]; m++; }
+        want = m ? (int)floor(sm / m + 0.5) : s->profile[9];
+        if (want > s->profile[9] + 20 && TerrRec(k)) { LOG("pchhill: %d P2 height %d -> %d", k, s->profile[9], want); s->profile[9] = want; BlockSync(k); n++; } }
+    TerrEnd(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pchhill: %d left sides of %d..%d raised", n, a, b);
+    if (path[0]) LOG("pchhill: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, editor notes 2026-12-08 at 1400 ("these safety barriers don't look like other forks they look segmented and not joined ... two safety barriers
+   overlapping. can you remove the segmented one - on both sides"; "Remove this bump here.. the water just goes up for no reason and make the sand continue on p1,p2,p3";
+   "this should just be even sand why is it green"; CE_PCHNOTES16 = the path to save to): (1) the guard rails CE_PCHNOTES15 put on both forks' inner sides (the game's
+   rail, piece by piece) off - the gore's own rails (course3d.h C3_ForkGore) stay, as on the other courses' forks; (2) the forks' first pieces (layout 0: 1400, 3053) kept
+   the original's right side - grass cells, the ground ending 4169 out where the beach before it runs 5800 - their right side now the piece before's: its cells (verge,
+   BEACH, BEACH, SURF) and its points */
+static void SamplePchNotes16(const char *path)
+{   int k, h, nr = 0, nj = 0;
+    if (!g_ra.ext || g_c.n < 3400) { LOG("pchnotes16: no course"); return; }
+    g_noRedraw = 1; TerrBegin();
+    for (k = 0; k < g_c.n && k < g_ra.next; k++) {
+        if (g_c.piece[k].layout == 2) for (h = 0; h < 2; h++) { RoadSection *s = h ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; int fi = C3_FitInner(&g_c, k, h), sd = fi >= 0 ? fi : !h;
+            if (s->kindArg[0] == 5 && TerrRec(k)) { RailSide(k, h, sd, 0, 0); nr++; } }
+        if (g_c.piece[k].layout == 0 && k > 0 && g_c.piece[k - 1].layout == 1 && k + 1 < g_c.n && g_c.piece[k + 1].layout == 2 && TerrRec(k)) { int c, v; unsigned short *set, *set0;
+            g_half = 0;
+            for (h = 0; h < 2; h++) for (c = 0; c <= 3; c++) { unsigned short *d = CellVal(&g_ra.ext[k], h, 1, c, &set), *s0 = CellVal(&g_ra.ext[k - 1], 0, 1, c, &set0); *d = *s0; *set = *set0; }   /* (both halves: the merged piece draws its right from B's - C3_ForkMerge; B's had WATER on P1 / P2, a waterfall face) */
+            for (v = 4; v >= 1; v--) if (VtxOut(k - 1, 1, v) > VtxOut(k, 1, v)) VtxOutSet(k, 1, v, VtxOut(k - 1, 1, v));   /* (outwards: the outer points first) */
+            for (v = 1; v <= 4; v++) if (VtxOut(k - 1, 1, v) < VtxOut(k, 1, v)) VtxOutSet(k, 1, v, VtxOut(k - 1, 1, v));
+            for (v = 2; v <= 4; v++) { int d = (int)floor(VtxGet(k - 1, 1, v) - VtxGet(k, 1, v) + 0.5); if (d) VtxAdd(k, 1, v, d); }
+            BlockSync(k); nj++; LOG("pchnotes16: %d right side from %d: edge %.0f @ %.0f", k, k - 1, VtxGet(k, 1, 4), VtxOut(k, 1, 4)); } }
+    {   /* (3) note 2026-12-08 at 1699 ("this join here is very very wrong"): where the two roads still touch (the gore's gap under 300 - the forks' first and last pieces)
+           each road's inner side lay across the other's lanes at road height - a green band over the road; there its ground 80 under the road, out of sight */
+        int ns = 0; g_half = 0;
+        for (k = 1; k + 1 < g_c.n && k < g_ra.next; k++) { int fi = C3_FitInner(&g_c, k, 0); double ea, eb, g;
+            if (g_c.piece[k].layout != 2 || fi < 0 || !C3_GoreEdges(&g_c, k, fi, &ea, &eb)) continue;
+            g = (eb - ea) * (fi ? 1 : -1); if (g >= 300 || !TerrRec(k)) continue;
+            for (h = 0; h < 2; h++) { int sd = C3_FitInner(&g_c, k, h), v; if (sd < 0) sd = h ? !fi : fi;
+                g_half = h; if (!VtxOk(k, sd, 4)) continue;
+                for (v = 2; v <= 4; v++) { int d = (int)floor(-80 - VtxGet(k, sd, v) + 0.5); if (d) VtxAdd(k, sd, v, d); } }
+            g_half = 0; ns++; }
+        LOG("pchnotes16: %d fork pieces where the roads touch: the inner sides' ground under the road", ns); }
+    TerrEnd(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pchnotes16: %d fork inner-side rails off, %d fork first pieces' right side the beach before", nr, nj);
+    if (path) LOG("pchnotes16: saved as %s: %d", path, SaveRrcTo(path)); }
+/* CE_PCHNOTES17=<path> (user, 2026-12-08, the 1400 notes again: "Remove this bump here.. seems the water just goes up ... make the sand continue on p1,p2,p3"): on the
+   forks' split pieces each road's OUTER side (not C3_FitInner's - the inner ones lie under the other road where they touch, on purpose) with its points fallen onto the
+   verge (P2 less than 50 past it: fork B's right at 1406 .. 1408 - the beach broke off there, the sea's face rose in the gap) - P0 .. P2's distances and heights
+   blended from the good pieces either side (runs of up to 6) */
+static void SamplePchNotes17(const char *path)
+{   int h, sd, k, nf = 0;
+    if (!g_ra.ext || g_c.n < 3400) { LOG("pchnotes17: no course"); return; }
+    g_noRedraw = 1; TerrBegin();
+    for (h = 0; h < 2; h++) for (sd = 0; sd < 2; sd++) for (k = 1; k + 1 < g_c.n && k < g_ra.next; k++) { int a, b, j, v;
+#define N17BAD(q) (g_c.piece[q].layout == 2 && C3_FitInner(&g_c, q, h) != sd && VtxOk(q, sd, 4) && VtxOut(q, sd, 4) - VtxOut(q, sd, 1) < 50)
+        g_half = h;
+        if (!N17BAD(k)) continue;
+        a = k - 1; b = k; while (b + 1 < g_c.n && b - k < 6 && N17BAD(b + 1)) b++; b++;
+        if (b - k > 6 || N17BAD(a) || N17BAD(b) || !VtxOk(a, sd, 4) || !VtxOk(b, sd, 4)) { LOG("pchnotes17: half %d side %d pieces %d..%d fallen - no good piece either side, left", h, sd, k, b - 1); k = b; continue; }
+        for (j = k; j < b; j++) { double t = (double)(j - a) / (b - a);
+            if (!TerrRec(j)) continue;
+            for (v = 4; v >= 2; v--) { double o = VtxOut(a, sd, v) + (VtxOut(b, sd, v) - VtxOut(a, sd, v)) * t; if (o > VtxOut(j, sd, v)) VtxOutSet(j, sd, v, o); }   /* (outwards: the outer points first) */
+            for (v = 2; v <= 4; v++) { double ra = VtxGet(a, sd, v) - VtxGet(a, sd, 0), rb = VtxGet(b, sd, v) - VtxGet(b, sd, 0);
+                int d = (int)floor(ra + (rb - ra) * t + VtxGet(j, sd, 0) - VtxGet(j, sd, v) + 0.5); if (d) VtxAdd(j, sd, v, d); }
+            BlockSync(j); nf++;
+            LOG("pchnotes17: half %d side %d piece %d from %d / %d: P2 %+.0f @ %.0f", h, sd, j, a, b, VtxGet(j, sd, 4) - VtxGet(j, sd, 0), VtxOut(j, sd, 4)); }
+        k = b;
+#undef N17BAD
+    }
+    g_half = 0; TerrEnd(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pchnotes17: %d fallen fork sides mended", nf);
+    if (path) LOG("pchnotes17: saved as %s: %d", path, SaveRrcTo(path)); }
+/* CE_PCHNOTES18="<a> <b> <height> <path>" (user, 2026-12-08 game note at 845 "anything you can do about this gap?" - "Yes fix the gap please"): looking ahead from
+   845 the left's field (857 .. 905, the road down in a dip, its outer edge only 300 .. 500 over it) lay under the line to the beach at 946 .. 960 - its sand and
+   boardwalk showed in a pale strip between the field and the trees beyond.  The left's P2 (outer edge, 10000 out) of pieces a .. b raised to at least <height> (the
+   course's own heights, not from the road), eased in over 6 pieces at each end; P1 not moved (the field rises gently to it) */
+static void SamplePchNotes18(const char *arg)
+{   int a = 0, b = 0, k, n = 0; double H = 0; char path[300] = ""; const char *p = arg;
+    if (sscanf(arg, "%d %d %lf", &a, &b, &H) < 3 || !g_c.frame || b <= a) { LOG("pchnotes18: \"%s\"? (a b height [path])", arg); return; }
+    {   int f = 0; while (*p && f < 3) { while (*p == ' ') p++; while (*p && *p != ' ') p++; f++; } while (*p == ' ') p++; strncpy(path, p, sizeof path - 1); }
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = a; k <= b && k < g_c.n; k++) { double w = (double)(k - a < b - k ? k - a : b - k) / 6.0, cur, want; int d;
+        if (w > 1) w = 1; if (w <= 0 || !VtxOk(k, 0, 4) || !TerrRec(k)) continue;
+        cur = VtxGet(k, 0, 4) - VtxGet(k, 0, 0); want = H - g_c.frame[k].y;
+        if (want <= cur) continue;
+        d = (int)floor((want - cur) * w + 0.5); if (!d) continue;
+        VtxAdd(k, 0, 4, d); BlockSync(k); n++;
+        LOG("pchnotes18: %d left P2 %+.0f -> %+.0f (road %.0f)", k, cur, VtxGet(k, 0, 4) - VtxGet(k, 0, 0), g_c.frame[k].y); }
+    TerrEnd(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pchnotes18: %d pieces' left edge raised to %.0f", n, H);
+    if (path[0]) LOG("pchnotes18: saved as %s: %d", path, SaveRrcTo(path)); }
+/* CE_PCHNOTES19=<path> (user, 2026-12-08 notes): (1) editor note at 1536 ("move the sign on the left hand side of the road please and off the road"): the biplane
+   billboard (row object BLLBRDD2, piece 1536 road B) stood on B's right edge, half over the lanes - now on B's left, its picture's near end 250 clear of the road's
+   edge.  (2) game note at 1542 ("can this just level out to the p3 onwards?"): road A's left hill had a notch down to the sky at 1553 .. 1564 (its outer edge, P2, at
+   ~-950 between -600 behind and +200 ahead, in course heights - the road climbs 900 there): each P2 of 1538 .. 1600 raised to the lower of the highest within 20 pieces
+   behind and the highest within 20 ahead (a valley filled, no ridge raised), eased over +-3 */
+static void SamplePchNotes19(const char *path)
+{   enum { A = 1538, B = 1600, M = 20, W = 3 }; int k, j, n = 0, nb = 0; static double H[8192], F[8192]; static char ok[8192];
+    if (!g_ra.ext || !g_c.frame || g_c.n < B + M + 1) { LOG("pchnotes19: no course"); return; }
+    g_noRedraw = 1; TerrBegin();
+    {   /* (1) the billboard */
+        RoadPiece *p = &g_c.piece[1536]; RoadSection *s = &p->halfB; int ax, ay, t;
+        if (p->layout == 2 && s->rowN && (t = RX_NarrTex(&g_ra, 1536, 1, s->rowCode, 0, 0, &ax, &ay)) >= 0 && !strncmp(g_ra.tex[t].name, "BLLBRD", 6) && TerrRec(1536)) {
+            double un = s->rowScale * 0.25, rx = (s->rowFlags & 1) ? un * ax : un * (g_ra.tex[t].w - ax);   /* (how far its picture reaches right of its x) */
+            s->rowFlags &= ~2;   /* (bit 2: the right side's) */
+            for (j = 0; j < s->rowN && j < 8; j++) { int x0 = s->rowX[j]; s->rowX[j] = (int)floor(s->edgeL - 250 - rx + 0.5); nb++;
+                LOG("pchnotes19: billboard %s 1536B x %d -> %d (edges %d %d, reach %.0f)", g_ra.tex[t].name, x0, s->rowX[j], s->edgeL, s->edgeR, rx); }
+            BlockSync(1536); }
+        else LOG("pchnotes19: no billboard at 1536B"); }
+    g_half = 0;   /* (2) road A's left */
+    for (k = A - M; k <= B + M; k++) { ok[k] = VtxOk(k, 0, 4); H[k] = ok[k] ? g_c.frame[k].y + VtxGet(k, 0, 4) - VtxGet(k, 0, 0) : -1e30; }
+    for (k = A - W; k <= B + W; k++) { int i; F[k] = H[k];   /* (the ridge's upper hull: the highest straight line from any point behind (within M) to any ahead - a dip between two
+                                                                 hilltops filled up to the line joining them; filled only to the lower hilltop it still showed as a saddle from the road) */
+        for (i = k - M; i < k; i++) for (j = k + 1; j <= k + M; j++) if (H[i] > -1e29 && H[j] > -1e29) { double v = H[i] + (H[j] - H[i]) * (k - i) / (double)(j - i); if (v > F[k]) F[k] = v; } }
+    for (k = A; k <= B; k++) { double sm = 0, want; int m = 0, d;
+        if (!ok[k]) continue;
+        for (j = k - W; j <= k + W; j++) if (ok[j]) { sm += F[j]; m++; }
+        want = sm / m; if (want < H[k]) want = H[k];
+        d = (int)floor(want - H[k] + 0.5); if (d < 10 || !TerrRec(k)) continue;
+        VtxAdd(k, 0, 4, d); BlockSync(k); n++;
+        LOG("pchnotes19: %d left P2 %.0f -> %.0f", k, H[k], H[k] + d); }
+    g_half = 0; TerrEnd(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pchnotes19: %d billboard moved, %d left edges of %d..%d raised", nb, n, A, B);
+    if (path && path[0]) LOG("pchnotes19: saved as %s: %d", path, SaveRrcTo(path)); }
+/* CE_PCHJOIN="<join> <path>" (user, 2026-12-08, Pacific Highway note at 1698 "the road markings look wrong" - "the fork joins should be the exact same [as Sierra
+   Nevada's] the only difference really is the beach on the right"): Sierra's join 769 closes by road B's lanes, not by ground - over its last split pieces B takes a
+   lane on its inner side, half (761 .. 765) then whole (766), its surface over the gap to A, then that lane runs out (laneL 488 / 424 / 344, the edge kept: 767 .. 769)
+   into the road on.  Here the same on half B's inner (left) side of the 7 pieces before <join> (the first single piece); B's inner side's terrain moved with its edge */
+static void SamplePchJoin(const char *arg)
+{   static const int ln[7] = { 256, 256, 256, 512, 488, 424, 344 }; int j = 0, i, n = 0; char path[512] = "";
+    if (sscanf(arg, "%d %511[^\n]", &j, path) < 1 || j < 8 || j >= g_c.n || g_c.piece[j].layout == 2 || g_c.piece[j - 1].layout != 2) { LOG("pchjoin: %d is not a join", j); return; }
+    g_noRedraw = 1; TerrBegin();
+    for (i = 0; i < 7; i++) { int k = j - 7 + i, d; RoadSection *b = &g_c.piece[k].halfB;
+        if (g_c.piece[k].layout != 2 || C3_FitInner(&g_c, k, 1) != 0 || !TerrRec(k)) { LOG("pchjoin: %d not B left-inner split - left", k); continue; }
+        d = b->edgeL; b->laneL = ln[i]; Derive(b, 0x30); d = b->edgeL - d;
+        b->profile[0] += d; b->profile[4] += d; b->profile[8] += d; if (b->kind >= SEC_WALL1 && b->kind <= SEC_WALL_SPLIT) { b->wall[0] += d; b->wall[1] += d; }
+        if (g_ra.ext && k < g_ra.next && b->lanesL < 8) g_ra.ext[k].lane[1][b->lanesL] = (unsigned short)(RRC_BAND | RRC_TEXG | 18 << 2);   /* (B's centre line - now inside its road,
+                                                                     beside A's - white, the lane line it becomes at the join: user, 2026-12-08 "make that right yellow lane white") */
+        BlockSync(k); n++;
+        LOG("pchjoin: %d B laneL %d edge %d laneEdge %d", k, b->laneL, b->edgeL, b->laneEdgeL); }
+    TerrEnd(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pchjoin: %d pieces before join %d", n, j);
+    if (path[0]) LOG("pchjoin: saved as %s: %d", path, SaveRrcTo(path)); }
+/* CE_PCHNOTES20=<path> (user, 2026-12-08 game notes on Pacific Highway's first fork, all on road B along the beach): (1) 1526 "Barn is here? Cows on the beach? remove
+   these please", 1678 "Some of these props are out of place remove them": the original's farm objects (cows, barns, hay, the green shed, the water tank, the wind vane)
+   off every side with a beach (BEACH / SURF cells, or the SANDPATH verge), the whole course; at 1679 .. 1682 B's right every object (a tree and a row of mailboxes on the
+   sand path too).  (2) 1616 "Hale bails in the wrong place remove them here please or move to the left side": B's hay bales (and the cow among them) at 1614 .. 1621
+   from its right (the beach) to its left (the grass between the roads), as far from the road.  (The 1691 join's angle: course3d.h C3_JoinEase - reshaping B's curves
+   here did not hold, C3_FramesB fits B to the join as a whole) */
+static int PchFarmName(const char *nm)
+{   static const char *const f[] = { "COW", "BARN", "HAY", "BRNGRN", "WHTTANK", "WINDVN" }; int i;
+    for (i = 0; i < (int)(sizeof f / sizeof *f); i++) if (!strncmp(nm, f[i], strlen(f[i]))) return 1;
+    return 0; }
+static int PchBeachSide(int k, int h, int sd)
+{   unsigned short *set; if (!g_ra.ext || k >= g_ra.next) return 0;
+    return C3_ExtSideHas(&g_ra, k, h, sd, C3_GBEACH) || C3_ExtSideHas(&g_ra, k, h, sd, C3_GSURF) || *CellVal(&g_ra.ext[k], h, sd, 0, &set) == (unsigned short)(RRC_BAND | RRC_GEN | 9); }
+static void SamplePchNotes20(const char *path)
+{   int k, h, j, nm = 0, nr = 0;
+    if (!g_ra.ext || !g_c.frameB || g_c.n < 1800) { LOG("pchnotes20: no course"); return; }
+    g_noRedraw = 1;
+    for (k = 1614; k <= 1621; k++) { RoadSection *s = &g_c.piece[k].halfB; int t, ax, ay;   /* (2) the hay bales over the road */
+        if (g_c.piece[k].layout != 2 || !s->rowN || (t = RX_NarrTex(&g_ra, k, 1, s->rowCode, 0, 0, &ax, &ay)) < 0 || (strncmp(g_ra.tex[t].name, "HAY", 3) && strncmp(g_ra.tex[t].name, "COW", 3))) continue;
+        for (j = 0; j < s->rowN && j < 8; j++) if (s->rowX[j] > s->edgeR) { int x0 = s->rowX[j]; s->rowX[j] = s->edgeL - (x0 - s->edgeR); nm++; LOG("pchnotes20: %s %dB x %d -> %d", g_ra.tex[t].name, k, x0, s->rowX[j]); }
+        s->rowFlags &= ~2; BlockSync(k); }
+    for (k = 0; k < g_c.n && k < g_ra.next; k++) for (h = 0; h < (g_c.piece[k].layout == 2 ? 2 : 1); h++) {   /* (1) */
+        RoadSection *s = h ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; int t, ax, ay, m = 0, all = h && k >= 1679 && k <= 1682; const char *nmT;
+        if (!s->rowN || (t = RX_NarrTex(&g_ra, k, h, s->rowCode, 0, 0, &ax, &ay)) < 0) continue;
+        nmT = g_ra.tex[t].name;
+        if (!all && !PchFarmName(nmT)) continue;
+        for (j = 0; j < s->rowN && j < 8; j++) { int x = s->rowX[j], sd = x > s->edgeR ? 1 : x < s->edgeL ? 0 : -1;
+            if (sd >= 0 && ((all && sd == 1) || (!all && PchBeachSide(k, h, sd)))) { nr++; LOG("pchnotes20: %.12s %d%c x %d off", nmT, k, h ? 'B' : 'A', x); continue; }
+            s->rowX[m] = s->rowX[j]; s->rowH[m] = s->rowH[j]; m++; }
+        if (m != s->rowN) { s->rowN = (unsigned char)m; BlockSync(k); } }
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("pchnotes20: %d hay bales moved, %d farm objects off beaches", nm, nr);
+    if (path && path[0]) LOG("pchnotes20: saved as %s: %d", path, SaveRrcTo(path)); }
 /* CE_SIDEDUMP="<k0> <k1> <side>": each piece's side - its kind, vertices' heights (from the road's edge) and distances out, ground cells - to the log */
 static void SideDump(const char *arg)
 {   int a = 0, b = 0, sd = 0, k, v, h0 = g_half, hb = 0; if (sscanf(arg, "%d %d %d %d", &a, &b, &sd, &hb) < 2) return;   /* (a 4th number 1: carriageway B) */
     g_half = hb;
-    for (k = a; k <= b && k < g_c.n; k++) { const RoadSection *s = &g_c.piece[k].halfA; char t[400]; int l;
-        l = sprintf(t, "sidedump %d %s curve %d lay %d half %d kind %d sk %d ok %d h0 %.0f |", k, sd ? "R" : "L", s->curve, g_c.piece[k].layout, g_half, s->kind, C3_SideKind(&g_ra, s, k, 0, sd), VtxOk(k, sd, 4), VtxGet(k, sd, 0));
+    for (k = a; k <= b && k < g_c.n; k++) { int h2 = hb && g_c.piece[k].layout == 2; const RoadSection *s = h2 ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; char t[400]; int l;
+        l = sprintf(t, "sidedump %d %s curve %d lay %d half %d kind %d sk %d ok %d h0 %.0f y %.0f |", k, sd ? "R" : "L", s->curve, g_c.piece[k].layout, h2, s->kind, C3_SideKind(&g_ra, s, k, h2, sd), VtxOk(k, sd, 4), VtxGet(k, sd, 0), g_c.frame ? (h2 && g_c.frameB ? g_c.frameB[k].y : g_c.frame[k].y) : 0.0);
         for (v = 1; v <= 4; v++) l += sprintf(t + l, " %d:%+.0f@%.0f", v, VtxGet(k, sd, v) - VtxGet(k, sd, 0), VtxOut(k, sd, v));
         l += sprintf(t + l, " | gut %d ka %d %d %d %d wall %d %d %d", g_ra.ext && k < g_ra.next ? g_ra.ext[k].gutter[0][sd] : -1, s->kindArg[0], s->kindArg[1], s->kindArg[2], s->kindArg[3], s->wall[sd * 3], s->wall[sd * 3 + 1], s->wall[sd * 3 + 2]);
-        l += sprintf(t + l, " | water %d cliff %d bld %d", C3_SideCells(&g_ra, s, k, 0, sd, C3_GWATER), C3_SideCells(&g_ra, s, k, 0, sd, C3_GCLIFF), C3_SideBld(&g_ra, s, k, 0, sd));
-        LOG("%s", t); }
+        l += sprintf(t + l, " | water %d cliff %d bld %d fit %d", C3_SideCells(&g_ra, s, k, h2, sd, C3_GWATER), C3_SideCells(&g_ra, s, k, h2, sd, C3_GCLIFF), C3_SideBld(&g_ra, s, k, h2, sd), g_c.piece[k].layout == 2 ? C3_FitInner(&g_c, k, h2) : -9);
+        if (g_ra.ext && k < g_ra.next) { int c; unsigned short *ss; l += sprintf(t + l, " | cells"); for (c = 0; c <= 4; c++) l += sprintf(t + l, " %x", *CellVal(&g_ra.ext[k], hb, sd, c, &ss)); }
+        LOG("%s", t);
+        {   const RoadSection *a = &g_c.piece[k].halfA, *b = &g_c.piece[k].halfB; double ea = 0, eb = 0; int gs = g_c.piece[k].layout == 2 ? C3_GoreEdges(&g_c, k, C3_FitInner(&g_c, k, 0), &ea, &eb) : 0;   /* (the lane grids, for the join's markings) */
+            LOG("sidedump %d lanes A off %d lane %d/%d edge %d %d laneEdge %d %d | B off %d lane %d/%d edge %d %d laneEdge %d %d | D %.0f gore %d %.0f %.0f", k, a->offset, a->laneL, a->laneR, a->edgeL, a->edgeR, a->laneEdgeL, a->laneEdgeR,
+                b->offset, b->laneL, b->laneR, b->edgeL, b->edgeR, b->laneEdgeL, b->laneEdgeR, C3_FitD(&g_c, k), gs, ea, eb); } }
     g_half = h0; LOG("sidedump done"); }
 /* Pacific Highway (user, 2026-11-28: "For pacific highway I want it to start on the beach please then the rest of the level"): the track's own road, its first stretch after the
    start a beach - the sea on the side the coast drops to further on (its walls of negative height), else the left - the level as long as before (CE_PCH) */
@@ -5630,7 +5916,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         for (k = k0; k <= k1 && k < g_c.n; k++) for (hh = 0; hh < (g_c.piece[k].layout == 2 ? 2 : 1); hh++) { const RoadSection *s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA; char b[600], *w = b;
             w += sprintf(w, "prop %d%c lay %d n %x %x lane %d %d edge %d %d outer %d %d off %d | row %d:", k, hh ? 'B' : 'A', g_c.piece[k].layout, s->laneL, s->laneR, s->laneEdgeL, s->laneEdgeR, s->edgeL, s->edgeR, s->outerL, s->outerR, s->offset, s->rowN);
             for (i = 0; i < s->rowN && i < 8; i++) w += sprintf(w, " %d", s->rowX[i]);
-            w += sprintf(w, " | spr %d:", s->spriteN); for (i = 0; i < s->spriteN && i < 2; i++) w += sprintf(w, " %d", s->sprite[i].x);
+            {   int t, ax, ay; if (s->rowN && (t = RX_NarrTex(&g_ra, k, hh, s->rowCode, 0, 0, &ax, &ay)) >= 0) w += sprintf(w, " [%.12s code %x]", g_ra.tex[t].name, s->rowCode); }
+            w += sprintf(w, " | spr %d:", s->spriteN); for (i = 0; i < s->spriteN && i < 2; i++) { int t, ax, ay; w += sprintf(w, " %d", s->sprite[i].x);
+                if ((t = RX_NarrTex(&g_ra, k, hh, s->sprite[i].code, 4, 1, &ax, &ay)) >= 0) w += sprintf(w, " [%.12s code %x]", g_ra.tex[t].name, s->sprite[i].code); }
             LOG("%s", b); } LOG("propdump done"); }
     if (getenv("CE_FORKPROPS") && g_open) { int k0 = 0, k1 = 0, k, hh, i, j, n = 0, nd = 0; char out[400] = ""; sscanf(getenv("CE_FORKPROPS"), "%d %d %399s", &k0, &k1, out);   /* (City fork, user
                                                        2026-12-02 "on the fork b all the props are on the road now, they need to back on the side walk": B's object rows were A's, its lamp posts and
@@ -5678,6 +5966,23 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             for (k = b - 15; k <= b + 1; k++) { const C3Frame *fa = &g_c.frame[k], *fb = &g_c.frameB[k]; LOG("forksharp %d: B right of A %.0f", k, (fb->x - fa->x) * cos(fa->heading) - (fb->z - fa->z) * sin(fa->heading)); }
             g_dirty = 1; Redraw(); LOG("forksharp: fork %d..%d, swings %+.0f over %d: saved as %s: %d", a, b, C, P, path, path[0] ? SaveRrcTo(path) : -1); }
         else LOG("forksharp: no fork at %d", at); }
+    if (getenv("CE_TURNREST") && g_open) {   /* "<k0> <P> <degrees> <path>": the rest of the course from k0 on turned by that much, the turn spread over P pieces (a Hann window
+                                                on A's curves; split pieces' B the same) - user note 2026-12-09 on Pacific Highway: "Can you make the start and finish go in the same direction
+                                                please instaed of folding on itself ... make it just continue on in the angle ive highlighted in yellow" */
+        int k0 = 0, P = 0, j, n = 0; double deg = 0, tot, acc = 0, sumw = 0; char out[512] = ""; sscanf(getenv("CE_TURNREST"), "%d %d %lf %511[^\n]", &k0, &P, &deg, out);
+        tot = deg / 57.29577951 * g_c.L;
+        for (j = 0; j < P; j++) sumw += 0.5 - 0.5 * cos(6.28318530718 * (j + 0.5) / P);
+        for (j = 0; j < P && k0 + j < g_c.n && sumw > 0; j++) { RoadPiece *p = &g_c.piece[k0 + j]; double want = tot * (0.5 - 0.5 * cos(6.28318530718 * (j + 0.5) / P)) / sumw; int add;
+            acc += want; add = (int)floor(acc + 0.5); acc -= add;   /* (rounding carried on: the whole turn exact) */
+            p->halfA.curve += add; Derive(&p->halfA, 0xb8);
+            if (p->layout == 2) { p->halfB.curve += add; Derive(&p->halfB, 0xb8); }
+            BlockSync(k0 + j); n++; }
+        g_dirty = 1; C3_Frames(&g_c); Redraw();
+        LOG("turnrest: %d pieces from %d, %.1f degrees (%.0f curve): saved as %s: %d", n, k0, deg, tot, out, out[0] ? SaveRrcTo(out) : -1); }
+    if (getenv("CE_PLANDUMP") && g_open) { int k, st = atoi(getenv("CE_PLANDUMP")); if (st < 1) st = 10;   /* (tests: "<step>": A's centre line - position, heading (degrees), curve - every step pieces) */
+        C3_Frames(&g_c);
+        for (k = 0; k < g_c.n; k += st) LOG("plandump %d %.0f %.0f %.1f %d", k, g_c.frame[k].x, g_c.frame[k].z, g_c.frame[k].heading * 57.29578, g_c.piece[k].halfA.curve);
+        LOG("plandump done %d", g_c.n); }
     if (getenv("CE_FORKDUMP") && g_open) { int k, j, ks;   /* (tests: each split's B against A - B's centre right of A's, and the nearest A centre to it, every 5th piece) */
         C3_Frames(&g_c); C3_FramesB(&g_c);
         for (ks = 0; ks < g_c.n; ks++) if (g_c.piece[ks].layout == 2 && (ks == 0 || g_c.piece[ks - 1].layout != 2)) { int kj = ks; while (kj < g_c.n && g_c.piece[kj].layout == 2) kj++;
@@ -5742,19 +6047,27 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_FORK4") && g_open) {   /* "<k0> <split> <join> <k1> <path>": a four-lane road into the fork at <split>, each carriageway two lanes (A left of the centre line, B right)
                                              to the join, four lanes again from it to k1 - user note 2026-11-30 (Sierra fork 2594) "just keep it four lanes and split the road with two lanes left
                                              and two lanes right on the fork".  A side's lanes set and its edge moved; its lane lines, verge, profile points and walls moved with the edge */
-        int k0 = 0, ks = 0, kj = 0, k1 = 0, k, n = 0; char out[512] = ""; sscanf(getenv("CE_FORK4"), "%d %d %d %d %511[^\n]", &k0, &ks, &kj, &k1, out);
+        int k0 = 0, ks = 0, kj = 0, k1 = 0, k, n = 0, sk4 = getenv("CE_FORK4SKIP") ? atoi(getenv("CE_FORK4SKIP")) : 0; char out[512] = "";   /* (CE_FORK4SKIP bits, tests: 1 the layout-0 piece, 2 B's lane line, 4 after the join, 8 before the split - left) */ sscanf(getenv("CE_FORK4"), "%d %d %d %d %511[^\n]", &k0, &ks, &kj, &k1, out);
 #define CE_SIDESET(sec, sd, ln, edge) do { RoadSection *q_ = (sec); int d_ = (edge) - ((sd) ? q_->edgeR : q_->edgeL);   /* (side 0 left, 1 right; ln 24.8 lanes; edge: the road edge) */ \
             if (sd) { q_->laneR = (ln); q_->lanesR = (unsigned char)(((ln) + 255) >> 8); q_->edgeR += d_; q_->laneEdgeR += d_; q_->extR += d_; q_->outerR += d_; q_->profile[2] += d_; q_->profile[6] += d_; q_->profile[10] += d_; q_->wall[3] += d_; q_->wall[4] += d_; } \
             else { q_->laneL = (ln); q_->lanesL = (unsigned char)(((ln) + 255) >> 8); q_->edgeL += d_; q_->laneEdgeL += d_; q_->extL += d_; q_->outerL += d_; q_->profile[0] += d_; q_->profile[4] += d_; q_->profile[8] += d_; q_->wall[0] += d_; q_->wall[1] += d_; } \
             q_->width = q_->laneEdgeR - q_->laneEdgeL; } while (0)
         for (k = k0; k < k1 && k < g_c.n; k++) { RoadPiece *p = &g_c.piece[k];
-            if (k >= ks && k < kj && p->layout == 2) { CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 0, 0); CE_SIDESET(&p->halfB, 0, 0, 0); CE_SIDESET(&p->halfB, 1, 512, 500); n++;
+            if (k >= ks && k < kj && p->layout == 2) { RoadSection *b_ = &p->halfB; int o_ = b_->offset;
+                if ((o_ || b_->laneL) && !(sk4 & 2)) {   /* (B on a lane line of its own - Pacific Highway's first fork: offset 250, A 2 + 1 lanes, B 2 - and B's inner lane at the join (CE_PCHJOIN):
+                                            user, 2026-12-08 "from piece 1367 never have 5 lanes ... the split occurs evenly on both sides so 2 lanes each - this should work exactly like
+                                            sierra nevada fork": B's lanes from its centre line, as Sierra's; its edges / terrain moved with them below) */
+                    b_->offset = 0; b_->laneEdgeL = b_->edgeL; b_->laneEdgeR = b_->edgeR;
+                    if (b_->laneL && g_ra.ext && k < g_ra.next) { int kp = k - 1;   /* (its lane marks: the last piece's before B took that lane) */
+                        while (kp > ks && g_c.piece[kp].halfB.laneL) kp--;
+                        memcpy(g_ra.ext[k].lane[1], g_ra.ext[kp].lane[1], sizeof g_ra.ext[k].lane[1]); } }
+                CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 0, 0); CE_SIDESET(&p->halfB, 0, 0, 0); CE_SIDESET(&p->halfB, 1, 512, 500); n++;
                 if (p->halfA.kind == SEC_OPEN && k < g_ra.next) { RrcExtra *x = &g_ra.ext[k];   /* (a street fork, the City's: no buildings between the carriageways - user note 2026-12-02
                                                                        "there seems to be a building in the way" - the inner sides open ground, flat at the kerb) */
                     x->sideKind[0][1] = x->sideKind[1][0] = 2; x->bld[0][1] = x->bld[1][0] = 0; x->walk[0][1] = x->walk[1][0] = 0;
                     {   int i2; for (i2 = 0; i2 < 3; i2++) { p->halfA.profile[(i2 * 2 + 1) * 2] = p->halfA.outerR + 500 + 1500 * i2; p->halfA.profile[(i2 * 2 + 1) * 2 + 1] = 0;
                             p->halfB.profile[(i2 * 2) * 2] = p->halfB.outerL - 500 - 1500 * i2; p->halfB.profile[(i2 * 2) * 2 + 1] = 0; } } } }
-            else if ((k < ks || k >= kj) && p->layout == 1) { CE_SIDESET(&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 512, 500); n++; } }
+            else if ((k < ks || k >= kj) && p->layout != 2 && !((sk4 & 1) && p->layout == 0) && !((sk4 & 4) && k >= kj) && !((sk4 & 8) && k < ks)) { CE_SIDESET(   /* (layout 0 too: the fork's marker piece before the split - Pacific Highway 1400) */&p->halfA, 0, 512, -500); CE_SIDESET(&p->halfA, 1, 512, 500); n++; } }
 #undef CE_SIDESET
         if (ks < kj && g_c.piece[ks].halfA.kind == SEC_OPEN) { SampleCells(2, "LAWN", ks, kj - ks, 0, 1, 0, 4); SampleCells(2, "LAWN", ks, kj - ks, 1, 0, 0, 4); g_half = 0; }   /* (the street fork's
                                                          ground between the carriageways: a lawn - it was bare, black) */
@@ -5902,11 +6215,21 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PCHNOTES6") && g_open) SamplePchNotes6(getenv("CE_PCHNOTES6"));
     if (getenv("CE_PCHCOAST") && g_open) SamplePchCoast(getenv("CE_PCHCOAST"));
     if (getenv("CE_PCHNOTES15") && g_open) SamplePchNotes15(getenv("CE_PCHNOTES15"));   /* (Pacific Highway: the forks' inner sides cleared, guard rails) */
+    if (getenv("CE_PCHSEALEVEL") && g_open) SamplePchSeaLevel(getenv("CE_PCHSEALEVEL"));   /* (Pacific Highway: the right's sea at one level, the ground eased into it) */
+    if (getenv("CE_PCHSEA") && g_open) SamplePchSea(getenv("CE_PCHSEA"));   /* (Pacific Highway: P3 water down the whole right side) */
     if (getenv("CE_PCHNOTES14") && g_open) SamplePchNotes14(getenv("CE_PCHNOTES14"));   /* (Pacific Highway: the left cliff 1918..2300 straightened) */
     if (getenv("CE_PCHNOTES13") && g_open) SamplePchNotes13(getenv("CE_PCHNOTES13"));   /* (Pacific Highway: grass between the forks' roads) */
     if (getenv("CE_PCHNOTES12") && g_open) SamplePchNotes12(getenv("CE_PCHNOTES12"));   /* (Pacific Highway: the hill in at 1274..1399, fork B's right at the sea - editor notes 2026-12-07) */
     if (getenv("CE_PCHNOTES11") && g_open) SamplePchNotes11(getenv("CE_PCHNOTES11"));   /* (Pacific Highway: the left cliffs 1918..2300 steeper - note 1946) */
     if (getenv("CE_PCHNOTES10") && g_open) SamplePchNotes10(getenv("CE_PCHNOTES10"));   /* (Pacific Highway: the hill seen from 1642 made gradual) */
+    if (getenv("CE_PCHLEFTWIDE") && g_open) SamplePchLeftWide(getenv("CE_PCHLEFTWIDE"));   /* (Pacific Highway 766 / 855: the left's ground further out) */
+    if (getenv("CE_PCHHILL") && g_open) SamplePchHill(getenv("CE_PCHHILL"));   /* (Pacific Highway 931: the hill behind the huts runs on) */
+    if (getenv("CE_PCHNOTES16") && g_open) SamplePchNotes16(getenv("CE_PCHNOTES16"));   /* (Pacific Highway's forks: inner rails off, their first pieces' beach) */
+    if (getenv("CE_PCHNOTES17") && g_open) SamplePchNotes17(getenv("CE_PCHNOTES17"));   /* (Pacific Highway's forks: outer sides fallen onto the verge, blended back) */
+    if (getenv("CE_PCHNOTES18") && g_open) SamplePchNotes18(getenv("CE_PCHNOTES18"));   /* (Pacific Highway 845: the left's field raised - no beach seen through it) */
+    if (getenv("CE_PCHNOTES19") && g_open) SamplePchNotes19(getenv("CE_PCHNOTES19"));   /* (Pacific Highway 1536 billboard off the road, 1542 notch in the left hill filled) */
+    if (getenv("CE_PCHJOIN") && g_open) SamplePchJoin(getenv("CE_PCHJOIN"));
+    if (getenv("CE_PCHNOTES20") && g_open) SamplePchNotes20(getenv("CE_PCHNOTES20"));   /* (Pacific Highway: farm objects off the beaches, 1614 hay to B's left, the 1700 join eased) */
     if (getenv("CE_SIDEDUMP") && g_open) SideDump(getenv("CE_SIDEDUMP"));
     if (getenv("CE_PCHNOTES9") && g_open)SamplePchNotes9(getenv("CE_PCHNOTES9"));   /* (Pacific Highway: the "gap here" notes of 2026-12-06 - the hills eased) */
     if (getenv("CE_PCHRAILS") && g_open) SamplePchRails(getenv("CE_PCHRAILS"));   /* (Pacific Highway: guard rails on the turns beside the sea on the right - user 2026-12-07) */
@@ -5944,7 +6267,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             if (getenv("CE_TESTSAVEAS") && !gp) LOG("test gb: saved as %s: %d", getenv("CE_TESTSAVEAS"), SaveRrcTo(getenv("CE_TESTSAVEAS"))); } } }   /* (tests: the course with it, for the game) */
 
     if (getenv("CE_TESTCAM")) { float s, u;   /* (tests: "yaw pitch distance [s u]" of the 3D camera - s u: the point it orbits, as a note's camera) */
-        if (sscanf(getenv("CE_TESTCAM"), "%f %f %f %f %f", &g_yaw, &g_pitch, &g_dist, &s, &u) == 5) { g_camFor = g_focus; g_camS = s; g_camU = u; } }
+        if (sscanf(getenv("CE_TESTCAM"), "%f %f %f %f %f", &g_yaw, &g_pitch, &g_dist, &s, &u) == 5) { g_camFor = g_focus; g_camS = s; g_camU = u; }
+        if (getenv("CE_TESTCAMB")) { g_half = 1; SendMessageA(g_half2, BM_SETCHECK, BST_CHECKED, 0); } }   /* (tests: CE_TESTCAMB=1 - the camera on carriageway B, a note taken with "Edit split road B" ticked) */
     if (getenv("CE_NOOVERLAY")) {   /* (tests: the 3D view bare - no grid, vertex points or labels: cam_shots -Bare) */
         g_grid = 0; g_showVtx = 0; g_showText = 0;
         SendMessageA(g_gridChk, BM_SETCHECK, BST_UNCHECKED, 0); SendMessageA(g_vtxChk, BM_SETCHECK, BST_UNCHECKED, 0); SendMessageA(g_textChk, BM_SETCHECK, BST_UNCHECKED, 0); }

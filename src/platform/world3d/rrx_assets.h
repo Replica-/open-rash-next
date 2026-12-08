@@ -55,6 +55,7 @@ typedef struct RxAssets {
     int forestTex;                             /* FOREST's blocks: its wall of trees (FOREST_HEDGE.png, tex index + 1; 0 none - course3d.h C3_Shrub) */
     int dholeTex;                              /* DIRT HOLE's walls: a dirt cliff face (DHOLE_HEDGE.png, tex index + 1; 0 none: CLIFF's rock - course3d.h C3_HoleWall) */
     int shrubGTex;                             /* SHRUBG's blocks: SHRUB's hedge in dark green (made at load: ground_art.h C3_GroundArt; tex index + 1; 0 none) */
+    int castleTex;                             /* the beach's sandcastle (hd\ground\SANDCASTLE.png, 512 x 512 on alpha; tex index + 1; 0 none: course3d.h C3_BeachFloor's boxes) */
     int shrubTex;                              /* SHRUB's blocks (ground_art.h): the hedge picture on their sides (tex index + 1; 0 none - course3d.h C3_Shrub) */
     int cab0, ncab;                            /* the forest buildings (ground_art.h C3_CabinArt): their materials tex[cab0 + C3C_*], each kind's thumbnail tex[cab0 + C3C_NTEX + kind]; ncab 0 = none */
     int railTex;                               /* the original guard rail picture RRRAIL1 (rail_art.h: for a track whose sets have none - course3d.h C3_SideStructs; tex index + 1, 0 none) */

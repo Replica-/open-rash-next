@@ -50,7 +50,24 @@ typedef struct GroundFrame {
 /* o = road-object record (+0x3fc: sprite slot table), pos = placement record (+2 width, +3 sprite id, +4 flags: bit 0 = mirrored, bit 2 = animation attached), side = lane index, kind != 0 selects the per-lane slot (+0x78 + side*0xc) instead of the main slot (+100). Resolves the sprite (BankEntry / BankEntry2 / SoundParamsCopy), takes its dimensions into the 4096-entry table at tbl_shiftTable and queues the scaled span (DrawPoolAppendCells) unless it is off screen. */
 /* (the original's sprite-slot caches go stale where a course has splits - SoundParamsCopy through a recycled slot: Napa level 5, Peninsula, a fork cut into a
    block (road\course_edit.c CeForkRange): a cached slot whose pointers lead nowhere is dropped and fetched again, not used) */
-static int SlotBad(const int *slot) { return !slot || IsBadReadPtr(slot, 24) || !slot[0] || IsBadWritePtr((void *)slot[0], 0x44) || !slot[1] || IsBadReadPtr((void *)slot[1], 12); }
+static int SlotBad(const int *slot) { return !slot || IsBadReadPtr(slot, 24) || !slot[0] || IsBadWritePtr((void *)slot[0], 0x44) || !slot[1] || IsBadReadPtr((void *)slot[1], 12)
+    || (unsigned)slot[5] >= 1024 || (unsigned)slot[6] >= 1024; }   /* (slot[5] / [6]: shift-table indices (tbl_objectTables, 1024 ints) - a stale slot's were garbage: Pacific Highway
+                                                                         level 3, 2026-12-09, a read at 0xda5fd89c - cdb on the dump) */
+/* the cache cells (an object's bank entry / sprite slot) filled since the last sprite set (re)bind (assets\banks.c g_spriteSetGen) - a cell filled before one points
+   into the set it freed: its memory reused, the pointers led into picture bytes that passed every IsBad* test (Pacific Highway level 3, crossing level 2's finish,
+   2026-12-09 - ScenerySpriteDraw +0x30d / +0xc1, SoundParamsCopy +0x70 - cdb on the dumps).  An open-addressed table of cell -> generation; a cell not in it is refetched */
+extern volatile int g_spriteSetGen;
+#define SG_N 8192
+static struct { int *cell; int gen; } s_sg[SG_N];
+static unsigned SgHome(const int *cell) { return (((unsigned)cell >> 2) * 2654435761u) >> 19; }
+static int SgOk(const int *cell)
+{   unsigned h = SgHome(cell), j; int i;
+    for (i = 0; i < 16; i++) { j = (h + i) & (SG_N - 1); if (s_sg[j].cell == cell) return s_sg[j].gen == g_spriteSetGen; if (!s_sg[j].cell) return 0; }
+    return 0; }
+static void SgSet(int *cell)
+{   unsigned h = SgHome(cell), j; int i;
+    for (i = 0; i < 16; i++) { j = (h + i) & (SG_N - 1); if (s_sg[j].cell == cell || !s_sg[j].cell) { s_sg[j].cell = cell; s_sg[j].gen = g_spriteSetGen; return; } }
+    s_sg[h].cell = cell; s_sg[h].gen = g_spriteSetGen; }   /* (full round it: the home entry's cell is refetched next time) */
 RR_REPLACE_FAST(ScenerySpriteDraw, rr_ScenerySpriteDraw, 16);
 void __fastcall rr_ScenerySpriteDraw(int *o, int pos, int side, char kind)
 {
@@ -68,6 +85,9 @@ void __fastcall rr_ScenerySpriteDraw(int *o, int pos, int side, char kind)
     else
         slot = *(int **)(o[0x3f] + 0x78 + side * 0xc);
     tabs = o + 0x3f;
+    {   int **sc = kind == '\0' ? (int **)(o[0x3f] + 100) : (int **)(o[0x3f] + 0x78 + side * 0xc), *bc = kind == '\0' ? (int *)(o[0x3f] + 0x58) : (int *)(o[0x3f] + 0x68 + side * 4);
+        if (*sc && !SgOk((int *)sc)) { *sc = 0; slot = 0; }   /* (cached before a set was rebound: stale) */
+        if (*bc && !SgOk(bc)) *bc = 0; }
     if (slot != 0 && SlotBad(slot)) { slot = 0; if (kind == 0) *(int **)(o[0x3f] + 100) = 0; else *(int **)(o[0x3f] + 0x78 + side * 0xc) = 0; }   /* (stale: SlotBad) */
     if (slot != 0 && (spr = (unsigned *)*slot, spr != 0)) {
         spr[2] = slot[1];
@@ -85,13 +105,13 @@ void __fastcall rr_ScenerySpriteDraw(int *o, int pos, int side, char kind)
         slot = (int *)(*tabs + 0x58);
         if (*slot == 0) {
             iVar3 = (int)BankEntry((unsigned)*(unsigned char *)(pos + 3), 0);
-            *slot = iVar3;
+            *slot = iVar3; SgSet(slot);
         }
     } else {
         slot = (int *)(*tabs + 0x68 + side * 4);
         if (*slot == 0) {
             iVar3 = (int)BankEntry2((unsigned)*(unsigned char *)(pos + 3), 4, 0);
-            *slot = iVar3;
+            *slot = iVar3; SgSet(slot);
         }
     }
     if (*slot != 0 && IsBadReadPtr((void *)*slot, 16)) *slot = 0;   /* (the bank entry cached there stale: none this frame, fetched again next) */
@@ -102,10 +122,8 @@ void __fastcall rr_ScenerySpriteDraw(int *o, int pos, int side, char kind)
     spr = (unsigned *)*slot;
     if (spr == 0)
         return;
-    if (kind == '\0')
-        *(int **)(*tabs + 100) = slot;
-    else
-        *(int **)(*tabs + 0x78 + side * 0xc) = slot;
+    if (kind == '\0') { *(int **)(*tabs + 100) = slot; SgSet((int *)(*tabs + 100)); }
+    else { *(int **)(*tabs + 0x78 + side * 0xc) = slot; SgSet((int *)(*tabs + 0x78 + side * 0xc)); }
     res = (int *)slot[1];
     if (!res) return;   /* (as above) */
     if (*res == 0xbc614e) {

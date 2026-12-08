@@ -704,7 +704,7 @@ int __fastcall rr_RoadLateralOffset(int sec, int pos, unsigned blend)
                 base = I32(base, 0xfc);
             }
             base = (base - d) * w;
-            return (((d + ((int)(base + (base >> 0x1f & 0xffU)) >> 8)) - lo) * (r - a)) / (c - a) + lo;
+            if (c == a) return lo;   /* (two side points at one place - a collapsed fork inner side: the original divided by 0, cdb 2026-12-09) */ return (((d + ((int)(base + (base >> 0x1f & 0xffU)) >> 8)) - lo) * (r - a)) / (c - a) + lo;
         }
         if (a != I32(base, 0xe0)) {
             c = (I32(base, 0xe0) - a) * w;
@@ -753,7 +753,7 @@ int __fastcall rr_RoadLateralOffset(int sec, int pos, unsigned blend)
                 base = I32(base, 0xf4);
             }
             base = (base - d) * w;
-            return (((d + ((int)(base + (base >> 0x1f & 0xffU)) >> 8)) - lo) * (r - a)) / (c - a) + lo;
+            if (c == a) return lo; return (((d + ((int)(base + (base >> 0x1f & 0xffU)) >> 8)) - lo) * (r - a)) / (c - a) + lo;
         }
         return 0;
     case 5:

@@ -1629,13 +1629,19 @@ static double g_w3capDy;   /* how far the camera's height band (W3Draw) moved th
    only, not round the road's bend (user, 2026-11-20: "the bike is definitely not drifting smoothly can you try disable this first just so i can see whats going on") -
    test switch RR_W3BIKECURVE=1: on the road's curve one piece ahead */
 static double g_w3view[5];
+/* the player's lateral (W3Spr.lat) usable as its place on the road followed: on a fork's B (the view on B) the game's own projection of the bike is from A's centre line -
+   up to ~18000 off - but its lateral is B's, as its camera's (camX ~ 0.75 x lat).  The old test (the projection within 60 of the lateral) failed there all along B, and the
+   bike was drawn where the game's 2D picture had it: whole-pixel steps through every bend, 10..30 pixels a frame - user, 2026-12-09 "Fork B: The bike kept moving about
+   strafing randomly left and right" (and note 1678 "seems the player is strafing on the road here?") */
+static int W3BikeLatOk(double lat) { return g_w3camB && fabs(g_w3cam.camX - lat) < 1500; }
 /* an object's polygons (RrGpuQuad.objDepth): every vertex from the game's projection at the object's depth (lateral U, height H over the road there)
    to the same point of the true-3D course, so riders and cars stand on the 3D road, hidden by a crest or a building like the world */
 static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, float *ox, float *oy, double *dist)
 {   double cx, ry, sc, q = vp + s->objDepth - 1.0, dmin = 1e30, U[4], H[4], lift = 0; int k;
     if (!W3OrigAt(s->objDepth, &cx, &ry, &sc)) return 0;
     for (k = 0; k < 4; k++) { U[k] = (s->x[k] - cx) / sc; H[k] = (ry - s->y[k]) / sc; }
-    if (s->kind == RRO_PLAYER) { double mu = (U[0] + U[1] + U[2] + U[3]) / 4; if (fabs(s->lat - mu) < 60) for (k = 0; k < 4; k++) U[k] += s->lat - mu; for (k = 0; k < 4; k++) U[k] += g_w3bikeOff; }   /* (near it only: on a split road's B
+    if (s->kind == RRO_PLAYER) { double mu = (U[0] + U[1] + U[2] + U[3]) / 4; if (fabs(s->lat - mu) < 60 || W3BikeLatOk(s->lat)) for (k = 0; k < 4; k++) U[k] += s->lat - mu; for (k = 0; k < 4; k++) U[k] += g_w3bikeOff; }   /* (W3BikeLatOk:
+                                                       on a fork's B the game's projection is from A's centre - up to ~18000 off - but its lateral is B's own, as its camera's) */   /* (near it only: on a split road's B
                                                        the game's lateral can be from A's centre) */   /* (the player: across the road where the game has it
                                                        (its lateral) - from the game's whole-pixel projection, its scale rising and falling with each piece, the bike shook a unit or two
                                                        every frame: user, 2026-11-19 "the player bike is abit awkward it wobbles around") */
@@ -2309,8 +2315,8 @@ static void W3Place(int w, int h, const float *m, double vp)
                 g_w3shadowDx = nw ? wx / nw - gx : 0;   /* the shadow's middle under the wheel: a leaning picture's outline (its shadow) is wider on the inside of the
                                                           turn, so the wheel stood 5..7 pixels beside its own shadow and the bike looked to float (user, 2026-12-03 "check if it
                                                           looks a bit floaty") */
-                {   double cx, ry, sc; if (W3OrigAt(s->objDepth, &cx, &ry, &sc) && fabs(s->lat - (gx - cx) / sc) >= 60) g_w3bikeDx = lastDx = 0; } }   /* (on a split road's B the game's
-                                                         lateral is from A's centre, not where its picture is: the bike was put off the screen - there the game's own place) */
+                {   double cx, ry, sc; if (W3OrigAt(s->objDepth, &cx, &ry, &sc) && fabs(s->lat - (gx - cx) / sc) >= 60 && !W3BikeLatOk(s->lat)) g_w3bikeDx = lastDx = 0; } }   /* (on a split road's B the game's
+                                                         projection is from A's centre, not where its picture is: unless its lateral is the view's own (W3BikeLatOk) - there the game's own place) */
             if (getenv("RR_W3LOGBIKE")) { float sy0 = s->y[0], sy1 = s->y[0]; for (j = 1; j < 4; j++) { if (s->y[j] < sy0) sy0 = s->y[j]; if (s->y[j] > sy1) sy1 = s->y[j]; }
                 LOG("w3bikedraw vp %.3f x %.2f dx %.2f wheel %d %.2f shadowx %.2f wy %.2f frame %lu rspr %d shadowy %.1f..%.1f%s", vp, nw ? wx / nw + g_w3bikeDx : gx + g_w3bikeDx, g_w3bikeDx, nw, nw ? wx / nw : 0, gx, wy, (unsigned long)g_frame, rs,
                     sy0, sy1, W3IsGameShadow(s) ? "" : " (no shadow: a picture)"); } } }

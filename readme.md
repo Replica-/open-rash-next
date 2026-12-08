@@ -219,6 +219,20 @@ It was made on an RTX 3080 with 10 GB: run one SDXL process at a time, because t
 The scripts are in the author's local `analysis\` folder, which is not in this repository (named below).
 This section gives the settings needed to redo or extend the art without them.
 
+### Models used
+All run locally; none of the art came from an online service.
+
+| Model | Tool | Used for |
+|---|---|---|
+| **Juggernaut XL v8** (`juggernautXL_v8Rundiffusion`, SDXL checkpoint) | Fooocus 2.5.0 | every generated picture: img2img on sprites, textures and cars, txt2img skies, outpainted menu strips |
+| **Fooocus inpaint v2.6** (`inpaint_v26.fooocus.patch` + inpaint head) | Fooocus | the menu strips' outpainting |
+| **Control-LoRA Canny rank 128** (`control-lora-canny-rank128`, Fooocus's PyraCanny) | Fooocus | skies (the original's edges) and car consistency passes |
+| **IP-Adapter Plus SDXL ViT-H** (`ip-adapter-plus_sdxl_vit-h`) with **CLIP ViT-H** (`clip_vision_vit_h`) | Fooocus | car consistency passes (Image Prompt from a reference view) |
+| **Fooocus upscaler** (`fooocus_upscaler_s409985e5`, an ESRGAN 4x) | Fooocus | text signs, tiny textures and road surfaces, instead of img2img |
+| **Real-ESRGAN x4** | realesrgan-ncnn-vulkan | redrawn pedestrians (flag wavers) and the traffic light tree, before their own passes |
+| **RIFE v4.6** | rife-ncnn-vulkan (2022-10-29) | in-between frames for the HD riders |
+| **Chatterbox TTS** (Resemble AI, MIT licence; its own default voice) | chatterbox-tts (Python, CUDA) | the race start announcer, "Three / Two / One / GO! GO! GO!" (`mod\widescreen\voice\count_*.wav`; `analysis\voice\countdown.py`, take stadium_t2, exaggeration 0.80, cfg weight 0.40) |
+
 ### What the game loads
 | File | What | Rules |
 |---|---|---|

@@ -357,8 +357,9 @@ static void WxGlare(int fw, int fh)
         WxSunShadow(&bear, &len);
         X = (float)g_w3cam.centreX + bear / 6.2831853f * P; Y = g_hsTop + R * 0.80f - e2 * R * 0.74f;   /* where WxSky draws it */
         edge = 1 - WxS(0.35f, 0.6f, fabsf(X - fw * 0.5f) / fw) ; if (Y < -0.2f * fh || Y > fh) edge = 0;
-        if (edge > 0 && WxSunDir(g_w3fw, g_w3rt, dir) > 0 && !WxSunBlocked(g_w3eye, dir)) want = s * edge; }
-    g += (want - g) * (dt * 6 > 1 ? 1 : dt * 6);
+        if (edge > 0 && !g_w3InTunnel && WxSunDir(g_w3fw, g_w3rt, dir) > 0 && !WxSunBlocked(g_w3eye, dir)) want = s * edge; }   /* (none in a tunnel - user
+                                                                                     note 2026-12-08 PCH 477 "in the tunnel remove the sun glare please"; eased out as it comes in) */
+    g += (want - g) * (dt * 6 > 1 ? 1 : dt * 6); if (g_w3InTunnel) g = 0;   /* (in a tunnel: gone at once - eased out it still showed a few pieces in) */
     if (g < 0.01f) return;
     if (!g_wxGlow) WxGlowMake();
     {   float cx = fw * 0.5f, cy = fh * 0.45f, H = (float)fh; static const float gk[5] = { 0.45f, 0.75f, 1.2f, 1.55f, 1.9f }, gr[5] = { 0.035f, 0.06f, 0.025f, 0.08f, 0.045f };
@@ -639,6 +640,21 @@ static void WxSay(const wchar_t *s)
     if ((e && !_stricmp(e, "off")) || g_headless || g_quiet) return;
     if (!g_vxEv) { g_vxEv = CreateEventA(NULL, FALSE, FALSE, NULL); if (!g_vxEv) return; CloseHandle(CreateThread(NULL, 0, WxVoiceThread, NULL, 0, NULL)); }
     g_vxSay = s; SetEvent(g_vxEv); }
+/* the announcer (user, 2026-12-08 "try the chatterbox one" - picked "stadium_t2"): <mod>\voice\count_3.wav / count_2 / count_1 / count_go (16-bit PCM, made by
+   analysis\voice\install.py from Chatterbox takes) played as they are; 1: played, 0: no such file - the caller's SAPI speech instead.  Silent / headless runs: nothing */
+static int WxAnnounce(int k)   /* k 0 "3", 1 "2", 2 "1", 3 "GO! GO! GO!" */
+{   static BYTE *buf[4]; static int tried[4]; static const char *const nm[4] = { "count_3", "count_2", "count_1", "count_go" }; const char *e = getenv("RR_AUDIO");
+    if (k < 0 || k > 3) return 1;
+    if (!tried[k]) { int d; tried[k] = 1; if (g_mwNDir < 0) MwDirs();
+        for (d = 0; d < g_mwNDir && !g_mwOff && !buf[k]; d++) { char p[MAX_PATH + 32]; FILE *f; long n;
+            _snprintf(p, sizeof p - 1, "%s\\voice\\%s.wav", g_mwDir[d], nm[k]); p[sizeof p - 1] = 0;
+            if ((f = fopen(p, "rb")) == NULL) continue;
+            fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+            if (n > 44 && n < 4 << 20 && (buf[k] = (BYTE *)malloc(n)) != NULL && fread(buf[k], 1, n, f) != (size_t)n) { free(buf[k]); buf[k] = NULL; }
+            fclose(f); if (buf[k]) LOG("voice: announcer %s", p); } }
+    if (!buf[k]) return 0;
+    if ((e && !_stricmp(e, "off")) || g_headless || g_quiet) return 1;   /* (found, but a silent run: loaded and logged only) */
+    PlaySoundA((LPCSTR)buf[k], NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT); return 1; }
 /* race_session.c rr_FramePump, every frame of the start countdown: ticks left (180 .. 0) and the race palette */
 static volatile int g_cdLeft; static double g_cdGoT = -10;   /* (the fancy countdown, CdDraw) */
 static double CdNow(void) { LARGE_INTEGER n, f; QueryPerformanceCounter(&n); QueryPerformanceFrequency(&f); return (double)n.QuadPart / f.QuadPart; }
@@ -687,7 +703,8 @@ __declspec(dllexport) void __stdcall RR_RaceCountdown(int left, const void *pal)
     if (left <= 0 && last > 0) g_cdGoT = CdNow();
     g_cdLeft = left > 0 ? left : 0;
     g_cdPal = left > 0 ? (const PALETTEENTRY *)pal : NULL;
-    if (left > 0 && last <= 0) WxSay(L"<pitch middle='3'>Three</pitch>");
-    else if (last > 120 && left <= 120) WxSay(L"<pitch middle='4'>Two</pitch>");
-    else if (last > 60 && left <= 60) WxSay(L"<pitch middle='5'>One</pitch>");   /* (no spoken "Go!" - user, 2026-11-15: "get rid of the speech Go") */
+    if (left > 0 && last <= 0) { if (!WxAnnounce(0)) WxSay(L"<pitch middle='3'>Three</pitch>"); }
+    else if (last > 120 && left <= 120) { if (!WxAnnounce(1)) WxSay(L"<pitch middle='4'>Two</pitch>"); }
+    else if (last > 60 && left <= 60) { if (!WxAnnounce(2)) WxSay(L"<pitch middle='5'>One</pitch>"); }
+    else if (left <= 0 && last > 0) WxAnnounce(3);   /* (the announcer's "GO! GO! GO!" - none from SAPI: user, 2026-11-15 "get rid of the speech Go") */
     last = left; }

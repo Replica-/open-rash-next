@@ -592,6 +592,10 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
             for (y = 0; y < S; y++) for (x = 0; x < S; x++) if (!(((x + y) / (S / 4)) & 1)) { unsigned q = dp ? dp[(y * dh / S) * dw + x * dw / S] : 0xff304a6eu; int j; unsigned o = 0xff000000u;
                 for (j = 0; j < 3; j++) o |= (unsigned)(((q >> (8 * j)) & 255) * 7 / 10) << (8 * j);
                 px[y * S + x] = o; } } }
+    {   static unsigned *castlePx; ra->castleTex = 0; free(castlePx); castlePx = NULL;   /* the sandcastle (user note 2026-12-08 "make the stepped box a sandcastle sprite") */
+        _snprintf(p, sizeof p - 1, "%s\\ground\\SANDCASTLE.png", hdDir); p[sizeof p - 1] = 0;
+        if (hdDir[0] && ra->ntex < 8192 && (castlePx = C3G_LoadPng(p, 512, 512)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
+            strcpy(x->name, "SCASTLE"); x->w = x->h = 512; x->gen = castlePx; x->gpu = -1; x->key = 1; ra->castleTex = ++ra->ntex; } }
     ra->road0 = ra->ntex; ra->nroad = 0;   /* (after GREEN SHRUB's hedge) */
     for (n = 0; n < C3_NROAD && ra->ntex < 8192; n++) { RxTex *x; unsigned *px; int W = 512, H = 512;   /* (the road surfaces: in order - their codes are their places) */
         free(g_c3RoadPx[n]); g_c3RoadPx[n] = NULL;

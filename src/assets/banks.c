@@ -344,12 +344,14 @@ unsigned *__fastcall rr_ResourceTreeNode(unsigned *p)
 }
 
 /* ask FrameResourceCopy to bind slot `idx`; mark the slot negative while it works, restore on success; refresh the two status words */
+volatile int g_spriteSetGen;   /* bumped whenever a sprite set slot is (re)bound: render\scenery_draw.c drops the sprite slots its objects cached before it (they point into the set freed) */
 RR_REPLACE_FAST(SlotBind, rr_SlotBind, 4);
 int __fastcall rr_SlotBind(int *req)
 {
     int id = req[0];
     int idx = req[1];
     int r;
+    g_spriteSetGen++;
     (&(*(int *)&rec_featureAccum1.tbl_spriteSetIds))[idx] = -id;
     r = (int)FrameResourceCopy(id, (int)(&tbl_waveSets + idx));
     GlobalGet((int)&g_loaderBusy_as_char);
@@ -358,6 +360,7 @@ int __fastcall rr_SlotBind(int *req)
         (&(*(int *)&rec_featureAccum1.tbl_spriteSetIds))[idx] = id;
     }
     GlobalGet((int)(&tbl_waveSetBusy_as_char + idx * 4));
+    g_spriteSetGen++;   /* (and once bound: a slot cached while it loaded is stale too) */
     return r;
 }
 

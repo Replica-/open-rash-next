@@ -289,10 +289,12 @@ int __fastcall rr_SoundParamsCopy(int set, int n)
                                                                  caches where a course has splits, render\scenery_draw.c: no entry, the caller draws nothing and fetches it again) */
     snd = I32(set, 0xc);
     entry = set + 0x1c + n * 0x1c;
+    if (snd != 0 && ((unsigned)I32(entry, 0x14) >= 1024 || (unsigned)I32(entry, 0x18) >= 1024)) return 0;   /* (shift-table indices out of tbl_objectTables (1024 ints): stale) */
     if (snd == 0) return entry;   /* (no object to set: an edited course's roadside sprite of a set without one - the original wrote through 0 and crashed: user, 2026-11-19) */
     I32(snd, 0x14) = I32(set, 0x20 + n * 0x1c);
     I32(snd, 0x48) = *(int *)((char *)&(*(unsigned *)&tbl_objectTables.tbl_shiftTable) + I32(entry, 0x14) * 4);
     I32(snd, 0x4c) = *(int *)((char *)&(*(unsigned *)&tbl_objectTables.tbl_shiftTable) + I32(entry, 0x18) * 4);
+    if (!I32(set, 8) || IsBadReadPtr((void *)I32(set, 8), 0x14)) return entry;   /* (its count record gone: a stale entry - it read address 0x10, Pacific Highway level 3, 2026-12-09) */
     if (n < I32(I32(set, 8), 0x10)) {
         I32(snd, 0x40) = n;
         return entry;
