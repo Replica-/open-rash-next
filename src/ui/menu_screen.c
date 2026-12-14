@@ -103,6 +103,38 @@ static void copy14(int *dst, const int *src)
         *dst++ = *src++;
 }
 
+/* the track page's level panel (user, 2026-12-14: "when selecting a level it should list the level modifiers, these will change as the Level numbers go up. It should show the
+   amount of riders and aggressive level of the riders. It should show the amount of cops that can pursue at once"): three lines bottom right, over the background (g_surfaceA,
+   so the menu's own redraws keep them), the description's font and shadow:
+     Riders            race\rider_slots.c rr_LevelRiders: 14 23 32 40 49
+     Aggression        a name for the level, with the computer riders' flat speed edge (race\ai.c rr_LevelEdgePct: +3 .. +15 %); their hits also come quicker and knock
+                       the player down more often as the level rises (ai.c: 1 in 6 .. 1 in 2)
+     Police at once    1 - one police rider at a time on every level (race\rider.c rr_ChaserSpawn: none while one is out)
+   Drawn after every picture the track page puts on the background: the page itself (MenuScreenShow) and each track's picture as it takes the focus (ui\window.c) */
+int rr_LevelRiders(int lv); int rr_LevelEdgePct(int lv);
+typedef int (__stdcall *MsGetDCFn)(void *self, HDC *out);
+typedef int (__stdcall *MsReleaseDCFn)(void *self, HDC dc);
+static HFONT s_lmFont;
+void rr_LevelModsDraw(void)
+{
+    static const char *const agg[5] = { "Low", "Moderate", "High", "Very high", "Ruthless" };
+    int lv = rec_playerRecord.g_playerLevel, i, dx, dy; HDC dc = 0; HGDIOBJ old; char t[3][64]; RECT rc = { 300, 262, 636, 362 };
+    if (lv < 0) lv = 0; if (lv > 4) lv = 4;
+    if (!g_surfaceA || ((MsGetDCFn)(*(void ***)g_surfaceA)[0x44 / 4])(g_surfaceA, &dc) != 0 || !dc) return;
+    wsprintfA(t[0], "Riders: %d", rr_LevelRiders(lv));
+    wsprintfA(t[1], "Aggression: %s (+%d%%)", agg[lv], rr_LevelEdgePct(lv));
+    wsprintfA(t[2], "Police at once: %d", 1);
+    if (!s_lmFont) s_lmFont = CreateFontA(-21, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, "Arial");   /* (about the
+                                                                     description's size; the shim's sharp text draws it again at the window's scale) */
+    SetBkMode(dc, TRANSPARENT); old = SelectObject(dc, s_lmFont); SetTextAlign(dc, TA_RIGHT | TA_TOP);
+    for (i = 0; i < 3; i++) { int y = rc.top + 22 + i * 25, x = rc.right - 8;
+        SetTextColor(dc, 0); for (dy = -1; dy <= 2; dy++) for (dx = -1; dx <= 2; dx++) if (dx || dy) TextOutA(dc, x + dx, y + dy, t[i], lstrlenA(t[i]));   /* (a black outline, heavier down-right) */
+        SetTextColor(dc, i == 1 ? RGB(255, 210, 120) : RGB(255, 255, 255)); TextOutA(dc, x, y, t[i], lstrlenA(t[i])); }
+    SetTextAlign(dc, TA_LEFT | TA_TOP); SelectObject(dc, old);
+    ((MsReleaseDCFn)(*(void ***)g_surfaceA)[0x68 / 4])(g_surfaceA, dc);
+    WindowInvalidate(0, (int)g_surfaceA, (int)&rc);
+}
+
 /* screen = new screen (0 = rebuild the current one). Off the menu thread the request is posted to the window (WM_USER, 2). Per screen:
    8 = options defaults, 9 = the 60 s Game Mode idle timer, 10 / 12 / 27 = choose the button layout, 14 = fill the 8 standings lines,
    16 = MenuGlobalSet, 30 = the "level done" text. Then the old screen's buttons are released (remembering the focused one), the new
@@ -241,6 +273,7 @@ void __fastcall rr_MenuScreenShow(int screen)
         InvalidateRect(g_mainWindow, 0, 1);
     } else {
         PictureShow((int)CommentaryText(prev, s, (&g_menuScreens.g_lastTextId)[s * 5]), (int)surf);
+        if (s == 10 || s == 0xc || s == 0x1b) rr_LevelModsDraw();   /* (the track page: this level's riders, aggression, police) */
     }
     g_focusBase = 0;
     g_lastControl = g_controlCount - 1;

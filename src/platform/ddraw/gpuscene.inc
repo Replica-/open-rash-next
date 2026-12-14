@@ -17,7 +17,7 @@ static void W3Blood(int fw, int fh); static void W3Draw(int w, int h, const SDL_
 static const PALETTEENTRY *volatile g_cdPal;   /* the race start countdown (weather.inc RR_RaceCountdown): its frames drawn with the race palette, not the dimmed one */
 static Pal *GpuCdPal(void){ static Pal p; const PALETTEENTRY *e=g_cdPal; if(!e) return g_primary?g_primary->pal:NULL; memcpy(p.e,e,sizeof p.e); return &p; }
 static void WxUpdate(void); static void WxBatchMod(SDL_Texture *t, int on); static void WxParticles(int fw, int fh); static void WxLeaves(int fw, int fh); static void WxPanel(int w, int h); static void WxGlare(int fw, int fh); static void CdDraw(int fw, int fh);   /* weather.inc */
-static int WpClubSprite(int spr); static int WpChainPose(int spr); static void WpChainLinks(DWORD *px, const BYTE *lab, int W, int H); static int WpPicture(void); static int WpPlayerPic(int spr); static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn);   /* weapons.inc */
+static int WpClubSprite(int spr); static int WpChainPose(int spr); static int WpRidingPose(int spr); static int WpPicture(void); static int WpPlayerPic(int spr); static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn);   /* weapons.inc */
 static int g_gpuOn;                    /* this race is drawn by the GPU renderer (RR_GpuRace at the race start) */
 static int g_gpuScene;                 /* a scene (background + polygon list) is ready to compose */
 static BYTE *g_gpuBg; static int g_gpuBgW, g_gpuBgH, g_gpuBgCap; static int g_gpuClip[4];
@@ -594,7 +594,7 @@ static void GpuDrawExtras(int w,int h)
         SDL_Color wht={240,240,245,255}, gry={170,175,190,230};
         char t[64];
         if(s<0.75f) s=0.75f; if(last>g_cmN-1) last=g_cmN-1;
-        pw=120*s; ph=170*s; px=w-pw-10*s; py=30*s;
+        pw=120*s; ph=221*s; px=w-pw-10*s; py=30*s;
         for(i=0;i<=last;i++){ float xs[2]={g_cmX[i],g_cmBX[i]}, ys[2]={g_cmY[i],g_cmBY[i]}; int k; for(k=0;k<(g_cmSplit[i] && fork?2:1);k++){ if(xs[k]<minx)minx=xs[k]; if(xs[k]>maxx)maxx=xs[k]; if(ys[k]<miny)miny=ys[k]; if(ys[k]>maxy)maxy=ys[k]; } }
         mw=pw-18*s; mh=ph-66*s;   /* (the line's room: the plate less its margins and the two text lines under it) */
         sc=mw/((maxx-minx)>1?(maxx-minx):1); if(mh/((maxy-miny)>1?(maxy-miny):1)<sc) sc=mh/((maxy-miny)>1?(maxy-miny):1);
@@ -680,7 +680,7 @@ static int GpuCompose(Surf *s)
     SDL_UpdateTexture(g_tex,NULL,bg,w*4); SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect);
     PF_ADD(PF_BASE, pfB); { PF_T0(pfH); HsDraw(w,h); PF_ADD(PF_SKY, pfH); }   /* HD sky over the panorama (hdsky.inc) */
     { PF_T0(pfW); W3Draw(w,h,&g_fullRect); PF_ADD(PF_W3DRAW, pfW); }   /* the true-3D world (world3d.inc), between the background and the game's remaining polygons */
-    if(g_vwHold){ ViewerOverlay(); return 1; }   /* the Course Editor's viewer (viewer.inc): the world only - no riders, overlay, HUD, countdown - with the choice framed */
+    if(g_vwHold){ W3Blood(w,h); ViewerOverlay(); return 1; }   /* (the drops too: the waterfalls' mist - user 2026-12-13 "show me better pictures of the waterfall ... within the editor true 3d mode") */   /* the Course Editor's viewer (viewer.inc): the world only - no riders, overlay, HUD, countdown - with the choice framed */
     PF_T0(pfP); W3Blood(w,h);   /* blood from hit riders (world3d.inc) */
     for(i=0;i<g_gnb;i++){ GpuBatch *b=&g_gb[i]; cr.x=b->clip[0]; cr.y=b->clip[1]; cr.w=b->clip[2]-b->clip[0]; cr.h=b->clip[3]-b->clip[1]+1;
         if(cr.w<=0 || cr.h<=0) continue; SDL_SetRenderClipRect(g_ren,&cr); WxBatchMod(b->t,1); SDL_RenderGeometry(g_ren,b->t,g_gv+b->v0,b->nv,g_gi+b->i0,b->ni); WxBatchMod(b->t,0); }

@@ -233,6 +233,14 @@ unsigned rr_World3DObjHalf(void)
     if ((unsigned)(sec = o[0x140 / 4]) < 0x10000u || (unsigned)*(int *)(sec + 0x28) < 0x10000u || *(char *)(*(int *)(sec + 0x28) + 0x1c) != 2) return 0;
     return RRQ_SPLIT | ((*(unsigned char *)(sec + 0x36) & 3) == 2 ? RRQ_ONB : 0);
 }
+void __fastcall rr_RankSpriteDraw(int p, int q);   /* rankings.c: a rider's own object's draw hook - his bike lying on the road once he is thrown off */
+/* the object of the last lookup is the player's bike left lying (his rider's own object - g_playerRider; the man is its +0x2fc): RRQ_MYBIKE (user note 2026-12-13
+   Pacific Highway 2924 "the bike is the wrong colour here" - it came in the scheme's colours, not his) */
+unsigned rr_World3DObjMyBike(void)
+{
+    const int *o = g_lastRec;
+    return o && g_playerRider && o == (const int *)g_playerRider && o[0xdc / 4] == (int)rr_RankSpriteDraw ? RRQ_MYBIKE : 0;
+}
 int rr_World3DObjInfo(float *yaw, float *lat, unsigned *id)
 {
     const int *o = g_lastRec;

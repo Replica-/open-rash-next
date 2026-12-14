@@ -95,11 +95,12 @@ static void CourseProgress(void)
 void rr_World3DFrame(void);   /* world3d_feed.c */
 int rr_World3DObjInfo(float *yaw, float *lat, unsigned *id);   /* world3d_feed.c: what the object of the last W3_OBJ lookup is (RRO_*) */
 unsigned rr_World3DObjHalf(void);   /* world3d_feed.c: its carriageway (RRQ_SPLIT | RRQ_ONB) */
+unsigned rr_World3DObjMyBike(void);   /* world3d_feed.c: the player's bike left lying (RRQ_MYBIKE) */
 int rr_World3DObjShadow(void);   /* world3d_feed.c: ... and whether that record is a bike's shadow */
 static unsigned ObjFlags(const RrGpuQuad *g)
 {
     if (g->objDepth < 0) return 0;
-    return (rr_World3DObjShadow() ? RRQ_SHADOW : 0) | (g->objKind == RRO_PLAYER && ((*(int *)&rec_featureAccum1.g_inputBits) & 2) ? RRQ_BRAKE : 0) | rr_World3DObjHalf();
+    return (rr_World3DObjShadow() ? RRQ_SHADOW : 0) | (g->objKind == RRO_PLAYER && ((*(int *)&rec_featureAccum1.g_inputBits) & 2) ? RRQ_BRAKE : 0) | rr_World3DObjHalf() | rr_World3DObjMyBike();
 }
 void rr_GpuSceneBegin(void)
 {

@@ -937,6 +937,31 @@ pitch:
     I32(r, 0x100) = I32(r, 0xfc) - lift;
 }
 
+/* the Course Editor's AI drive (RR_TESTDRIVE=ai): when the demo rider has made no headway (under 2 pieces) for 5 seconds of race time, it hops 12 pieces on, to the middle of
+   its lanes, facing down the road (user, 2026-12-14: "if the demo driver gets stuck for 5 seconds with no movement just make them teleport a bit in front of themselves").
+   The time counts only while the race runs (each call adds the time since the last, at most 100 ms: a pause adds nothing).
+   Test switch RR_AISTUCK=<piece>: the rider held still from that piece until the first hop (shows that it works). */
+static void AiDriveUnstick(int o)
+{
+    static int on = -1, base, acc, hold = -1; static DWORD last;
+    DWORD now; int dt, p, cur; char e[16];
+    if (on < 0) { on = GetEnvironmentVariableA("RR_TESTDRIVE", e, sizeof e) > 0 && e[0] == 'a';
+        if (GetEnvironmentVariableA("RR_AISTUCK", e, sizeof e) > 0) { int i; hold = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) hold = hold * 10 + e[i] - '0'; } }
+    if (!on || !g_demoMode || o == 0 || o != g_playerRider) return;
+    now = GetTickCount(); dt = (int)(now - last); last = now; if (dt < 0 || dt > 100) dt = 100;
+    p = I32(o, 0x1c);
+    if (hold >= 0 && (p >> 8) >= hold) { I32(o, 0xec) = 0; I32(o, 0x108) = 0; }   /* (RR_AISTUCK: held still) */
+    if (p - base > 0x200 || p < base - 0x2000) { base = p; acc = 0; return; }   /* (headway, or a new race / a restart further back) */
+    if ((acc += dt) < 5000) return;
+    RiderScrollStep(o, 12 << 8, 1);
+    cur = I32(o, 0x140);
+    if (cur && I32(cur, 0xe0) < I32(cur, 0xe4)) I32(o, 0x28) = ((I32(cur, 0xe0) + I32(cur, 0xe4)) / 2) << 8;   /* (the middle of its lanes: the split roads' too) */
+    I32(o, 0x5c) = 0; I32(o, 0x104) = 0; I32(o, 0xf0) = 0;   /* (facing down the road, no sideways drift) */
+    { char t[120]; void (__stdcall *dl)(const char *) = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog");
+      if (dl) { wsprintfA(t, "ai drive: stuck 5 s at piece %d - moved on to piece %d, lateral %d", p >> 8, I32(o, 0x1c) >> 8, I32(o, 0x28) >> 8); dl(t); } }
+    hold = -1; base = I32(o, 0x1c); acc = 0;
+}
+
 /* per-frame update for one rider: run the four sub-steps, then (unless a network rider's lane is remapped) the movement step, and always the final step */
 RR_REPLACE_FAST(RiderPhysicsTick, rr_RiderPhysicsTick, 4);
 void __fastcall rr_RiderPhysicsTick(int o)
@@ -955,6 +980,7 @@ void __fastcall rr_RiderPhysicsTick(int o)
     RiderOffRoad(o);
 final:
     RiderPitchSmooth(o);
+    AiDriveUnstick(o);
 }
 
 /* height of a section's divider (byte 0x3b, low 2 bits = which sides have one) */

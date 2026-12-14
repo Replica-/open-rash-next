@@ -7,6 +7,7 @@
  *   Police              Default (the original) / Sometimes / Often / Relentless: a police rider every 90 / 45 / 20 s while none is about - src\system\game_step.c, RR_Police
  *   Course map          On (default) / Off - races: a map of the course right of the race view (gpuscene.inc; was in Video Options)
  *   HD Rider            On (default) / Off - True 3D races: the riders redrawn in high resolution, bright colours of their own, smoothed moves (hdrider.inc)
+ *   Camera              Road (default, the original) / Follow bike - True 3D races: the view behind the bike, turned the way it rides (world3d.inc W3CamFollow)
  *   Change clothes      opens the rider colour editor (ridercol.inc RR_RiderColours) - was a Restroom item
  *
  * Same look and keys as Video Options (videocfg.inc: VcState, VcMsg, the Ic* drawing helpers); saved to video.ini (winscale.inc).
@@ -14,13 +15,13 @@
  * also the window as shown (gpu903.bmp: the readme picture).  RR_TEST_MODSCFG_OPEN=1 opens the screen by itself, like RR_TEST_VIDEOCFG=1 (McTestHook).
  */
 static int HrInstalled(void);   /* hdrider.inc */
-#define MC_ROWS 6
-#define MC_NVAL 4                                          /* rows with a value; then Reset to defaults, Done */
+#define MC_ROWS 7
+#define MC_NVAL 5                                          /* rows with a value; then Reset to defaults, Done */
 #define MC_Y0 104
 #define MC_DY 26
 #define MC_VX 236
-enum { MC_POLICE, MC_MAP, MC_HDRIDER, MC_CLOTHES, MC_RESET, MC_DONE };   /* (Opponents: by level now - src\race\rider_slots.c Wanted, user 2026-11-30) */
-static const char *const g_mcLabel[MC_ROWS] = { "Police","Course map","HD Rider","Change clothes","Reset to defaults","Done" };
+enum { MC_POLICE, MC_MAP, MC_HDRIDER, MC_CAMERA, MC_CLOTHES, MC_RESET, MC_DONE };   /* (Opponents: by level now - src\race\rider_slots.c Wanted, user 2026-11-30) */
+static const char *const g_mcLabel[MC_ROWS] = { "Police","Course map","HD Rider","Camera","Change clothes","Reset to defaults","Done" };
 static int McRowY(int i){ return MC_Y0+i*MC_DY+(i>=MC_RESET?12:0); }
 static int McIndent(int i){ (void)i; return 36; }
 
@@ -29,18 +30,20 @@ static void McValue(int row,char *b,size_t n)
     case MC_POLICE: _snprintf(b,n,g_vid.police?"%s  (one every %d s)":"%s  (the original)",g_policeName[VidClamp(g_vid.police,0,3)],g_policeSecs[VidClamp(g_vid.police,0,3)]); break;
     case MC_MAP: _snprintf(b,n,"%s",g_vid.map?"On  (right of the race view)":"Off"); break;
     case MC_HDRIDER: _snprintf(b,n,"%s",!HrInstalled()?"Not installed  (mod\\hdrider)":g_vid.hdRider?"On  (high resolution, bright colours, smooth moves)":"Off"); break;
+    case MC_CAMERA: _snprintf(b,n,"Road  (Follow bike is switched off for now)"); break;
     case MC_CLOTHES: _snprintf(b,n,"Press Enter  (your rider's colours)"); break;
     default: b[0]=0; }
     b[n-1]=0; }
-static int McRowEnabled(int row){ (void)row; return 1; }
+static int McRowEnabled(int row){ return row!=MC_CAMERA; }   /* (Camera: disabled for the time being, user 2026-12-10 - world3d.inc W3CamFollow) */
 
 static void McAdjust(VcState *s,int row,int dir)
 {   if(row==MC_POLICE){ g_vid.police=(g_vid.police+dir+4)%4; VcMsg(s,"Applies from the next race"); VidSave(); return; }   /* (wraps round) */
     if(row==MC_HDRIDER){ g_vid.hdRider=!g_vid.hdRider; VcMsg(s,HrInstalled()?"Applies from the next race":"The HD rider pictures are not installed (mod\\hdrider)"); VidSave(); return; }
+    if(row==MC_CAMERA) return;   /* (disabled: McRowEnabled) */
     if(row!=MC_MAP) return;   /* (Change clothes: Enter opens it, McActivate) */
     g_vid.map=!g_vid.map; VcMsg(s,"Applies from the next race");
     VidSave(); }
-static void McReset(VcState *s){ g_vid.police=0; g_vid.map=1; g_vid.hdRider=1; VidSave(); VcMsg(s,"Defaults restored"); }
+static void McReset(VcState *s){ g_vid.police=0; g_vid.map=1; g_vid.hdRider=1; g_vid.camFollow=0; VidSave(); VcMsg(s,"Defaults restored"); }
 
 static const char *const g_mcHelp[MC_ROWS][2] = {
     [MC_POLICE]={ "Default is the original's police.  Sometimes, Often and Relentless send a police rider up behind you every",
@@ -49,9 +52,11 @@ static const char *const g_mcHelp[MC_ROWS][2] = {
       "split roads, the finish line and how far it is.  Applies from the next race." },
     [MC_HDRIDER]={ "True 3D races: every rider redrawn in high resolution, each in bright colours of its own (yours from Change clothes),",
       "and their moves smoothed - steering, punches, crashes, getting back on.  Needs the mod\\hdrider pictures." },
+    [MC_CAMERA]={ "Road: the original camera, looking straight down the road whatever the bike does.  Follow bike: the camera stays behind",
+      "your bike and turns the way it rides - steer across the road and the view swings with you.  True 3D races." },
     [MC_CLOTHES]={ "Your rider's colours: helmet, jacket, stripes, trousers and bike, each from the game's colour schemes or any colour",
       "(from the next race).  Enter opens the editor." },
-    [MC_RESET]={ "Puts the options back to their defaults: Default police, the course map and HD Rider on.", "" },
+    [MC_RESET]={ "Puts the options back to their defaults: Default police, the course map and HD Rider on, the Road camera.", "" },
     [MC_DONE]={ "Saves everything and returns to the Restroom.", "" } };
 static void McDraw(Surf *tmp,const Surf *base,const VcState *s,DWORD now)
 {   HDC dc; HFONT title,row,fSm,fMid,old; int i; char t[128];

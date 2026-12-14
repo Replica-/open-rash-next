@@ -253,6 +253,21 @@ unsigned __fastcall rr_FramePump(int step)
     return (unsigned char)g_raceStartDone;
 }
 
+/* the Esc pause panel's settings rows (weather.inc RR_PauseKey: 4 SYSTEM = Sound Mix, 5 VIDEO = Video Options, 6 KEYS = Configure Input): the Restroom's
+   screens, opened over the paused race.  Afterwards the key that closed the screen is still down: its release must not answer the prompt (s_keyDown) */
+static unsigned char s_keyDown[256];
+int __cdecl rr_SoundMix(void);
+static void PauseScreen(int pk)
+{
+    HMODULE m = GetModuleHandleA("rrddraw.dll");
+    if (pk == 4) rr_SoundMix();
+    else if (pk == 5) { int (__stdcall *vc)(void) = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_VideoConfig") : 0; if (vc) vc(); }
+    else if (pk == 6) { int (__stdcall *ic)(unsigned char *, unsigned char *) = m ? (int (__stdcall *)(unsigned char *, unsigned char *))GetProcAddress(m, "RR_InputConfig") : 0;
+        if (ic) ic((unsigned char *)&rec_keyBindings.tbl_keyBindings, &(*(unsigned char *)&rec_sndPlayerEngine.tbl_joyBindings)); }
+    memset(s_keyDown, 0, sizeof s_keyDown);
+    SoundsStopAll();   /* (Sound Mix's test sounds; the race stays quiet until it rides on) */
+}
+
 RR_REPLACE(PromptKey, rr_PromptKey);
 int __cdecl rr_PromptKey(int escCancels, char *fmt, ...)
 {
@@ -277,16 +292,20 @@ int __cdecl rr_PromptKey(int escCancels, char *fmt, ...)
         pauseMouse = pause ? pmf : 0;
         if (pause) pause(-1);
     }
+    memset(s_keyDown, 1, sizeof s_keyDown);
     do {
         GameFrameDraw();
         while (PeekMessageA(&msg, 0, 0, 0, 1)) {
-            if (pauseMouse && msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST) {   /* (2 = Close: ride on, 3 = Exit Race) */
+            if (pauseMouse && msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST) {   /* (2 = Close: ride on, 3 = Exit Race, 4.. = a settings screen) */
                 pk = pauseMouse(&msg);
+                if (pk >= 4) { PauseScreen(pk); continue; }
                 if (pk >= 2) { result = pk == 3 ? 1 : 2; break; }
                 continue;
             }
+            if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) s_keyDown[msg.wParam & 0xff] = 1;
             if (msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP) {
-                if (pause && (pk = pause((int)msg.wParam)) != 0) { if (pk >= 2) { result = pk == 3 ? 1 : 2; break; } continue; }
+                if (!s_keyDown[msg.wParam & 0xff]) continue;   /* (the release of the key that closed a settings screen: not an answer) */
+                if (pause && (pk = pause((int)msg.wParam)) != 0) { if (pk >= 4) { PauseScreen(pk); continue; } if (pk >= 2) { result = pk == 3 ? 1 : 2; break; } continue; }
                 if (msg.wParam == 0x79) { if (++(*(char *)&rec_fadeFactors.g_hudMode) > 2) (*(char *)&rec_fadeFactors.g_hudMode) = 0; }
                 else if (msg.wParam == 0x2c) rec_sndPlayerEngine.g_modeChangePending = 1;
                 else { result = 2; if (escCancels) result = (msg.wParam == 0x1b) ? 1 : 2; break; }

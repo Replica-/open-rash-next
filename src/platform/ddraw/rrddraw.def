@@ -51,6 +51,7 @@ RR_FileDialog=_RR_FileDialog@8
 RR_World3DLoad=_RR_World3DLoad@8
 RR_World3DFrame=_RR_World3DFrame@4
 RR_SkyInfo=_RR_SkyInfo@24
+RR_SkyX=_RR_SkyX@4
 RR_SongsOn=_RR_SongsOn@0
 RR_PlayVideo=_RR_PlayVideo@8
 RR_VideoAsked=_RR_VideoAsked@0

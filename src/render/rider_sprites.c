@@ -184,6 +184,10 @@ void __fastcall rr_PlayerSpriteDraw(int p, int q)
     int saved = I32(p, 0x90);
     int *slot = (int *)(p + 0xa8);
     int h, st, t;
+    {   static int on = -1; char e[4], m[120]; void (__stdcall *dl)(const char *);   /* (test switch RR_BIKELOG=1: each call, where the game draws the player) */
+        if (on < 0) on = GetEnvironmentVariableA("RR_BIKELOG", e, sizeof e) > 0;
+        if (on && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
+            wsprintfA(m, "playerdraw: p %x q %x x %d y %d h %d", p, q, I32(p, 0x4c), I32(p, 0x48) >> 8, I32(p, 0x50) >> 8); dl(m); } }
     I32(p, 0x90) = (g_copRider != 0 && I32(g_copRider, 0x2fc) == p) ? (*(int *)&rec_riderSpriteObjs.g_rankSlotsB3) : (*(int *)&rec_riderSpriteObjs.tbl_rankTimesB);
     StripCellPick(p, q);
     I32(p, 0xbc) = 0;

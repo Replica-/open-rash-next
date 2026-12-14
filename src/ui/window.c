@@ -143,6 +143,7 @@ LRESULT __stdcall rr_MenuItemWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         unsigned char bit = 0;
         int pbVar7 = (int)TauntText((*(int *)&rec_menuScreen.g_menuScreen), rec);
         if (pbVar7 != 0) PictureShow(pbVar7, g_surfaceA);
+        if (pbVar7 != 0 && ((*(int *)&rec_menuScreen.g_menuScreen) == 10 || (*(int *)&rec_menuScreen.g_menuScreen) == 0xc || (*(int *)&rec_menuScreen.g_menuScreen) == 0x1b)) { void rr_LevelModsDraw(void); rr_LevelModsDraw(); }   /* (the level panel over the track's picture: menu_screen.c) */
         switch (I32(rec, 8)) {
         case 0x10: bit = (*(unsigned char *)&rec_playerRecord.g_tracksWonMask) & 1; break;
         case 0x11: bit = (*(unsigned char *)&rec_playerRecord.g_tracksWonMask) & 2; break;
@@ -301,6 +302,7 @@ LRESULT __stdcall rr_MenuItemWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             if ((*(int *)&rec_menuScreen.g_menuScreen) == 10 || (*(int *)&rec_menuScreen.g_menuScreen) == 0xc || (*(int *)&rec_menuScreen.g_menuScreen) == 0x1b) {
                 int item = (int)TauntText((*(int *)&rec_menuScreen.g_menuScreen), (int)g_currentPage);
                 PictureShow(item, g_surfaceA);
+                { void rr_LevelModsDraw(void); rr_LevelModsDraw(); }   /* (the level panel: menu_screen.c) */
                 DialogControlsRefresh(0);
                 MenuTextRedraw();
             }

@@ -7,6 +7,7 @@
 #include "../road/course_edit.h"
 #include <mmsystem.h>
 #include <string.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include <stdarg.h>
 #include <commctrl.h>
@@ -79,9 +80,10 @@ static int rival_rating(int r, int other)
 /* the Course Editor's AI drive (system\shutdown.c RR_TESTDRIVE=ai: the game's demo rider on the player's bike): that rider as fast and as aggressive as the AI goes
    (user, 2026-11-27 "the ai drive from course editor ... the best bike and most aggressive ai possible. it should just be a default thing") - its target speed the
    hardest level's base + 25 %, never held back; it takes the attack branch whenever it may (AiAttackTick).  Only in an AI drive: demo mode and RR_TESTDRIVE=ai */
+extern int rr_testSkipping;   /* (shutdown.c) */
 static int AiDriveRider(int r)
 {   static int on = -1; if (on < 0) { char e[8]; on = GetEnvironmentVariableA("RR_TESTDRIVE", e, sizeof e) > 0 && e[0] == 'a'; }
-    return on && g_demoMode && r != 0 && r == g_playerRider; }
+    return (on || rr_testSkipping) && g_demoMode && r != 0 && r == g_playerRider; }
 /* the computer riders' edge (user, 2026-12-03: "its currently too easy to win a game and when you are ahead you never see another computer player. can you add an
    additional advantage to the computer please and scale the advantage level 1 - level 5 (max)"): a percentage on top of a computer rider's engine force
    (physics.c RiderSpeedUpdate) and its target speed (AiSpeedControl, else it would only coast at its old target). Two parts, by level 1..5:
@@ -94,9 +96,10 @@ static int AiDriveRider(int r)
 static int AiEdgeScale(void)
 {   static int sc = -1; if (sc < 0) { char e[8]; int i; sc = 100; if (GetEnvironmentVariableA("RR_AIEDGE", e, sizeof e) > 0) { sc = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) sc = sc * 10 + (e[i] - '0'); } }
     return sc; }
+static const int flat[5] = { 3, 6, 9, 12, 15 }, catchup[5] = { 10, 16, 22, 28, 35 };
+int rr_LevelEdgePct(int lv) { return flat[lv < 0 ? 0 : lv > 4 ? 4 : lv]; }   /* (the flat part, level 0..4: the track page's level panel - ui\menu_screen.c LevelModsDraw) */
 int rr_AiEdgePct(int r)
 {
-    static const int flat[5] = { 3, 6, 9, 12, 15 }, catchup[5] = { 10, 16, 22, 28, 35 };
     int i, lv, gap, pct, sc = AiEdgeScale();
     if (sc == 0 || r == 0 || g_playerRider == 0 || r == g_playerRider || is_chaser(r)) return 0;
     for (i = 1; i < rr_slots - 1; i++) if (RrRiders()[i] == r) break;
@@ -563,9 +566,20 @@ void __fastcall rr_AiLookaheadGoal(int obj)
     I32(rec, 0x198) = I32(obj, 0x1c) + 0x3c0;
     avg = RoadAngleAverage(node, 8);
     I32(rec, 0x194) = ((avg + ((avg >> 31) & 7)) >> 3) + g + I32(rec, 400);
+    {   int sx, ss, half = *(char *)(node + 0x36) & 3; static int old = -1; char e[4];   /* on a Course Editor fork's road the goal kept on it, 60 in from its lane edges: a road half as wide as
+                                                                                            the one the bends' lead (avg / 8, up to ~200) was made for - Pacific Highway fork 2's A, the rider
+                                                                                            carried over its edge in a bend and down (2026-12-13, its roads made both ways).  RR_OLDAIGOAL=1: as before */
+        if (old < 0) old = GetEnvironmentVariableA("RR_OLDAIGOAL", e, sizeof e) > 0;
+        if (!old && (half == 1 || half == 2) && rr_CeForkSplit(I32(obj, 0x1c), &sx, &ss) && I32(node, 0xe4) - I32(node, 0xe0) >= 300) {
+            int lo = (I32(node, 0xe0) + 60) << 8, hi = (I32(node, 0xe4) - 60) << 8;
+            if (I32(rec, 0x194) < lo) I32(rec, 0x194) = lo; else if (I32(rec, 0x194) > hi) I32(rec, 0x194) = hi; } }
     I32(rec, 0x19c) = AiSteeringEstimate(obj);
     { static int on = -1; char e[4], b[160]; void (__stdcall *dl)(const char *); if (on < 0) on = GetEnvironmentVariableA("RR_AIFORKLOG", e, sizeof e) > 0;
-      if (on && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0 && (I32(obj, 0x1c) >> 8) > 90 && (I32(obj, 0x1c) >> 8) < 160) { wsprintfA(b, "aigoal %x road %d x %d mode %d fk %x goal %d", obj, I32(obj, 0x1c) >> 8, I32(obj, 0x28) >> 8, mode, fk, I32(rec, 0x194) >> 8); dl(b); } }
+      static int l0 = 90, l1 = 160, rd;
+      if (on && !rd) { char r[24]; int n = GetEnvironmentVariableA("RR_AIFORKLOG", r, sizeof r), i = 0, a = 0, z = 0; rd = 1;   /* ("<from> <to>": these road positions logged) */
+          if (n > 0 && n < (int)sizeof r && r[0] >= '0' && r[0] <= '9') { while (r[i] >= '0' && r[i] <= '9') a = a * 10 + r[i++] - '0'; while (r[i] == ' ') i++; while (r[i] >= '0' && r[i] <= '9') z = z * 10 + r[i++] - '0'; if (z > a) { l0 = a; l1 = z; } } }
+      if (on && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0 && (I32(obj, 0x1c) >> 8) > l0 && (I32(obj, 0x1c) >> 8) < l1) { wsprintfA(b, "aigoal %x road %d x %d mode %d fk %x goal %d | node %x lanes %d cc %d e0 %d e4 %d", obj, I32(obj, 0x1c) >> 8, I32(obj, 0x28) >> 8, mode, fk, I32(rec, 0x194) >> 8,
+          node, I32(node, 0x2c) >> 8, I32(node, 0xcc), I32(node, 0xe0), I32(node, 0xe4)); dl(b); } }
 }
 
 /* low byte = a.pos + a.size < b.pos - b.size (fields +0x1c, +0x178); upper 24 bits are the raw sum's, as the original left them */
@@ -1132,7 +1146,10 @@ static int OffTheEdge(int sec, int x)
 /* a hard landing on a walled section short of the edge (the verge, or past a drop's foot on the beach / slope but short of the water): a crash, not a
    lost race (physics.c's hard landing; the original ended the race for any hard landing there) */
 int rr_OnTheBeach(int sec, int x)
-{   return I8(sec, 0x3c) == 1 && !OffTheEdge(sec, x); }
+{   static int old = -1; if (old < 0) old = getenv("RR_OLDBEACHLAND") != NULL;   /* (test switch RR_OLDBEACHLAND=1: past the foot a crash too, as before) */
+    if (!old) return I8(sec, 0x3c) == 1 && x >= I32(sec, 0x14c) && x <= I32(sec, 0x158);   /* the verge only: the bike landing past the feet - on the beach, the slope down to it - the race
+                                                                                             lost (user 2026-12-13 "landing the bike on the beach should be immediate loss") */
+    return I8(sec, 0x3c) == 1 && !OffTheEdge(sec, x); }
 RR_REPLACE_FAST(AiBehaviourTick, rr_AiBehaviourTick, 4);
 void __fastcall rr_AiBehaviourTick(int p)
 {

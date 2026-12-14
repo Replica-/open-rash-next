@@ -5,10 +5,32 @@
  * Picture: <dir>\hd\horizons\<name of the horizon file>.png (dirs as for the menu strips, menuwide.inc), any size, stretched over period x rows
  * (so a 2.25 : 1 picture keeps its shape; the low-detail L*.BOB uses <name without L>.png when there is no L picture).  It wraps around a full turn:
  * left and right edges should match.  Video Options > Sky (video.ini hd_sky); RR_HDSKY=0/1 overrides (tests).  Moving clouds: see ClDraw below. ---- */
-static volatile int g_hsX, g_hsYoff, g_hsLeft, g_hsTop, g_hsRows, g_hsPeriod;   /* last RR_SkyInfo */
+static volatile int g_hsX, g_hsXg, g_hsYoff, g_hsLeft, g_hsTop, g_hsRows, g_hsPeriod;   /* last RR_SkyInfo (g_hsXg: the game's column; g_hsX: the one drawn, HsSkyX) */
 static char g_hsWant[MAX_PATH], g_hsWantUp[MAX_PATH], g_hsCur[MAX_PATH]; static SDL_Texture *g_hsTex; static SRWLOCK g_hsLk=SRWLOCK_INIT;   /* g_hsWantUp: the "slightly upscaled" panorama (hdtex.inc) */
 __declspec(dllexport) void __stdcall RR_SkyInfo(int x, int yoff, int left, int top, int rows, int period)
-{   g_hsX=x; g_hsYoff=yoff; g_hsLeft=left; g_hsTop=top; g_hsRows=rows; g_hsPeriod=period; }
+{   g_hsXg=x; g_hsYoff=yoff; g_hsLeft=left; g_hsTop=top; g_hsRows=rows; g_hsPeriod=period; }
+/* the panorama's column this frame (HsDraw, first).  The game scrolls it by its own heading (road_view.c HorizonPass: the bends' sideways drift), 0.5744 x the
+   period a radian of turn.  True 3D turns the view by the 3D road's heading (world3d.inc W3RoadHeading): on road A the two agree to a column, but a fork's B is
+   drawn on its own smoothed path (course3d.h C3_PushB / C3_SmoothB / C3_JoinEase) while the game turns by B's raw bends - the backdrop swung up to ~95 columns
+   off the world and back (user, 2026-12-12 "the background picture while on the 2nd fork path B is moving too much").  So in True 3D the column is the 3D
+   heading at the game's rate, its offset taken from the game's own column wherever neither the view nor the game is on B (eased, so leaving B does not jump) and held on B.
+   Test switch RR_SKYGAME=1: the game's column as it is */
+static void HsSkyX(void)
+{   static double off; static int have, raw=-1; int P=g_hsPeriod, xg=g_hsXg; double K, hd, x, t, d;
+    if(raw<0) raw=getenv("RR_SKYGAME")!=NULL;
+    if(raw || !g_w3On || !g_w3HaveCam || g_vwHold || P<=0 || !g_w3c.n){ g_hsX=xg; have=0; return; }
+    K=-0.57444*P; hd=W3RoadHeading((g_w3cam.viewPos-g_w3Piece0)/256.0);
+    if(!(g_w3camB || g_w3cam.half) || !have){   /* (held while the game is on B too: B's drawn tail ends before the join, the view on A's frames, the game's sky still on B's bends) */ t=xg-K*hd; d=fmod(t-off,(double)P); if(d>P*0.5) d-=P; else if(d<-P*0.5) d+=P;
+        if(!have || fabs(d)>P*0.25) off=t; else off+=d*0.15;   /* (a new race / view: from the game's) */
+        have=1; }
+    x=fmod(floor(off+K*hd+0.5),(double)P); if(x<0) x+=P;
+    g_hsX=(int)x; }
+/* the game's own panorama at the same column (src\race\rider.c rr_FrameBorderDraw, right after RR_SkyInfo): with no HD / upscaled picture the game's 8-bit sky
+   showed, still turned by B's raw bends - up to ~240 columns off the world on Pacific Highway's second fork (user, 2026-12-13 "can you correct the panorama
+   view errors please").  Worked out here once a frame; HsDraw then uses it as it is */
+static volatile LONG g_hsGameX;
+__declspec(dllexport) int __stdcall RR_SkyX(int x)
+{   g_hsXg=x; HsSkyX(); InterlockedExchange(&g_hsGameX,1); return g_hsX; }
 /* the game opened a file (rel = path without "./"): a horizon picture selects the matching HD sky, or none */
 static char g_hsForce[16], g_hsLastRel[MAX_PATH];   /* a course's own horizon (HsCourse: another track's panorama - the Course Editor's course setting); the horizon file the game opened last */
 static void HsNoteOpen(const char *rel)
@@ -147,6 +169,7 @@ static void WxBolt(int P,int R,int y0,int y1); static int WxSkyOn(void); static 
 /* after the background layer of a GPU race (frame coordinates = logical coordinates): the HD sky over the panorama's area, inside the viewport, and the moving clouds */
 static void HsDraw(int fw, int fh)
 {   char want[MAX_PATH]; int P=g_hsPeriod, R=g_hsRows, y0, y1, hd, dn=WxSkyOn(); SDL_Rect cr; int k; (void)fw; (void)fh;
+    if(!g_hsGameX) HsSkyX();   /* (the game asked already: RR_SkyX) */
     AcquireSRWLockShared(&g_hsLk); strcpy(want,(HsOn() && g_hsWant[0]) ? g_hsWant : (HdTexOn() ? g_hsWantUp : "")); ReleaseSRWLockShared(&g_hsLk);   /* HD picture first, else the upscaled panorama */
     if(strcmp(want,g_hsCur)){ SDL_Surface *sf; if(g_hsTex){ SDL_DestroyTexture(g_hsTex); g_hsTex=NULL; } if(g_hsFore){ SDL_DestroyTexture(g_hsFore); g_hsFore=NULL; } if(g_hsFore2){ SDL_DestroyTexture(g_hsFore2); g_hsFore2=NULL; } if(g_hsFore2G){ SDL_DestroyTexture(g_hsFore2G); g_hsFore2G=NULL; } if(g_hsFore2W){ SDL_DestroyTexture(g_hsFore2W); g_hsFore2W=NULL; } for(k=0;k<2;k++) if(g_hsNight[k]){ SDL_DestroyTexture(g_hsNight[k]); g_hsNight[k]=NULL; } strcpy(g_hsCur,want);
         if(want[0]){ sf=SDL_LoadPNG(want); if(sf){ g_hsTex=SDL_CreateTextureFromSurface(g_ren,sf); ClMakeFore(sf,0.55f,&g_hsFore,NULL,NULL); ClMakeFore(sf,0.92f,&g_hsFore2,&g_hsFore2G,&g_hsFore2W); SDL_DestroySurface(sf); if(g_hsTex){ SDL_SetTextureBlendMode(g_hsTex,SDL_BLENDMODE_NONE); LOG("HD sky: %s",want); } } else LOG("HD sky: %s: %s",want,SDL_GetError()); }

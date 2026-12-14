@@ -40,7 +40,9 @@ typedef struct RrGpuQuad {
 } RrGpuQuad;
 #define RRQ_SHADOW 1                        /* a bike's shadow pass (rider_sprites.c rr_PlayerSpriteDraw): the 3D world casts its own shadow instead */
 #define RRQ_BRAKE  2                        /* RRO_PLAYER: the brake is held (g_inputBits & 2) - its brake light */
-#define RRQ_ONB    4                        /* the object is on carriageway B of a split road (its section's half: world3d_feed.c rr_World3DObjHalf) */
+#define RRQ_MYBIKE 16                       /* the player's bike left lying when he is thrown off (his rider's own object, draw hook rr_RankSpriteDraw - world3d_feed.c
+                                               rr_World3DObjMyBike): drawn in his colours (hdrider.inc HrColours) */
+#define RRQ_ONB    4                       /* the object is on carriageway B of a split road (its section's half: world3d_feed.c rr_World3DObjHalf) */
 #define RRQ_SPLIT  8                        /* the object is on a split road (A or B: RRQ_ONB) - the shim places one on the other carriageway of a Course Editor fork
                                                on that carriageway's own path (world3d.inc W3MapObj) */
 
@@ -54,7 +56,7 @@ typedef struct RrGpuQuad {
 
 /* Course map (Video Options > Course map, GPU races): the whole course, built once at the race start (src\road\road_build.c, rr_CourseMapBuild) and handed
  * to RR_GpuCourse; every frame RR_GpuCourseProgress gives the riders' places on it.  Segment i is road position start + i * 0x100. */
-#define RRC_MAX 4096
+#define RRC_MAX 8192                        /* (level 5 courses run to ~5600 segments: at 4096 the map lost the last miles) */
 typedef struct RrCourseMap {
     int n;                                  /* segments recorded (from the start line to a little past the finish) */
     int finish;                             /* segment of the finish line (-1 = not found) */

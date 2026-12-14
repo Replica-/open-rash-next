@@ -325,6 +325,10 @@ static void Present(Surf *s)
         while(next<ns && g_sceneThis && g_raceFrame0 && g_posRoad && g_dumpDir[0] && (*g_posRoad>>8)>=segs[next]){
             if((*g_posRoad>>8)<segs[next]+40){ sprintf(path,"%s/seg%05d.bmp",g_dumpDir,segs[next]); DumpBmp(s,path); gpuDump=1; LOG("shot seg %d at race frame %lu",segs[next],g_raceN); }
             next++; } }
+    {   /* test switch RR_SHOT_BIKEALONE=1 (with RR_DUMP_DIR): the player's bike left lying (hdrider.inc) -> alone<frame>.bmp (+ GPU), at most 6, 45 frames apart */
+        static unsigned long lastA; static int nA;
+        if (g_hrAloneShot && g_dumpDir[0] && nA < 6 && (!lastA || g_raceN - lastA > 45)) { sprintf(path,"%s/alone%06lu.bmp",g_dumpDir,g_raceN); DumpBmp(s,path); gpuDump=1; lastA=g_raceN; nA++; LOG("shot bike alone at race frame %lu",g_raceN); }
+        g_hrAloneShot = 0; }
     {   /* test switch RR_SHOT_LAYOUT=<n> (with RR_DUMP_DIR): pictures at the game's own forks / joins, wherever the rider goes (road B has its own length).  The
            road ring (RR_SetRingPtrs) is looked up n pieces ahead of the view: when its layout there changes 1 -> 2 (a fork, F) or 2 -> 1 (a join, J) the frame is
            saved as ev<segment of the change><F|J>_before.bmp, and ev<..>_after.bmp once the view is n pieces past it.  NB on road B the game's ring is single

@@ -25,13 +25,15 @@ static char g_kind[RR_SLOTS_MAX][0x40];
 static char g_rec[RR_SLOTS_MAX][0x204];
 static unsigned char g_colour[RR_SLOTS_MAX];
 
+/* the computer riders of a level (0..4) - by level (user, 2026-11-30: "the opposing riders they should increase per level - remove the option from the game to override it. it
+   should start by default i think 14, and it should do 49 bikers by the end of it. evenly distribute the bikers per level"): 14, 23, 32, 40, 49 - level 5 fifty bikes with the
+   player.  Also the track page's level panel (ui\menu_screen.c LevelModsDraw) */
+int rr_LevelRiders(int lv) { static const int perLevel[5] = { 14, 23, 32, 40, 49 }; return perLevel[lv < 0 ? 0 : lv > 4 ? 4 : lv]; }
 static int Wanted(void)
 {
     char e[8]; int n = -1, i;
     if (GetEnvironmentVariableA("RR_OPPONENTS", e, sizeof e) > 0) { n = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) n = n * 10 + (e[i] - '0'); }
-    else {   /* by level (user, 2026-11-30: "the opposing riders they should increase per level - remove the option from the game to override it. it should start by default i
-                think 14, and it should do 49 bikers by the end of it. evenly distribute the bikers per level"): 14, 23, 32, 40, 49 - level 5 fifty bikes with the player */
-        static const int perLevel[5] = { 14, 23, 32, 40, 49 }; int lv = rec_playerRecord.g_playerLevel; n = perLevel[lv < 0 ? 0 : lv > 4 ? 4 : lv]; }
+    else n = rr_LevelRiders(rec_playerRecord.g_playerLevel);
     if (n < 1 || n > RR_SLOTS_MAX - 2) n = 14;
     return n;
 }

@@ -240,6 +240,8 @@ static int SaveRrcTo(const char *path)
         r[i].used = (mapped && ((i > 0 && g_src[i] == g_src[i - 1]) || g_c.piece[i].halfA.kindArg[0] == 7) ? 1 : 0) | (memcmp(   /* (pieces put in / taken out: the finish markers
                                                          given too - the course data's kind stream misses one in a block with a piece put in) */(unsigned char *)&g_c.piece[i].halfA + RRC_FROM, (unsigned char *)&g_orig[i].halfA + RRC_FROM, RRC_SECSIZE - RRC_FROM) ? 1 : 0)
                   | (g_c.piece[i].layout == 2 && memcmp((unsigned char *)&g_c.piece[i].halfB + RRC_FROM, (unsigned char *)&g_orig[i].halfB + RRC_FROM, RRC_SECSIZE - RRC_FROM) ? 2 : 0);
+        if (g_optNoTrackForks && i > 0 && g_c.piece[i].layout != 2 && (g_c.piece[i - 1].halfA.half & 0x0f) != 7 && (g_c.piece[i].halfA.half & 0x0f) == 7) r[i].used |= 1;   /* (the first piece after one of the track's
+                                                         splits, taken out: given to the game - left to its generator it came with a stop line across it, Napa 5118) */
         if (PlanNewFork(i) || (g_optNoTrackForks && g_c.piece[i].layout == 2)) { r[i].spare[1] = 1; r[i].used |= 2; }   /* (with the track's own forks out every split is the editor's - the City's, made again where the original had one: 2026-12-02) */   /* (a fork made here: the game makes its block a split road - road\course_edit.c CeForkEdited - B as painted
                                                                    here, the fields the game works out for a carriageway of its own kept: rr_CourseEditApply) */
         memcpy(r[i].a, &g_c.piece[i].halfA, RRC_SECSIZE); memcpy(r[i].b, &g_c.piece[i].halfB, RRC_SECSIZE); }
@@ -337,6 +339,8 @@ static int OpenCourse(int track, int level)
 /* ---------------------------------------------------------------- windows */
 enum { ID_TRACK = 100, ID_LEVEL, ID_OPEN, ID_SAVE, ID_UNDO, ID_REDO, ID_REVSEL, ID_REVALL, ID_COPY, ID_PASTE, ID_DRIVE, ID_HALF, ID_LIST, ID_PROPS, ID_EDIT, ID_STATUS, ID_GAMEVIEW, ID_P3D, ID_REGEN, ID_TPL, ID_TSAVE, ID_TPASTE, ID_TDEL, ID_PART, ID_PAINT, ID_BRUSH, ID_BVAL, ID_BPICK, ID_MARKS, ID_BIGPLAN, ID_TPICS, ID_TERRAIN, ID_EDITPART, ID_BLOCKS, ID_GRID, ID_STOPPAINT, ID_BFILTER, ID_HRAISE, ID_HLOWER, ID_HLEVEL, ID_HNOTE, ID_HBAR, ID_HSTEP, ID_HFLAT, ID_CLEAR, ID_VTXCHK, ID_TEXTCHK, ID_FPRAISE, ID_WDRAG, ID_NEWTRACK, ID_AIDRIVE, ID_PLANSTART, ID_MAPSET, ID_WSIDE, ID_WAPPLY, ID_WF0 };
 static HWND g_partWin, g_blocks, g_blkHint, g_partBtn, g_gridChk, g_stopBtn; static int g_grid = 1, g_hx = -1, g_hy = -1;   /* g_grid: the blocks' grid shown (Show grid); g_hx, g_hy: the mouse over the 3D view (window points, -1 away) */   /* the Edit Part window (the fields list), the blocks (right panel) */
+enum { ID_SEGGO = 4001 };
+enum { ID_ERRORS = 4000 };   /* (the Errors box: CourseErrors) */
 static HWND g_main, g_list, g_props, g_plan, g_prof, g_view, g_statusw, g_edit, g_cbTrack, g_cbLevel, g_half2, g_gameChk, g_p3dBtn; static HFONT g_font; static int g_editRow = -1;
 static void ModeSwitch(int t3d) { SendMessageA(g_p3dBtn, BM_SETCHECK, t3d ? BST_UNCHECKED : BST_CHECKED, 0); SendMessageA(g_gameChk, BM_SETCHECK, t3d ? BST_CHECKED : BST_UNCHECKED, 0); }   /* (the P3D / T3D switch) */
 static SDL_Window *g_sw; static SDL_Renderer *g_ren; static SDL_Texture *g_rt; static int g_rtw, g_rth; static R3 g_r; static int g_r3ok;
@@ -396,11 +400,183 @@ static void PlanInv(void);   /* (the plan, small and big: drawn again) */
 static int PlanNewFork(int k); static void PlanForkFields(void);   /* (the forks made in the editor: below) */
 static void ForestFill(int k);   /* (the Terrain toolbar, below: a forest piece's object row from its terrain points) */
 static int g_noRedraw;   /* (the sample course being built: one Redraw at the end) */
+/* the Errors box (user, 2026-12-09: "scan the map for any zig zag offset problems where the offsets are beyond thresholds and this join offset problems in the editor please
+   in future it should have a box at the top saying "Errors" and it should show them and where they are when you click on them") - redone on every Redraw:
+   (1) zig-zag curves: a piece whose curve jumps one way and back the next, both by CE_ZZJUMP or more (on A; on a fork's B its turn off A, B - A) - the game's bend push
+       takes each jump (physics.c rr_RiderSectionRatesBlend), a road that looks straight shoves the bike about (fork 1's B, 2026-12-09); neighbouring ones one entry;
+   (2) a fork that does not close: B's place / turn off A at the join as the game adds them up (road\course_edit.c CeForkEdited) beyond CE_JOINX / CE_JOINT - the game's
+       picture of the player jumps that far across at the join (gone for ~13 frames at fork 1, 2026-12-09).  CE_FORKSMOOTH mends both;
+   (3) ground over the sky: a piece's skirt (the ground on out from its side: course3d.h C3_Skirt) in the sky of a stretch it can be seen from - its levelled-off part
+       above the rider's eye and in the view ahead (a brown mass for a sky: Pacific Highway 3160, 2026-12-09), or any of it CE_ROOF or more above the eye right over the road;
+   (4) a wall out to the horizon: a rock face C3_SKIRT long built where a side's outer ground meets open water on the next piece (course3d.h C3_FarFace) - a striped
+       wall beyond the sea (Pacific Highway 3205, 2026-12-09) */
+#define CE_ROOF 200
+#define CE_SHEET 50
+#define CE_EYE 150
+#define CE_ZZJUMP 18
+#define CE_BUMP 40
+#define CE_JOINX 250
+#define CE_JOINT 2
+#define CE_MAXERR 200
+typedef struct { int k, half; char t[140]; } CeErr;
+static CeErr g_err[CE_MAXERR]; static int g_nErr; static HWND g_errBox, g_errLbl; static unsigned g_errSig = 1;
+static int CeErrAdd(int k, int half, const char *fmt, ...)
+{   va_list ap; CeErr *e; if (g_nErr >= CE_MAXERR) return 0; e = &g_err[g_nErr++]; e->k = k; e->half = half; va_start(ap, fmt); _vsnprintf(e->t, sizeof e->t, fmt, ap); va_end(ap); e->t[sizeof e->t - 1] = 0; return 1; }
+static int CeCurveAt(int k, int road) { const RoadPiece *p = &g_c.piece[k]; return road ? p->halfB.curve - p->halfA.curve : p->halfA.curve; }   /* (road 1: B's turn off A) */
+static void CeZigZags(int a, int b, int road)   /* pieces a..b - 1 of road A (0) or a fork's B (1) */
+{   int k, run0 = -1, last = -1, n = 0, top = 0;
+    for (k = a + 1; k < b - 1; k++) { int d0 = CeCurveAt(k, road) - CeCurveAt(k - 1, road), d1 = CeCurveAt(k + 1, road) - CeCurveAt(k, road), m;
+        if (!((d0 >= CE_ZZJUMP && d1 <= -CE_ZZJUMP) || (d0 <= -CE_ZZJUMP && d1 >= CE_ZZJUMP))) continue;
+        m = abs(d0) > abs(d1) ? abs(d0) : abs(d1);
+        if (run0 >= 0 && k - last <= 6) { last = k; n++; if (m > top) top = m; continue; }
+        if (run0 >= 0) CeErrAdd(run0, road, "%5d  zig-zag curve%s, %d..%d: %d jump%s up to %d", run0, road ? " on road B (its turn off A)" : "", run0, last, n, n > 1 ? "s" : "", top);
+        run0 = last = k; n = 1; top = m; }
+    if (run0 >= 0) CeErrAdd(run0, road, "%5d  zig-zag curve%s, %d..%d: %d jump%s up to %d", run0, road ? " on road B (its turn off A)" : "", run0, last, n, n > 1 ? "s" : "", top); }
+/* (5) bumpy heights: the slope (RoadSection.hill, the height change a piece) kicks one way and straight back, both by CE_BUMP or more - one step doubled or left
+   out in an even climb (Pacific Highway 2600: -67 -67 -134 -67; the course's 95 % of pieces change slope by 13 at most).  A single change of slope (a hill's
+   foot or top) is not listed; neighbouring kicks one entry (user, 2026-12-10) */
+static void CeBumps(int a, int b, int road)   /* pieces a..b - 1 of road A (0) or a fork's B (1) */
+{   int k, run0 = -1, last = -1, n = 0, top = 0;
+#define CE_HILL(i) (road ? g_c.piece[i].halfB.hill : g_c.piece[i].halfA.hill)
+    for (k = a + 1; k < b - 1; k++) { int d0 = CE_HILL(k) - CE_HILL(k - 1), d1 = CE_HILL(k + 1) - CE_HILL(k), m;
+        if (!((d0 >= CE_BUMP && d1 <= -CE_BUMP) || (d0 <= -CE_BUMP && d1 >= CE_BUMP))) continue;
+        m = abs(d0) > abs(d1) ? abs(d0) : abs(d1);
+        if (run0 >= 0 && k - last <= 12) { last = k; n++; if (m > top) top = m; continue; }
+        if (run0 >= 0) CeErrAdd(run0, road, "%5d  bumpy%s, %d..%d: %d kick%s in the slope up to %d", run0, road ? " on road B" : "", run0, last, n, n > 1 ? "s" : "", top);
+        run0 = last = k; n = 1; top = m; }
+    if (run0 >= 0) CeErrAdd(run0, road, "%5d  bumpy%s, %d..%d: %d kick%s in the slope up to %d", run0, road ? " on road B" : "", run0, last, n, n > 1 ? "s" : "", top);
+#undef CE_HILL
+}
+/* (6) camera jolts (user, 2026-12-11, Pacific Highway's second fork: "can you detect other anomalies with the camera jolting as an error in the error list please"):
+   the road as True 3D draws it (the camera follows it), its turn a piece in curve units: (a) it changes by CE_JOLT or more from one piece to the next - the view
+   snaps round; (b) on a fork's B it differs from B's own curve, which pushes the bike, by CE_PUSHOFF or more - the view turns one way while the bike is pushed for
+   another (B moved apart / smoothed by course3d.h C3_FramesB).  Neighbouring ones one entry */
+#define CE_JOLT 30
+#define CE_PUSHOFF 18
+static double CeDrawnTurn(const C3Frame *f, int k) { double d = f[k + 1].heading - f[k].heading; d -= floor(d / (2 * C3_PI) + 0.5) * 2 * C3_PI; return d * g_c.L; }
+static void CeJoltRun(int *run0, int *last, double *top, int road, int what)
+{   if (*run0 >= 0) CeErrAdd(*run0, road, what ? "%5d  camera against the bike's push on road B, %d..%d: the drawn turn up to %.0f off B's curve" : road ? "%5d  camera jolt on road B, %d..%d: the turn changes by up to %.0f in a piece"
+        : "%5d  camera jolt, %d..%d: the turn changes by up to %.0f in a piece", *run0, *run0, *last, *top);
+    *run0 = -1; }
+static void CeJolts(int a, int b, const C3Frame *f, int road)   /* pieces a..b - 1 of road A (0) or a fork's B (1) */
+{   int k, j0 = -1, jl = 0, p0 = -1, pl = 0; double jt = 0, pt = 0, t, prev;
+    if (!f || b - a < 3) return;
+    prev = CeDrawnTurn(f, a);
+    for (k = a + 1; k < b; k++, prev = t) { double d, off;
+        t = CeDrawnTurn(f, k); d = fabs(t - prev);
+        if (road && g_c.bdead && g_c.bdead[k]) continue;
+        if (d >= CE_JOLT) { if (j0 >= 0 && k - jl > 12) CeJoltRun(&j0, &jl, &jt, road, 0); if (j0 < 0) { j0 = k; jt = 0; } jl = k; if (d > jt) jt = d; }
+        off = road ? fabs(t - g_c.piece[k].halfB.curve) : 0;
+        if (off >= CE_PUSHOFF) { if (p0 >= 0 && k - pl > 12) CeJoltRun(&p0, &pl, &pt, road, 1); if (p0 < 0) { p0 = k; pt = 0; } pl = k; if (off > pt) pt = off; } }
+    CeJoltRun(&j0, &jl, &jt, road, 0); CeJoltRun(&p0, &pl, &pt, road, 1); }
+/* (7) panorama off the view (user, 2026-12-12 "can you add panorama errors to the error list please", after "the background picture while on the 2nd fork path B
+   is moving too much"): the game turns the sky's panorama by the curves it drives (road_view.c HorizonPass: 0.5744 x its 720 columns a radian, the curve's
+   units / L radians a piece), True 3D's view by the road as drawn.  On a fork's B the drawn road is moved apart / smoothed (course3d.h C3_FramesB), so the two
+   headings part: from the fork on, the game's turn (B's own curves) against the drawn B's, in panorama columns, CE_PANO or more (Pacific Highway's second fork:
+   up to ~95).  True 3D draws the HD / upscaled sky at the drawn heading (hdsky.inc HsSkyX), so there it shows only with the plain panorama; an entry says where
+   B's path and its curves disagree.  Neighbouring pieces one entry */
+#define CE_PANO 24
+#define CE_PANOCOL 413.6
+static void CePanorama(int a, int b)   /* a fork's pieces a..b - 1 */
+{   int k, r0 = -1, rl = 0; double g = 0, v = 0, top = 0;
+    /* (2026-12-13, user "can you correct the panorama view errors please": every race is True 3D and the game now draws its panorama at the drawn road's
+       heading too - rider.c rr_FrameBorderDraw, hdsky.inc RR_SkyX - so this gap no longer shows anywhere; the check runs only with CE_PANOCHECK=1) */
+    if (!getenv("CE_PANOCHECK") || atoi(getenv("CE_PANOCHECK")) != 1) return;
+    if (!g_c.frameB || b - a < 3) return;
+    for (k = a; k < b; k++) { double d = g_c.frameB[k + 1].heading - g_c.frameB[k].heading, off;
+        if (g_c.bdead && g_c.bdead[k]) break;
+        d -= floor(d / (2 * C3_PI) + 0.5) * 2 * C3_PI; v += d; g += g_c.piece[k].halfB.curve / g_c.L;
+        if (k == a) { double d0 = g_c.frameB[a].heading - g_c.frame[a].heading; d0 -= floor(d0 / (2 * C3_PI) + 0.5) * 2 * C3_PI; v += d0; }   /* (B's first heading off A's) */
+        off = (v - g) * CE_PANOCOL;
+        if (fabs(off) < CE_PANO) continue;
+        if (r0 >= 0 && k - rl > 12) { CeErrAdd(r0, 1, "%5d  panorama off the view on road B, %d..%d: the game's sky up to %.0f columns off the drawn road", r0, r0, rl, top); r0 = -1; }
+        if (r0 < 0) { r0 = k; top = 0; } rl = k; if (fabs(off) > top) top = fabs(off); }
+    if (r0 >= 0) CeErrAdd(r0, 1, "%5d  panorama off the view on road B, %d..%d: the game's sky up to %.0f columns off the drawn road", r0, r0, rl, top); }
+static int CeInTri(double px, double pz, const float *a, const float *b, const float *c)
+{   double d1 = (px - b[0]) * (a[2] - b[2]) - (a[0] - b[0]) * (pz - b[2]), d2 = (px - c[0]) * (b[2] - c[2]) - (b[0] - c[0]) * (pz - c[2]), d3 = (px - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (pz - a[2]);
+    return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)); }
+static void CeSkyRoofs(void)
+{   int j, k, side, ed = g_c3Editor, *from; double *over; C3Row *row; unsigned char *rside;
+    if (!g_c.frame || g_c.n < 2) return;
+    row = (C3Row *)malloc(sizeof(C3Row) * g_c.n); from = (int *)malloc(sizeof(int) * g_c.n); over = (double *)calloc(g_c.n, sizeof(double)); rside = (unsigned char *)calloc(g_c.n, 1);
+    if (!row || !from || !over || !rside) { free(row); free(from); free(over); free(rside); return; }
+    g_c.fr = g_c.frame; g_c3Editor = 0;   /* (the game's shapes, not the editor's flat ones) */
+    for (j = 0; j < g_c.n; j++) C3_SectionAt(&g_ra, &g_c.piece[j].halfA, j, 0, 0, &row[j]);
+    for (j = 0; j + 1 < g_c.n; j++) for (side = 0; side < 2; side++) {
+        const RoadSection *s = &g_c.piece[j].halfA; int i = side ? C3_NP - 1 : 0, a = j - C3_SKIRTSEE, b = j + C3_SKIRTSEE; float e0[3], e1[3], f0[3], f1[3]; double u0 = row[j].u[i], sg = side ? 1 : -1, y0, x0, x1, z0, z1, lv, cs, sn;
+        if (s->kind >= SEC_WALL1 && s->kind <= SEC_WALL_SPLIT && s->wall[side * 3 + 2] < 0) continue;   /* (a drop to the sea: no skirt) */
+        if (g_c.piece[j].layout == 2 && C3_FitInner(&g_c, j, 0) == side) continue;   /* (a fork's inner side: none) */
+        y0 = g_c.frame[j].y + row[j].h[i]; lv = C3_SkirtY(&g_c, j);
+        C3_Point(&g_c, j, u0, row[j].h[i], e0); C3_Point(&g_c, j + 1, row[j + 1].u[i], row[j + 1].h[i], e1);
+        C3_Point(&g_c, j, u0 + sg * C3_SKIRT, 0, f0); C3_Point(&g_c, j + 1, row[j + 1].u[i] + sg * C3_SKIRT, 0, f1);
+        x0 = x1 = e0[0]; z0 = z1 = e0[2];
+        { const float *q[3] = { e1, f0, f1 }; int m; for (m = 0; m < 3; m++) { if (q[m][0] < x0) x0 = q[m][0]; if (q[m][0] > x1) x1 = q[m][0]; if (q[m][2] < z0) z0 = q[m][2]; if (q[m][2] > z1) z1 = q[m][2]; } }
+        cs = cos(g_c.frame[j].heading); sn = sin(g_c.frame[j].heading);
+        if (a < 0) a = 0; if (b > g_c.n - 1) b = g_c.n - 1;
+        {   float far_[12][3]; int m;   /* (points of its levelled-off part, from C3_SKIRTEASE out) */
+            for (m = 0; m < 12; m++) C3_Point(&g_c, j, u0 + sg * (C3_SKIRTEASE + (C3_SKIRT - C3_SKIRTEASE) * m * m / 121.0), 0, far_[m]);
+            for (k = a; k <= b; k++) { const C3Frame *F = &g_c.frame[k]; double y = lv - (F->y + CE_EYE), kc, ks;
+                if (y < CE_SHEET || y <= over[k] || g_c.piece[k].halfA.kind == SEC_WALL_SPLIT) continue;
+                kc = cos(F->heading); ks = sin(F->heading);
+                for (m = 0; m < 12; m++) { double dx = far_[m][0] - F->x, dz = far_[m][2] - F->z, fw = dx * ks + dz * kc;
+                    if (fw > 500 && fw < C3_SKIRT && fabs(dx * kc - dz * ks) < 0.8 * fw) { over[k] = y; from[k] = j; rside[k] = (unsigned char)side; break; } } } }
+        for (k = a; k <= b; k++) { const C3Frame *F = &g_c.frame[k]; double d, y;
+            if (abs(k - j) <= 2 || F->x < x0 || F->x > x1 || F->z < z0 || F->z > z1 || g_c.piece[k].halfA.kind == SEC_WALL_SPLIT) continue;   /* (its own ground; a tunnel has its roof) */
+            if (!CeInTri(F->x, F->z, e0, e1, f1) && !CeInTri(F->x, F->z, e0, f1, f0)) continue;
+            d = fabs((F->x - g_c.frame[j].x) * cs - (F->z - g_c.frame[j].z) * sn - u0); if (d > C3_SKIRTEASE) d = C3_SKIRTEASE;
+            y = y0 + (lv - y0) * d / C3_SKIRTEASE - (F->y + CE_EYE);
+            if (y >= CE_ROOF && y > over[k]) { over[k] = y; from[k] = j; rside[k] = (unsigned char)side; } } }
+    g_c3Editor = ed;
+    for (k = 0; k < g_c.n; ) { int k1, worst;
+        if (over[k] <= 0) { k++; continue; }
+        for (worst = k1 = k, j = k + 1; j < g_c.n && j - k1 <= 6; j++) if (over[j] > 0) { k1 = j; if (over[j] > over[worst]) worst = j; }
+        CeErrAdd(k, 0, "%5d  ground over the sky, %d..%d: %.0f above the eye, the skirt of piece %d's %s side", k, k, k1, over[worst], from[worst], rside[worst] ? "right" : "left");
+        k = k1 + 1; }
+    free(row); free(from); free(over); free(rside); }
+static void CeSeaWalls(void)
+{   int k, sd, ed = g_c3Editor, first[2] = { -1, -1 }, last[2] = { -1, -1 }, n[2] = { 0, 0 }; double top[2] = { 0, 0 };
+    if (!g_c.frame || g_ra.nground <= C3_GCLIFF) return;
+    g_c3Editor = 0;
+    for (k = 0; k + 1 < g_c.n; k++) for (sd = 0; sd < 2; sd++) {
+        const RoadPiece *p0 = &g_c.piece[k], *p1 = &g_c.piece[k + 1]; int t[C3_NP - 1], tn[C3_NP - 1], o = sd ? C3_NP - 2 : 0, j = sd ? C3_NP - 1 : 0; C3Row a, b; double hh;
+        if (p0->layout == 2 && p1->layout != 2 && C3_FitInner(&g_c, k, 0) == sd) continue;
+        if (!C3_SideBreak(&g_ra, &p0->halfA, k, 0, &p1->halfA, k + 1, 0, sd)) continue;
+        C3_PieceTex(&g_ra, &p0->halfA, k, 0, t); C3_PieceTex(&g_ra, &p1->halfA, k + 1, 0, tn);
+        if (!C3_FarFace(&g_ra, t[o], tn[o]) || !((t[o] >= 0 && C3_IsWaterTex(&g_ra, t[o])) || (tn[o] >= 0 && C3_IsWaterTex(&g_ra, tn[o])))) continue;
+        C3_SectionAt(&g_ra, &p0->halfA, k, 0, 0, &a); C3_SectionAt(&g_ra, &p1->halfA, k + 1, 0, 0, &b);
+        if ((hh = fabs(a.h[j] - b.h[j])) < 100) continue;   /* (a lip lower than that is not a wall) */
+        if (first[sd] >= 0 && k - last[sd] > 6) { CeErrAdd(first[sd], 0, "%5d  wall to the horizon, %s side, %d..%d: %d rock face%s over the water, up to %.0f high", first[sd], sd ? "right" : "left", first[sd], last[sd], n[sd], n[sd] > 1 ? "s" : "", top[sd]); first[sd] = -1; n[sd] = 0; top[sd] = 0; }
+        if (first[sd] < 0) first[sd] = k; last[sd] = k; n[sd]++; if (hh > top[sd]) top[sd] = hh; }
+    for (sd = 0; sd < 2; sd++) if (first[sd] >= 0) CeErrAdd(first[sd], 0, "%5d  wall to the horizon, %s side, %d..%d: %d rock face%s over the water, up to %.0f high", first[sd], sd ? "right" : "left", first[sd], last[sd], n[sd], n[sd] > 1 ? "s" : "", top[sd]);
+    g_c3Editor = ed; }
+static void CourseErrors(void)
+{   int ks, ke, f = 0, i; unsigned sig = 2166136261u; char t[64];
+    g_nErr = 0;
+    if (g_open) {
+        for (ks = 0; ks < g_c.n; ks = ke) {   /* road A outside / inside the forks alike; each fork's B, then its join */
+            if (g_c.piece[ks].layout != 2) { ke = ks + 1; continue; }
+            for (ke = ks; ke < g_c.n && g_c.piece[ke].layout == 2; ke++) ;
+            f++; CeZigZags(ks, ke, 1); CeBumps(ks, ke, 1); CeJolts(ks, ke, g_c.frameB, 1); CePanorama(ks, ke);
+            {   int j, T = 0; long X = 0, s = 0;
+                for (j = ks; j < ke; j++) { s += CeCurveAt(j, 1); X += s; } T = (int)s;
+                if (labs(X) > CE_JOINX || abs(T) > CE_JOINT) CeErrAdd(ke < g_c.n ? ke : ke - 1, 1, "%5d  fork %d (%d..%d) does not close: road B ends %ld beside road A at the join, turned %d off it", ke, f, ks, ke - 1, X, T); } }
+        CeZigZags(0, g_c.n, 0); CeBumps(0, g_c.n, 0); CeJolts(0, g_c.n, g_c.frame, 0);
+        {   DWORD t0 = GetTickCount(); static int once; CeSkyRoofs(); CeSeaWalls(); if (!once++) LOG("errors: the sky check took %lu ms", GetTickCount() - t0); } }
+    for (i = 0; i < g_nErr; i++) { const char *p; for (p = g_err[i].t; *p; p++) sig = (sig ^ (unsigned char)*p) * 16777619u; }
+    if (!g_errBox || sig == g_errSig) return;
+    g_errSig = sig;
+    SendMessageA(g_errBox, CB_RESETCONTENT, 0, 0);
+    for (i = 0; i < g_nErr; i++) SendMessageA(g_errBox, CB_ADDSTRING, 0, (LPARAM)g_err[i].t);
+    if (!g_nErr) SendMessageA(g_errBox, CB_ADDSTRING, 0, (LPARAM)"none found");
+    SendMessageA(g_errBox, CB_SETCURSEL, g_nErr ? (WPARAM)-1 : 0, 0);   /* (clean: "none found" shown) */
+    sprintf(t, g_nErr ? "Errors (%d%s)" : "Errors", g_nErr, g_nErr >= CE_MAXERR ? "+" : ""); SetWindowTextA(g_errLbl, t);
+    LOG("errors: %d", g_nErr); for (i = 0; i < g_nErr; i++) LOG("error: %s", g_err[i].t); }
 static void Redraw(void)   /* everything that shows the course */
 {   if (g_noRedraw) return;
     if (g_list) { ListView_SetItemCountEx(g_list, g_open ? g_c.n : 0, LVSICF_NOSCROLL | LVSICF_NOINVALIDATEALL); InvalidateRect(g_list, NULL, FALSE); }
     if (g_open) { int k; for (k = 0; g_ra.ext && k < g_c.n && k < g_ra.next; k++) if (g_ra.ext[k].forest[0] | g_ra.ext[k].forest[1]) ForestFill(k);   /* (the trees follow the terrain points) */
-        PlanForkFields(); C3_Frames(&g_c); C3_FramesB(&g_c); }
+        PlanForkFields(); C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame; }
+    CourseErrors();
     PlanInv(); InvalidateRect(g_prof, NULL, FALSE); g_meshDirty = 1; Title(); }
 
 static void PickFill(void);   /* (below: the open picker follows the choice) */
@@ -440,13 +616,15 @@ static void SelFromList(void)
     if (g_focus != g_camFor) { g_camFor = g_focus; if (!g_keepCam) { g_camS = g_focus + 0.5; g_camU = 0; } }   /* (a piece chosen in the plan / profile / list: the camera on it - in the
                                                                                                     3D view the camera stays: user, 2026-11-19 "selecting a piece shouldnt change the camera") */
     PropsFill(); PlanInv(); InvalidateRect(g_prof, NULL, FALSE); BlocksFill(); }
+static HWND g_segEdit;   /* ("Start race from this segment": its number box) */
 static void SelectPiece(int k, int extend)   /* extend: the range from the anchor (the piece a choice started at) to k */
 {   if (!g_open) return; if (k < 0) k = 0; if (k >= g_c.n) k = g_c.n - 1;
     g_bulk = 1;
     if (!extend || g_anchor < 0) { ListView_SetItemState(g_list, -1, 0, LVIS_SELECTED); g_anchor = k; }
     else { int a = g_anchor < k ? g_anchor : k, b = g_anchor < k ? k : g_anchor, i; ListView_SetItemState(g_list, -1, 0, LVIS_SELECTED); for (i = a; i <= b; i++) ListView_SetItemState(g_list, i, LVIS_SELECTED, LVIS_SELECTED); }
     ListView_SetItemState(g_list, k, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED); ListView_EnsureVisible(g_list, k, FALSE);
-    g_bulk = 0; SelFromList(); }
+    g_bulk = 0; SelFromList();
+    if (g_segEdit) { char t[16]; sprintf(t, "%d", k); SetWindowTextA(g_segEdit, t); } }
 
 /* a field of the chosen pieces: "v", "+=d", "a..b" (ramp over the choice) */
 static void ApplyField(int fi, const char *txt)
@@ -823,10 +1001,11 @@ static void RevertAll(void)
 {   char p[MAX_PATH]; if (!g_open) return;
     if (MessageBoxA(g_main, "Put the whole course back to the original and delete its saved edits?", "Course Editor", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
     RrcPath(p); DeleteFileA(p); OpenCourse(g_track, g_level); PropsFill(); Redraw(); }
-static void TestDrive(int ai)   /* Test drive (F5: you ride) / AI drive (Shift+F5: the game's demo rider rides the player's bike) - the race on the saved course; the game
+static void TestDriveFrom(int ai, int seg)   /* Test drive (F5: you ride) / AI drive (Shift+F5: the game's demo rider rides the player's bike) - the race on the saved course; the game
                                   closes when the race ends or is quit (shutdown.c RR_TESTDRIVE): back here */
 {   char env[256], *o = env; if (!g_open) return;
     if (g_dirty) Save();
+    if (seg > 0) { o += sprintf(o, "RR_SKIP_TO=%d", seg) + 1; if (g_half) o += sprintf(o, "RR_FORK=B") + 1; }
     o += sprintf(o, "RR_AUTORACE=%d", g_track) + 1; o += sprintf(o, "RR_LEVEL=%d", g_level) + 1; o += sprintf(o, "RR_TESTDRIVE=%s", ai ? "ai" : "player") + 1;
     if (ai) o += sprintf(o, "RR_BIKE=12") + 1;
     else o += sprintf(o, "RR_BIKE=7") + 1;   /* (Test drive: the fastest bike with nitro - user, 2026-12-03; analysis\bike_race.ps1 -Bikes 6,7,8,9, City level 1: 7 finished at frame 10334, 8 at
@@ -835,6 +1014,16 @@ static void TestDrive(int ai)   /* Test drive (F5: you ride) / AI drive (Shift+F
     *o = 0;
     if (RunAndWait(g_gameExe, env, 3) < 0) Status("Could not start %s", g_gameExe);
     else Status("%s: track %d level %d started - quit the race (or finish it) to come back here", ai ? "AI drive" : "Test drive", g_track, g_level); }
+
+static void TestDrive(int ai) { TestDriveFrom(ai, 0); }
+/* "Start race from this segment" (user, 2026-12-11): you race from the segment in the box beside it (it follows the chosen piece; any number may be typed).  The game
+   fast-forwards there with the computer riding your bike, nothing touching it, then hands it to you (mainloop.c RR_SKIP_TO); "Edit split road B" ticked: road B at forks */
+static void RaceFromSegment(void)
+{   char t[16]; int seg; if (!g_open) return;
+    GetWindowTextA(g_segEdit, t, sizeof t); seg = atoi(t);
+    if (seg < 1 || seg >= g_c.n) { Status("Start from segment: type a number from 1 to %d", g_c.n - 1); return; }
+    if (g_lvFin[g_level - 1] > 0 && seg >= g_lvFin[g_level - 1]) { Status("Segment %d is past level %d's finish (%d) - choose a higher Drive level", seg, g_level, g_lvFin[g_level - 1]); return; }
+    TestDriveFrom(0, seg); }
 
 /* the plan (top-down) and the height profile */
 /* ---------------------------------------------------------------- the plan: a vertex editor - the road's points spread evenly along it (about 40
@@ -1610,10 +1799,23 @@ static double PlanForkCurves(int ks, int ke, double sc, int set)   /* B's curves
 #define CE_FORKOUT 40   /* the pieces after the join given both roads' lanes (user, 2026-11-21 "This should definitely merge into 4 lanes please and then i can reduce it to 2
                            after the join is finished") */
 #define CE_FORKEASE 16  /* then the pieces easing back to the road's own lanes */
+/* a fork's road both ways (user, 2026-12-13 "shouldnt the cars direction be respected on the fork left vs right?"): its lanes were the road's divided - A the oncoming
+   ones (all left of its lane grid's centre, none our way), B ours - so A's traffic all came at the rider, in both its lanes, and B's all went with him, and the AI on A
+   aimed at a lane past A's right edge (none of its own: race\ai.c rr_AiLookaheadGoal - Pacific Highway fork 2's riders on A's verge, user note 2026-12-13 3010).  Now
+   each road's lane grid centred on it: half its lanes each way (the odd one ours), the edges as they were.  0 when it was not one of the editor's divided halves */
+static int ForkTwoWay(RoadSection *s)
+{   RoadSection t = *s; int w = s->laneEdgeR - s->laneEdgeL, n = (int)floor(w / 250.0 + 0.5), nl = n / 2;
+    if (n < 2 || (s->laneL && s->laneR)) return 0;
+    t.offset = s->laneEdgeL + (int)floor((double)w * nl / n + 0.5); t.laneL = (int)floor((t.offset - s->laneEdgeL) * 256.0 / 250 + 0.5); t.laneR = (int)floor((s->laneEdgeR - t.offset) * 256.0 / 250 + 0.5);
+    Derive(&t, 0x2c);
+    if (t.laneEdgeL != s->laneEdgeL || t.laneEdgeR != s->laneEdgeR || t.edgeL != s->edgeL || t.edgeR != s->edgeR || t.outerL != s->outerL || t.outerR != s->outerR) return 0;   /* (only where the road stays as it is) */
+    *s = t; return 1; }
 static void PlanForkMerge(RoadPiece *pc)   /* a fork's piece: A's lanes and right shoulder as before it was divided (B's right lanes back on A) - PlanForkLanes undone */
 {   RoadSection *a = &pc->halfA; const RoadSection *b = &pc->halfB; double re = b->offset + b->laneR * 250.0 / 256;
+    if (g_orig && pc >= g_c.piece && pc < g_c.piece + g_c.n && pc->layout == 2 && a->laneL && a->laneR) { a->offset = g_orig[pc - g_c.piece].halfA.offset; a->laneL = (int)floor((a->offset - a->laneEdgeL) * 256.0 / 250 + 0.5); a->laneR = 0; Derive(a, 0x2c); }   /* (ForkTwoWay undone first) */
     if (pc->layout != 2 || re <= a->offset + a->laneR * 250.0 / 256 + 1) return;
     a->laneR = (int)floor((re - a->offset) * 256 / 250 + 0.5); a->shoulderW[1] = b->shoulderW[1];
+    if (((a->laneR + 3) & 0xff) <= 6) a->laneR = (a->laneR + 3) & ~0xff;   /* (B's centre line is rounded: a 1/256 over made a sliver lane more - Napa 5117) */
     if (g_orig && pc >= g_c.piece && pc < g_c.piece + g_c.n) a->laneL = g_orig[pc - g_c.piece].halfA.laneL;   /* (its left lanes: the course's own - PlanForkLanes set them to A's share) */
     Derive(a, 0x2c); }
 static void PlanForkExtB(RrcExtra *x, int nA)   /* a fork's piece: B's painting A's when B has none (user, 2026-11-21 "it looks like you've gone back to a plain green
@@ -1641,6 +1843,7 @@ static int PlanForkLanes(int ks, int ke)   /* pieces ks .. ke - 1 (split, B a co
         a->laneL = (int)floor((a->offset - (S - 250.0 * nA)) * 256 / 250 + 0.5); a->laneR = (int)floor((S - a->offset) * 256 / 250 + 0.5); a->shoulderW[1] = w; Derive(a, 0x2c);   /* (A: its nA
                                                                      lanes left of the line, the whole fork long - at the join A and B are the lanes of the road on) */
         b->offset = (int)S; b->laneL = 0; b->laneR = 256 * nB; b->shoulderW[0] = w; Derive(b, 0xcc);
+        ForkTwoWay(a); ForkTwoWay(b);   /* (each road both ways) */
         if (g_ra.ext && i < g_ra.next) { PlanForkExtB(&g_ra.ext[i], nA); g_ra.ext[i].gutter[0][1] = (unsigned char)((g_ra.ext[i].gutter[0][1] & ~3) | 2); g_ra.ext[i].gutter[1][0] = (unsigned char)((g_ra.ext[i].gutter[1][0] & ~3) | 2); } }   /* (no
                                                                      gutter between the two: the lanes' dip into it left a crack along the edge they share - the originals have none there) */
     for (i = ke; i < ke + CE_FORKOUT && i < g_c.n && g_c.piece[i].layout != 2; i++) { RoadSection *a = &g_c.piece[i].halfA;   /* (on from the join: both roads' lanes) */
@@ -3963,9 +4166,14 @@ static LRESULT CALLBACK MainProc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         case ID_PASTE: Paste(); return 0;
         case ID_DRIVE: TestDrive(0); return 0;
         case ID_AIDRIVE: TestDrive(1); return 0;
+        case ID_SEGGO: RaceFromSegment(); return 0;
         case ID_GAMEVIEW: if (!g_vwProc) { ModeSwitch(1); ViewerStart(); } else ModeSwitch(1); return 0;   /* (T3D) */
         case ID_P3D: if (g_vwProc) { ViewerStop(); g_meshDirty = 1; Status("P3D: the editor's own 3D view (normal editing)"); } ModeSwitch(0); return 0;
         case ID_REGEN: ModeSwitch(1); ViewerStart(); return 0;
+        case ID_ERRORS: if (HIWORD(wp) == CBN_SELCHANGE) { int i = (int)SendMessageA(g_errBox, CB_GETCURSEL, 0, 0);   /* (an error chosen: its piece chosen, the camera there, road B for B's) */
+                if (i >= 0 && i < g_nErr && g_open) { const CeErr *e = &g_err[i]; int b = e->half && g_c.piece[e->k < g_c.n ? e->k : g_c.n - 1].layout == 2;
+                    SendMessageA(g_half2, BM_SETCHECK, b ? BST_CHECKED : BST_UNCHECKED, 0); g_half = b; g_keepCam = 0; g_camFor = -1; SelectPiece(e->k, 0); g_camS = e->k + 0.5; g_camU = 0; InvalidateRect(g_view, NULL, FALSE);
+                    Status("Error at piece %d: %s", e->k, e->t + 7); } SetFocus(g_view); } return 0;
         case ID_TSAVE: TplSave(); return 0;
         case ID_TPASTE: TplPaste(); return 0;
         case ID_TDEL: TplDelete(); return 0;
@@ -4755,12 +4963,77 @@ static void SampleForkSmooth(const char *path)
             po = pc->halfB.curve; pn = b;
             s0 += pc->halfB.curve - ca; s1 += b - ca;
             if (pc->halfB.curve != b) { pc->halfB.curve = b; Derive(&pc->halfB, 0xb8); BlockSync(ks + j); } }
+        {   /* closed at the join (user, 2026-12-09 "after exiting the fork the player becomes momentarily invisible ... 1699 to 1702"): the game keeps B's place off A
+               as the curves add up (road\course_edit.c CeForkEdited: splitSlope += B - A, splitX += splitSlope) - fork 1 ended 2950 units beside A, 5 turned; True 3D
+               cut B short to meet A (C3_BTail), but the game's own picture of the player jumped that far across at the join, off the screen, for ~13 frames.  B's turn
+               off A given a smooth correction (a sine-squared bump and its tilted twin over the fork) so both add up to nothing, then whole units to finish it */
+            int T = 0, *dv = (int *)calloc((size_t)n, sizeof(int)); long X = 0; double a11 = 0, a12 = 0, a21 = 0, a22 = 0, al, be, det, cr = 0;
+            if (!dv) break;
+            for (j = 0; j < n; j++) { dv[j] = g_c.piece[ks + j].halfB.curve - g_c.piece[ks + j].halfA.curve; T += dv[j]; X += (long)dv[j] * (n - j); }
+            LOG("forksmooth: fork %d..%d before closing: turn off A %d, place off A at the join %ld", ks, ke - 1, T, X);
+            for (j = 0; j < n; j++) { double t = (j + 0.5) / n, w = sin(3.14159265358979 * t) * sin(3.14159265358979 * t), u = w * (t - 0.5);
+                a11 += w; a12 += u; a21 += w * (n - j); a22 += u * (n - j); }
+            det = a11 * a22 - a12 * a21; al = det ? (-T * a22 + X * a12) / det : 0; be = det ? (-X * a11 + T * a21) / det : 0;
+            for (j = 0; j < n; j++) { double t = (j + 0.5) / n, w = sin(3.14159265358979 * t) * sin(3.14159265358979 * t), c = al * w + be * w * (t - 0.5); int v = (int)floor(c + cr + 0.5); cr += c - v; dv[j] += v; }
+            for (j = 0, T = 0, X = 0; j < n; j++) { T += dv[j]; X += (long)dv[j] * (n - j); }
+            while (T) { int sg = T > 0 ? -1 : 1; dv[n / 2] += sg; T += sg; X += (long)sg * (n - n / 2); }   /* (whole units left: the turn in the middle, the place by +1 / -1 pairs) */
+            while (X) { long st = labs(X) < n / 4 ? labs(X) : n / 4; int sg = X > 0 ? -1 : 1, j0 = (int)(n / 2 - st / 2); dv[j0] += sg; dv[j0 + st] -= sg; X += sg * st; }
+            for (j = 0, T = 0, X = 0; j < n; j++) { RoadPiece *pc = &g_c.piece[ks + j]; int b = pc->halfA.curve + dv[j];
+                if (b > CE_MAXCURVE) b = CE_MAXCURVE; if (b < -CE_MAXCURVE) b = -CE_MAXCURVE;
+                if (pc->halfB.curve != b) { pc->halfB.curve = b; Derive(&pc->halfB, 0xb8); BlockSync(ks + j); }
+                T += b - pc->halfA.curve; X += (long)(b - pc->halfA.curve) * (n - j); }
+            LOG("forksmooth: fork %d..%d closed: turn off A %d, place off A at the join %ld (correction %.2f / %.2f)", ks, ke - 1, T, X, al, be);
+            free(dv); }
         free(d); nf++;
         LOG("forksmooth: fork %d..%d (%d pieces): B's piece-to-piece curve change %ld -> %ld in all, its turn off A %ld -> %ld", ks, ke - 1, n, r0, r1, s0, s1); }
     PlanForkFields();
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     LOG("forksmooth: %d forks", nf);
     if (path && path[0]) LOG("forksmooth: saved as %s: %d", path, SaveRrcTo(path)); }
+/* one stretch of a fork's road B smoothed (user, 2026-12-11, Pacific Highway's second fork "gets abit crazy ... the camera doesnt move in an expected way";
+   CE_BSMOOTH="<a> <b> <path>"): B's own curve over a..b (not its turn off A, which CE_FORKSMOOTH smooths: A's S-bend and its clamp at 51 came through as steps of
+   30 at 3049 / 3069 - the bike shoved on a road drawn smooth), Gaussian sigma 6, then a sine-squared bump and its tilted twin over a..b so the stretch turns
+   and moves exactly as much as before: B's direction and place from b on, and the join, as they were */
+#define HS(pc) (hb ? &(pc)->halfB : &(pc)->halfA)   /* (the half smoothed) */
+static void SampleBSmoothH(const char *spec, int hb)
+{   int a = 0, b = 0, j, i, n, T = 0; long X = 0; double sig = 6.0, a11 = 0, a12 = 0, a21 = 0, a22 = 0, al, be, det, cr = 0, *o; int *dv; char path[512] = "";
+    if (!hb && sscanf(spec, "%d %d %lf %511[^\n]", &a, &b, &sig, path) < 3) sig = 6.0;   /* (road A: "<a> <b> <sigma> <path>") */
+    if (hb && sscanf(spec, "%d %d %511[^\n]", &a, &b, path) < 2) a = 0;
+    if (g_ra.ext && a > 0 && a < g_c.n && g_c.piece[a].layout == 2) { int f0 = a, f1 = a; while (f0 > 0 && g_c.piece[f0 - 1].layout == 2) f0--; while (f1 + 1 < g_c.n && g_c.piece[f1 + 1].layout == 2) f1++; LOG("smooth: the fork runs %d..%d", f0, f1); }
+    if (!g_ra.ext || a < 1 || b - a < 8 || b >= g_c.n - 1 || g_c.piece[a].layout != 2 || g_c.piece[b].layout != 2) { LOG("bsmooth: no course / not a fork stretch"); return; }
+    n = b - a + 1; o = (double *)calloc(n, sizeof(double)); dv = (int *)calloc(n, sizeof(int)); if (!o || !dv) return;
+    for (j = 0; j < n; j++) { double s = 0, ws = 0; for (i = -18; i <= 18; i++) { int q = a + j + i; double w; if (g_c.piece[q < 0 ? 0 : q].layout != 2) continue; w = exp(-0.5 * i * i / (sig * sig)); s += w * HS(&g_c.piece[q])->curve; ws += w; }
+        o[j] = s / ws; }
+    for (j = 0; j < n; j++) { int d = HS(&g_c.piece[a + j])->curve; double e = (j < n - 1 - j ? j : n - 1 - j) / 6.0; if (e > 1) e = 1;   /* (the ends eased into what is outside) */
+        dv[j] = (int)floor((o[j] - d) * e + cr + 0.5); cr += (o[j] - d) * e - dv[j]; T += dv[j]; X += (long)dv[j] * (n - j); }
+    for (j = 0; j < n; j++) { double t = (j + 0.5) / n, w = sin(3.14159265358979 * t) * sin(3.14159265358979 * t), u = w * (t - 0.5); a11 += w; a12 += u; a21 += w * (n - j); a22 += u * (n - j); }
+    det = a11 * a22 - a12 * a21; al = det ? (-T * a22 + X * a12) / det : 0; be = det ? (-X * a11 + T * a21) / det : 0; cr = 0;
+    for (j = 0; j < n; j++) { double t = (j + 0.5) / n, w = sin(3.14159265358979 * t) * sin(3.14159265358979 * t), c = al * w + be * w * (t - 0.5); int v = (int)floor(c + cr + 0.5); cr += c - v; dv[j] += v; }
+    for (j = 0, T = 0, X = 0; j < n; j++) { T += dv[j]; X += (long)dv[j] * (n - j); }
+    while (T) { int sg = T > 0 ? -1 : 1; dv[n / 2] += sg; T += sg; X += (long)sg * (n - n / 2); }
+    while (X) { long st = labs(X) < n / 4 ? labs(X) : n / 4; int sg = X > 0 ? -1 : 1, j0 = (int)(n / 2 - st / 2); dv[j0] += sg; dv[j0 + st] -= sg; X += sg * st; }
+    g_noRedraw = 1;
+    for (j = 0; j < n; j++) if (dv[j]) { RoadPiece *pc = &g_c.piece[a + j]; int v = HS(pc)->curve + dv[j]; if (v > CE_MAXCURVE) v = CE_MAXCURVE; if (v < -CE_MAXCURVE) v = -CE_MAXCURVE;
+        HS(pc)->curve = v; Derive(HS(pc), 0xb8); BlockSync(a + j); }
+    for (j = 0, T = 0, X = 0; j < n; j++) { T += dv[j]; X += (long)dv[j] * (n - j); }
+    PlanForkFields(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("%csmooth: %d..%d - turned by %d, moved by %ld (both 0 = as before), correction %.2f / %.2f", hb ? 'b' : 'a', a, b, T, X, al, be);
+    if (path[0]) LOG("%csmooth: saved as %s: %d", hb ? 'b' : 'a', path, SaveRrcTo(path));
+    free(o); free(dv); }
+#undef HS
+static void SampleBSmooth(const char *spec) { SampleBSmoothH(spec, 1); }
+/* the same on road A over a fork's stretch (user 2026-12-13 "reduce the turn angles abit on pch fork 2 path A"; CE_ASMOOTH="<a> <b> <sigma> <path>"): its bends spread
+   wider, each turning as much in all, A's direction and place from b on as before - so B's join is untouched */
+static void SampleASmooth(const char *spec) { SampleBSmoothH(spec, 0); }
+/* a ground picture painted on one side of a fork's road B (user, 2026-12-11, Pacific Highway's second fork: "the terrain seems abit wrong on the left side p1
+   onwards" - the course's own ploughed fields; CE_BPAINT="<a> <b> <side 0 left|1 right> <c0> <c1> <name> <path>": cells c0..c1, 0 verge, 1..3 P0..P2, 4 P3) */
+static void SampleBPaint(const char *spec)
+{   int a = 0, b = 0, sd = 0, c0 = 0, c1 = 0; char name[32] = "", path[512] = "";
+    if (!g_ra.ext || sscanf(spec, "%d %d %d %d %d %31s %511[^\n]", &a, &b, &sd, &c0, &c1, name, path) < 6 || a < 1 || b < a || b >= g_c.n) { LOG("bpaint: no course / bad spec"); return; }
+    g_noRedraw = 1; SampleCells(2, name, a, b - a + 1, 1, sd, c0, c1); g_half = 0;
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("bpaint: %s on %d..%d", name, a, b);
+    if (path[0]) LOG("bpaint: saved as %s: %d", path, SaveRrcTo(path)); }
 /* Pacific Highway, the user's game notes of 2026-12-06 17:39 .. 17:47 (CE_PCHNOTES8 = the path to save to; idempotent): 1307 ("put a fence here too please or safety rail"):
    the left's guard rail from 1285 to 1335 (on the verge's middle), where the side is terrain with no buildings, footpath or water */
 static void SamplePchNotes8(const char *path)
@@ -4897,6 +5170,71 @@ static void SamplePchNotes13(const char *path)
     LOG("pchnotes13: the ground between the roads grass on %d fork pieces", n);
     Redraw(); g_dirty = 1;
     if (path) LOG("pchnotes13: saved as %s: %d", path, SaveRrcTo(path)); }
+/* a fork's last pieces before the join (user, 2026-12-13 at Pacific Highway 3239: "it has a grass texture on the road and right ... should only be the same sand etc on
+   the right"; CE_COPYBRIGHT="<from> <to> <path>"): road A's right side painted as road B's right - B ends early on its own path (course3d.h C3_BTail, B's last pieces
+   left out), the view goes on A's frames and A's right, the inner side's hill grass (CE_PCHNOTES13), stood where B's beach was.  Inside the fork A's right is cut away
+   under the middle, so the paint shows only there */
+static void CopyBRight(const char *arg)
+{   int k0 = 0, k1 = -1, k, i, n = 0; char path[MAX_PATH] = "";
+    if (sscanf(arg, "%d %d %259[^\n]", &k0, &k1, path) < 2 || !g_ra.ext) { LOG("copybright: bad args"); return; }
+    for (k = k0; k <= k1 && k < g_c.n && k < g_ra.next; k++) { RrcExtra *x = &g_ra.ext[k];
+        if (g_c.piece[k].layout != 2) continue;
+        for (i = 0; i < 3; i++) { x->band[0][1][i] = x->band[1][1][i]; x->bandSet[0][1][i] = x->bandSet[1][1][i]; }
+        for (i = 0; i < 2; i++) { x->cell[0][1][i] = x->cell[1][1][i]; x->cellSet[0][1][i] = x->cellSet[1][1][i]; x->lift[0][1][i] = x->lift[1][1][i]; }
+        x->edge[0][1] = x->edge[1][1]; x->edgeSet[0][1] = x->edgeSet[1][1]; x->gutter[0][1] = x->gutter[1][1]; x->walk[0][1] = x->walk[1][1];
+        x->sideKind[0][1] = x->sideKind[1][1]; x->bld[0][1] = x->bld[1][1]; x->bldCode[0][1] = x->bldCode[1][1]; x->fac[0][1] = x->fac[1][1]; x->facSet[0][1] = x->facSet[1][1];
+        x->holeWater[0][1] = x->holeWater[1][1];
+        if (x->band[1][1][0]) {   /* (all of it B's verge sand: what shows past B's end is A's ground, low - B's own sea and surf bands came out a blue wedge there) */
+            for (i = 0; i < 3; i++) { x->band[0][1][i] = x->band[1][1][0]; x->bandSet[0][1][i] = x->bandSet[1][1][0]; }
+            x->cell[0][1][1] = x->band[1][1][0]; x->cellSet[0][1][1] = x->bandSet[1][1][0]; }
+        BlockSync(k); n++; }
+    LOG("copybright: road A's right painted as B's on %d pieces (%d..%d)", n, k0, k1);
+    Redraw(); g_dirty = 1;
+    if (path[0]) LOG("copybright: saved as %s: %d", path, SaveRrcTo(path)); }
+/* a quiet stretch of sand made a busy beach (user, 2026-12-13 at Pacific Highway 3939..4105: "the sand on the right put more beach umbrellas and beach things on it";
+   CE_BEACHBUSY="<from> <to> <path>"): the right side's P0 / P1 cells of plain sand (SANDW - the coast's quiet stretches, SamplePchCoast) painted BEACH, whose cells grow
+   umbrellas, towels, people (course3d.h C3_BeachFloor); single-road pieces, road A */
+static int SampleCellHas(int k, int hh, int sd, int c, unsigned g);   /* (below) */
+static void BeachBusy(const char *arg)
+{   int k0 = 0, k1 = -1, k, c, n = 0, m = 0; char path[MAX_PATH] = "";
+    if (sscanf(arg, "%d %d %259[^\n]", &k0, &k1, path) < 2 || !g_ra.ext || !SampleChoose(2, "BEACH")) { LOG("beachbusy: bad args / no BEACH"); return; }
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = k0; k <= k1 && k < g_c.n && k < g_ra.next; k++) { if (g_c.piece[k].layout == 2) continue; m++;
+        for (c = 1; c <= 2; c++) if (SampleCellHas(k, 0, 1, c, 6)) { PicPaintAt(k, 2, c); n++; } }
+    TerrEnd();
+    LOG("beachbusy: %d plain sand cells painted BEACH on %d pieces (%d..%d)", n, m, k0, k1);
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    if (path[0]) LOG("beachbusy: saved as %s: %d", path, SaveRrcTo(path)); }
+/* Pacific Highway, editor notes 2026-12-13 13:04 .. 13:05 (CE_PCHNOTES21 = the path to save to): (1) 4120 .. 4160 the left's speckled original ground ("what is this texture
+   can we replace it with something nicer on the eyes?") -> SANDGRASS on P0 / P1; (2) 4168 .. 4202 the right's plain sand ("put black boulders or rock surfaces on it ...
+   raised ones") -> SCREE on P0 / P1 (course3d.h C3_RockFloor: black boulders by the sea); (3) the WINNERY building on the beach at 4344 ("move this to the left side of the
+   road and put beach umbrellas etc here") -> the same distance out on the left, the right's plain sand 4320 .. 4370 BEACH */
+static void SamplePchNotes21(const char *path)
+{   int k, j, mv = 0; char b[64];
+    if (!g_ra.ext || g_c.n < 4400) { LOG("pchnotes21: no course"); return; }
+    g_noRedraw = 1;
+    SampleCells(2, "SANDG", 4118, 45, 0, 0, 1, 1);   /* (the strip by the road only - dying grass, SANDG with its yellow tufts: user 2026-12-13; LAWN before that, the hill's mowed grass - SANDGRASS on P0 .. P1 was a checkerboard over the whole hillside) */
+    for (k = 4118; k <= 4162; k++) { unsigned short *ss, *sv = CellVal(&g_ra.ext[k], 0, 0, 2, &ss); *sv = 0; if (ss) *ss = 0; BlockSync(k); }   /* (P1: the original again) */
+    SampleCells(2, "SCREE", 4166, 38, 0, 1, 1, 2);
+    for (k = 4340; k <= 4348; k++) { RoadSection *s = &g_c.piece[k].halfA;
+        for (j = 0; j < s->rowN && j < 8; j++) if (s->rowX[j] > 1000) { s->rowX[j] = -s->rowX[j]; mv++; }
+        BlockSync(k); }
+    g_noRedraw = 0;
+    _snprintf(b, sizeof b, "4320 4370 %s", ""); BeachBusy(b);
+    LOG("pchnotes21: SANDGRASS left 4118..4162, SCREE right 4166..4203, %d far right objects at 4340..4348 to the left, beach 4320..4370", mv);
+    Redraw(); g_dirty = 1;
+    if (path) LOG("pchnotes21: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the course's forks both ways (CE_FORKTWOWAY=<path to save to>; ForkTwoWay): every split piece whose halves are the road's lanes divided (A none our way, B none
+   oncoming) - each road's lane grid centred on it */
+static void ForkTwoWayAll(const char *path)
+{   int k, na = 0, nb = 0, n = 0;
+    for (k = 0; k < g_c.n; k++) { RoadPiece *pc = &g_c.piece[k]; int a, b;
+        if (pc->layout != 2 || pc->halfA.laneR || pc->halfB.laneL) continue;
+        a = ForkTwoWay(&pc->halfA); b = ForkTwoWay(&pc->halfB); na += a; nb += b;
+        if (a || b) { BlockSync(k); n++; } }
+    LOG("forktwoway: %d split pieces both ways (A %d, B %d)", n, na, nb);
+    Redraw(); g_dirty = 1;
+    if (path && path[0]) LOG("forktwoway: saved as %s: %d", path, SaveRrcTo(path)); }
 /* Pacific Highway's forks made the editor's (CE_TRACKFORKS, 2026-12-07; CE_PCHNOTES15 = the path to save to): each road's objects on its inner side or on its lanes taken out
    (a tree of A's stood in B's lanes at 1420 - the demo rider hit it; "theres a car in the middle of the grass there"), a guard rail on both inner sides */
 static void SamplePchNotes15(const char *path)
@@ -5009,7 +5347,7 @@ static void SamplePchSeaLevel(const char *path)
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     if (path) LOG("pchsealevel: saved as %s: %d", path, SaveRrcTo(path)); }
 /* Pacific Highway, game notes 2026-12-08 766 / 855 ("close the gaps here please its getting really closer", "close these gaps course extend p1-p3 onwards"): the left's
-   ground ended ~4000 out, past it the coarse far land and the bay by the 1230 stretch - from the road a flat pale strip behind the hills.  CE_PCHLEFTWIDE="<a> <b> <path>":
+   ground ended ~4000 out, past it the bay by the 1230 stretch - from the road a flat pale strip behind the hills.  CE_PCHLEFTWIDE="<a> <b> <path>":
    each profile side on the left from a to b out to 10000 (P2's edge; P1's as far in proportion), its heights kept - only as far as stays 6500 clear of every other stretch
    of the road (80 pieces away and more), that reach eased over +-6 pieces so the edge runs smoothly */
 static void SamplePchLeftWide(const char *arg)
@@ -5753,7 +6091,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
                                                                                                          P3D = Pseudo 3D, normal editing; T3D = True 3D, the game's own rendering) */
     g_gameChk = CreateWindowA("BUTTON", "T3D", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE | BS_RADIOBUTTON, x, 5, 52, 28, g_main, (HMENU)ID_GAMEVIEW, inst, NULL); SendMessageA(g_gameChk, WM_SETFONT, (WPARAM)g_font, 0); x += 72;
     ModeSwitch(0);
-    Button("Reload game  F6", ID_REGEN, x, 124);
+    Button("Reload game  F6", ID_REGEN, x, 124); x += 132;
+    g_errLbl = CreateWindowA("STATIC", "Errors", WS_CHILD | WS_VISIBLE | SS_RIGHT, x, 10, 74, 20, g_main, NULL, inst, NULL); SendMessageA(g_errLbl, WM_SETFONT, (WPARAM)g_font, 0); x += 80;   /* (the Errors box: CourseErrors) */
+    g_errBox = CreateWindowA("COMBOBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | CBS_DROPDOWNLIST, x, 6, 360, 420, g_main, (HMENU)ID_ERRORS, inst, NULL); SendMessageA(g_errBox, WM_SETFONT, (WPARAM)g_font, 0);
+    SendMessageA(g_errBox, CB_SETDROPPEDWIDTH, 640, 0);
     {   HWND l = CreateWindowA("STATIC", "Templates:", WS_CHILD | SS_RIGHT, 6, 42, 78, 20, g_main, NULL, inst, NULL); SendMessageA(l, WM_SETFONT, (WPARAM)g_font, 0);   /* the second row (its templates / Part / Paint hidden: the user's notes 2026-11-18 - their keys still work) */
         g_cbTpl = CreateWindowA("COMBOBOX", "", WS_CHILD | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_SORT, 90, 38, 240, 300, g_main, (HMENU)ID_TPL, inst, NULL); SendMessageA(g_cbTpl, WM_SETFONT, (WPARAM)g_font, 0);
         {   HWND b; b = CreateWindowA("BUTTON", "Save chosen as template", WS_CHILD | BS_PUSHBUTTON, 338, 37, 176, 26, g_main, (HMENU)ID_TSAVE, inst, NULL); SendMessageA(b, WM_SETFONT, (WPARAM)g_font, 0);
@@ -5772,6 +6113,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             SendMessageA(g_marksChk, BM_SETCHECK, BST_CHECKED, 0);
             b = CreateWindowA("BUTTON", "Terrain...", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 324, 37, 86, 26, g_main, (HMENU)ID_TERRAIN, inst, NULL); SendMessageA(b, WM_SETFONT, (WPARAM)g_font, 0);
             b = CreateWindowA("BUTTON", "Map settings...", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 528, 37, 116, 26, g_main, (HMENU)ID_MAPSET, inst, NULL); SendMessageA(b, WM_SETFONT, (WPARAM)g_font, 0); } }   /* (MapSetShow) */   /* the floating Terrain toolbar */
+    {   HWND b = CreateWindowA("BUTTON", "Start race from this segment", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 660, 37, 220, 26, g_main, (HMENU)ID_SEGGO, inst, NULL); SendMessageA(b, WM_SETFONT, (WPARAM)g_font, 0);
+        g_segEdit = CreateWindowA("EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_NUMBER, 886, 38, 70, 24, g_main, NULL, inst, NULL); SendMessageA(g_segEdit, WM_SETFONT, (WPARAM)g_font, 0); }
     g_statusw = CreateWindowA(STATUSCLASSNAMEA, "", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, g_main, (HMENU)ID_STATUS, inst, NULL); SendMessageA(g_statusw, WM_SETFONT, (WPARAM)g_font, 0);
     g_list = CreateWindowA(WC_LISTVIEWA, "", WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS, 0, 0, 10, 10, g_main, (HMENU)ID_LIST, inst, NULL);
     ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER); SendMessageA(g_list, WM_SETFONT, (WPARAM)g_font, 0);
@@ -6026,6 +6369,23 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             BlockSync(k0 + j); n++; }
         g_dirty = 1; C3_Frames(&g_c); Redraw();
         LOG("turnrest: %d pieces from %d, %.1f degrees (%.0f curve): saved as %s: %d", n, k0, deg, tot, out, out[0] ? SaveRrcTo(out) : -1); }
+    if (getenv("CE_TURNEASE") && g_open) {   /* "<k0> <k1> <factor> <path>": the turn(s) on A's curves k0 .. k1 made less extreme - spread out (smoothed [1 2 1] again and again, the ends
+                                                held) until the tightest piece is factor of what it was; the whole turn's angle kept, so the rest of the course stays where it was - user note
+                                                2026-12-14 Pacific Highway 2824 "can you make this turn 30% less extreme please".  Not over a split */
+        int k0 = 0, k1 = 0, k, it = 0, n; double f = 0.7, c[1200], t[1200], mx0 = 0, mx = 0, s0 = 0, s1 = 0, acc = 0; char out[512] = ""; sscanf(getenv("CE_TURNEASE"), "%d %d %lf %511[^\n]", &k0, &k1, &f, out);
+        n = k1 - k0 + 1;
+        if (k0 > 0 && n > 4 && n <= 1200 && k1 < g_c.n) {
+            for (k = 0; k < n; k++) { if (g_c.piece[k0 + k].layout == 2) { n = -1; break; } c[k] = g_c.piece[k0 + k].halfA.curve; s0 += c[k]; if (fabs(c[k]) > mx0) mx0 = fabs(c[k]); }
+            if (n > 0) {
+                for (it = 0, mx = mx0; it < 4000 && mx > f * mx0; it++) { t[0] = c[0]; t[n - 1] = c[n - 1]; for (k = 1; k < n - 1; k++) t[k] = (c[k - 1] + 2 * c[k] + c[k + 1]) * 0.25;
+                    for (k = 0, mx = 0, s1 = 0; k < n; k++) { c[k] = t[k]; s1 += c[k]; }
+                    for (k = 1; k < n - 1; k++) c[k] += (s0 - s1) / (n - 2);   /* (the angle kept) */
+                    for (k = 0; k < n; k++) if (fabs(c[k]) > mx) mx = fabs(c[k]); }
+                for (k = 0; k < n; k++) { RoadPiece *p = &g_c.piece[k0 + k]; int v; acc += c[k]; v = (int)floor(acc + 0.5); acc -= v;   /* (rounding carried on: the angle exact) */
+                    if (k < 3 || k > n - 4 || !(k % 10)) LOG("turnease %d: %d -> %d", k0 + k, p->halfA.curve, v);
+                    p->halfA.curve = v; Derive(&p->halfA, 0xb8); BlockSync(k0 + k); }
+                g_dirty = 1; C3_Frames(&g_c); Redraw(); } }
+        LOG("turnease: %d..%d factor %.2f: tightest %.0f -> %.0f (%d passes), angle %.0f: saved as %s: %d", k0, k1, f, mx0, mx, it, s0, out, out[0] && n > 0 ? SaveRrcTo(out) : -1); }
     if (getenv("CE_PLANDUMP") && g_open) { int k, st = atoi(getenv("CE_PLANDUMP")); if (st < 1) st = 10;   /* (tests: "<step>": A's centre line - position, heading (degrees), curve - every step pieces) */
         C3_Frames(&g_c);
         for (k = 0; k < g_c.n; k += st) LOG("plandump %d %.0f %.0f %.1f %d", k, g_c.frame[k].x, g_c.frame[k].z, g_c.frame[k].heading * 57.29578, g_c.piece[k].halfA.curve);
@@ -6033,13 +6393,16 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_FORKDUMP") && g_open) { int k, j, ks;   /* (tests: each split's B against A - B's centre right of A's, and the nearest A centre to it, every 5th piece) */
         C3_Frames(&g_c); C3_FramesB(&g_c);
         for (ks = 0; ks < g_c.n; ks++) if (g_c.piece[ks].layout == 2 && (ks == 0 || g_c.piece[ks - 1].layout != 2)) { int kj = ks; while (kj < g_c.n && g_c.piece[kj].layout == 2) kj++;
+            for (k = ks; k < kj; k++) LOG("forkcv %d A %d %d B %d %d turn A %.5f B %.5f", k, g_c.piece[k].halfA.curve, g_c.piece[k].halfA.hill, g_c.piece[k].halfB.curve, g_c.piece[k].halfB.hill,
+                g_c.frame[k + 1].heading - g_c.frame[k].heading, g_c.frameB[k + 1].heading - g_c.frameB[k].heading);
             for (k = ks; k < kj; k += 5) { const C3Frame *a = &g_c.frame[k], *b = &g_c.frameB[k]; double d = (b->x - a->x) * cos(a->heading) - (b->z - a->z) * sin(a->heading), m = 1e30; int mj = -1;
                 for (j = ks - 60 > 0 ? ks - 60 : 0; j < kj + 60 && j <= g_c.n; j++) { double dx = b->x - g_c.frame[j].x, dz = b->z - g_c.frame[j].z, e = sqrt(dx * dx + dz * dz); if (e < m) { m = e; mj = j; } }
+                LOG("forkxz %d A %.0f %.0f %.0f B %.0f %.0f %.0f", k, a->x, a->z, a->y, b->x, b->z, b->y);
                 LOG("forkdump %d..%d piece %d: B right of A %.0f, nearest A %d at %.0f (B wL %d wR %d, A wR %d) dead %d fit %d", ks, kj, k, d, mj, m, g_c.piece[k].halfB.outerL, g_c.piece[k].halfB.outerR, g_c.piece[k].halfA.outerR, g_c.bdead[k], g_c.bfit ? g_c.bfit[k] : -1); } }
         LOG("forkdump done"); }
     if (getenv("CE_DUMP") && g_open) { int k0 = 0, k1 = 0, k, hh, sd, c; sscanf(getenv("CE_DUMP"), "%d %d", &k0, &k1);   /* (tests: "<from> <to>": each piece's cells, bands, kinds, widths) */
         for (k = k0; k <= k1 && k < g_c.n && k < g_ra.next; k++) for (hh = 0; hh < (g_c.piece[k].layout == 2 ? 2 : 1); hh++) for (sd = 0; sd < 2; sd++) { char b[400], *w = b; RrcExtra *x = &g_ra.ext[k]; const RoadSection *s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA;
-            w += sprintf(w, "dump %d%c %c kind %d sk %d walk %d out", k, hh ? 'B' : 'A', sd ? 'R' : 'L', s->kind, C3_SideKind(&g_ra, s, k, hh, sd), C3_SideWalk(&g_ra, s, k, hh, sd));
+            w += sprintf(w, "dump %d%c %c kind %d sk %d walk %d edge %d %d outer %d %d out", k, hh ? 'B' : 'A', sd ? 'R' : 'L', s->kind, C3_SideKind(&g_ra, s, k, hh, sd), C3_SideWalk(&g_ra, s, k, hh, sd), s->edgeL, s->edgeR, s->outerL, s->outerR);
             for (c = 1; c <= 4; c++) w += sprintf(w, " %.0f", VtxOut(k, sd, c));
             w += sprintf(w, " | cell"); for (c = 0; c < 7; c++) w += sprintf(w, " %x/%x", x->cell[hh][sd][c], x->cellSet[hh][sd][c]);
             w += sprintf(w, " | band"); for (c = 0; c < 7; c++) w += sprintf(w, " %x", x->band[hh][sd][c]);
@@ -6079,10 +6442,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             if (tf && a < 0) a = k;
             if (!tf && a >= 0) { int e = k, i, ok = 0, ks;
                 for (i = a; i < e; i++) { PlanForkMerge(&g_c.piece[i]); g_c.piece[i].layout = 0; if (g_orig) g_orig[i].layout = 0; }
-                for (ks = a; ks < a + 20 && !ok; ks++) ok = PlanForkRange(ks, e);
+                {   const char *dr = getenv("CE_TFDROP"); int drop = 0;   /* (CE_TFDROP=<piece>[,<piece>..]: the forks over those pieces not made again - one road there; Napa's second and third, user 2026-12-09) */
+                    while (dr && *dr && !drop) { int at = atoi(dr); drop = at >= a && at < e; dr = strchr(dr, ','); if (dr) dr++; }
+                    if (drop) { LOG("trackforks: the track's fork %d..%d taken out", a, e - 1); a = -1; continue; } }
+                {   const char *fr = getenv("CE_TFFROM"); int from = fr ? atoi(fr) : -1, s0 = from > a && from < e ? from : a;   /* (CE_TFFROM=<piece>: the fork over that piece leaves there, not where the track's did - Napa's last, whose B over 700 pieces crossed A) */
+                    for (ks = s0; ks < s0 + 20 && !ok; ks++) ok = PlanForkRange(ks, e); }
                 ks--;
                 if (ok) { int street = g_c.piece[ks].halfA.kind == SEC_OPEN;
-                    PlanFlattenAt(ks + (e - ks) / 2); C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame;
+                    if (!getenv("CE_TFNOFLAT")) PlanFlattenAt(ks + (e - ks) / 2); C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame;   /* (CE_TFNOFLAT=1: B as a new fork's) */
                     if (!getenv("CE_TFNOSEP")) { g_noRedraw = 1; SampleForkSeparate(ks, e - 1, 4000); g_noRedraw = 0; }   /* (CE_TFNOSEP=1: B where the track had it - Pacific Highway's along the coast) */
                     if (street && g_ra.ext) { for (i = ks; i < e && i < g_ra.next; i++) { RrcExtra *x = &g_ra.ext[i]; x->sideKind[0][1] = x->sideKind[1][0] = 2; x->bld[0][1] = x->bld[1][0] = 0; x->walk[0][1] = x->walk[1][0] = 0; }
                         SampleCells(2, "LAWN", ks, e - ks, 0, 1, 0, 4); SampleCells(2, "LAWN", ks, e - ks, 1, 0, 0, 4); g_half = 0; }
@@ -6266,6 +6633,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PCHSEA") && g_open) SamplePchSea(getenv("CE_PCHSEA"));   /* (Pacific Highway: P3 water down the whole right side) */
     if (getenv("CE_PCHNOTES14") && g_open) SamplePchNotes14(getenv("CE_PCHNOTES14"));   /* (Pacific Highway: the left cliff 1918..2300 straightened) */
     if (getenv("CE_PCHNOTES13") && g_open) SamplePchNotes13(getenv("CE_PCHNOTES13"));   /* (Pacific Highway: grass between the forks' roads) */
+    if (getenv("CE_COPYBRIGHT") && g_open) CopyBRight(getenv("CE_COPYBRIGHT"));
+    if (getenv("CE_BEACHBUSY") && g_open) BeachBusy(getenv("CE_BEACHBUSY"));
+    if (getenv("CE_PCHNOTES21") && g_open) SamplePchNotes21(getenv("CE_PCHNOTES21"));   /* (Pacific Highway: notes of 2026-12-13 13:04 .. 13:05) */   /* (a stretch's plain sand on the right made beach) */
+    if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
     if (getenv("CE_PCHNOTES12") && g_open) SamplePchNotes12(getenv("CE_PCHNOTES12"));   /* (Pacific Highway: the hill in at 1274..1399, fork B's right at the sea - editor notes 2026-12-07) */
     if (getenv("CE_PCHNOTES11") && g_open) SamplePchNotes11(getenv("CE_PCHNOTES11"));   /* (Pacific Highway: the left cliffs 1918..2300 steeper - note 1946) */
     if (getenv("CE_PCHNOTES10") && g_open) SamplePchNotes10(getenv("CE_PCHNOTES10"));   /* (Pacific Highway: the hill seen from 1642 made gradual) */
@@ -6273,6 +6644,26 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PCHHILL") && g_open) SamplePchHill(getenv("CE_PCHHILL"));   /* (Pacific Highway 931: the hill behind the huts runs on) */
     if (getenv("CE_PCHNOTES16") && g_open) SamplePchNotes16(getenv("CE_PCHNOTES16"));   /* (Pacific Highway's forks: inner rails off, their first pieces' beach) */
     if (getenv("CE_PCHNOTES17") && g_open) SamplePchNotes17(getenv("CE_PCHNOTES17"));   /* (Pacific Highway's forks: outer sides fallen onto the verge, blended back) */
+    if (getenv("CE_LEFTRAISE") && g_open) {   /* "<a> <b> <add> [path]" (user note 2026-12-14 Pacific Highway 4374 "can you make the p2,p3 hill here taller so you cant see the terrain hole
+                                                 here"): road A's left P2 (P3 joins it) of pieces a .. b raised by add, eased in over 8 pieces at each end; add 0: only logged */
+        int a = 0, b = 0, k, n = 0; double D = 0; char path[300] = ""; sscanf(getenv("CE_LEFTRAISE"), "%d %d %lf %299[^\n]", &a, &b, &D, path);
+        g_noRedraw = 1; TerrBegin(); g_half = 0;
+        for (k = a; k <= b && k < g_c.n; k++) { double w = (double)(k - a < b - k ? k - a : b - k) / 8.0; int d;
+            if (w > 1) w = 1; if (!VtxOk(k, 0, 4)) { LOG("leftraise: %d not terrain", k); continue; }
+            LOG("leftraise: %d P0 %.0f P1 %.0f P2 %.0f (road %.0f)", k, VtxGet(k, 0, 2), VtxGet(k, 0, 3), VtxGet(k, 0, 4), g_c.frame ? g_c.frame[k].y : 0);
+            d = (int)floor(D * w + 0.5); if (!d || !TerrRec(k)) continue;
+            VtxAdd(k, 0, 4, d); BlockSync(k); n++; }
+        TerrEnd(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+        LOG("leftraise: %d pieces raised by up to %.0f: saved as %s: %d", n, D, path, path[0] && n ? SaveRrcTo(path) : -1); }
+    if (getenv("CE_LEFTFILL") && g_open) {   /* "<a> <b> <src> [path]": road A's left P0 .. P2 of pieces a .. b made piece src's (a notch in a hill filled - user note 2026-12-14 Pacific
+                                                Highway 4374: 4381 .. 4385 lay flat, 0 / 0 / 0, between 73 / 688 / 662 either side: the terrain hole seen past the hill) */
+        int a = 0, b = 0, src = 0, k, v, n = 0; char path[300] = ""; sscanf(getenv("CE_LEFTFILL"), "%d %d %d %299[^\n]", &a, &b, &src, path);
+        g_noRedraw = 1; TerrBegin(); g_half = 0;
+        if (src >= 0 && src < g_c.n && VtxOk(src, 0, 4)) for (k = a; k <= b && k < g_c.n; k++) { if (!VtxOk(k, 0, 4) || !TerrRec(k)) continue;
+            for (v = 2; v <= 4; v++) { int d = (int)floor((VtxGet(src, 0, v) - VtxGet(src, 0, 0)) - (VtxGet(k, 0, v) - VtxGet(k, 0, 0)) + 0.5); if (d) VtxAdd(k, 0, v, d); }
+            BlockSync(k); n++; LOG("leftfill: %d P0 %.0f P1 %.0f P2 %.0f", k, VtxGet(k, 0, 2), VtxGet(k, 0, 3), VtxGet(k, 0, 4)); }
+        TerrEnd(); g_noRedraw = 0; Redraw(); g_dirty = 1;
+        LOG("leftfill: %d pieces from %d: saved as %s: %d", n, src, path, path[0] && n ? SaveRrcTo(path) : -1); }
     if (getenv("CE_PCHNOTES18") && g_open) SamplePchNotes18(getenv("CE_PCHNOTES18"));   /* (Pacific Highway 845: the left's field raised - no beach seen through it) */
     if (getenv("CE_PCHNOTES19") && g_open) SamplePchNotes19(getenv("CE_PCHNOTES19"));   /* (Pacific Highway 1536 billboard off the road, 1542 notch in the left hill filled) */
     if (getenv("CE_PCHJOIN") && g_open) SamplePchJoin(getenv("CE_PCHJOIN"));
@@ -6282,6 +6673,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PCHRAILS") && g_open) SamplePchRails(getenv("CE_PCHRAILS"));   /* (Pacific Highway: guard rails on the turns beside the sea on the right - user 2026-12-07) */
     if (getenv("CE_TUNNEL") && g_open) SampleTunnel(getenv("CE_TUNNEL"));   /* ("<a> <b> <path>": a tunnel over the wall pieces a..b, as the course's others) */
     if (getenv("CE_FORKSMOOTH") && g_open) SampleForkSmooth(getenv("CE_FORKSMOOTH"));   /* (every fork's B curves smoothed, saved there) */
+    if (getenv("CE_BSMOOTH") && g_open) SampleBSmooth(getenv("CE_BSMOOTH"));   /* (one stretch of a fork's B smoothed, its turn and place kept) */
+    if (getenv("CE_ASMOOTH") && g_open) SampleASmooth(getenv("CE_ASMOOTH"));   /* (one stretch of road A smoothed, its turn and place kept) */
+    if (getenv("CE_BPAINT") && g_open) SampleBPaint(getenv("CE_BPAINT"));   /* (a ground picture on a stretch of a fork's B) */
     if (getenv("CE_PCHNOTES8") && g_open) SamplePchNotes8(getenv("CE_PCHNOTES8"));   /* (Pacific Highway: the game notes of 2026-12-06 - the guard rail at 1307) */
     if (getenv("CE_PCHNOTES7") && g_open) SamplePchNotes7(getenv("CE_PCHNOTES7"));   /* (Pacific Highway: the notes of 2026-12-06 - after CE_PCHCOAST) */   /* (Pacific Highway: the coast on the right from a piece on) */   /* (Pacific Highway: the notes of 2026-12-05, saved there) */
     if (getenv("CE_PCHNOTES") && g_open) SamplePchNotes(getenv("CE_PCHNOTES"));   /* (Pacific Highway: the notes of 2026-11-29, saved there) */
@@ -6370,6 +6764,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) goto done;
             if (g_pick && IsWindowVisible(g_pick) && IsDialogMessageA(g_pick, &msg)) continue;   /* (the picker: Tab, Enter = Set) */
+            if (msg.message == WM_KEYDOWN && msg.hwnd == g_segEdit && msg.wParam == VK_RETURN) { RaceFromSegment(); continue; }
             if ((msg.message == WM_KEYDOWN || msg.message == WM_CHAR) && msg.hwnd == g_view && (msg.wParam == 'W' || msg.wParam == 'A' || msg.wParam == 'S' || msg.wParam == 'D' || msg.wParam == 'w' || msg.wParam == 'a' || msg.wParam == 's' || msg.wParam == 'd') && GetKeyState(VK_CONTROL) >= 0) continue;   /* (WASD: the loop below) */
             if (msg.message == WM_KEYDOWN && (GetForegroundWindow() == g_main || (g_planBig && GetForegroundWindow() == g_planBig)) && msg.hwnd != g_edit) {
                 int ctrl = GetKeyState(VK_CONTROL) < 0;

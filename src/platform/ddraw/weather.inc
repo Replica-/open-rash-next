@@ -176,7 +176,9 @@ static float WxDark(void) { return g_w3On ? g_wx.dark : 0; }   /* how much the l
    still on the road while the view turns; WxView (world3d.inc W3Draw) hands over the view's heading each frame and the sky draws the sun there too */
 #define WX_SUNAZ 0.6f
 static double g_wxHd; static int g_wxHdOn;
-static void WxView(double hd) { g_wxHd = hd; g_wxHdOn = 1; }
+static void WxView(double hd) { g_wxHd = hd; g_wxHdOn = 1;
+    { static int sl = -1; if (sl < 0) sl = getenv("RR_SKYLOG") != NULL;   /* (test switch RR_SKYLOG=1: the view's heading against the game's panorama column, each frame) */
+      if (sl) LOG("skylog frame %lu vp %.3f hd %.5f skyX %d P %d half %d B %d", (unsigned long)g_frame, (double)g_w3cam.viewPos / 256.0, hd, g_hsX, g_hsPeriod, g_w3cam.half, g_w3camB); } }
 static float WxWrapPi(float b) { b = (float)fmod(b + 3.14159265f, 6.2831853f); if (b < 0) b += 6.2831853f; return b - 3.14159265f; }
 static float WxSunBear(float tt, int P)   /* the sun's bearing from the view's forward (radians, + = right) */
 {   if (g_w3On && g_wxHdOn) return WxWrapPi(WX_SUNAZ + (tt - 0.5f) * 2.4f - (float)g_wxHd);
@@ -513,12 +515,15 @@ static void WxLeaves(int fw, int fh)
 static void IcBox(HDC dc, int x, int y, int w, int h, COLORREF fill, COLORREF frame, int r);   /* inputcfg.inc */
 static void IcPoly(HDC dc, const POINT *pt, int n, COLORREF fill, COLORREF frame);
 static SDL_Texture *g_ppTex; static char g_ppKey[96]; static SDL_FRect g_ppRect; static int g_wxBtn, g_wxHot = -1, g_wxCur;   /* panel: where it is drawn; the button row's choice (0 ride on, 1 exit race); the item under the mouse; cursor shown */
-/* the panel's picture (W x H, drawn at half size): the setting rows (y 66 + 58 r, arrows boxes at WX_LA / WX_RA), then the button row */
-enum { WX_NROW = 4, WX_PW = 900, WX_LA = 552, WX_RA = 834, WX_BY = 66 + WX_NROW * 58 + 12, WX_BH = 56, WX_B0 = 50, WX_B1 = 470, WX_BW = 380, WX_PH = WX_BY + WX_BH + 64 };   /* (setting rows, then the buttons) */
+/* the panel's picture (W x H, drawn at half size): the screen rows (y 66 + 58 r), then the button row.  The rows open the Restroom's settings screens over the
+   paused race (user, 2026-12-14: "remove all the in-game bike gameplay options please and put the system / video / keys options instead" - the time of day /
+   weather / fog / weapon rows are gone; their video.ini values still apply): SYSTEM = Sound Mix, VIDEO = Video Options, KEYS = Configure Input
+   (race_session.c rr_PromptKey opens them: RR_PauseKey / RR_PauseMouse answer 4 + row) */
+enum { WX_NROW = 3, WX_PW = 900, WX_BY = 66 + WX_NROW * 58 + 12, WX_BH = 56, WX_B0 = 50, WX_B1 = 470, WX_BW = 380, WX_PH = WX_BY + WX_BH + 64 };   /* (screen rows, then the buttons) */
 static void WxText(HDC dc, int x, int y, const char *t, COLORREF c, UINT al) { SetTextColor(dc, c); SetTextAlign(dc, al); TextOutA(dc, x, y, t, (int)strlen(t)); SetTextAlign(dc, TA_LEFT | TA_TOP); }
-static void WxPanelMake(const char *const *val)
+static void WxPanelMake(void)
 {   enum { W = WX_PW, H = WX_PH }; BITMAPINFO bi; void *bits = NULL; HDC dc; HBITMAP bm; HGDIOBJ ob, of; HFONT ft, fr, fh; int i, r; DWORD *px;
-    static const char *lab[WX_NROW] = { "TIME OF DAY", "WEATHER", "FOG", "WEAPON" };   /* (BUILDING SHADOWS removed - user, 2026-11-15) */
+    static const char *lab[WX_NROW] = { "SYSTEM", "VIDEO", "KEYS" }, *val[WX_NROW] = { "Sound volumes", "Screen, detail, effects", "Keyboard and controller" };
     memset(&bi, 0, sizeof bi); bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
     if (!(dc = CreateCompatibleDC(NULL))) return;
     if (!(bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0)) || !bits) { DeleteDC(dc); return; }
@@ -529,59 +534,46 @@ static void WxPanelMake(const char *const *val)
     ft = CreateFontA(40, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, RrFont(RR_FONT_IMPACT));
     fr = CreateFontA(34, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, RrFont(RR_FONT_ARIAL));
     fh = CreateFontA(21, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, RrFont(RR_FONT_ARIAL));
-    of = SelectObject(dc, ft); WxText(dc, 28, 12, "TRUE 3D WORLD", RGB(255, 96, 40), TA_LEFT | TA_TOP);
-    for (r = 0; r < WX_NROW; r++) { int y = 66 + r * 58, on = r == g_wxSel; COLORREF c = on ? RGB(255, 235, 80) : RGB(225, 225, 240);
+    of = SelectObject(dc, ft); WxText(dc, 28, 12, "OPTIONS", RGB(255, 96, 40), TA_LEFT | TA_TOP);
+    for (r = 0; r < WX_NROW; r++) { int y = 66 + r * 58, on = r == g_wxSel, hot = g_wxHot == 10 + r; COLORREF c = on ? RGB(255, 235, 80) : RGB(225, 225, 240);
         if (on) { POINT a[3]; IcBox(dc, 16, y - 6, W - 32, 50, RGB(70, 58, 16), RGB(255, 235, 80), 16); a[0].x = 30; a[0].y = y + 7; a[1].x = 30; a[1].y = y + 31; a[2].x = 44; a[2].y = y + 19; IcPoly(dc, a, 3, c, c); }
+        else if (hot) IcBox(dc, 16, y - 6, W - 32, 50, RGB(40, 40, 70), RGB(110, 110, 150), 16);
         SelectObject(dc, fr); WxText(dc, 58, y, lab[r], c, TA_LEFT | TA_TOP);
-        {   int k; for (k = 0; k < 2; k++) {   /* the arrows: boxes the mouse can click */
-                int ax = k ? WX_RA : WX_LA, hot = g_wxHot == 10 + 2 * r + k; POINT a[3];
-                IcBox(dc, ax, y + 1, 40, 36, hot ? RGB(120, 100, 30) : RGB(40, 40, 70), c, 10);
-                a[0].x = ax + (k ? 14 : 26); a[0].y = y + 9; a[1].x = a[0].x; a[1].y = y + 29; a[2].x = ax + (k ? 28 : 12); a[2].y = y + 19; IcPoly(dc, a, 3, c, c); }
-            WxText(dc, (WX_LA + 40 + WX_RA) / 2, y, val[r], c, TA_CENTER | TA_TOP); } }
+        WxText(dc, W - 40, y, val[r], on ? c : RGB(170, 200, 235), TA_RIGHT | TA_TOP); }
     for (r = 0; r < 2; r++) {   /* the buttons: ride on / exit race */
         int x = r ? WX_B1 : WX_B0, on = g_wxSel == WX_NROW && g_wxBtn == r, hot = g_wxHot == 40 + r; COLORREF c = on ? RGB(255, 235, 80) : RGB(225, 225, 240);
         IcBox(dc, x, WX_BY, WX_BW, WX_BH, on ? (r ? RGB(120, 30, 20) : RGB(30, 90, 40)) : hot ? RGB(60, 60, 95) : RGB(36, 36, 62), on ? c : RGB(110, 110, 150), 16);
         SelectObject(dc, fr); WxText(dc, x + WX_BW / 2, WX_BY + 9, r ? "EXIT RACE" : "CLOSE", c, TA_CENTER | TA_TOP); }
-    SelectObject(dc, fh); WxText(dc, W / 2, H - 38, "Arrows choose / change  -  Enter or click a button  -  Esc exits the race", RGB(150, 150, 175), TA_CENTER | TA_TOP);
+    SelectObject(dc, fh); WxText(dc, W / 2, H - 38, "Up / Down choose  -  Enter or a click opens it  -  Esc exits the race", RGB(150, 150, 175), TA_CENTER | TA_TOP);
     SelectObject(dc, of); DeleteObject(ft); DeleteObject(fr); DeleteObject(fh); GdiFlush();
     for (i = 0; i < W * H; i++) px[i] = (px[i] & 0xFFFFFFu) == 0xFF00FFu ? 0 : (px[i] & 0xFFFFFFu) | 0xF0000000u;
     if (!g_ppTex) { g_ppTex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, W, H); if (g_ppTex) { SDL_SetTextureBlendMode(g_ppTex, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(g_ppTex, SDL_SCALEMODE_LINEAR); } }
     if (g_ppTex) SDL_UpdateTexture(g_ppTex, NULL, px, W * 4);
     SelectObject(dc, ob); DeleteObject(bm); DeleteDC(dc); }
 static void WxPanel(int w, int h)
-{   static const char *tods[5] = { "Cycle", "Dawn", "Day", "Sunset", "Night" }, *wxs[6] = { "Clear", "Rain", "Snow", "Heavy rain", "Heavy snow", "Torrential rain" }; const char *const *fogs = g_wxFogName;
-    char v0[48], key[96]; SDL_FRect d; (void)h;
+{   char key[96]; SDL_FRect d; (void)h;
     if (!g_w3On || !g_wxPause || !g_ren) return;
-    if (!WxTod()) { int m = (int)(WxT() * 1440) % 1440; _snprintf(v0, sizeof v0, "Cycle %02d:%02d", m / 60, m % 60); } else strcpy(v0, tods[WxTod()]); v0[sizeof v0 - 1] = 0;
-    {   const char *vals[WX_NROW]; vals[0] = v0; vals[1] = wxs[WxWeatherRaw()]; vals[2] = fogs[WxFog()]; vals[3] = WpRowName();
-        _snprintf(key, sizeof key, "%d|%d|%d|%s|%s|%s|%s", g_wxSel, g_wxBtn, g_wxHot, vals[0], vals[1], vals[2], vals[3]); key[sizeof key - 1] = 0;
-        if (!g_ppTex || strcmp(key, g_ppKey)) { WxPanelMake(vals); strcpy(g_ppKey, key); } }
+    _snprintf(key, sizeof key, "%d|%d|%d", g_wxSel, g_wxBtn, g_wxHot); key[sizeof key - 1] = 0;
+    if (!g_ppTex || strcmp(key, g_ppKey)) { WxPanelMake(); strcpy(g_ppKey, key); }
     if (!g_ppTex) return;
     d.w = WX_PW / 2; d.h = WX_PH / 2; d.x = (w - d.w) / 2; d.y = g_gpuClip[3] - d.h - 24; if (d.y < g_gpuClip[1]) d.y = (float)g_gpuClip[1];
     g_ppRect = d;
     SDL_RenderTexture(g_ren, g_ppTex, NULL, &d); }
-static void WxChange(int row, int d)   /* a setting row one step on (d = 1) or back (-1) */
-{   if (row == 0) g_vid.tod = (g_vid.tod + d + 5) % 5;
-    else if (row == 1) { static const int ord[6] = { 0, 1, 3, 5, 2, 4 }; int k; for (k = 0; k < 6 && ord[k] != g_vid.weather; k++) {} g_vid.weather = ord[((k < 6 ? k : 0) + d + 6) % 6]; }   /* clear, rain, heavy rain, snow, heavy snow */
-    else if (row == 3) WpRowStep(d);   /* the weapon (weapons.inc: a Big Game's owned weapons, else the pictures) */
-    else { int k; for (k = 0; k < WX_NFOG && g_wxFogOrd[k] != g_vid.fog; k++) {} g_vid.fog = g_wxFogOrd[((k < WX_NFOG ? k : 0) + d + WX_NFOG) % WX_NFOG]; }
-    g_wxDirty = 1; WxCompute(0); }
 static void WxCursor(int on)   /* the mouse pointer while the panel is up (the race hides it) */
 {   if (on && !g_wxCur) { int n = 0; while (ShowCursor(TRUE) < 0 && n < 20) n++; g_wxCur = n + 1; SetCursor(LoadCursorA(NULL, (LPCSTR)IDC_ARROW)); }
     else if (!on && g_wxCur) { while (g_wxCur-- > 0) ShowCursor(FALSE); g_wxCur = 0; } }
 /* the game's Esc prompt (race_session.c rr_PromptKey): -1 = it opens, -2 = it closes, else a released key.  Returns 0 = not taken (the game's answer),
-   1 = taken here (the prompt stays), 2 = close the prompt and ride on, 3 = exit the race */
+   1 = taken here (the prompt stays), 2 = close the prompt and ride on, 3 = exit the race, 4 + r = open row r's screen (4 Sound Mix, 5 Video Options,
+   6 Configure Input; the prompt stays) */
 __declspec(dllexport) int __stdcall RR_PauseKey(int code)
-{   if (code == -1) { g_wxPause = 1; g_wxSel = 0; g_wxBtn = 0; g_wxHot = -1; if (g_w3On) WxCursor(1); return g_w3On; }
+{   if (code == -1) { g_wxPause = 1; g_wxSel = WX_NROW; g_wxBtn = 0; g_wxHot = -1; if (g_w3On) WxCursor(1); return g_w3On; }   /* (the cursor starts on Close) */
     if (code == -2) { g_wxPause = 0; WxCursor(0); if (g_wxDirty) { VidSave(); g_wxDirty = 0; } return 0; }
     if (!g_w3On || !g_wxPause) return 0;
     switch (code) {
     case VK_UP: g_wxSel = (g_wxSel + WX_NROW) % (WX_NROW + 1); return 1;
     case VK_DOWN: g_wxSel = (g_wxSel + 1) % (WX_NROW + 1); return 1;
-    case VK_LEFT: case VK_RIGHT:
-        if (g_wxSel == WX_NROW) g_wxBtn ^= 1; else WxChange(g_wxSel, code == VK_RIGHT ? 1 : -1);
-        return 1;
-    case VK_RETURN: return g_wxSel == WX_NROW ? 2 + g_wxBtn : 2;
+    case VK_LEFT: case VK_RIGHT: if (g_wxSel == WX_NROW) g_wxBtn ^= 1; return 1;
+    case VK_RETURN: return g_wxSel == WX_NROW ? 2 + g_wxBtn : 4 + g_wxSel;
     default: return 0; } }
 /* a mouse message during the prompt (rr_PromptKey): hovering lights the item, a click acts on it.  Returns as RR_PauseKey */
 __declspec(dllexport) int __stdcall RR_PauseMouse(const MSG *m)
@@ -589,14 +581,12 @@ __declspec(dllexport) int __stdcall RR_PauseMouse(const MSG *m)
     if (!g_w3On || !g_wxPause || !m || g_ppRect.w <= 0) return 0;
     MsgFramePos(m, &x, &y);
     px = (int)((x - g_ppRect.x) * WX_PW / g_ppRect.w); py = (int)((y - g_ppRect.y) * WX_PH / g_ppRect.h);
-    for (r = 0; r < WX_NROW; r++) { int ry = 66 + r * 58;
-        if (py >= ry - 6 && py < ry + 44) { hit = r; if (px >= WX_LA && px < WX_LA + 40) hit = 10 + 2 * r; else if (px >= WX_RA && px < WX_RA + 40) hit = 11 + 2 * r; } }
-    if (py >= WX_BY && py < WX_BY + WX_BH) { if (px >= WX_B0 && px < WX_B0 + WX_BW) hit = 40; else if (px >= WX_B1 && px < WX_B1 + WX_BW) hit = 41; }   /* (buttons 40 / 41: the rows' arrows are 10 + 2 r ..) */
-    if (m->message == WM_MOUSEMOVE) { g_wxHot = hit >= 10 ? hit : -1; if (hit >= 40) { g_wxSel = WX_NROW; g_wxBtn = hit - 40; } SetCursor(LoadCursorA(NULL, (LPCSTR)IDC_ARROW)); return 1; }
+    for (r = 0; r < WX_NROW; r++) { int ry = 66 + r * 58; if (px >= 16 && px < WX_PW - 16 && py >= ry - 6 && py < ry + 44) hit = 10 + r; }   /* (rows 10 + r) */
+    if (py >= WX_BY && py < WX_BY + WX_BH) { if (px >= WX_B0 && px < WX_B0 + WX_BW) hit = 40; else if (px >= WX_B1 && px < WX_B1 + WX_BW) hit = 41; }   /* (buttons 40 / 41) */
+    if (m->message == WM_MOUSEMOVE) { g_wxHot = hit; if (hit >= 40) { g_wxSel = WX_NROW; g_wxBtn = hit - 40; } SetCursor(LoadCursorA(NULL, (LPCSTR)IDC_ARROW)); return 1; }
     if (m->message != WM_LBUTTONUP) return 1;   /* (the other mouse messages: nothing to the game) */
     if (hit >= 40) return 2 + (hit - 40);
-    if (hit >= 10) { g_wxSel = (hit - 10) / 2; WxChange(g_wxSel, (hit & 1) ? 1 : -1); return 1; }
-    if (hit >= 0) g_wxSel = hit;
+    if (hit >= 10) { g_wxSel = hit - 10; return 4 + g_wxSel; }
     return 1; }
 
 /* a lightning strike's bolt in the sky (HsDraw: over the clouds, behind the skyline): a jagged line from the cloud base down to the horizon with a branch or
@@ -623,38 +613,7 @@ static void WxBolt(int P, int R, int y0, int y1)
     (void)y1;
     SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_ADD); SDL_RenderGeometry(g_ren, NULL, v, n, ix, n / 4 * 6); SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_NONE); }
 
-/* ---- the race start: "3, 2, 1" (Windows speech, SAPI, on a thread of its own; not in silent / headless runs) and the countdown undimmed ---- */
-#include <sapi.h>
-static const GUID WX_CLSID_SpVoice = { 0x96749377, 0x3391, 0x11D2, { 0x9E, 0xE3, 0x00, 0xC0, 0x4F, 0x79, 0x73, 0x96 } };
-static const GUID WX_IID_ISpVoice = { 0x6C44DF74, 0x72B9, 0x4992, { 0xA1, 0xEC, 0xEF, 0x99, 0x6E, 0x04, 0x22, 0xD4 } };
-static HANDLE g_vxEv; static const wchar_t *volatile g_vxSay;
-static DWORD WINAPI WxVoiceThread(LPVOID p)
-{   ISpVoice *v = NULL; (void)p;
-    CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    if (FAILED(CoCreateInstance(&WX_CLSID_SpVoice, NULL, CLSCTX_ALL, &WX_IID_ISpVoice, (void **)&v)) || !v) { LOG("voice: no speech (SAPI)"); return 0; }
-    ISpVoice_SetVolume(v, 100);
-    for (;;) { const wchar_t *s; WaitForSingleObject(g_vxEv, INFINITE); s = g_vxSay; g_vxSay = NULL;
-        if (s) ISpVoice_Speak(v, s, SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_XML, NULL); } }
-static void WxSay(const wchar_t *s)
-{   const char *e = getenv("RR_AUDIO");
-    if ((e && !_stricmp(e, "off")) || g_headless || g_quiet) return;
-    if (!g_vxEv) { g_vxEv = CreateEventA(NULL, FALSE, FALSE, NULL); if (!g_vxEv) return; CloseHandle(CreateThread(NULL, 0, WxVoiceThread, NULL, 0, NULL)); }
-    g_vxSay = s; SetEvent(g_vxEv); }
-/* the announcer (user, 2026-12-08 "try the chatterbox one" - picked "stadium_t2"): <mod>\voice\count_3.wav / count_2 / count_1 / count_go (16-bit PCM, made by
-   analysis\voice\install.py from Chatterbox takes) played as they are; 1: played, 0: no such file - the caller's SAPI speech instead.  Silent / headless runs: nothing */
-static int WxAnnounce(int k)   /* k 0 "3", 1 "2", 2 "1", 3 "GO! GO! GO!" */
-{   static BYTE *buf[4]; static int tried[4]; static const char *const nm[4] = { "count_3", "count_2", "count_1", "count_go" }; const char *e = getenv("RR_AUDIO");
-    if (k < 0 || k > 3) return 1;
-    if (!tried[k]) { int d; tried[k] = 1; if (g_mwNDir < 0) MwDirs();
-        for (d = 0; d < g_mwNDir && !g_mwOff && !buf[k]; d++) { char p[MAX_PATH + 32]; FILE *f; long n;
-            _snprintf(p, sizeof p - 1, "%s\\voice\\%s.wav", g_mwDir[d], nm[k]); p[sizeof p - 1] = 0;
-            if ((f = fopen(p, "rb")) == NULL) continue;
-            fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
-            if (n > 44 && n < 4 << 20 && (buf[k] = (BYTE *)malloc(n)) != NULL && fread(buf[k], 1, n, f) != (size_t)n) { free(buf[k]); buf[k] = NULL; }
-            fclose(f); if (buf[k]) LOG("voice: announcer %s", p); } }
-    if (!buf[k]) return 0;
-    if ((e && !_stricmp(e, "off")) || g_headless || g_quiet) return 1;   /* (found, but a silent run: loaded and logged only) */
-    PlaySoundA((LPCSTR)buf[k], NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT); return 1; }
+/* ---- the race start: the countdown undimmed (no voice: user, 2026-12-13 "get rid of the voice announcer for the 3 2 1", then "remove the go voice too please just remove the assets too" - the Windows speech and the <mod>\voice clips are gone) ---- */
 /* race_session.c rr_FramePump, every frame of the start countdown: ticks left (180 .. 0) and the race palette */
 static volatile int g_cdLeft; static double g_cdGoT = -10;   /* (the fancy countdown, CdDraw) */
 static double CdNow(void) { LARGE_INTEGER n, f; QueryPerformanceCounter(&n); QueryPerformanceFrequency(&f); return (double)n.QuadPart / f.QuadPart; }
@@ -703,8 +662,4 @@ __declspec(dllexport) void __stdcall RR_RaceCountdown(int left, const void *pal)
     if (left <= 0 && last > 0) g_cdGoT = CdNow();
     g_cdLeft = left > 0 ? left : 0;
     g_cdPal = left > 0 ? (const PALETTEENTRY *)pal : NULL;
-    if (left > 0 && last <= 0) { if (!WxAnnounce(0)) WxSay(L"<pitch middle='3'>Three</pitch>"); }
-    else if (last > 120 && left <= 120) { if (!WxAnnounce(1)) WxSay(L"<pitch middle='4'>Two</pitch>"); }
-    else if (last > 60 && left <= 60) { if (!WxAnnounce(2)) WxSay(L"<pitch middle='5'>One</pitch>"); }
-    else if (left <= 0 && last > 0) WxAnnounce(3);   /* (the announcer's "GO! GO! GO!" - none from SAPI: user, 2026-11-15 "get rid of the speech Go") */
     last = left; }

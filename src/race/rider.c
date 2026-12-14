@@ -1650,9 +1650,14 @@ void __fastcall rr_FrameBorderDraw(int x, int yoff)
     while (x >= g_horizonPeriod) x -= g_horizonPeriod;
     while (x < 0) x += g_horizonPeriod;
     {   /* tell the shim where the panorama goes this frame (GPU renderer: HD sky replacement, menu Video Options > Sky); nothing the game reads changes */
-        static void (__stdcall *skyInfo)(int, int, int, int, int, int); static int looked;
-        if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); looked = 1; skyInfo = sh ? (void (__stdcall *)(int, int, int, int, int, int))GetProcAddress(sh, "RR_SkyInfo") : 0; }
+        static void (__stdcall *skyInfo)(int, int, int, int, int, int); static int (__stdcall *skyX)(int); static int looked;
+        if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); looked = 1; skyInfo = sh ? (void (__stdcall *)(int, int, int, int, int, int))GetProcAddress(sh, "RR_SkyInfo") : 0;
+            skyX = sh ? (int (__stdcall *)(int))GetProcAddress(sh, "RR_SkyX") : 0; }
         if (skyInfo) skyInfo(x, yoff, g_fbOffsetX, g_fbOffsetY, rec_featureAccum1.g_screenHeight, g_horizonPeriod);
+        if (skyX) {   /* True 3D: the panorama at the drawn road's heading, not the game's (a fork's B is drawn on its own smoothed path - hdsky.inc RR_SkyX) */
+            x = skyX(x);
+            while (x >= g_horizonPeriod) x -= g_horizonPeriod;
+            while (x < 0) x += g_horizonPeriod; }
     }
     if (rec_Controls.g_projWidth > 320 && g_hiResRace != 0) {
         sky_wide(x, yoff);

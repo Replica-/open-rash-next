@@ -13,6 +13,8 @@
 
 
 
+RR_DATA(char,          g_demoMode);
+extern int rr_testSkipping; int rr_TestDriveKind(void);   /* shutdown.c: the editor's test drive (1 you ride, 2 AI) */
 RR_DATA(int,           g_sessionTime);
 RR_DATA(int,           g_netMode);
 RR_DATA(int,           g_frameCounter);   /* frames run */
@@ -127,12 +129,14 @@ void __stdcall rr_MainLoop(void)
             g_frameCounter += behind;
             if (!g_det && g_shimRwKey && g_shimRwKey() >= 0) { if (g_sceneNow) rr_RewindSave(); else if (!g_sceneLast) rr_RewindDrop(); }   /* (AI drive: the saves to rewind to - races only) */
             if (skipTo > 0 && (rec_stepSaved.g_camRoadPos >> 8) < skipTo) {
+                if (rr_TestDriveKind() == 1) { rr_testSkipping = 1; g_demoMode = 1; }   /* (the editor's "Start race from this segment": the computer rides your bike there) */
                 behind = 20;             /* test switch RR_SKIP_TO=<segment>: fast-forward (20 game frames per presented frame) until the view reaches that road segment (the RR_SHOW_POS "SEG") */
             } else if (skipTo > 0) {
                 QueryPerformanceCounter(&now);   /* reached: the race clock starts again from here (else it would wait until the wall clock caught up with the skipped frames) */
                 q = (((__int64)now.HighPart << 32) | now.LowPart) - (__int64)g_frameCounter * period;
                 rec_perfCounterStart.g_perfCounterStart = (unsigned)q; rec_perfCounterStart.g_perfCounterStartHigh = (int)(q >> 32);
                 skipTo = 0; behind = 1;
+                if (rr_testSkipping) { rr_testSkipping = 0; g_demoMode = 0; }   /* (there: yours) */
             } else if (g_det && g_shimDet && g_shimDet()) {
                 behind = 1;              /* deterministic test mode (RR_DETERMINISTIC=1), RACE ONLY (game mode 1; menus keep their wall-clock timers): exactly one game frame per presented frame */
             } else do {

@@ -2,7 +2,7 @@
 # $Root = the repository; $Build = build output (git-ignored). Building needs no game files.
 # SDL3 3.4.20 (VC development package): deps\SDL3-3.4.20, or %RR_SDL_DIR%; the older analysis\sdl_dl\x3 location still works.
 $Root  = (Resolve-Path "$PSScriptRoot\..").Path
-$Build = "$Root\analysis\build"
+$Build = if ($env:RR_BUILD_DIR) { $env:RR_BUILD_DIR } else { "$Root\analysis\build" }   # RR_BUILD_DIR: build somewhere else (while tests run the usual exe)
 $Src   = "$Root\src"
 $VsBuildTools = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
 $WinSdkLib    = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x86"

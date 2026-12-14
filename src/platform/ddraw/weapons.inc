@@ -332,35 +332,14 @@ static void WpBackLoad(void)   /* (the main thread: the worker only looks at the
    2026-12-06 "chain is still on back while waving the chain"), and the whip drawn as a chain - steel links, dark and bright by turns, a dark rim a pixel
    out, as the game's own sprite has it (user, 2026-12-06 "replace the attack chain please with something that looks more like the sprite") */
 static int WpChainPose(int spr) { return (spr >= 81 && spr <= 89) || (spr >= 100 && spr <= 117); }
-static void WpChainLinks(DWORD *px, const BYTE *lab, int W, int H)   /* a 4x rider picture px (W x H ARGB) with its part map lab (hdrider.inc) */
-{   BYTE *m; int *dr, x, y, i, n = W * H, R = 10, yTop = (int)(H * 0.55f), steps;
-    if (!px || !lab || W <= 0 || H <= 0 || !(m = (BYTE *)calloc((size_t)n, 1))) return;
-    if (!(dr = (int *)malloc(sizeof(int) * (size_t)n))) { free(m); return; }
-    for (y = 0; y < H; y++) for (x = 0; x < W; x++) { DWORD c = px[y * W + x]; int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), a, dy, dx, nearPart = 0;
-        if ((c >> 24) < 100 || lab[y * W + x] != 0 || y >= yTop || mx - mn > 28 || mx < 90) continue;
-        for (dy = -3; dy <= 3 && !nearPart; dy++) for (dx = -3; dx <= 3; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < H && xx >= 0 && xx < W && (a = lab[yy * W + xx]) >= 1 && a <= 5) { nearPart = 1; break; } }
-        if (!nearPart) m[y * W + x] = 3; }   /* (3: grey, see-through-free, of no part - the chain or a grey bit of the bike / the visor) */
-    for (y = 0; y < H; y++) { int last = -1000000; for (x = 0; x < W; x++) { if (m[y * W + x] != 3 && (px[y * W + x] >> 24) >= 100) last = x; dr[y * W + x] = x - last; }
-        last = 1000000; for (x = W - 1; x >= 0; x--) { if (m[y * W + x] != 3 && (px[y * W + x] >> 24) >= 100) last = x; if (last - x < dr[y * W + x]) dr[y * W + x] = last - x; } }   /* (across: how far to the rider's body) */
-    for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (m[y * W + x] == 3) { int dy, body = 0; for (dy = -R; dy <= R && !body; dy++) { int yy = y + dy; if (yy >= 0 && yy < H && dr[yy * W + x] <= R) body = 1; }
-        if (!body) m[y * W + x] = 1; }   /* (1: the chain - grey, more than R from the body) */
-    for (steps = 0; steps < 60; steps++) { int grew = 0; for (i = 0; i < n; i++) if (m[i] == 1) { int x0 = i % W, y0 = i / W, dy, dx; for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) { int yy = y0 + dy, xx = x0 + dx;
-            if (yy >= 0 && yy < H && xx >= 0 && xx < W && m[yy * W + xx] == 3) { m[yy * W + xx] = 4; grew = 1; } } }
-        for (i = 0; i < n; i++) if (m[i] == 4) m[i] = 1; if (!grew) break; }   /* (and the grey run on from it to the hand) */
-    for (i = 0; i < n; i++) if (m[i] == 1) {   /* small bits alone: not the chain */
-        int *st = dr, ns = 1, cnt = 0, k; st[0] = i; m[i] = 5;
-        while (ns > 0) { int p = st[--ns], x0 = p % W, y0 = p / W, dy, dx; cnt++; for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) { int yy = y0 + dy, xx = x0 + dx;
-            if (yy >= 0 && yy < H && xx >= 0 && xx < W && m[yy * W + xx] == 1 && ns < n) { m[yy * W + xx] = 5; st[ns++] = yy * W + xx; } } }
-        if (cnt < 80) for (k = 0; k < n; k++) if (m[k] == 5) m[k] = 3;
-        for (k = 0; k < n; k++) if (m[k] == 5) m[k] = 6; }
-    for (y = 0; y < H; y++) for (x = 0; x < W; x++) { i = y * W + x;
-        if (m[i] == 6) px[i] = ((((x + y) / 6) + ((x - y + 4096) / 6)) & 1) ? 0xffcdcdd2u : 0xff3a3c42u;
-        else if ((px[i] >> 24) < 128) { int dy, dx, nr = 0; for (dy = -1; dy <= 1 && !nr; dy++) for (dx = -1; dx <= 1; dx++) { int yy = y + dy, xx = x + dx; if (yy >= 0 && yy < H && xx >= 0 && xx < W && m[yy * W + xx] == 6) { nr = 1; break; } }
-            if (nr) px[i] = 0xff222226u; } }
-    free(dr); free(m); }
+/* the poses with the rider on his bike (HiBob 0..232 and 252..255); the rest (241..247, 256..: thrown off, tumbling, lying, standing, walking, running back,
+   picking the bike up, the bike alone) carry no weapon on the back (user, 2026-12-13 "when the biker falls off the bike dont show the weapon on them. it
+   should only be on their back while they are riding") */
+static int WpRidingPose(int spr) { return (spr >= 0 && spr <= 232) || (spr >= 252 && spr <= 255); }
 static int WpBackOf(const RrGpuQuad *q)   /* the weapon on rider q's back: an arsenal weapon number (arsenal_api.h), 0 = none */
 {   int w;
-    if (q->riderSprite < 0 || (q->objKind != RRO_PLAYER && q->objKind != RRO_RIDER) || WpClubSprite(q->riderSprite) || WpChainPose(q->riderSprite)) return 0;
+    if (q->riderSprite < 0 || (q->objKind != RRO_PLAYER && q->objKind != RRO_RIDER) || WpClubSprite(q->riderSprite) || WpChainPose(q->riderSprite)
+        || !WpRidingPose(q->riderSprite)) return 0;
     WpBackLoad();
     if (q->objKind == RRO_PLAYER && WpBigGame()) w = RraBroken(&g_ars->s, g_ars->s.equipped) ? 0 : g_ars->s.equipped;   /* (broken: nothing on the back) */
     else { int cls; if ((size_t)q->objId < 0x10000u) return 0; cls = *(const int *)((size_t)q->objId + 0x1c8); w = cls == 1 ? 1 : cls == 2 ? 4 : 0; }

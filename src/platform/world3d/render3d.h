@@ -41,7 +41,7 @@ typedef struct R3Batch { int first, count, tex; int alpha; } R3Batch;   /* tex =
 
 static const char r3_hlsl[] =
     "cbuffer C : register(b0) { row_major float4x4 vp; float4 fogc; float4 fogp; float4 right; float4 eye; float4 tint; float4 lit; float4 lp[16]; float4 lc[16];\n"
-    "  float4 spP[6]; float4 spD[6]; float4 spC[6]; float4 trk; float4 fad; float4 wat; float4 rfl; float4 sun; float4 opt; row_major float4x4 svp; float4 shp; float4 tnA; float4 tnD; float4 tnB; float4 tnE; float4 tnP[8]; };\n"   /* svp / shp: the sun's shadow map (R3Frame.shadow): its view-projection, strength, 1 / size, bias; spot lights (the bikes' headlights): position + range, direction + cos outer, colour + cos inner; trk.x = 1 / the tracks map's size, y = their strength, z = spots, w = night;
+    "  float4 spP[6]; float4 spD[6]; float4 spC[6]; float4 trk; float4 fad; float4 wat; float4 rfl; float4 sun; float4 opt; row_major float4x4 svp; float4 shp; float4 tnA; float4 tnD; float4 tnB; float4 tnE; float4 tnP[8]; float4 tnW[8]; };\n"   /* svp / shp: the sun's shadow map (R3Frame.shadow): its view-projection, strength, 1 / size, bias; spot lights (the bikes' headlights): position + range, direction + cos outer, colour + cos inner; trk.x = 1 / the tracks map's size, y = their strength, z = spots, w = night;
                                                                                                 fad = distance fade start, 1 / its length (0 = none), rain puddles, time (s); wat = the sky colour water reflects, sun glints;
                                                                                                 rfl = the mirror plane's height, 1 = this is the mirror pass, 1 / target size (0 = no mirror picture: puddles show the sky only) */
     "#define FXD (opt.z > 0 ? opt.z : 7000)\n"   /* the effects' reach (R3Frame.opt[2]: True 3D detail > Effects distance; 0 = not given: 7000) */
@@ -70,9 +70,9 @@ static const char r3_hlsl[] =
     "    uv = lerp(i.t, (floor(tc) + 0.5) / sz, saturate((1 - m) * 4)); dx *= 0.4; dy *= 0.4; }\n"       /* in its own colour, as the game draws (unfiltered); minified: a sharper mip (the game */
                                                                                                        /* has none: its ground's grain is the full texture's) */
     "  if (abs(i.c.a - 0.9098) < 0.0015) { float m = 0.5 * max(abs(dx.y), abs(dy.y)) + 0.5 / sz.y; uv.y = clamp(uv.y, m, 1 - m); }\n"   /* a cut-out picture standing up (vertex alpha 232, course3d.h C3_CUTV): v kept a footprint off its top / bottom - the wrap took the other edge's texels in (a thin dark line over far hedges) */
-    "  if (abs(i.c.a - 0.9137) < 0.0015) uv.y -= fad.w * 2.2;\n"   /* a waterfall (vertex alpha 233, course3d.h C3_Waterfalls): its streaks run down (and out, across the stream) */
+    "  if (abs(i.c.a - 0.9137) < 0.0015) uv.y -= fad.w * 0.55;\n"   /* a waterfall (vertex alpha 233, course3d.h C3_Waterfalls): its streaks run down (and out, across the stream) */
     "  float4 c = T.SampleGrad(S, uv, dx, dy) * i.c;\n"
-    "  if (abs(i.c.a - 0.9137) < 0.0015) { float2 q = i.t; float t = fad.w, a1 = Nu(float2(q.x * 18, q.y * 2.5 - t * 5.0)), a2 = Nu(float2(q.x * 47 + 3.1, q.y * 6.0 - t * 9.5)), a3 = Nu(float2(q.x * 7 + 9.7, q.y * 1.2 - t * 2.6));\n"
+    "  if (abs(i.c.a - 0.9137) < 0.0015) { float2 q = i.t; float t = fad.w, a1 = Nu(float2(q.x * 55, q.y * 3.0 - t * 1.6)), a2 = Nu(float2(q.x * 140 + 3.1, q.y * 7.0 - t * 3.9)), a3 = Nu(float2(q.x * 22 + 9.7, q.y * 1.5 - t * 0.8));\n"
     "    float fo = saturate((a1 * 0.55 + a2 * 0.45 + a3 * 0.40 - 0.42) * 1.9); c.rgb = lerp(float3(0.20, 0.40, 0.50), float3(0.96, 0.98, 1.0), fo) * (0.92 + 0.16 * a2) * i.c.rgb; }\n"   /* falling water (user note 2026-12-06 "dynamic water ... instead of a texture"): */
                                                                                                                                                                                       /* foam streaks of three speeds running down over deep water, made here each frame */
     "  if (abs(i.c.a - 0.9255) < 0.0015 && lit.w == 0 && rfl.y <= 0) { float b = smoothstep(0.32, 0.68, Nu(i.w.xz / 2300 + 31)); if (b > 0.002) c = lerp(c, T.SampleGrad(S, uv + float2(0.37, 0.61), dx, dy) * i.c, b);\n"   /* the ground (vertex alpha 236, course3d.h C3_GROUNDA - not sprites): less alike */
@@ -81,7 +81,7 @@ static const char r3_hlsl[] =
     "  if (abs(i.c.a - 0.9294) < 0.0015) c.a = min(c.a * (1 + opt.w * max(0, log2(max(length(dx * sz), length(dy * sz))))), i.c.a);\n"   /* grass tufts (vertex alpha 237): far off the smaller mips average the thin blades with the gaps between them and the cut-out lost them - the tufts thinned out with distance until the rider came near (user, 2026-11-15); alpha raised by the mip level */
     "  if (c.a < 0.5 || (rfl.y > 0 && (i.w.y < rfl.x - 40 || abs(normalize(n).y) > 0.8))) discard;\n"   /* (the mirror pass: only what stands up above the mirror - buildings, hillsides; not the road / ground) */
     "  float y = dot(c.rgb, float3(0.299, 0.587, 0.114)); float3 a = tint.rgb; int k; c.rgb = lerp(y.xxx, c.rgb, tint.w);\n"
-    "  if (tnA.w > 0) { float da = dot(i.w - tnA.xyz, tnD.xyz), db = dot(tnB.xyz - i.w, tnE.xyz); bool tin = false; for (int tq = 0; tq < 7; tq++) { float3 ab = tnP[tq + 1].xyz - tnP[tq].xyz, pa = i.w - tnP[tq].xyz; float3 pc = pa - ab * saturate(dot(pa, ab) / max(dot(ab, ab), 1)); if (dot(pc.xz, pc.xz) < tnP[tq].w * tnP[tq].w && pc.y < tnD.w) tin = true; } if (da > 0 && db > 0 && tin && i.w.y > tnE.w) a *=1 - tnA.w * saturate(min(da, db) / tnB.w); }\n"   /* a tunnel (world3d.inc W3TunnelPlanes): */
+    "  if (tnA.w > 0) { float da = dot(i.w - tnA.xyz, tnD.xyz), db = dot(tnB.xyz - i.w, tnE.xyz); bool tin = false; for (int tq = 0; tq < 7; tq++) { float3 ab = tnP[tq + 1].xyz - tnP[tq].xyz, pa = i.w - tnP[tq].xyz; float3 pc = pa - ab * saturate(dot(pa, ab) / max(dot(ab, ab), 1)); if (dot(pc.xz, pc.xz) < tnP[tq].w * tnP[tq].w && pc.y < tnD.w) tin = true; } if (da > 0 && db > 0 && tin && i.w.y > tnE.w) { float dl = min(da, db) / tnB.w; for (int tw = 0; tw < 8; tw++) if (tnW[tw].w > 0) dl = min(dl, length(i.w.xz - tnW[tw].xz) / tnW[tw].w); a *=1 - tnA.w * saturate(dl); } }\n"   /* a tunnel (world3d.inc W3TunnelPlanes): */
                                                                                                                        /* dark between its two openings, the daylight reaching in tnB.w from each - what lies beyond them as lit as ever */   /* time of day / weather: saturation, then the light */
     "  bool road = abs(i.c.a - 0.9725) < 0.0015;\n"   /* the road surface (vertex alpha 248, course3d.h C3_Lanes) */
     "  if (abs(i.c.a - 0.9333) < 0.0015) { float3 rn2 = normalize(n); if (dot(rn2, eye.xyz - i.w) < 0) rn2 = -rn2; float3 ld = sun.w > 0 ? sun.xyz : normalize(float3(0.3, 1, 0.2));\n"   /* a rock (vertex alpha 238, */
@@ -262,7 +262,8 @@ static const char r3_hlsl[] =
     "float4 psskirt(VO i) : SV_Target { float4 c = psmain(i); float2 dd = i.w.xz - eye.xz; clip((i.w.y < eye.y - 40 || dot(dd, dd) < 2.25e8) ? 1 : -1); return c; }\n"   /* the skirts (pass 2, course3d.h C3_Skirt):
                                                                        none above the eye past 15000 (nearer, beyond a hill's cut end, its underside is that hill's ground: Pacific Highway 1547) - a skirt there showed only its underside, a flat band floating across the horizon, near part green,
                                                                        far part in the haze, over the course's painted horizon (user notes 2026-12-06 Pacific Highway 1586 "weird occurence of green
-                                                                       terrain here", the "gap here" ones); test switch RR_SKIRTHIGH=1: drawn as before */
+                                                                       terrain here", the "gap here" ones); user 2026-12-10: the clip left real gaps in far hillside (Napa Valley: terrain "floating" from some camera heights / pitches), so skirts are now drawn whole;
+                                                                       test switch RR_SKIRTCLIP=1: this clip back on */
     "float4 psglow(VO i) : SV_Target { float4 c = T.Sample(S, i.t) * i.c; float f = Fog(i.d, i.w);\n"   /* light halos (batch alpha 3): added, the target's alpha kept */
     "  return float4(c.rgb * c.a * (1 - f * 0.85) * fogp.w, 0); }\n"
     "float4 psid(VO i) : SV_Target { return float4(i.c.rgb, 1); }\n"   /* (test switch RR_PIECEID=1: every surface its vertex colour as is - world3d.inc W3PieceIdTint writes the piece number there) */
@@ -398,14 +399,14 @@ static int R3_Init(R3 *r, ID3D11Device *dev)
     ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->ps);
     ID3D11Device_CreateInputLayout(dev, ie, 5, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), &r->il);
     ID3D10Blob_Release(vsb); ID3D10Blob_Release(psb);
-    if (!getenv("RR_SKIRTHIGH") && !getenv("RR_PIECEID") && (psb = R3_Compile(r, cc, "psskirt", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psSkirt); ID3D10Blob_Release(psb); }
+    if (getenv("RR_SKIRTCLIP") && !getenv("RR_PIECEID") && (psb = R3_Compile(r, cc, "psskirt", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psSkirt); ID3D10Blob_Release(psb); }
     if (!(psb = R3_Compile(r, cc, "psglow", "ps_4_0"))) return 0;
     ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psGlow); ID3D10Blob_Release(psb);
     if (!(psb = R3_Compile(r, cc, "pslens", "ps_4_0"))) return 0;
     ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psLens); ID3D10Blob_Release(psb);
     if ((vsb = R3_Compile(r, cc, "vsshadow", "vs_4_0")) != NULL) { ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), NULL, &r->vsSh); ID3D10Blob_Release(vsb); }
     if ((psb = R3_Compile(r, cc, "psshadow", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psSh); ID3D10Blob_Release(psb); }
-    memset(&bd, 0, sizeof bd); bd.ByteWidth = 332 * 4;   /* (R3_Render: the constants) */ bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    memset(&bd, 0, sizeof bd); bd.ByteWidth = 364 * 4;   /* (R3_Render: the constants) */ bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     ID3D11Device_CreateBuffer(dev, &bd, NULL, &r->cb);
     memset(&rd, 0, sizeof rd); rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
     ID3D11Device_CreateRasterizerState(dev, &rd, &r->rs);
@@ -514,6 +515,7 @@ typedef struct R3Frame {
     int reflect; float reflectY;        /* 1 = the puddles mirror the world: it is drawn mirrored in the plane y = reflectY first (half size) */
     ID3D11ShaderResourceView *tracks; float trackScale, trackAmt;   /* snow tracks map (world x / z, wrapping every 1 / trackScale units), how much it clears the snow */
     float shadow; float shadowVP[16];   /* the buildings' shadows: how dark (0 = none), the sun's view-projection (orthographic, reversed depth): R3_Render draws the walls' depth map first */
+    float tunnelWin[8][4];              /* its windows (course3d.h C3_TunnelWin): the middle of each opening at the road's right edge (world), w the daylight's reach in from it; 0 none */
     float tunnelPath[8][4];             /* its tube: 8 points along it (world), w the radius of the stretch to the next (W3TunnelPlanes) */
     float tunnel[4][4];                 /* a tunnel's darkness: its entrance (a point, how dark: 0 none), the way in there, its exit (a point, the reach of the daylight in from either end), the way out */
     const R3Batch *staticBatches; int nStatic;
@@ -648,7 +650,7 @@ static void R3_Consts(R3 *r, const R3Frame *f, const float *vpm, const float *rf
         c[244] = f->fadeStart; c[245] = f->fadeEnd > f->fadeStart ? 1.0f / (f->fadeEnd - f->fadeStart) : 0.0f; c[246] = f->puddles; c[247] = f->time; memcpy(c + 248, f->water, 16);
         memcpy(c + 252, rfl, 16); memcpy(c + 256, f->sun, 16); memcpy(c + 260, f->opt, 16);
         memcpy(c + 264, f->shadowVP, 64); c[280] = r->shSrv ? f->shadow : 0.0f; c[281] = 1.0f / R3_SHMAP; c[282] = 0.0004f; c[283] = 0;
-        memcpy(c + 284, f->tunnel, 64); memcpy(c + 300, f->tunnelPath, 128);
+        memcpy(c + 284, f->tunnel, 64); memcpy(c + 300, f->tunnelPath, 128); memcpy(c + 332, f->tunnelWin, 128);
         ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)r->cb, 0);
     }
 }

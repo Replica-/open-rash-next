@@ -123,9 +123,12 @@ static int TestDriveMode(void)
    obstacles and cars etc and cant get pulled over by the cops - also basically immune"): RR_TESTGHOST=1 (the editor sets it) in an AI drive - the player's bike rides through
    traffic, riders and the course's obstacles, is never knocked off, damaged, hit, busted, nor lost in water (raceider.c, ai.c, collision.c, player_control.c).  Not the
    tests' AI races (no RR_TESTGHOST) */
+int rr_testSkipping;   /* a test drive being fast-forwarded to its segment (mainloop.c): the computer rides, nothing touches it */
+int rr_TestDriveKind(void) { return TestDriveMode(); }
 int rr_PlayerGhost(void)
 {
     static int on = -1; char e[8];
+    if (rr_testSkipping) return 1;
     if (on < 0) on = TestDriveMode() == 2 && GetEnvironmentVariableA("RR_TESTGHOST", e, sizeof e) > 0 && e[0] == '1';
     return on;
 }

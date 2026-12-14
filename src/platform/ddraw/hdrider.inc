@@ -114,7 +114,9 @@ static unsigned HrPlayerColour(int row, int p)   /* the player's part p (1..5): 
 {   unsigned rgb = 0; int k = RcPartPick(p - 1, &rgb); return k == 15 ? rgb : HrScheme(k >= 0 && k < 15 ? k : row, p); }
 static void HrColours(const RrGpuQuad *q, unsigned *c)   /* c[1..5] */
 {   int p, row = q->riderRow >= 0 ? q->riderRow : 0;
-    for (p = 1; p < HR_PARTS; p++) c[p] = q->objKind == RRO_PLAYER ? HrPlayerColour(row, p) : HrScheme(row, p); }
+    int pl = q->objKind == RRO_PLAYER || (q->objFlags & RRQ_MYBIKE);   /* (the player's: him, or his bike left lying when he is thrown off - an object of its own, which came in the
+                                                                    scheme's colours: user note 2026-12-13 Pacific Highway 2924 "the bike is the wrong colour here") */
+    for (p = 1; p < HR_PARTS; p++) c[p] = pl ? HrPlayerColour(row, p) : HrScheme(row, p); }
 /* the picture in the rider's colours: a part's pixel = its colour shaded by the picture's brightness there (brighter than the part's mean: towards white);
    the parts blend over 3 x 3 pixels (a quarter of an original pixel each way) - computed once where the 3 x 3 is all one part (most pixels) */
 static void HrShade(DWORD s, int k, const unsigned *c, float Y, float *r, float *g, float *b)
@@ -155,7 +157,6 @@ static DWORD WINAPI HrWorker(void *arg)
         w = 4 * j->p->w; h = 4 * j->p->h;
         if (j->wpn & 0xffff) WpClubSwap(px, w, h, j->spr, j->wpn & 0xffff);   /* (the player's weapon on the club, as GpuTexFor does on the tile) */
         if (j->wpn >> 16) WpBackDraw(px, j->p->lab, w, h, j->wpn >> 16, j->p->wpa);   /* (the weapon on the back: weapons.inc) */
-        if (WpChainPose(j->spr)) WpChainLinks(px, j->p->lab, w, h);   /* (a chain swing: the whip drawn as a chain - weapons.inc) */
         for (j->nl = 0; j->nl < HR_LV; ) { DWORD *nx; int nw, nh; j->lv[j->nl] = px; j->lw[j->nl] = w; j->lh[j->nl] = h; j->nl++;
             if (w == 1 && h == 1) break; if (!(nx = GpuHalve(px, w, h, &nw, &nh))) break; px = nx; w = nw; h = nh; }
         QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq); j->ms = (float)((t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart);
@@ -233,7 +234,6 @@ static const DWORD *HrPreview(int spr, int row, int *w, int *h)
     free(l);
     i = next; next = (next + 1) % 8; free(kept[i].px);
     kept[i].spr = spr; kept[i].key = key; kept[i].px = HrPaint(&p, c);
-    if (kept[i].px && WpChainPose(spr)) WpChainLinks(kept[i].px, p.lab, *w, *h);   /* (as in the race: the whip drawn as a chain) */
     free(p.px); free(p.lab);
     return kept[i].px; }
 
@@ -249,16 +249,21 @@ static HrRider *HrRiderOf(const RrGpuQuad *q, int *changed)
     return r; }
 /* while a pose is held, the worker gets the poses that usually follow it ready (the in-between sets from it: their pictures and B's) */
 static void HrPrefetch(int cur, const unsigned *c, int bk)   /* (bk: the weapon on the back << 16 - none on a club pose) */
-{   int i, k; for (i = 0; i < g_hrNMid; i++) { HrMid *m = &g_hrMid[i]; int bb = WpClubSprite(m->b) || WpChainPose(m->b) ? 0 : bk; if (m->a != cur) continue;
+{   int i, k; for (i = 0; i < g_hrNMid; i++) { HrMid *m = &g_hrMid[i]; int bb = WpClubSprite(m->b) || WpChainPose(m->b) || !WpRidingPose(m->b) ? 0 : bk; if (m->a != cur) continue;
         for (k = 0; k < m->n; k++) HrMidTex(m, k, HrKey(c, 1000 + i * 4 + k, bk), c, 0, bk);
         HrSpriteTex(m->b, HrKey(c, m->b, bb), c, bb, 0); } }
 
+static volatile LONG g_hrAloneShot;   /* (test switch RR_SHOT_BIKEALONE: the player's bike seen lying - rrddraw.c saves the frame) */
 /* RR_GpuQuad: a rider tile in an HD Rider race - drawn here (1), else the normal way (0) */
 static int HrQuad(const RrGpuQuad *q)
 {   const HrPic *p; GpuTex *tx = NULL; RrGpuQuad q2; unsigned c[HR_PARTS]; int k, wpn, ch, j, bk; HrRider *r; HrMid *m;
     if (q->riderSprite < 0 || q->riderSprite >= HR_SPR || q->objDepth < 0 || !HrOn()) return 0;
     if (q->w != g_hrSpr[q->riderSprite].w || q->h != g_hrSpr[q->riderSprite].h) return 0;   /* (another sprite set than the pictures': LoBob) */
     if (q->objKind == RRO_PLAYER) { static int lg = -1, last = -1, m; if (lg < 0) lg = getenv("RR_WPPOSELOG") != NULL; if (lg && q->riderSprite != last && m++ < 400) { last = q->riderSprite; LOG("hrpose frame %lu spr %d", (unsigned long)g_gpuFrame, q->riderSprite); } }   /* (test switch RR_WPPOSELOG=1) */
+    if (q->riderSprite >= 319 && q->riderSprite <= 322) { static int lg = -1, m; int pl = q->objKind == RRO_PLAYER || (q->objFlags & RRQ_MYBIKE);   /* (test switch RR_SHOT_BIKEALONE=1: a bike left lying -
+                                                                    whose colours, and the frame saved: rrddraw.c) */
+        if (lg < 0) lg = getenv("RR_SHOT_BIKEALONE") != NULL;
+        if (lg) { if (m++ < 40) LOG("bikealone frame %lu spr %d kind %d row %d player %d", (unsigned long)g_gpuFrame, q->riderSprite, q->objKind, q->riderRow, pl); if (pl) g_hrAloneShot = 1; } }
     wpn = (q->objKind == RRO_PLAYER && WpClubSprite(q->riderSprite)) ? WpPlayerPic(q->riderSprite) : 0;
     bk = WpBackOf(q) << 16;   /* the weapon on the back (weapons.inc): job / key bits 16.. */
     if (bk) { int a, b2, mir = 0;   /* the tile drawn mirrored (a lean the other way): the weapon painted mirrored on a picture of its own (+ 0x80), so that on the screen it is

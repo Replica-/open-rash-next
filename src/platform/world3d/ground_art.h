@@ -506,6 +506,17 @@ static void C3_CabinArt(RxAssets *ra, const char *hdDir)
 static unsigned *C3G_Waterfall(int W, int H)
 {   unsigned *px = (unsigned *)malloc((size_t)W * H * 4); int x, y;
     if (!px) return NULL;
+    if (W >= 128) {   /* (the fine one, 256 x 1024 - user 2026-12-13 "the waterfall maybe a little bit more hi-res it should be abit more nicer looking": streaks smooth across (sums of sines
+                         of the column's place, not of its number), several widths of them, foam blended in, the ragged sides soft) */
+        for (x = 0; x < W; x++) { double cx = (x + 0.5) / W, ed = cx < 0.5 ? cx : 1 - cx, T = 6.2831853, ph = T * (0.37 * sin(T * cx * 3.0 + 0.7) + cx * 4.0),
+                b0 = 0.62 + 0.14 * sin(T * cx * 7 + 1.3) * sin(T * cx * 3.1 + 0.4) + 0.09 * sin(T * cx * 23 + 2.0) + 0.06 * sin(T * cx * 53 + 0.3) + 0.04 * sin(T * cx * 97);
+            for (y = 0; y < H; y++) { double v = (double)y / H * T, s = b0 + 0.16 * sin(v * 2 + ph) + 0.10 * sin(v * 5 - ph * 1.7) + 0.06 * sin(v * 11 + T * cx * 9) + 0.04 * sin(v * 23 + T * cx * 31),
+                    a = ed * 10 - 0.25 + 0.25 * sin(v * 3 + ph) + 0.1 * sin(v * 7 - ph), fo = (s - 0.78) / 0.14, A; int l;
+                A = (int)((a - 0.25) / 0.35 * 255); if (A < 0) A = 0; if (A > 255) A = 255; A = A * 200 / 255;   /* (see-through: blended, RxTex.alpha) */
+                if (fo < 0) fo = 0; if (fo > 1) fo = 1; if (s < 0) s = 0; if (s > 1) s = 1; l = (int)(s * 255);
+                {   double r = l * 0.62 + 46, g = l * 0.80 + 42, bl = l * 0.72 + 78; r += (250 - r) * fo; g += (252 - g) * fo; bl += (255 - bl) * fo;
+                    px[y * W + x] = (unsigned)A << 24 | (C3G_Px((int)r, (int)g, (int)bl) & 0xffffffu); } } }
+        return px; }
     for (x = 0; x < W; x++) { double cx = (x + 0.5) / W, ed = cx < 0.5 ? cx : 1 - cx, ph = ((x * 7919) % 97) / 97.0 * 6.2832, f1 = 1 + (x * 31) % 4, b0 = 0.70 + 0.22 * sin(x * 1.7) * sin(x * 0.37 + 1.1);
         for (y = 0; y < H; y++) { double v = (double)y / H * 6.2832, s = b0 + 0.22 * sin(v * f1 + ph) + 0.12 * sin(v * (f1 + 3) - ph * 2) + 0.07 * sin(v * 9 + x), a = ed * 10 - 0.2 + 0.3 * sin(v * 2 + ph);
             int l = (int)(s * 255), A = a >= 0.6 ? 255 : a > 0.3 ? 175 : 0;   /* (white foam on the bright streaks, a clear blue-green between them) */
@@ -539,6 +550,8 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         if (!px) px = hdDir[0] ? C3G_LoadPng(p, W, H) : NULL;
         if (!px && kind == 2 && hdDir[0] && (px = C3G_LoadPng(p, 512, 512)) != NULL) H = 512;   /* (a square hedge: FOREST's tall wall of trees) */
         if (!px && tr && hdDir[0] && (px = C3G_LoadPng(p, 512, 512)) != NULL) W = H = 512;   /* (a square tree: SHRUB_TREE, a bush) */
+        if (!kind && px && !strcmp(k_c3Ground[n], "SANDG") && !getenv("RR_OLDSANDG")) { int q; for (q = 0; q < W * H; q++) { unsigned v = px[q]; double L = ((v & 255) * 0.3 + ((v >> 8) & 255) * 0.59 + ((v >> 16) & 255) * 0.11) / 255.0; int r = (int)(L * 1.28 * 255), g = (int)(L * 1.16 * 255), b = (int)(L * 0.62 * 255);
+                if (r > 255) r = 255; if (g > 255) g = 255; px[q] = (v & 0xff000000u) | (unsigned)r | (unsigned)g << 8 | (unsigned)b << 16; } }   /* (SANDG: straw yellow - the dying grass strip, user 2026-12-13 "make it like yellow"; RR_OLDSANDG=1 its own gold) */
         if (kind && !px) continue;   /* (no tree / hedge) */
         if (!kind && !px && hdDir[0] && !strcmp(k_c3Ground[n], "SEACLIFF")) { _snprintf(p, sizeof p - 1, "%s\\ground\\CLIFF.png", hdDir); p[sizeof p - 1] = 0; px = C3G_LoadPng(p, W, H); }   /* (no SEACLIFF.png: CLIFF's rock) */
         if (!kind && !px && !strcmp(k_c3Ground[n], "WATER") && (px = C3G_Water(64)) != NULL) W = H = 64;
@@ -596,6 +609,11 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         _snprintf(p, sizeof p - 1, "%s\\ground\\SANDCASTLE.png", hdDir); p[sizeof p - 1] = 0;
         if (hdDir[0] && ra->ntex < 8192 && (castlePx = C3G_LoadPng(p, 512, 512)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
             strcpy(x->name, "SCASTLE"); x->w = x->h = 512; x->gen = castlePx; x->gpu = -1; x->key = 1; ra->castleTex = ++ra->ntex; } }
+    {   static unsigned *basaltPx; ra->basaltTex = 0; free(basaltPx); basaltPx = NULL;   /* the sea's black rocks (user note 2026-12-14 Pacific Highway 4190 "can you make the black rock textured please
+                                                                                       with fooocus"): course3d.h C3_RockFloor */
+        _snprintf(p, sizeof p - 1, "%s\\ground\\BASALT.png", hdDir); p[sizeof p - 1] = 0;
+        if (hdDir[0] && ra->ntex < 8192 && (basaltPx = C3G_LoadPng(p, 512, 512)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
+            strcpy(x->name, "BASALT"); x->w = x->h = 512; x->gen = basaltPx; x->gpu = -1; ra->basaltTex = ++ra->ntex; } }
     ra->road0 = ra->ntex; ra->nroad = 0;   /* (after GREEN SHRUB's hedge) */
     for (n = 0; n < C3_NROAD && ra->ntex < 8192; n++) { RxTex *x; unsigned *px; int W = 512, H = 512;   /* (the road surfaces: in order - their codes are their places) */
         free(g_c3RoadPx[n]); g_c3RoadPx[n] = NULL;
@@ -612,8 +630,8 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         static const char *const nm[3] = { "t5\\CLIFF6A", "t5\\CLIFFMA", "t2\\ground\\CLIFF" }; static unsigned *lvPx[3], *tallPx[3]; int lv;
         for (lv = 0; lv < 6; lv++) g_c3CliffLvTex[lv] = g_c3CliffLvTall[lv] = 0;
         g_c3FallTex = 0;
-        if (g_c3GroundTrack == 5 && ra->ntex < 8192) { static unsigned *fallPx; unsigned *px = C3G_Waterfall(64, 256); RxTex *t;   /* (the waterfalls' water: course3d.h C3_Waterfalls) */
-            if (px) { free(fallPx); fallPx = px; t = &ra->tex[ra->ntex]; memset(t, 0, sizeof *t); _snprintf(t->name, sizeof t->name, "WFALL"); t->w = 64; t->h = 256; t->gen = px; t->gpu = -1; t->key = 1; g_c3FallTex = ++ra->ntex; } }
+        if (g_c3GroundTrack == 5 && ra->ntex < 8192) { static unsigned *fallPx; int fw = getenv("RR_OLDFALL") ? 64 : 256, fh = fw * 4; unsigned *px = C3G_Waterfall(fw, fh); RxTex *t;   /* (the waterfalls' water: course3d.h C3_Waterfalls) */
+            if (px) { free(fallPx); fallPx = px; t = &ra->tex[ra->ntex]; memset(t, 0, sizeof *t); _snprintf(t->name, sizeof t->name, "WFALL"); t->w = fw; t->h = fh; t->gen = px; t->gpu = -1; t->key = 1; if (fw > 64) t->alpha = 200;   /* (a little see-through, blended: user 2026-12-13 "make the waterfall abit transparent") */ g_c3FallTex = ++ra->ntex; } }
         for (lv = 0; lv < 3 && hdDir[0] && g_c3GroundTrack == 5 && ra->ntex + 2 < 8192; lv++) { unsigned *src, *px, *tp; int x, y, sw = 256; RxTex *t;
             _snprintf(p, sizeof p - 1, "%s\\%s.png", hdDir, nm[lv]); p[sizeof p - 1] = 0;
             if (!(src = C3G_LoadPng(p, 256, 512)) && (src = C3G_LoadPng(p, 512, 512)) != NULL) sw = 512;   /* (level 5: the Sierra's granite, square) */
