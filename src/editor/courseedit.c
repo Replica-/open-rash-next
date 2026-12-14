@@ -5224,6 +5224,42 @@ static void SamplePchNotes21(const char *path)
     LOG("pchnotes21: SANDGRASS left 4118..4162, SCREE right 4166..4203, %d far right objects at 4340..4348 to the left, beach 4320..4370", mv);
     Redraw(); g_dirty = 1;
     if (path) LOG("pchnotes21: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the Sierra, game notes 2026-12-15 00:29 .. 00:34 (CE_SIERRANOTES6 = the path to save to): (1) 501, fork 1's road B ("put some houses on the right here or fill it up"): B's
+   right side where its first band is plain CONCRETE - forest buildings from the verge's edge out (A's left's kind there, else the mix), the band a front LAWN; (2) 961 ("the right
+   hand side should be texture grass, it just looks green"): 955 .. 1011's right bands P0 -> P1 and P1 -> P2 as 1012's (the meadow's pictures); (3) 1059 ("there's a gap
+   on the far right"): not done (see below); (4) 1386 / 1449 ("bring the terrain closer to the road",
+   "way too much space on the left and right of the road"): 1380 .. 1600, each side whose first band is CONCRETE - that band 100 wide, P0 .. P2 brought in with it (the lake's
+   railing, the water, the bushes, the walls) */
+static void SampleSierraNotes6(const char *path)
+{   const unsigned short CONC = (unsigned short)(RRC_BAND | RRC_GEN | C3_GCONCRETE), LAWN = (unsigned short)(RRC_BAND | RRC_GEN | C3_GLAWN), FOR = (unsigned short)(RRC_BAND | RRC_GEN | 0);   /* (REDWOOD: standing trees - FOREST's wall stood up as a block on the crest) */
+    int k, sd, nh = 0, ng = 0, nf = 0, nn = 0, h0 = -1, h1 = -1;
+    if (!g_ra.ext || g_c.n < 1700 || g_ra.next < 1700) { LOG("sierranotes6: no course"); return; }
+    g_noRedraw = 1; TerrBegin();
+    for (k = 386; k <= 769; k++) { RrcExtra *x = &g_ra.ext[k]; const RoadSection *s = &g_c.piece[k].halfB; int fa;
+        if (g_c.piece[k].layout != 2 || x->band[1][1][0] != CONC || C3_SideKind(&g_ra, s, k, 1, 1) != SEC_PROFILE) continue;
+        fa = FacIsCabin(g_ra.ext[k].fac[0][0]) >= 0 ? g_ra.ext[k].fac[0][0] : (int)(RRC_BAND | RRC_GEN | (C3_CABGEN + C3_CAB_MIX));
+        if (!x->bldCode[1][1] || x->bldCode[1][1] == 0xff) { int c = FacDonorCode(k); x->bldCode[1][1] = (unsigned char)(c < 0 ? 0xff : c); }
+        x->bld[1][1] = (unsigned char)CellBld(1); x->fac[1][1] = (unsigned short)fa; x->facSet[1][1] = 0;
+        x->band[1][1][0] = LAWN; x->bandSet[1][1][0] = 0;
+        if (h0 < 0) h0 = k; h1 = k; nh++; BlockSync(k); }
+    for (k = 955; k <= 1011; k++) { RrcExtra *x = &g_ra.ext[k], *d = &g_ra.ext[1012]; int b;
+        if (g_c.piece[k].layout == 2) continue;
+        for (b = 1; b < 3; b++) { x->band[0][1][b] = d->band[0][1][b]; x->bandSet[0][1][b] = d->bandSet[0][1][b]; }
+        ng++; BlockSync(k); }
+    (void)FOR;   /* ((3) not done: FOREST / REDWOOD past P2 stood up as a wall of trunks over the meadow, its crest repainted or 1140 .. 1175 repainted left the grey patch as it was) */
+    for (k = 1380; k <= 1600; k++) { int ch = 0;
+        if (g_c.piece[k].layout == 2) continue;
+        for (sd = 0; sd < 2; sd++) { double o1, o2, d; int v;
+            if (g_ra.ext[k].band[0][sd][0] != CONC || C3_SideKind(&g_ra, &g_c.piece[k].halfA, k, 0, sd) != SEC_PROFILE) continue;
+            o1 = VtxOut(k, sd, 1); o2 = VtxOut(k, sd, 2); d = (o2 - o1) - 100; if (d < 20) continue;
+            if (!ch) { TerrRec(k); ch = 1; }
+            for (v = 2; v <= 4; v++) VtxOutSet(k, sd, v, VtxOut(k, sd, v) - d);
+            nn++; }
+        if (ch) BlockSync(k); }
+    TerrEnd(); g_noRedraw = 0;
+    LOG("sierranotes6: B right houses %d pieces (%d..%d), meadow right %d, crest green %d, sides narrowed %d", nh, h0, h1, ng, nf, nn);
+    Redraw(); g_dirty = 1;
+    if (path) LOG("sierranotes6: saved as %s: %d", path, SaveRrcTo(path)); }
 /* the course's forks both ways (CE_FORKTWOWAY=<path to save to>; ForkTwoWay): every split piece whose halves are the road's lanes divided (A none our way, B none
    oncoming) - each road's lane grid centred on it */
 static void ForkTwoWayAll(const char *path)
@@ -6635,6 +6671,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PCHNOTES13") && g_open) SamplePchNotes13(getenv("CE_PCHNOTES13"));   /* (Pacific Highway: grass between the forks' roads) */
     if (getenv("CE_COPYBRIGHT") && g_open) CopyBRight(getenv("CE_COPYBRIGHT"));
     if (getenv("CE_BEACHBUSY") && g_open) BeachBusy(getenv("CE_BEACHBUSY"));
+    if (getenv("CE_SIERRANOTES6") && g_open) SampleSierraNotes6(getenv("CE_SIERRANOTES6"));   /* (the Sierra: notes of 2026-12-15 00:29 .. 00:34) */
     if (getenv("CE_PCHNOTES21") && g_open) SamplePchNotes21(getenv("CE_PCHNOTES21"));   /* (Pacific Highway: notes of 2026-12-13 13:04 .. 13:05) */   /* (a stretch's plain sand on the right made beach) */
     if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
     if (getenv("CE_PCHNOTES12") && g_open) SamplePchNotes12(getenv("CE_PCHNOTES12"));   /* (Pacific Highway: the hill in at 1274..1399, fork B's right at the sea - editor notes 2026-12-07) */
