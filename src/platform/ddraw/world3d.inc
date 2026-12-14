@@ -772,10 +772,23 @@ static int W3SoilAt(float x, float z, int kc, float *col)   /* 1: (x, z) is on s
         if (neg && pos) continue;
         col[0] = T->col[0]; col[1] = T->col[1]; col[2] = T->col[2]; return 1; }
     return 0; }
+/* the Sierra's forest floor (REDWOOD, REDWOOD DUFF, RAIL FENCE grounds) grows tufts too: in the floor's own colour, about two in five green (user notes 2026-12-15 at 514 "can you put
+   some tuffs for the lawns please ... make the tuffs match the terrain colour and mix green tuffs into it", 1651 "random tuffs of grass ... all throughout the trees", 2472 "mix it with
+   red and green tuffs on this terrain"); W3GrTri.dry 3.  RR_OLDSIERRATUFTS=1 as before */
+static int W3SierraTufts(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDSIERRATUFTS") != NULL; return !old && g_w3hdTrack == 2; }
+static int W3SnowPiece(int k)   /* the Sierra: piece k has snow (SNOW ground) on a side - its tufts frosted */
+{   int h, s;
+    for (h = 0; h < 2; h++) for (s = 0; s < 2; s++) if (C3_ExtSideHas(&g_w3a, k, h, s, 28)) return 1;
+    return 0; }
+static int W3DuffMix(int t)
+{   if (!W3SierraTufts() || t < 0 || g_w3a.nground <= C3_GFENCE) return 0;
+    return t == g_w3a.ground0 || t == g_w3a.ground0 + C3_GDUFF || t == g_w3a.ground0 + C3_GFENCE
+        || (t == g_w3a.ground0 + C3_GFOREST && !getenv("RR_OLDFORESTTUFT")); }   /* (FOREST's floor among its firs too - user note 2026-12-15 at 1725 "where the trees are can you random tuffs that
+                                                                                   match the tree colour here, not alot") */
 static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp)
 {   int i;
     for (i = 0; i + 2 < cc->nv; i += 3) {
-        const C3Vert *A = &cc->v[i], *B = &cc->v[i + 1], *C = &cc->v[i + 2]; float u[3], v[3], n[3], l; int t = (int)A->tex, green,
+        const C3Vert *A = &cc->v[i], *B = &cc->v[i + 1], *C = &cc->v[i + 2]; float u[3], v[3], n[3], l; int t = (int)A->tex, green, mix = 0,
             dry = (A->rgba >> 24) == 0xef && (B->rgba >> 24) == 0xef && (C->rgba >> 24) == 0xef;   /* (dirt, course3d.h C3_TexDirt: sparse dry scrub) */
         if (A->ox != 0 || A->oy != 0 || B->ox != 0 || B->oy != 0 || (!dry && (((A->rgba >> 24) != 0xff && (A->rgba >> 24) != (C3_GROUNDA >> 24)) || ((B->rgba >> 24) != 0xff && (B->rgba >> 24) != (C3_GROUNDA >> 24)) || ((C->rgba >> 24) != 0xff && (C->rgba >> 24) != (C3_GROUNDA >> 24))))) continue;
         u[0] = B->x - A->x; u[1] = B->y - A->y; u[2] = B->z - A->z; v[0] = C->x - A->x; v[1] = C->y - A->y; v[2] = C->z - A->z;
@@ -803,12 +816,20 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
                 if (getenv("RR_GRASSLOG") && n2) LOG("grasslog: %.8s avg %.0f %.0f %.0f green %d mowed %d", x->name, r / n2, g / n2, b / n2, g_w3texGreen[t], C3_TexMowed(&g_w3a, t));   /* (test switch RR_GRASSLOG=1: each ground picture's grass test) */
                 if (g_w3texGreen[t] == 1 && g_w3grPx) g_w3grPx[t] = W3GrBlur(rgba, x->w, x->h); else free(rgba); }
             green = g_w3texGreen ? g_w3texGreen[t] == 1 : 0;
-            if (green && C3_TexMowed(&g_w3a, t)) green = 0; }   /* (mowed grass: course3d.h C3_TexMowed) */
+            if (green && C3_TexMowed(&g_w3a, t) && !W3SierraTufts()) green = 0;   /* (mowed grass: course3d.h C3_TexMowed - on the Sierra tufts all the same: user note 2026-12-15 at 865
+                                                                                     "make sure theres tuffs on this grass") */
+            if (!green && W3DuffMix(t)) { green = 1; mix = 1; }
+            if (g_w3hdTrack == 3 && t == g_w3a.ground0 + C3_GSANDGRASS && C3_Marsh(cc->vpiece ? cc->vpiece[i] : 0)) { green = 1; mix = 2; } }   /* (the Peninsula's marsh islands - course3d.h
+                                                                                     C3_MarshIslands: thick tall tufts out of the water) */
         if (!green) { if (arr == &g_w3gr && t >= 0 && t < g_w3a.ntex) W3SoilAdd(A, B, C, t, cc->vpiece ? cc->vpiece[i] : 0); continue; }
         {   W3GrTri TT, *T = &TT; int pc = cc->vpiece ? cc->vpiece[i] : 0; const C3Frame *F;
             T->a[0] = A->x; T->a[1] = A->y; T->a[2] = A->z; T->b[0] = B->x; T->b[1] = B->y; T->b[2] = B->z; T->c[0] = C->x; T->c[1] = C->y; T->c[2] = C->z;
             T->ua = A->u; T->va = A->v; T->ub = B->u; T->vb = B->v; T->uc = C->u; T->vc = C->v; T->piece = pc;
             T->area = l * 0.5f; T->tex = (t >= 0 && t < g_w3a.ntex && g_w3grPx && g_w3grPx[t]) ? t : -1; T->rgba = A->rgba; T->dry = dry ? (t >= 0 && t < g_w3a.ntex && !_stricmp(g_w3a.tex[t].name, "SANDG") ? 2 : 1) : 0; if (dry) { T->tex = -1; T->rgba = T->dry == 2 ? 0xff48a8c8u : 0xff527e9au; }   /* (2: SANDG - dying grass, yellow tufts thick on it: user 2026-12-13 "yellow but with tuff yellow grass please like the grass is dying") */
+            if (mix == 2) { T->dry = 5; T->tex = -1; T->rgba = 0xff48a85au; mix = 0; }   /* (marsh: lush green, W3GrSpots varies it) */
+            if (mix) { T->dry = 3; T->tex = -1; T->rgba = g_w3texAvg && (g_w3texAvg[t] >> 24) ? g_w3texAvg[t] : 0xff3a5a8au;
+                if (t == g_w3a.ground0 + C3_GFOREST) T->rgba = 0xff2e4426u;   /* (under the firs: their dark green) */
+                if (getenv("RR_GRASSLOG")) { static int nm; if (++nm % 1000 == 1) LOG("grasslog: forest-floor triangle %d (tex %d)", nm, t); } }   /* (the Sierra's forest floor: its colour, some green - W3GrSpots) */
             F = g_w3c.frame ? &g_w3c.frame[pc < 0 ? 0 : pc >= g_w3c.n ? g_w3c.n - 1 : pc] : NULL;   /* (how far from the road's centre line: tufts thicker near it) */
             T->fx = F ? (float)F->x : 0; T->fz = F ? (float)F->z : 0; T->fc = F ? (float)cos(F->heading) : 0; T->fs = F ? (float)sin(F->heading) : 0;
             {   const RoadSection *rs = &cc->piece[pc < 0 ? 0 : pc >= cc->n ? cc->n - 1 : pc].halfA; T->eL = (float)rs->edgeL; T->eR = (float)rs->edgeR; }   /* (its piece's road edges: the strip beside them, W3Grass) */
@@ -862,7 +883,7 @@ static int W3GrSpots(int set, int i, const W3GrTri *T, float lowF, float share, 
     if (fabsf(det) < 1e-3f) return 0; idet = 1 / det;
     {   float l0 = (T->a[0] - T->fx) * T->fc - (T->a[2] - T->fz) * T->fs, l1 = (T->b[0] - T->fx) * T->fc - (T->b[2] - T->fz) * T->fs, l2 = (T->c[0] - T->fx) * T->fc - (T->c[2] - T->fz) * T->fs;
         latMin = (l0 > 0) == (l1 > 0) && (l1 > 0) == (l2 > 0) ? fminf(fabsf(l0), fminf(fabsf(l1), fabsf(l2))) : 0; }   /* (its corner nearest the road: the most it holds) */
-    dryF = T->dry == 2 ? (T->lat < 520 ? 0 : 0.42f) : T->dry ? (T->lat < 1100 || !g_vid.ground ? 0 : 0.15f) : T->tex >= 0 && !_stricmp(g_w3a.tex[T->tex].name, "SANDG") ? 0.5f : 1;   /* (SANDG, dying grass: half the tufts - user 2026-12-13 "should be half of what it is normally") */   /* (dirt: sparse dry scrub, none on the verge; Ground detail off: none) */
+    dryF = T->dry == 5 ? 2.2f : T->dry == 3 ? 0.55f : T->dry == 2 ? (T->lat < 520 ? 0 : 0.42f) : T->dry ? (T->lat < 1100 || !g_vid.ground ? 0 : 0.15f) : T->tex >= 0 && !_stricmp(g_w3a.tex[T->tex].name, "SANDG") ? 0.5f : 1;   /* (SANDG, dying grass: half the tufts - user 2026-12-13 "should be half of what it is normally") */   /* (dirt: sparse dry scrub, none on the verge; Ground detail off: none) */
     densMax = W3GrSide(latMin) * dryF * lowF * share;
     if (!T->dry && latMin < fmaxf(fabsf(T->eL), fabsf(T->eR)) + g_grStripW && densMax < dryF * g_grStrip * lowF) densMax = dryF * g_grStrip * lowF;   /* (it reaches the strip by the road) */
     if (densMax <= 0) return 0;
@@ -896,9 +917,21 @@ static int W3GrSpots(int set, int i, const W3GrTri *T, float lowF, float share, 
                 col = g_w3grPx[T->tex][ty * x->w + tx]; if (!(col >> 24)) col = 0xff468c3cu;   /* (a see-through patch: a plain green) */
                 r = (col & 255) / 255.0f * (T->rgba & 255) / 255.0f; g = ((col >> 8) & 255) / 255.0f * ((T->rgba >> 8) & 255) / 255.0f; b = ((col >> 16) & 255) / 255.0f * ((T->rgba >> 16) & 255) / 255.0f; }
             else { r = (T->rgba & 255) / 255.0f; g = ((T->rgba >> 8) & 255) / 255.0f; b = ((T->rgba >> 16) & 255) / 255.0f; }
+            if (T->dry == 3) {   /* (the Sierra's forest floor: its own rust colour a little brighter, two in five a green one) */
+                if ((h >> 5) % 100 < 40) { float gv = ((h >> 12) % 40) / 100.0f;
+                    if (getenv("RR_OLDDUFFGREEN")) { r = 0.22f + gv * 0.25f; g = 0.40f + gv * 0.35f; b = 0.14f + gv * 0.15f; }
+                    else { r = 0.12f + gv * 0.10f; g = 0.22f + gv * 0.14f; b = 0.16f + gv * 0.10f; } }   /* (the firs' dark green tops - user note 2026-12-15 at 212) */
+                else if (getenv("RR_OLDDUFFRUST")) { r = fminf(1, r * 1.25f); g = fminf(1, g * 1.12f); b = fminf(1, b * 1.0f); }
+                else { r *= 0.62f; g *= 0.60f; b *= 0.62f; } }   /* (the rust ones darker than the ground, not brighter - user 2026-12-15 "darken the orange tuffs please they look abit off") */
+            if (T->dry == 5) { float v = 0.78f + ((h >> 13) % 40) / 100.0f; r *= v; g *= v * (0.95f + ((h >> 17) % 10) / 100.0f); b *= v; }   /* (marsh tufts: lighter and darker greens) */
+            if (W3SierraTufts() && W3SnowPiece(T->piece) && (h >> 9) % 100 < 70) {   /* (the snowy pieces: frosted tufts - user note 2026-12-15 at 4026) */
+                float f = 0.45f + ((h >> 14) % 30) / 100.0f; r += (0.90f - r) * f; g += (0.93f - g) * f; b += (0.97f - b) * f; }
             if (n == cap) { W3GrSp *ns = (W3GrSp *)realloc(sp, sizeof(W3GrSp) * (cap = cap ? cap * 2 : 16)); if (!ns) { cap = n; continue; } sp = ns; }
             {   W3GrSp *o = &sp[n++]; o->x = p[0]; o->y = p[1]; o->z = p[2]; o->th = th; o->dens = dens;
                 o->sz = (20.0f + (h >> 7) % 16) * g_grSize; o->htf = 0.55f + ((h >> 11) % 30) / 100.0f; o->flip = h & 1;
+                if (T->dry == 5) { o->sz *= 0.75f; o->htf *= 1.6f; }   /* (marsh: slim reedy clumps) */
+                if (W3SierraTufts() && !T->dry && T->tex >= 0 && C3_TexMowed(&g_w3a, T->tex) && !getenv("RR_OLDLAWNTUFT")) { o->sz *= 0.72f; o->htf *= 0.62f; }   /* (the Sierra's lawns: lower,
+                                                                                     slimmer tufts - user note 2026-12-15 at 543 "way too big ... slightly slimmer") */
                 o->rgba = W3Rgba(r * 1.12f * sh, g * 1.12f * sh, b * 1.12f * sh, 237.0f / 255.0f); } } }   /* (the blade picture's mid grey brought back to the ground's brightness; vertex alpha 237: render3d.h - drawn behind the rails in front of them) */
     g_grSp[set][i] = sp; g_grSpN[set][i] = n; *out = sp; return n; }
 static void W3GrassInit(void)
@@ -940,7 +973,7 @@ static float W3GrDensMax(W3GrTri *T, float lowF, float share)   /* the most tuft
     if (T->dkey == g_grSpKey) return T->dmax;
     l0 = (T->a[0] - T->fx) * T->fc - (T->a[2] - T->fz) * T->fs; l1 = (T->b[0] - T->fx) * T->fc - (T->b[2] - T->fz) * T->fs; l2 = (T->c[0] - T->fx) * T->fc - (T->c[2] - T->fz) * T->fs;
     latMin = (l0 > 0) == (l1 > 0) && (l1 > 0) == (l2 > 0) ? fminf(fabsf(l0), fminf(fabsf(l1), fabsf(l2))) : 0;
-    dryF = T->dry == 2 ? (T->lat < 520 ? 0 : 0.42f) : T->dry ? (T->lat < 1100 || !g_vid.ground ? 0 : 0.15f) : T->tex >= 0 && !_stricmp(g_w3a.tex[T->tex].name, "SANDG") ? 0.5f : 1;   /* (2: dying grass, SANDG) */   /* (dirt: sparse dry scrub, none on the verge; Ground detail off: none) */
+    dryF = T->dry == 5 ? 2.2f : T->dry == 3 ? 0.55f : T->dry == 2 ? (T->lat < 520 ? 0 : 0.42f) : T->dry ? (T->lat < 1100 || !g_vid.ground ? 0 : 0.15f) : T->tex >= 0 && !_stricmp(g_w3a.tex[T->tex].name, "SANDG") ? 0.5f : 1;   /* (2: dying grass, SANDG) */   /* (dirt: sparse dry scrub, none on the verge; Ground detail off: none) */
     dm = W3GrSide(latMin) * dryF * lowF * share;
     if (!T->dry && latMin < fmaxf(fabsf(T->eL), fabsf(T->eR)) + g_grStripW && dm < dryF * g_grStrip * lowF) dm = dryF * g_grStrip * lowF;   /* (it reaches the strip by the road) */
     T->dmax = dm; T->dkey = g_grSpKey; return dm; }
@@ -958,7 +991,7 @@ static void W3GrBake(void)   /* every tuft of the course worked out (W3GrSpots, 
         if (nt + ns > cap) { int nc = (nt + ns) * 2 + 4096; W3GrSp *x = (W3GrSp *)realloc(tmp, sizeof(W3GrSp) * nc); int *y = (int *)realloc(cid, sizeof(int) * nc);
             if (x) tmp = x; if (y) cid = y; if (!x || !y) { W3GrSpFree(0, i); break; } cap = nc; }
         for (q = 0; q < ns; q++) { W3GrSp P = S[q]; int pc = T->piece < 0 ? 0 : T->piece >= g_w3c.n ? g_w3c.n - 1 : T->piece;
-            if (T->dry) P.flip |= 2;   /* (dry scrub: drawn lower, W3Grass) */
+            if (T->dry && T->dry != 3 && T->dry != 5) P.flip |= 2;   /* (dry scrub: drawn lower, W3Grass; the Sierra floor's mix full size) */
             tmp[nt] = P; cid[nt] = 2 * pc + ((P.x - T->fx) * T->fc - (P.z - T->fz) * T->fs > 0); nt++; }
         W3GrSpFree(0, i); }
     g_grCkN = 2 * g_w3c.n;
@@ -1936,11 +1969,14 @@ __declspec(dllexport) int __stdcall RR_CliffLimits(unsigned pos, int lat, int *l
 /* solid things (user, 2026-11-24 "if i ride into obstacles defined in the redwood sprites i should get smacked off the bike as per like a normal obstacle"): REDWOOD's
    trunks, boulders and stumps, a RAIL FENCE's posts and rails (course3d.h C3_Obst, carriageway A) - RR_ObstacleAt: 1 = the bike at pos / lat is in one */
 static struct { double q, u, r; } g_w3bo[96 * 4]; static int g_w3nbo;   /* (this frame's fallen boulders, solid - W3Boulders below, RR_ObstacleAt) */
+static volatile int g_w3snowPuff;   /* (the player rode into snow: W3Splash throws it up at the bike, next frame) */
 static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's tables: the whole course's - the fences, posts - or the live stretch's - the trees, boulders) */
 {   int k = (int)(pos >> 8), q, i; double kp = pos / 256.0;
     if (!c->nob || c->obN < c->n) return 0;
-    for (q = k - 1; q <= k + 1; q++) if (q >= 0 && q < c->n) for (i = 0; i < c->nob[q]; i++) { const float *e = c->ob[q][i]; double da = (e[0] - kp) * c->L, dl = e[1] - lat, r = e[2] + 45;
-        if (da * da + dl * dl < r * r) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL; if (lg) LOG("obstacle: the bike at %.2f x %d hit piece %.2f x %.0f r %.0f", kp, lat, e[0], e[1], e[2]); return 1; } }   /* (test switch RR_OBSTLOG=1) */
+    for (q = k - 1; q <= k + 1; q++) if (q >= 0 && q < c->n) for (i = 0; i < c->nob[q]; i++) { const float *e = c->ob[q][i]; int snow = e[2] >= C3_OBSNOW; double da = (e[0] - kp) * c->L, dl = e[1] - lat, r = e[2] - (snow ? C3_OBSNOW : 0) + 45;
+        if (da * da + dl * dl < r * r) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL; if (lg) LOG("obstacle: the bike at %.2f x %d hit piece %.2f x %.0f r %.0f%s", kp, lat, e[0], e[1], r - 45, snow ? " (snow)" : "");
+            if (snow) g_w3snowPuff = 1;   /* (a snowman, a drift: a burst of snow - W3Splash; user note 2026-12-15 Sierra 3577 "if someone rides into a snowman or a mound snow mist occurs") */
+            return 1; } }   /* (test switch RR_OBSTLOG=1) */
     return 0; }
 static void W3ObstDumpLive(void)   /* (test switch RR_OBSTDUMP=<k0>[,<k1>]: the live stretch's solid things on those pieces, each piece once) */
 {   static int k0 = -2, k1, done; const char *e; int k, i;
@@ -3179,6 +3215,12 @@ static void W3Splash(const R3Frame *f, double vp, int w)
         W3Unproj(f, fx, fy, sp->dObj > 30 ? sp->dObj : 30, foot);   /* the tyres on the ground */
         if (sp->kind == RRO_PLAYER) W3Brake(sp->id, vp + sp->objDepth - 1.0, WxSeconds());   /* (the player's speed: tracked here - its brake light is the game's own, W3PlayerBrake, so W3Brake never saw
                                                                        it and the player's tyres threw nothing up; user, 2026-12-05 "when riding on sand or dirt terrain make sure that particles spit up") */
+        if (sp->kind == RRO_PLAYER && g_w3snowPuff) { int z; g_w3snowPuff = 0;   /* a burst of snow off a snowman / drift the player rode into: a white cloud, hanging, and lumps thrown up */
+            for (z = 0; z < 60 && g_blN < BL_N; z++) { W3Drop *d = &g_bl[g_blN++]; float a = GfRnd(&s) * 6.2832f, sp2 = 60 + 260 * GfRnd(&s), big = z < 26;
+                d->p[0] = foot[0] + cosf(a) * 20; d->p[1] = foot[1] + 20 + 60 * GfRnd(&s); d->p[2] = foot[2] + sinf(a) * 20;
+                d->v[0] = cosf(a) * sp2 * (big ? 0.4f : 1); d->v[2] = sinf(a) * sp2 * (big ? 0.4f : 1); d->v[1] = big ? 60 + 140 * GfRnd(&s) : 220 + 380 * GfRnd(&s);
+                d->water = big ? 4 : 2; d->size = big ? 26 + 30 * GfRnd(&s) : 3 + 5 * GfRnd(&s); d->max = d->life = big ? 1.0f + 0.8f * GfRnd(&s) : 0.5f + 0.4f * GfRnd(&s);
+                d->col[0] = d->col[1] = 0.93f + 0.05f * GfRnd(&s); d->col[2] = 0.98f; } }
         v = W3Speed(sp->id); pd = getenv("RR_W3SPLASHALL") ? 1.0f : f->puddles > 0 ? W3PuddleAt(foot[0], foot[2], f->puddles) : 0;   /* (test switch RR_W3SPLASHALL=1: every tyre in a puddle) */
 if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % atoi(getenv("RR_W3LOGL")) == 0) { float cc[3]; int g2 = W3GroundAt(foot[0], foot[2], cc); LOG("w3splash v %.1f puddle %.2f at %.0f,%.0f drops %d ground %d spray %d dObj %d", v, pd, foot[0], foot[2], g_blN, g2, g_vid.spray, (int)sp->dObj); } }
         for (j = 0; j < 32; j++) if (was[j].id == sp->id) { slot = j; break; }

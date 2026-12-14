@@ -211,13 +211,15 @@ static const char r3_hlsl[] =
     "      w1 = wa.rg + wb.rg - 1; h = (wa.b + wb.b) * 0.5; }\n"                                                                                                                         /* each scale twice, moving different ways at about the speed of */
     "    w2 = Wn.Sample(S, p / 820 + t * float2(-0.090, 0.110)).rg + Wn.Sample(S, p / 760 + float2(0.21, 0.83) + t * float2(0.120, 0.070)).rg - 1;\n"                         /* a wave that size - the sum keeps changing shape instead of */
     "    w3 = Wn.Sample(S, p / 280 + t * float2(0.300, -0.220)).rg + Wn.Sample(S, p / 310 + float2(0.55, 0.17) + t * float2(-0.250, -0.330)).rg - 1;\n"                       /* sliding: swells, a cross sea, chop (mipmapped: calm far off) */
-    "    g = w1 * 0.26 + w2 * 0.18 + w3 * 0.11 * saturate(1.3 - i.d / 9000);\n"
-    "    Nw = normalize(float3(-g.x, 1, -g.y)); Rv = reflect(-V, Nw); fr = 0.02 + 0.98 * pow(1 - saturate(dot(Nw, V)), 5);\n"                                                        /* -> normal; Fresnel */
+    "    g = w1 * 0.26 + w2 * 0.18 + w3 * 0.11 * saturate(1.3 - i.d / 9000);\n"    "    Nw = normalize(float3(-g.x, 1, -g.y)); Rv = reflect(-V, Nw); fr = 0.02 + 0.98 * pow(1 - saturate(dot(Nw, V)), 5);\n"                                                        /* -> normal; Fresnel */
     "    sk = lerp(wat.rgb * 0.6 + float3(0.02, 0.05, 0.08), float3(0.16, 0.30, 0.50) * (0.4 + 0.6 * max(max(wat.r, wat.g), wat.b)), saturate(Rv.y * 3));\n"   /* the sky it reflects: a deeper blue than the haze */
     "    { float3 body = lerp(lerp(float3(0.03, 0.19, 0.23), float3(0.02, 0.09, 0.18), saturate(i.d / 25000)),\n"
     "                         lerp(float3(0.20, 0.44, 0.64), float3(0.13, 0.31, 0.55), saturate(i.d / 25000)), saturate(wat.w));\n"   /* (in the sun - wat.w, the glint: clear weather by day - the
                                                                      original's sea blue (SEA128 / WATER128, about 60 122 178); overcast, rain, snow, night: the dark teal - user, 2026-12-06 "the current
                                                                      colour is good for rain otherwise it should be more like the original colour") */                                                                        /* the water's own colour: teal near, navy far */
+    "      { float sl = dot(wat.rgb, float3(0.30, 0.59, 0.11)); body = lerp(body, wat.rgb * float3(0.50, 0.66, 0.80), 0.40) * saturate(0.35 + sl * 1.1); }\n"   /* (the sky's own colour and brightness in it: dark
+                                                                     under a dark sky, warm at dusk - user note 2026-12-15 Sierra 1458 "the water should ideally match the sky colour as much as possible,
+                                                                     so when its dark the water is dark etc.") */
     "      body += float3(0.02, 0.10, 0.09) * saturate(h * 1.4 - 0.4) * saturate(1 - V.y);\n"                                                                                     /* light through the crests */
     "      c.rgb = lerp(body, sk, min(fr * 0.9, 0.4)); }\n"                                                                                                                        /* Fresnel, capped: never a mirror (user: "a little bit less shiny") */
     "    L = normalize(float3(-V.x, 0.22, -V.z)); sp = min(pow(saturate(dot(Rv, L)), 500) * 0.6, 0.4);\n"                                                                           /* the sun's glints off the bumps, softer */

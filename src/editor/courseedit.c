@@ -5260,6 +5260,107 @@ static void SampleSierraNotes6(const char *path)
     LOG("sierranotes6: B right houses %d pieces (%d..%d), meadow right %d, crest green %d, sides narrowed %d", nh, h0, h1, ng, nf, nn);
     Redraw(); g_dirty = 1;
     if (path) LOG("sierranotes6: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the Sierra, editor notes 2026-12-15 01:12 .. 01:26 and game notes 00:31 (CE_SIERRANOTES7 = the path to save to):
+   (1) 763 / 823 ("the yellow lane should be the middle one", "the yellow lane here is a bit misaligned, it should be the middle of the 4 lanes just before it"): past fork 1's join
+       the four lanes 770 .. 811 all ran one way (laneL 0, no centre line) - now two each way (the centre line in the middle, 500), eased over 812 .. 825 onto the three-lane road's
+       centre line (0 at 826) - lane edges and road edges as they were;
+   (2) 865 ("extend the hill all the way ... p1, p2 should match the height"): the right's hill (P1 +390, P2 +1400, as at 951) on back to 862, eased in over 862 .. 868;
+   (3) 943 ("this plain green should be textured like its neighbouring segments"): right cells P1 .. P3 left unpainted on 939 .. 1029 get the nearest earlier piece's picture;
+   (4) 1059 / 1070 ("a gap on the far right", "raise the height of this valley ... to fill the gap"): the right's P2 in 990 .. 1170 raised to the lower of the highest within 60
+       pieces behind and the highest within 60 ahead (in course heights - the road dips 3700 there and the fields with it), P1 by 0.45 of that, eased over 8 at the ends;
+   (5) 2478 / 2542 ("make the water cover the distance and gap", "make this cliff face"): the lake on the left (P3 water) one level - its lowest, where the shore drops 1800 - the
+       shore's foot (P2) set to it all along (the water had followed the climbing road, 2400 higher at the far end: planes stacked at the horizon); the steep SCREE face is drawn
+       as rock in the game (course3d.h C3_ScreeFace) */
+static void SampleSierraNotes7(const char *path)
+{   int k, n1 = 0, n2 = 0, n3 = 0, n4 = 0, n5 = 0; double mx4 = 0, Hl = 1e30;
+    static double A[8192];
+    if (!g_ra.ext || g_c.n < 2700 || g_ra.next < 2700 || !g_c.frame) { LOG("sierranotes7: no course"); return; }
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = 770; k <= 825; k++) { RoadSection *s = &g_c.piece[k].halfA; double t = k <= 811 ? 0 : (k - 811) / 15.0, C; int lL, lR;   /* (1) */
+        if (g_c.piece[k].layout == 2) continue;
+        t = t * t * (3 - 2 * t); C = 500 * (1 - t);
+        if (C < s->laneEdgeL + 1 || C > s->laneEdgeR - 1) { LOG("sierranotes7: lanes %d centre %.0f outside %d .. %d", k, C, s->laneEdgeL, s->laneEdgeR); continue; }
+        lL = (int)floor((C - s->laneEdgeL) * 256.0 / 250 + 0.5); lR = (int)floor((s->laneEdgeR - C) * 256.0 / 250 + 0.5);
+        TerrRec(k);
+        LOG("sierranotes7: lanes %d off %d -> %.0f, lanes %d/%d -> %d/%d (edges %d %d)", k, s->offset, C, s->laneL, s->laneR, lL, lR, s->laneEdgeL, s->laneEdgeR);
+        s->offset = (int)floor(C + 0.5); s->laneL = lL; s->laneR = lR; s->lanesL = (unsigned char)((unsigned)(lL + 0xff) >> 8); s->lanesR = (unsigned char)((unsigned)(lR + 0xff) >> 8);
+        BlockSync(k); n1++; }
+    for (k = 862; k <= 950; k++) { double w = k < 868 ? (k - 861) / 7.0 : 1, p1, p2, t1, t2, b;   /* (2) */
+        if (g_c.piece[k].layout == 2 || !VtxOk(k, 1, 4)) continue;
+        w = w * w * (3 - 2 * w); b = VtxGet(k, 1, 0); p1 = VtxGet(k, 1, 3) - b; p2 = VtxGet(k, 1, 4) - b; t1 = 390 * w; t2 = 1400 * w;
+        if (p1 >= t1 - 2 && p2 >= t2 - 2) continue;
+        TerrRec(k);
+        if (t1 > p1 + 2) VtxAdd(k, 1, 3, (int)floor(t1 - p1 + 0.5));
+        p2 = VtxGet(k, 1, 4) - VtxGet(k, 1, 0); if (t2 > p2 + 2) VtxAdd(k, 1, 4, (int)floor(t2 - p2 + 0.5));
+        BlockSync(k); n2++; }
+    {   unsigned short dv[5] = { 0 }, ds[5] = { 0 }; int have[5] = { 0 };   /* (3) */
+        for (k = 930; k <= 1029; k++) { RrcExtra *x = &g_ra.ext[k]; int c, ch = 0;
+            if (g_c.piece[k].layout == 2) continue;
+            for (c = 2; c <= 4; c++) { unsigned short *set = NULL, *v = CellVal(x, 0, 1, c, &set);
+                if (!v) continue;
+                if (*v) { dv[c] = *v; ds[c] = set ? *set : 0; have[c] = 1; }
+                else if (have[c]) { *v = dv[c]; if (set) *set = ds[c]; ch = 1; } }
+            if (ch) { BlockSync(k); n3++; } } }
+    {   enum { K0 = 990, K1 = 1170, M = 60 }; int j;   /* (4) */
+        for (k = K0 - M; k <= K1 + M; k++) A[k] = g_c.piece[k].layout != 2 && VtxOk(k, 1, 4) ? g_c.frame[k].y + VtxGet(k, 1, 4) - VtxGet(k, 1, 0) : -1e30;
+        for (k = K0; k <= K1; k++) { double mb = -1e30, ma = -1e30, H, d, w = (double)(k - K0 < K1 - k ? k - K0 : K1 - k) / 8.0;
+            if (A[k] < -1e29) continue;
+            for (j = k - M; j <= k; j++) if (A[j] > mb) mb = A[j];
+            for (j = k; j <= k + M; j++) if (A[j] > ma) ma = A[j];
+            H = mb < ma ? mb : ma; if (w > 1) w = 1; d = (H - A[k]) * w;
+            if (d < 20) continue;
+            TerrRec(k); VtxAdd(k, 1, 3, (int)floor(d * 0.45 + 0.5)); VtxAdd(k, 1, 4, (int)floor(d + 0.5)); BlockSync(k); n4++; if (d > mx4) mx4 = d;
+            if (k % 10 == 0) LOG("sierranotes7: valley %d road %.0f P2 %.0f -> %.0f", k, g_c.frame[k].y, A[k], A[k] + d); } }
+    for (k = 2455; k <= 2610; k++) { const RoadSection *s = &g_c.piece[k].halfA; double a;   /* (5) the lake's level */
+        if (g_c.piece[k].layout == 2 || !(C3_SideCells(&g_ra, s, k, 0, 0, C3_GWATER) & 16) || !VtxOk(k, 0, 4)) continue;
+        a = g_c.frame[k].y + VtxGet(k, 0, 4) - VtxGet(k, 0, 0); if (a < Hl) Hl = a; }
+    if (Hl < 1e29) for (k = 2455; k <= 2610; k++) { const RoadSection *s = &g_c.piece[k].halfA; double cur, want;
+        if (g_c.piece[k].layout == 2 || !(C3_SideCells(&g_ra, s, k, 0, 0, C3_GWATER) & 16) || !VtxOk(k, 0, 4)) continue;
+        cur = VtxGet(k, 0, 4) - VtxGet(k, 0, 0); want = Hl - g_c.frame[k].y;
+        if (fabs(want - cur) < 3) continue;
+        TerrRec(k); VtxAdd(k, 0, 4, (int)floor(want - cur + 0.5)); BlockSync(k); n5++; }
+    TerrEnd(); g_noRedraw = 0;
+    LOG("sierranotes7: lanes %d, hill %d, cells %d, valley %d (most %.0f), lake %d at %.0f", n1, n2, n3, n4, mx4, n5, Hl);
+    Redraw(); g_dirty = 1;
+    if (path) LOG("sierranotes7: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the Peninsula's notes of 2026-12-15 02:31 .. 02:35 (CE_PENNOTES1=<path to save to>): along the left side's sea cliff (P1 SEA CLIFF, 4064 .. 4485) the game's guard rail on the
+   verge (as the GUARD RAIL brush, flush) and P0's scree - its boulders - gravel (note at 4129 "the side props are wrong here on the left, safety rails here please on the left") */
+static void SamplePenNotes1(const char *path)
+{   int k, n = 0, ng = 0;
+    if (!g_ra.ext || g_c.n < 4600 || g_ra.next < 4600) { LOG("pennotes1: no course"); return; }
+    g_noRedraw = 1;
+    for (k = 4064; k <= 4485; k++) { RoadSection *s = &g_c.piece[k].halfA; RrcExtra *x = &g_ra.ext[k]; unsigned short *set = NULL, *v;
+        if (g_c.piece[k].layout == 2 || !C3_ExtSideHas(&g_ra, k, 0, 0, C3_GSEACLIFF) || (s->kindArg[0] != 0 && s->kindArg[0] != 5)) continue;
+        RailSide(k, 0, 0, 1, 1); n++;
+        v = CellVal(x, 0, 0, 1, &set);
+        if (v && (*v & 0xff) == C3_GSCREE && (*v & ~0xffu) == (RRC_BAND | RRC_GEN)) { *v = (unsigned short)(RRC_BAND | RRC_GEN | C3_GGRAVEL); ng++; }
+        BlockSync(k); }
+    g_noRedraw = 0;
+    LOG("pennotes1: guard rails on %d pieces' left, %d P0 scree to gravel", n, ng);
+    Redraw(); g_dirty = 1;
+    if (path) LOG("pennotes1: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the Peninsula's level 3 a marsh (user, 2026-12-15 "for L3 it should be marsh land swamp left and right ... tuffs coming out of dark swampy water. put safety railings on most of
+   the road. try to have some space between the swamp and back to grass again for the houses"; CE_PENMARSH=<path to save to>): 2717 .. 3639 both sides - the verge kept, P0 .. P3
+   grass (SANDGRASS) for the first and last stretch, WATER between (the game draws it as the marsh: course3d.h C3_Marsh), P0 .. P2 60 under the verge's edge there, flat; the
+   game's guard rail on the verge all along the water */
+static void SamplePenMarsh(const char *path)
+{   enum { K0 = 2717, M0 = 2790, M1 = 3560, K1 = 3639 }; int k, side, nw = 0, ng = 0, nr = 0, nh = 0;
+    if (!g_ra.ext || g_c.n < 4600 || g_ra.next < 4600) { LOG("penmarsh: no course"); return; }
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = K0; k <= K1; k++) { RrcExtra *x = &g_ra.ext[k]; int marsh = k >= M0 && k <= M1, ch = 0;
+        if (g_c.piece[k].layout == 2) continue;
+        for (side = 0; side < 2; side++) { int c, v, bl = side == 1 && k >= 3028 && k < 3380 && g_c.piece[k].halfA.laneR == 0;   /* (bl: the riders' right-hand lanes run over
+                                                                    this side's verge and P0 - the track's own split made single road, B not drawn: P0 kept solid, a concrete shoulder at road level, no rail) */
+            unsigned short g = (unsigned short)(RRC_BAND | RRC_GEN | (marsh ? C3_GWATER : C3_GSANDGRASS));
+            if (C3_SideBld(&g_ra, &g_c.piece[k].halfA, k, 0, side)) continue;   /* (the houses' lots: left as they are) */
+            for (c = 1; c <= 4; c++) { unsigned short gg = bl && c == 1 ? (unsigned short)(RRC_BAND | RRC_GEN | C3_GCONCRETE) : g, *set = NULL, *pv = CellVal(x, 0, side, c, &set); if (pv && *pv != gg) { *pv = gg; if (set) *set = 0; ch = 1; if (marsh) nw++; else ng++; } }
+            if (marsh && VtxOk(k, side, 4)) { int moved = 0; for (v = 2; v <= 4; v++) { double want = bl && v == 2 ? 0 : -60, cur = VtxGet(k, side, v) - VtxGet(k, side, 1); if (fabs(cur - want) > 2) { if (!moved) { TerrRec(k); moved = 1; } VtxAdd(k, side, v, (int)floor(want - cur + 0.5)); } } nh += moved; ch |= moved; }
+            if (!bl && (marsh || (k >= M0 - 12 && k <= M1 + 12))) { RoadSection *rs = &g_c.piece[k].halfA; if (rs->kindArg[0] == 0 || rs->kindArg[0] == 5) { RailSide(k, 0, side, 1, 1); nr++; ch = 1; } } }
+        if (ch) BlockSync(k); }
+    TerrEnd(); g_noRedraw = 0;
+    LOG("penmarsh: water %d cells, grass %d cells, heights %d sides, rails %d sides", nw, ng, nh, nr);
+    Redraw(); g_dirty = 1;
+    if (path) LOG("penmarsh: saved as %s: %d", path, SaveRrcTo(path)); }
 /* the course's forks both ways (CE_FORKTWOWAY=<path to save to>; ForkTwoWay): every split piece whose halves are the road's lanes divided (A none our way, B none
    oncoming) - each road's lane grid centred on it */
 static void ForkTwoWayAll(const char *path)
@@ -6672,6 +6773,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_COPYBRIGHT") && g_open) CopyBRight(getenv("CE_COPYBRIGHT"));
     if (getenv("CE_BEACHBUSY") && g_open) BeachBusy(getenv("CE_BEACHBUSY"));
     if (getenv("CE_SIERRANOTES6") && g_open) SampleSierraNotes6(getenv("CE_SIERRANOTES6"));   /* (the Sierra: notes of 2026-12-15 00:29 .. 00:34) */
+    if (getenv("CE_SIERRANOTES7") && g_open) SampleSierraNotes7(getenv("CE_SIERRANOTES7"));
+    if (getenv("CE_PENNOTES1") && g_open) SamplePenNotes1(getenv("CE_PENNOTES1"));
+    if (getenv("CE_PENMARSH") && g_open) SamplePenMarsh(getenv("CE_PENMARSH"));   /* (the Peninsula: level 3 a marsh, 2026-12-15) */
     if (getenv("CE_PCHNOTES21") && g_open) SamplePchNotes21(getenv("CE_PCHNOTES21"));   /* (Pacific Highway: notes of 2026-12-13 13:04 .. 13:05) */   /* (a stretch's plain sand on the right made beach) */
     if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
     if (getenv("CE_PCHNOTES12") && g_open) SamplePchNotes12(getenv("CE_PCHNOTES12"));   /* (Pacific Highway: the hill in at 1274..1399, fork B's right at the sea - editor notes 2026-12-07) */

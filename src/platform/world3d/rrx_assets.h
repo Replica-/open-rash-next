@@ -55,6 +55,9 @@ typedef struct RxAssets {
     int forestTex;                             /* FOREST's blocks: its wall of trees (FOREST_HEDGE.png, tex index + 1; 0 none - course3d.h C3_Shrub) */
     int dholeTex;                              /* DIRT HOLE's walls: a dirt cliff face (DHOLE_HEDGE.png, tex index + 1; 0 none: CLIFF's rock - course3d.h C3_HoleWall) */
     int shrubGTex;                             /* SHRUBG's blocks: SHRUB's hedge in dark green (made at load: ground_art.h C3_GroundArt; tex index + 1; 0 none) */
+    int bollardTex;                            /* a concrete bollard (hd\ground\BOLLARD.png on alpha, Fooocus; else drawn: ground_art.h C3G_Bollard; tex index + 1) - the Sierra's left verge, course3d.h C3_VergeProps */
+    int hedgeSnowTex[4], treeSnowTex[4];       /* the same for grounds 0 .. 3's walls (groundHedge) and trees (groundTree): REDWOOD's giants (tex index + 1; 0 none) */
+    int forestSnowTex, firSnowTex;           /* FOREST's wall and its firs with snow on their tops (made at load from forestTex / groundTree[FOREST]: ground_art.h C3G_Frost; tex index + 1; 0 none) - the Sierra's high road */
     int basaltTex;                             /* the sea's black rocks (hd\ground\BASALT.png, 512 x 512, Fooocus; tex index + 1; 0 none: course3d.h C3_RockFloor flat black) */
     int castleTex;                            /* the beach's sandcastle (hd\ground\SANDCASTLE.png, 512 x 512 on alpha; tex index + 1; 0 none: course3d.h C3_BeachFloor's boxes) */
     int shrubTex;                              /* SHRUB's blocks (ground_art.h): the hedge picture on their sides (tex index + 1; 0 none - course3d.h C3_Shrub) */

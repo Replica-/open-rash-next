@@ -85,6 +85,37 @@ static unsigned *C3G_Concrete(int S)   /* (no CONCRETE.png: poured pavement - pa
         else if (jy < 4 || jx < 3) g += 8;                                         /* (the slab's tooled edge, a little brighter) */
         px[y * S + x] = C3G_Px(g + 2, g + 1, g - 3); }
     return px; }
+static unsigned *C3G_Frost(const unsigned *src, int w, int h)   /* a tree picture (on alpha) with snow on it: thick along the tops of its outline, caught on the
+                                                                    upper faces of the branches (a pixel lighter than the ones under it), the rest a little paler - user note 2026-12-15
+                                                                    Sierra 3053 "the trees here should start to show snow on the tops of them" */
+{   unsigned *px = src && w > 0 && h > 0 ? (unsigned *)malloc((size_t)w * h * 4) : NULL; int x, y, d = h / 90 + 3;
+    if (!px) return NULL;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { unsigned o = src[y * w + x], hs = (unsigned)(x * 73856093u) ^ (unsigned)(y * 19349663u); int r = o & 255, g = (o >> 8) & 255, b = (o >> 16) & 255, j, top = 0;
+        double f, l, lb;
+        if ((o >> 24) < 128) { px[y * w + x] = o; continue; }
+        for (j = 1; j <= d; j++) if (y - j < 0 || (src[(y - j) * w + x] >> 24) < 128) { top = j; break; }
+        l = r * 0.3 + g * 0.59 + b * 0.11; lb = 0;
+        if (y + d < h && (src[(y + d) * w + x] >> 24) >= 128) { unsigned u = src[(y + d) * w + x]; lb = (u & 255) * 0.3 + ((u >> 8) & 255) * 0.59 + ((u >> 16) & 255) * 0.11; }
+        hs ^= hs >> 13; hs *= 2654435761u; hs ^= hs >> 16;
+        f = top ? 0.92 - 0.25 * (top - 1) / d : (l > lb + 18 && (hs & 255) < 40 && y < h * 0.7) ? 0.45 + 0.25 * ((hs >> 8) & 255) / 255.0 : 0;   /* (the tops thick; now and then an upper branch;
+                                                                    the rest as it was - all over it read as grey noise, 2026-12-15) */
+        px[y * w + x] = (o & 0xff000000u) | C3G_Px((int)(r + (236 - r) * f), (int)(g + (240 - g) * f), (int)(b + (246 - b) * f)) & 0x00ffffffu; }
+    return px; }
+static unsigned *C3G_Bollard(void)   /* 64 x 128 on alpha: a round concrete post with a domed top, lit from the left, grainy, two reflective bands, darker at its foot */
+{   unsigned *px = (unsigned *)calloc(64 * 128, sizeof(unsigned)), s = 99991u; int x, y; const double cx = 31.5, R = 19.5, top = 22;
+    if (!px) return NULL;
+    for (y = 0; y < 128; y++) for (x = 0; x < 64; x++) { double nx = (x - cx) / R, hw, l, nz, gr; int in, r, g, b;
+        s = s * 1664525u + 1013904223u; gr = ((s >> 24) % 40 - 20) / 255.0;
+        if (y < top) { double dy = (top - y) / (R * 0.9); hw = dy < 1 ? sqrt(1 - dy * dy) : 0; in = fabs(nx) < hw; nz = in ? sqrt(1 - (nx * nx) / (hw * hw + 1e-9)) * hw : 0;
+            l = 0.55 + 0.35 * (-nx * 0.55 + nz * 0.6) + 0.18 * (1 - dy); }   /* (the dome) */
+        else { in = fabs(nx) < 1 && y < 126; nz = in ? sqrt(1 - nx * nx) : 0; l = 0.50 + 0.42 * (-nx * 0.55 + nz * 0.75); }
+        if (!in) continue;
+        if (l < 0.18) l = 0.18;
+        r = (int)((0.70 + gr) * 255 * l); g = (int)((0.69 + gr) * 255 * l); b = (int)((0.66 + gr) * 255 * l);
+        if ((y >= 34 && y < 41) || (y >= 47 && y < 52)) { r = (int)(250 * l + 30); g = (int)(205 * l + 20); b = (int)(40 * l); }   /* (the reflective bands, amber) */
+        if (y > 112) { double d = (y - 112) / 14.0; r = (int)(r * (1 - 0.45 * d)); g = (int)(g * (1 - 0.48 * d)); b = (int)(b * (1 - 0.5 * d)); }   /* (dirt at its foot) */
+        px[y * 64 + x] = C3G_Px(r, g, b); }
+    return px; }
 static unsigned *C3G_Duff(int S, int fence)   /* (no DUFF.png: a redwood forest floor - rust-brown needle litter, needles in every direction, dark gaps, a few twigs; fence: the editor's
                                                  symbol on it - a split-rail fence) */
 {   unsigned *px = (unsigned *)malloc((size_t)S * S * 4); int x, y, n;
@@ -290,6 +321,11 @@ static void C3G_Cloud(unsigned *px)   /* a bank of cloud seen from above (C3C_CL
 {   int x, y; for (y = 0; y < 128; y++) for (x = 0; x < 128; x++) { double n = C3G_VN(x / 32.0, y / 32.0, 4, 601) * 0.5 + C3G_VN(x / 16.0, y / 16.0, 8, 602) * 0.27 + C3G_VN(x / 8.0, y / 8.0, 16, 603) * 0.15 + C3G_VN(x / 4.0, y / 4.0, 32, 604) * 0.08;
         double th = 0.47 + 0.06 * ((C3G_H((unsigned)x, (unsigned)y, 605) % 100) / 100.0); int v = (int)(196 + 70 * (n - 0.45) * 2.2);
         if (v > 255) v = 255; if (v < 150) v = 150;
+        if (!getenv("RR_OLDCLOUD")) {   /* (softer, see-through: user note 2026-12-15 Sierra 4203 "can you make the fog texture abit less harsh. maybe abit alpha?" - no ragged threshold, the
+                                           edges fade in, at most ~70 % opaque, a narrower grey range; blended (RxTex.alpha: ground_art.h C3_CabinArt); RR_OLDCLOUD=1 as before) */
+            double e = (n - 0.42) / 0.16; int A; if (e < 0) e = 0; if (e > 1) e = 1; e = e * e * (3 - 2 * e);
+            A = e > 0 ? 128 + (int)(52 * e) : 0; v = (int)(222 + 30 * (n - 0.45) * 2.2); if (v > 252) v = 252; if (v < 205) v = 205;
+            px[y * 128 + x] = A ? C3G_Pa(v, v, v + 3, A) : 0; continue; }
         px[y * 128 + x] = n > th ? C3G_Pa(v, v, v + (v < 250 ? 4 : 0), 255) : 0; } }
 static void C3G_Snowman(unsigned *px, int S, int H)   /* a snowman (128 x 192, cut out): three snowballs lit from the upper left, coal eyes and buttons, a carrot nose, a red scarf, stick arms, a top hat */
 {   static const double ball[3][3] = { { 64, 150, 40 }, { 64, 96, 29 }, { 64, 53, 21 } }; int x, y, b, i;
@@ -496,7 +532,7 @@ static void C3_CabinArt(RxAssets *ra, const char *hdDir)
     for (t = 0; t < C3C_NTEX + C3_NCABCODE + 2; t++) { RxTex *x = &ra->tex[ra->ntex++];
         memset(x, 0, sizeof *x);
         if (t < C3C_NTEX) _snprintf(x->name, sizeof x->name, "%s", nm[t]); else _snprintf(x->name, sizeof x->name, "CABTHM%d", t - C3C_NTEX);
-        x->name[8] = 0; x->w = t < C3C_NTEX ? k_c3CabTexW[t] : 128; x->h = t < C3C_NTEX ? k_c3CabTexH[t] : 128; x->gen = g_c3CabPx[t]; x->gpu = -1; x->facade = t == C3C_WINDOW || t == C3C_HWIN; x->key = t == C3C_FERN || t == C3C_PICKET || (t >= C3C_SGN0 && t < C3C_SGNEND) || t == C3C_CLOUD || t == C3C_SNOWMAN;
+        x->name[8] = 0; x->w = t < C3C_NTEX ? k_c3CabTexW[t] : 128; x->h = t < C3C_NTEX ? k_c3CabTexH[t] : 128; x->gen = g_c3CabPx[t]; x->gpu = -1; x->facade = t == C3C_WINDOW || t == C3C_HWIN; x->key = t == C3C_FERN || t == C3C_PICKET || (t >= C3C_SGN0 && t < C3C_SGNEND) || t == C3C_CLOUD || t == C3C_SNOWMAN; if (t == C3C_CLOUD && !getenv("RR_OLDCLOUD")) x->alpha = 180;   /* (the cloud blended: C3G_Cloud) */
         if (t == C3C_RLOG) { x->key = 1; if (g_c3RLogPx) { x->gen = g_c3RLogPx; x->w = 512; x->h = 192; } }   /* (the game's own log pile, hd\t4\LOGS2.png - cut out) */
         if (t >= C3C_VINE0 && t < C3C_NTEX) { x->key = 1; if (g_c3FieldPx[t - C3C_VINE0]) x->gen = g_c3FieldPx[t - C3C_VINE0]; }   /* (the field sprites - cut out) */
         if (t < C3C_NTEX && g_c3HousePx[t]) { x->gen = g_c3HousePx[t]; x->w = x->h = 256; }   /* (the photographed house materials, hd\house\*.png) */ }
@@ -614,6 +650,26 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         _snprintf(p, sizeof p - 1, "%s\\ground\\BASALT.png", hdDir); p[sizeof p - 1] = 0;
         if (hdDir[0] && ra->ntex < 8192 && (basaltPx = C3G_LoadPng(p, 512, 512)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
             strcpy(x->name, "BASALT"); x->w = x->h = 512; x->gen = basaltPx; x->gpu = -1; ra->basaltTex = ++ra->ntex; } }
+    {   static unsigned *bolPx; ra->bollardTex = 0; free(bolPx); bolPx = NULL;   /* a concrete bollard (user note 2026-12-15 Sierra 1458 "can you put cemental bollars on the left side
+                                                                                   occassionally for decoration make it a sprite") - drawn, no picture file */
+        int bw = 64, bh = 128;
+        _snprintf(p, sizeof p - 1, "%s\\ground\\BOLLARD.png", hdDir); p[sizeof p - 1] = 0;   /* (Fooocus's plain concrete bollard, on alpha - user note 2026-12-15 Sierra 126 "the bollars look weird.
+                                                                                               can you redo them polease use foocus just do a plain concrete bollard"; RR_OLDBOLLARD=1: the drawn one) */
+        if (hdDir[0] && !getenv("RR_OLDBOLLARD") && (bolPx = C3G_LoadPng(p, 128, 256)) != NULL) { bw = 128; bh = 256; }
+        if (ra->ntex < 8192 && (bolPx || (bolPx = C3G_Bollard()) != NULL)) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
+            strcpy(x->name, "BOLLARD"); x->w = bw; x->h = bh; x->gen = bolPx; x->gpu = -1; x->key = 1; ra->bollardTex = ++ra->ntex; } }
+    {   static unsigned *hsPx[4], *trPx[4]; int g;   /* grounds 0 .. 3's walls and trees, snow on their tops (C3G_Frost) */
+        for (g = 0; g < 4; g++) { ra->hedgeSnowTex[g] = ra->treeSnowTex[g] = 0; free(hsPx[g]); free(trPx[g]); hsPx[g] = trPx[g] = NULL;
+            if (g < ra->nground && ra->groundHedge[g] && ra->ntex < 8191) { const RxTex *f = &ra->tex[ra->groundHedge[g] - 1];
+                if (f->gen && (hsPx[g] = C3G_Frost(f->gen, f->w, f->h)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; *x = *f; _snprintf(x->name, sizeof x->name, "HEDGSN%d", g); x->name[8] = 0; x->gen = hsPx[g]; x->gpu = -1; ra->hedgeSnowTex[g] = ++ra->ntex; } }
+            if (g < ra->nground && ra->groundTree[g] && ra->ntex < 8191) { const RxTex *f = &ra->tex[ra->groundTree[g] - 1];
+                if (f->gen && (trPx[g] = C3G_Frost(f->gen, f->w, f->h)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; *x = *f; _snprintf(x->name, sizeof x->name, "TREESN%d", g); x->name[8] = 0; x->gen = trPx[g]; x->gpu = -1; ra->treeSnowTex[g] = ++ra->ntex; } } } }
+    {   static unsigned *fsPx, *tsPx; ra->forestSnowTex = ra->firSnowTex = 0; free(fsPx); free(tsPx); fsPx = tsPx = NULL;   /* FOREST's wall and firs, snow on their tops (C3G_Frost) */
+        if (ra->forestTex && ra->ntex < 8191) { const RxTex *f = &ra->tex[ra->forestTex - 1];
+            if (f->gen && (fsPx = C3G_Frost(f->gen, f->w, f->h)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; *x = *f; strcpy(x->name, "FORESTSN"); x->gen = fsPx; x->gpu = -1; ra->forestSnowTex = ++ra->ntex; } }
+        {   int ng; for (ng = 0; ng < C3_NGROUND && strcmp(k_c3Ground[ng], "FOREST"); ng++) ;
+            if (ng < C3_NGROUND && ng < ra->nground && ra->groundTree[ng] && ra->ntex < 8191) { const RxTex *f = &ra->tex[ra->groundTree[ng] - 1];
+                if (f->gen && (tsPx = C3G_Frost(f->gen, f->w, f->h)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; *x = *f; strcpy(x->name, "FIRSNOW"); x->gen = tsPx; x->gpu = -1; ra->firSnowTex = ++ra->ntex; } } } }
     ra->road0 = ra->ntex; ra->nroad = 0;   /* (after GREEN SHRUB's hedge) */
     for (n = 0; n < C3_NROAD && ra->ntex < 8192; n++) { RxTex *x; unsigned *px; int W = 512, H = 512;   /* (the road surfaces: in order - their codes are their places) */
         free(g_c3RoadPx[n]); g_c3RoadPx[n] = NULL;
