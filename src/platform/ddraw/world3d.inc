@@ -1633,6 +1633,17 @@ static double g_w3view[5];
    bike was drawn where the game's 2D picture had it: whole-pixel steps through every bend, 10..30 pixels a frame - user, 2026-12-09 "Fork B: The bike kept moving about
    strafing randomly left and right" (and note 1678 "seems the player is strafing on the road here?") */
 static int W3BikeLatOk(double lat) { return g_w3camB && fabs(g_w3cam.camX - lat) < 1500; }
+/* the game on a Course Editor fork's B builds B alone (its view has no A pieces there), so it never queues the cars and riders on A's split pieces - near the join, where
+   the 3D view shows A beside B, an oncoming car vanished as it drove off the joined road into A's split (user note 2026-12-14 City 3262 "car just vanished here").
+   RR_OtherHalfShown(rel) = 1: the game queues an object on A at road position camera + rel (24.8) anyway (system\object_list.c) - it is placed on A by W3MapObj.
+   Test switch RR_NOOTHERHALF=1: never */
+__declspec(dllexport) int __stdcall RR_OtherHalfShown(int rel)
+{   static int off = -1; int k;
+    if (off < 0) off = getenv("RR_NOOTHERHALF") != NULL;
+    if (off || !g_w3On || !g_w3camB || !g_w3c.frameB || !g_w3l.piece || g_vwHold) return 0;
+    k = (int)floor((g_w3cam.viewPos - g_w3Piece0) / 256.0 + rel / 256.0);
+    if (k < 0 || k >= g_w3c.n - 1 || k < g_w3lo || k >= g_w3hi || k >= g_w3l.n || g_w3c.piece[k].layout != 2 || !W3EdFork(k)) return 0;
+    return !C3_HideHalf(&g_w3l, k, 0); }
 /* an object's polygons (RrGpuQuad.objDepth): every vertex from the game's projection at the object's depth (lateral U, height H over the road there)
    to the same point of the true-3D course, so riders and cars stand on the 3D road, hidden by a crest or a building like the world */
 static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, float *ox, float *oy, double *dist)
@@ -2259,15 +2270,22 @@ static int W3Birds(R3Vert *v, int cap, double vp)   /* this frame's seagulls int
    walk, crossing the road, knocked over when hit), the game asking for each piece it lays (render\anim_cursor.c rr_ScriptRowEmit): RR_PedSpot(piece, side, &lateral) = 1 where that
    side is a town - the beach houses and the suburbs' houses (any course but the City, which has its own), the city's buildings on the Peninsula - with *lateral the pavement
    between the road's edge and the buildings' front line */
+#define W3_CITYPED0 3863   /* (The City: level 3's finish - its levels 4 and 5 beyond: user 2026-12-14 "for level L4 and L5 of city can you increase random pedestrians 30%") */
 static int W3PedTown(int k, int sd)   /* piece k's side sd is a town */
 {   int cc; const RoadSection *s0;
     if (k < 0 || k + 1 >= g_w3c.n || g_w3c.piece[k].layout == 2 || g_w3c.piece[k + 1].layout == 2 || !g_w3a.ext) return 0;
-    s0 = &g_w3c.piece[k].halfA; if (!C3_SideBld(&g_w3a, s0, k, 0, sd)) return 0;
+    s0 = &g_w3c.piece[k].halfA;
+    if (g_c3GroundTrack == 1) return k > W3_CITYPED0 && C3_SideKind(&g_w3a, s0, k, 0, sd) == SEC_OPEN && !(s0->kindFlags & 0x20);   /* (The City past level 3's finish - levels 4 and 5:
+                                                                     more pedestrians on its footpaths, on top of its own; not across a cross street's mouth - anim_cursor.c TownPeds' City rate) */
+    if (!C3_SideBld(&g_w3a, s0, k, 0, sd)) return 0;
     cc = g_w3a.ncab >= C3_NCABCODE ? C3_CabCode(&g_w3a, k, 0, sd) : -1;
     if (cc >= 0) return cc == C3_CAB_BEACHMIX || cc == C3_CAB_BEACH || cc == C3_CAB_SHACK || cc == C3_CAB_SUBURB || cc == C3_CAB_HOUSE || cc == C3_CAB_HOUSE2;
     return g_c3GroundTrack == 3; }   /* (the Peninsula's city: its facades) */
 static double W3PedLane(int k, int sd)   /* the pavement's lateral on piece k's side sd: between the road's edge and the buildings' front line; 1e9 = no room */
 {   C3Row row; const RoadSection *s0 = &g_w3c.piece[k].halfA; double sg = sd ? 1 : -1, ue, uf, w; int fb, pt;
+    if (g_c3GroundTrack == 1) {   /* (The City: on its footpath - between the curb and the building fronts, C3_Roadside) */
+        ue = sd ? (s0->laneEdgeR < s0->edgeR ? s0->laneEdgeR : s0->edgeR) : (s0->laneEdgeL > s0->edgeL ? s0->laneEdgeL : s0->edgeL); uf = sd ? s0->outerR : s0->outerL; w = (uf - ue) * sg;
+        return w < 120 ? 1e9 : ue + sg * w * 0.5; }
     C3_SectionAt(&g_w3a, s0, k, 0, 0, &row); ue = row.u[sd ? 8 : 6];
     fb = C3_SideBld(&g_w3a, s0, k, 0, sd); if (!fb) return 1e9;
     pt = fb == 4 ? 2 : 2 + fb; uf = row.u[sd ? 8 + pt : 6 - pt]; w = (uf - ue) * sg;
@@ -2278,6 +2296,8 @@ __declspec(dllexport) int __stdcall RR_PedSpot(int pos, int sd, int *lat)   /* (
     if (lg < 0) lg = getenv("RR_PEDLOG") != NULL;
     if (!g_w3On || !lat || g_w3c.n < 2) return 0;
     k = (int)floor(((double)pos - g_w3Piece0) / 256.0 + 0.01);
+    if (lg && g_c3GroundTrack == 1 && k > W3_CITYPED0 && nlog++ % 20 == 0 && nlog < 4000) LOG("ped spot ask piece %d side %d: ext %d bld %d town %d lane %.0f", k, sd & 1, g_w3a.ext != NULL,
+        k >= 0 && k < g_w3c.n ? C3_SideBld(&g_w3a, &g_w3c.piece[k].halfA, k, 0, sd & 1) : -1, W3PedTown(k, sd & 1), k >= 0 && k + 1 < g_w3c.n ? W3PedLane(k, sd & 1) : -1.0);
     if (!W3PedTown(k, sd & 1)) return 0;
     u = W3PedLane(k, sd & 1); if (u > 1e8) return 0;
     *lat = (int)u;

@@ -380,6 +380,20 @@ static void ObjLog(const int *t)
     for (i = 0; i < 0x40 && k < 380; i++) k += wsprintfA(b + k, " %x", (unsigned)t[i]);
     dl(b);
 }
+int rr_viewOneHalf;   /* render\road_view.c: the view segment being drawn has one half (a split road's other half not in the game's view) */
+extern int rr_world3d;
+void __fastcall rr_ShadowMarkerDraw(int *obj, int dst); void __fastcall rr_PlayerSpriteDraw(int p, int q);   /* render\rider_sprites.c: the cars' / bikes' draw hooks */
+static int OtherHalfShown(const int *t, int rec)   /* object t is on the other half of a split piece than the view's section rec, and the True 3D view shows that half there */
+{   static int (__stdcall *f)(int); static int looked; int sec = t[0x54 / 4];
+    if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); f = m ? (int (__stdcall *)(int))GetProcAddress(m, "RR_OtherHalfShown") : 0; looked = 1; }
+    {   int r = !f ? -1 : (unsigned)rec < 0x10000u || (unsigned)*(int *)(rec + 0x28) < 0x10000u || *(char *)(*(int *)(rec + 0x28) + 0x1c) != 2 || (*(unsigned char *)(rec + 0x36) & 3) != 2 ? -2   /* (the view: B of a split piece) */
+              : sec == rec || ((unsigned)sec >= 0x10000u && (*(unsigned char *)(sec + 0x36) & 3) == 2) ? -3   /* (it: not on B) */
+              : f(t[0x44 / 4] - (int)rec_stepSaved.g_camRoadPos);
+        static int on = -1, nl; char e[4], b[120]; void (__stdcall *dl)(const char *);   /* (test switch RR_OTHERLOG=1: each one asked) */
+        if (on < 0) on = GetEnvironmentVariableA("RR_OTHERLOG", e, sizeof e) > 0;
+        if (on && nl < 2000 && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
+            nl++; wsprintfA(b, "other half: obj at %d (cam %d) -> %d", t[0x44 / 4] >> 8, (int)rec_stepSaved.g_camRoadPos >> 8, r); dl(b); }
+        return r > 0; } }
 RR_REPLACE_FAST(VisibleObjectsHooks, rr_VisibleObjectsHooks, 12);
 int __fastcall rr_VisibleObjectsHooks(int obj, int a, int b)
 {
@@ -413,6 +427,12 @@ int __fastcall rr_VisibleObjectsHooks(int obj, int a, int b)
                 lim2 = t[0x50 / 4];
                 lim2 = (lim2 + (lim2 < 0 ? 0xff : 0)) >> 8;
                 if (!(a > lim2) && b > lim2 && t[0xdc / 4] != 0 && !farz) { ObjLog(t); rr_World3DObject(t); ((void (__fastcall *)(int, int))t[0xdc / 4])((int)t, obj); rr_World3DObject(NULL); }   /* true-3D world: what the hook queues is this object (its road position, what it is) */
+            }
+            else if (rr_viewOneHalf && rr_world3d && !farz && (t[0xdc / 4] == (int)rr_ShadowMarkerDraw || t[0xdc / 4] == (int)rr_PlayerSpriteDraw) && OtherHalfShown(t, rec)) {
+                /* a car / bike on the other half of a split piece, the view having this half alone (on a Course Editor fork's B): drawn with it where the True 3D view shows that
+                   half (the shim places it on its own road - platform\ddraw\world3d.inc RR_OtherHalfShown; user note 2026-12-14 City 3262 "car just vanished here") */
+                lim2 = t[0x50 / 4]; lim2 = (lim2 + (lim2 < 0 ? 0xff : 0)) >> 8;
+                if (!(a > lim2) && b > lim2) { rr_World3DObject(t); ((void (__fastcall *)(int, int))t[0xdc / 4])((int)t, obj); rr_World3DObject(NULL); }
             }
             cur = (int *)e[-1];
             e--;

@@ -504,6 +504,12 @@ static void TownPedsFire(void)   /* the queued spots the rider has come near: sp
         if (nk > 0) { q = (int)((h >> 8) % (unsigned)nk); j = (int)((h >> 20) % 61) - 30;
             g_tpTag = kset[q]; DebrisSpawn(kk[q], kid[q], (s_tq[i].lat + j) * 0x100, ka4[q], s_tq[i].obj); g_tpTag = -1; }
         s_tq[i].obj = 0; } }
+#define TP_CITY 58   /* (The City past level 3's finish: one footpath piece-side in TP_CITY gets one more - ~30 % on top of the course data's own there: a level 5 race 3863..4737
+                        had 63 of its own, 1 in 6 gave 217 more, 1 in 68 gave 16 (25 %); RR_CITYPEDS=<n> test switch) */
+static int TownPedsCityRate(void)
+{   static int r = -1; char e[12]; int i;
+    if (r < 0) { r = TP_CITY; if (GetEnvironmentVariableA("RR_CITYPEDS", e, sizeof e) > 0) { for (r = 0, i = 0; e[i] >= '0' && e[i] <= '9'; i++) r = r * 10 + e[i] - '0'; if (r < 1) r = 1; } }
+    return r; }
 static void TownPeds(const int *cur, int obj)
 {   static int (__stdcall *spot)(int, int, int *); static int looked, rate = -1, last = -0x7fffffff; int pos = I32(obj, 4), ab, sd, lat, i;   /* (pos: the section's, from its block's start; ab: the course's -
                                                                      the rider's I32(rider, 0x1c), the True 3D course's pieces) */
@@ -524,6 +530,7 @@ static void TownPeds(const int *cur, int obj)
         {   int tk = spot(ab, sd, &lat); if (tk <= 0) continue;
             if (tk == 3 && rate == TP_RATE) { if (((ab >> 8) + sd) & 1) continue; }   /* (the Peninsula: one every other piece, the sides staggered - more, and evenly spaced, not in clumps;
                                                                      user, 2026-12-05 "can you add abit more pedistrains space them out abit") */
+            else if (tk == 1 && rate == TP_RATE) { if (h % (unsigned)TownPedsCityRate()) continue; }   /* (The City's levels 4 - 5: its own pedestrians + 30 % - TP_CITY) */
             else if (h % (unsigned)rate) continue; }
         for (i = 0; i < TP_Q && s_tq[i].obj; i++) ;
         if (i < TP_Q) { s_tq[i].obj = obj; s_tq[i].pos = pos; s_tq[i].ab = ab; s_tq[i].lat = lat; s_tq[i].h = h; }
@@ -580,6 +587,10 @@ void __fastcall rr_ScriptRowEmit(int *cur, int obj)
                         if (*(char *)(I32(obj, 0x28) + 0x1c) == 2 && rr_CeForkSplit(I32(I32(obj, 0x28), 8), &sx_, &ss_) && ((h == 1 && x > I32(obj, 0xe4)) || (h == 2 && x < I32(obj, 0xe0)))) continue; }
                     rnd = Random();
                     if ((e[0] & 0xf) < 0xb) TownPedsNote(src, I32(obj, 4), e[0], e[1]);   /* (its code for the towns' pedestrians - TownPeds) */
+                    {   static int on = -1, nl; char ev[4], t[96]; void (__stdcall *dl)(const char *);   /* (RR_PEDLOG=1: each of the course data's own spawns - kind, road position) */
+                        if (on < 0) on = GetEnvironmentVariableA("RR_PEDLOG", ev, sizeof ev) > 0;
+                        if (on && nl < 6000 && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
+                            nl++; wsprintfA(t, "course spawn kind %d at road %d", (int)(e[0] & 0xf), I32(I32(obj, 0x28), 8) >> 8); dl(t); } }
                     DebrisSpawn((int)(e[0] & 0xf), (int)(e[0] >> 8 & 0xff),
                                  (int)((base + ofs) * 0x100 + spread * (unsigned)-2 + rnd % (spread * 4 + 1)),
                                  (int)(e[1] >> 24), obj);

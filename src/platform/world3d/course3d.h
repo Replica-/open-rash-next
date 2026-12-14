@@ -36,6 +36,7 @@ typedef struct C3Course {
     int *vpiece, cur;           /* piece of every vertex (C3_Push: cur); C3_Batches keeps the pieces in order within a batch */
     int hide;                   /* C3_BuildRange: 1 + the split-road half left out where it is far from the other one (0 = both; C3_HideHalf) */
     int darkStrip;              /* C3_Strip: this cross-section span is drawn darker (-1 none): the median wedge under the rails at a fork */
+    int mergeMask;              /* C3_Strip: these spans (bit i) are road surface drawn as the lanes are (C3_MERGEGAP's inner side) */
     int wcap[2];                /* C3_Strip: a P3 wall's open ends on side 0 / 1 (1 at piece k, 2 at k + 1): closed by a wall out across P3 (C3_Shrub, C3_GroundHedge) */
     int skOn, skind[2];         /* C3_BuildRange: skOn = the piece's sides' own kinds (C3_SideKind) in skind[left / right] for C3_Strip / C3_Skirt */
     int skSink;                 /* C3_Skirt: this side's skirt sunk C3_CUTSINK (bit 0 left, 1 right) - an original fork's cut side: under the other road's ground,
@@ -837,6 +838,17 @@ static void C3_Span(C3Course *c, int k, double u0, double h0, double u1, double 
 #define C3_BUMPH 22.0   /* (a speed bump: its height, and its length along the road - SPDBUMP, C3_Lanes) */
 #define C3_BUMPW 90.0
 static double C3_FitMid(const C3Course *c, int k, int h); static int C3_FitInner(const C3Course *c, int k, int h);   /* (below) */
+static double C3_Gap(const C3Course *c, int k, int h);   /* (below) */
+#define C3_JOINLINE 2500.0   /* (C3_JoinMerge: the centre lines this close) */
+static int C3_JoinMerge(const C3Course *c, int k)   /* split piece k is B running into its join with A, the centre lines closer than C3_JOINLINE: B's centre line is not yellow -
+                                                         two yellow lines side by side ran into each other (user note 2026-12-14 City 3262 "there shouldnt be two yellow lanes");
+                                                         test switch RR_OLDJOINLINE=1 as before */
+{   static int old = -1; int j; double g;
+    if (old < 0) old = getenv("RR_OLDJOINLINE") != NULL;
+    if (old || g_c3Editor || !c->frameB || k < 0 || k >= c->n || c->piece[k].layout != 2) return 0;
+    for (j = 1; j <= C3_SEPK && k + j < c->n && c->piece[k + j].layout == 2; j++) ;
+    if (j > C3_SEPK || k + j >= c->n) return 0;   /* (not within C3_SEPK of the join) */
+    g = C3_Gap(c, k, 1); return g < C3_JOINLINE; }
 static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const RoadSection *s1, double o1, const RxAssets *ra, double gut)
 {
     int nl = (int)s0->lanesL + (int)s0->lanesR, j, fh = s0 == &c->piece[k].halfB, fs = c->piece[k].layout == 2 ? C3_FitInner(c, k, fh) : -1;   /* (split pieces only: the join's row is the
@@ -865,7 +877,7 @@ static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const
         double el1 = s1->laneEdgeL > s1->edgeL ? s1->laneEdgeL : s1->edgeL, er1 = s1->laneEdgeR < s1->edgeR ? s1->laneEdgeR : s1->edgeR;   /*  (the road narrows the road only) */
         double n0 = x0 > el0 ? x0 : el0, n1 = x1 < er0 ? x1 : er0;   /* near end (piece k), clipped */
         double f0 = x0 > el1 ? x0 : el1, f1 = x1 < er1 ? x1 : er1;   /* far end (piece k + 1) */
-        int tex = -1, cob = 0, m0 = c->nv;
+        int tex = -1, cob = 0, m0 = c->nv, midU = 0;
         if (fs >= 0) {   /* (the gutter tests below keep the road's own edges: no gutter at the cut) */
             if (fs) { if (n1 > fm0) n1 = fm0; if (f1 > fm1) f1 = fm1; } else { if (n0 < fm0) n0 = fm0; if (f0 < fm1) f0 = fm1; } }
         if (ra) {   /* PieceTablePick: finish line (half flag 0x20) -> g_roadTexFinish; start grid (kind flags 8 / 0x10) -> tbl_roadTexStart[v]; cross street
@@ -874,7 +886,7 @@ static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const
                        a fractional right side plain; else white */
             int v = 0;
             if (j > 0) {
-                if (j == (int)s0->lanesL) v = 2;
+                if (j == (int)s0->lanesL) v = fh && c->piece[k].layout == 2 && C3_JoinMerge(c, k) ? 1 : 2;   /* (B about to join A: its centre line white - one yellow line, A's) */
                 else if ((s0->laneL & 0xff) != 0 && j <= 1) v = 0;
                 else if ((s0->laneR & 0xff) == 0) v = 1;
                 else v = (s0->laneR >> 8) + (int)s0->lanesL > j;
@@ -890,6 +902,20 @@ static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const
                 if ((rv & (RRC_BAND | RRC_TEXG)) == (RRC_BAND | RRC_TEXG) && ra->global[(rv >> 2) & 63] >= 0) tex = ra->global[(rv >> 2) & 63];
                 else if ((rv & (RRC_BAND | RRC_GEN | RRC_TEXG)) == (RRC_BAND | RRC_GEN) && (int)(rv & 0xff) < ra->nroad) { tex = ra->road0 + (int)(rv & 0xff); cob = 1 + (int)(rv & 0xff); } }   /* (an extra surface: ground_art.h k_c3Road - COBBLE) */
         }
+        {   static int old = -1; if (old < 0) old = getenv("RR_OLDPLAINLANE") != NULL;
+            midU = !old && !g_c3Editor && g_c3GroundTrack == 1 && ra && c->piece[k].layout == 2 && tex == ra->global[17] && ra->global[18] >= 0 && (fh ? j <= 0 : j > 0);
+            if (midU) tex = ra->global[18]; }
+        if (getenv("RR_TESTNOLANEB") && fh && c->piece[k].layout == 2 && j == atoi(getenv("RR_TESTNOLANEB"))) continue;   /* (test: B's lane j left out) */
+        if (!g_c3Editor && g_c3GroundTrack == 1 && !getenv("RR_OLDPLAINLANE") && ra && fh && fs == 0 && n1 - n0 > 0.5 && n0 <= el0 + 0.01 && f0 <= el1 + 0.01 && s0->kind == SEC_OPEN && C3_Gap(c, k, 1) < 1800.0 /* (C3_MERGEGAP) */) {   /* (B's lane at its edge facing A where the streets
+                                                                     meet: on out to the line half way to A - the road surface there, C3_Strip's merge cells, came tinted as footpath, a purple-brown
+                                                                     band down the join: user note 2026-12-14 City 3262; RR_OLDPLAINLANE=1 as before) */
+            if (fm0 < n0) n0 = fm0; if (fm1 < f0) f0 = fm1;
+            if (tex == ra->global[17] || tex == ra->global[18]) { tex = ra->global[18]; midU = 1; } }   /* (its picture's middle: no edge line stretched across) */   /* (The City's split street: a PLAIN lane on its side facing the other road - fork B's left lane, mid-street once the roads
+                                                   meet - in the WHITE lane's picture, its middle clear of the line: the PLAIN picture is purpler, a dark band down the join,
+                                                   user note 2026-12-14 City 3262 "that shape in the road doesnt make sense"; RR_OLDPLAINLANE=1 as before) */
+        {   static int lg = -2, a0, a1; if (lg == -2) { const char *e = getenv("RR_LANELOG"); lg = e && sscanf(e, "%d %d", &a0, &a1) == 2; }   /* (test switch RR_LANELOG="<from> <to>": each lane drawn) */
+            if (lg > 0 && k >= a0 && k <= a1) LOG("lanelog k %d h %d j %d tex %d n %.0f..%.0f f %.0f..%.0f o %.0f %.0f lanesL %d lanesR %d laneL %d laneR %d fs %d g17 %d g18 %d", k, fh, j, tex, n0, n1, f0, f1, o0, o1,
+                (int)s0->lanesL, (int)s0->lanesR, (int)s0->laneL, (int)s0->laneR, fs, ra ? ra->global[17] : -1, ra ? ra->global[18] : -1); }
         if (n1 - n0 < 0.5 && f1 - f0 < 0.5) continue;   /* the lane is off the road at both ends */
         if (n1 < n0) n1 = n0;
         if (f1 < f0) f1 = f0;
@@ -908,6 +934,7 @@ static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const
             for (q = 0; q + 1 < np; q++) {
                 C3_Point(c, k, nx[q] + o0, hy[q], a); C3_Point(c, k, nx[q + 1] + o0, hy[q + 1], b); C3_Point(c, k + 1, fx[q + 1] + o1, hy[q + 1], cc); C3_Point(c, k + 1, fx[q] + o1, hy[q], d);
                 uv[0] = C3_LU(nx[q]); uv[1] = 1; uv[2] = C3_LU(nx[q + 1]); uv[3] = 1; uv[4] = C3_LU(fx[q + 1]); uv[5] = 0; uv[6] = C3_LU(fx[q]); uv[7] = 0;
+                if (midU) { int z; for (z = 0; z < 8; z += 2) uv[z] = 0.3f + 0.4f * uv[z]; }   /* (the WHITE picture's middle: no line) */
                 if (s0->kindFlags & 0x10) { uv[1] = uv[3] = 0; uv[5] = uv[7] = 1; }   /* rr_RoadsideStripDraw swaps the near and far edges of a 0x10 piece: the crossing
                                                                                        after a junction is the one before it turned round (zebra at the junction, the lane lines after it) */
                 if (cob == 4) { uv[5] = uv[7] = 0; uv[1] = uv[3] = 1; }   /* (a speed bump: its band once a piece, across its middle) */
@@ -922,7 +949,7 @@ static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const
                 C3_QuadT(c, q[0][0], q[0][1], q[1][1], q[1][0], C3_Colour(M_ROAD, 0, k), tex, uv); C3_QuadT(c, q[1][0], q[1][1], q[2][1], q[2][0], C3_Colour(M_ROAD, 0, k), tex, uv); }   /* (cobbles: vertex alpha 240 - render3d.h, each stone bumped and glossy; the rainbow road: 235, animated) */
         }
     }
-    if (fs == 1 && !fh) {   /* (a bfit fork's A: a strip of road just under the edge it shares with B - two meshes side by side, B's pieces a little along A's: sky showed
+    if (fs == 1 && !fh && !getenv("RR_NOSEAMSTRIP")) {   /* (a bfit fork's A: a strip of road just under the edge it shares with B - two meshes side by side, B's pieces a little along A's: sky showed
                                through the seam between them) */
         double e0 = s0->laneEdgeR < s0->edgeR ? s0->laneEdgeR : s0->edgeR, e1 = s1->laneEdgeR < s1->edgeR ? s1->laneEdgeR : s1->edgeR; float a[3], b[3], cc[3], d[3];
         C3_Point(c, k, e0 - 60 + o0, -3, a); C3_Point(c, k, e0 + 60 + o0, -3, b); C3_Point(c, k + 1, e1 + 60 + o1, -3, cc); C3_Point(c, k + 1, e1 - 60 + o1, -3, d);
@@ -2191,7 +2218,7 @@ static void C3_Blend(C3Course *c, int k, const C3Row *r0, const C3Row *r1, const
         int vs = sd ? 9 : 4, ep = sd ? 8 : 6, tp = sd ? 9 : 5, ip = sd ? 10 : 4, e = -1, rr, ok = 1, dir = 0;   /* (the verge strip; the road edge, the edge's top, the verge's far point) */
         const C3Row *R[2]; float P[2][2][3], s[2]; R[0] = r0; R[1] = r1;
         if (!(sf & (4 << sd))) continue;
-        if (vs == c->darkStrip || tex[vs] < 0 || !C3_IsGround(r0->mat[vs]) || C3_TexBaked(ra, tex[vs]) || C3_IsPitTex(ra, tex[vs])) continue;
+        if (vs == c->darkStrip || (c->mergeMask >> vs & 1) || tex[vs] < 0 || !C3_IsGround(r0->mat[vs]) || C3_TexBaked(ra, tex[vs]) || C3_IsPitTex(ra, tex[vs])) continue;
         for (rr = 0; rr < 2 && ok; rr++) {
             double wIn = fabs(R[rr]->u[ip] - R[rr]->u[tp]), wRd = fabs(R[rr]->u[7] - R[rr]->u[ep]), per = C3_TexPer(c, ra, tex[vs]), copy = wIn / per <= 1.5 ? wIn : per, w = C3_RDEEP, in, fi, span;
             if (fabs(R[rr]->h[tp] - R[rr]->h[ep]) > 1 || fabs(R[rr]->u[tp] - R[rr]->u[ep]) > 1) { ok = 0; break; }   /* (a step or a kerb between them: a hard edge) */
@@ -2213,12 +2240,12 @@ static void C3_Blend(C3Course *c, int k, const C3Row *r0, const C3Row *r1, const
     for (i = 0; i < C3_NP - 1; i++) {
         int left = i < C3_NP / 2, kind = c->skOn ? c->skind[left ? 0 : 1] : SEC_PROFILE;
         if (kind >= SEC_WALL1 && kind <= SEC_WALL_SPLIT) continue;
-        if (i == c->darkStrip || tex[i] < 0 || !C3_IsGround(r0->mat[i]) || C3_BlendNot(i, sf) || C3_IsBridgeTex(ra, tex[i]) || C3_NoBlendTex(ra, tex[i])) continue;   /* (a bridge deck: its edge sharp) */
+        if (i == c->darkStrip || (c->mergeMask >> i & 1) || tex[i] < 0 || !C3_IsGround(r0->mat[i]) || C3_BlendNot(i, sf) || C3_IsBridgeTex(ra, tex[i]) || C3_NoBlendTex(ra, tex[i])) continue;   /* (a bridge deck: its edge sharp) */
         /* across: strip i the inner one, the next one out the outer (left: i - 1, right: i + 1) - the inner picture over the outer strip's edge; painted water (user,
            2026-11-19: "the neighbouring texture should just blend right into the water"): never torn itself - the land's picture over the water's edge, whichever
            side of it the water is (mir: the outer strip's picture inwards over water inside it) */
         {   int o = left ? i - 1 : i + 1, bp = left ? i : i + 1, fpN = left ? i - 1 : i + 2, ipN = left ? i + 1 : i, mir;
-            if (only != 2 && o >= 0 && o < C3_NP - 1 && (o < C3_NP / 2) == left && o != c->darkStrip && tex[o] >= 0 && tex[o] != tex[i] && C3_IsGround(r0->mat[o]) && !C3_BlendNot(o, sf) && !C3_NoBlendTex(ra, tex[o]))
+            if (only != 2 && o >= 0 && o < C3_NP - 1 && (o < C3_NP / 2) == left && o != c->darkStrip && !(c->mergeMask >> o & 1) && tex[o] >= 0 && tex[o] != tex[i] && C3_IsGround(r0->mat[o]) && !C3_BlendNot(o, sf) && !C3_NoBlendTex(ra, tex[o]))
             for (mir = 0; mir < 2; mir++) {
                 int src = mir ? o : i, ip = mir ? fpN : ipN, fp = mir ? ipN : fpN, lw = mir ? !left : left, t = tex[src], e = -1;
                 const C3Row *R[2]; float P[2][2][3], Pm[2][3], s[2], sm[2]; int rr, ok = 1, dir = 0; R[0] = r0; R[1] = r1;
@@ -2323,7 +2350,7 @@ static void C3_Strip(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int k
         if (sbOpen && texIn && C3_IsHoleTex(ra, texIn[i]) && (i == 3 || i == C3_NP - 5)) continue;
         kind = c->skOn ? c->skind[i < C3_NP / 2 ? 0 : 1] : kind0;   /* (each side its own kind) */
         if (r0->mat[i] == M_ROAD) continue;
-        if (skipWalk && (r0->mat[i] == M_CURB || r0->mat[i] == M_WALK)) continue;
+        if (skipWalk && (r0->mat[i] == M_CURB || r0->mat[i] == M_WALK) && !(c->mergeMask >> i & 1)) continue;   /* (merge cells: road here, C3_Roadside draws no footpath there) */
         if (tex && tex[i] == -2) continue;   /* (nothing there) */
         C3_Point(c, k, r0->u[i], r0->h[i], a); C3_Point(c, k, r0->u[i + 1], r0->h[i + 1], b);
         C3_Point(c, k + 1, r1->u[i + 1], r1->h[i + 1], cc); C3_Point(c, k + 1, r1->u[i], r1->h[i], d);
@@ -2420,6 +2447,12 @@ static void C3_Strip(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int k
                 if (C3_IsWaterTex(ra, tex[i])) { C3_QuadTint(c, a, b, cc, d, 0xfd8a5a2au, tex[i], uv, 0xfdffffffu); continue; }
                 if (!g_c3Editor && C3_IsHoleTex(ra, tex[i])) { C3_QuadTint(c, a, b, cc, d, 0xff000000u, tex[i], uv, 0xff000000u); continue; }
                 if (!g_c3Editor && ra && ra->nground > C3_GDUNES && tex[i] == ra->ground0 + C3_GDUNES) { C3_Dunes(c, k, i, r0, r1, tex[i], uv, ra); continue; }   /* (dunes in the game) */   /* (a hole's floor in the game: black, not its stripes) */   /* (painted water: the sea's shading, as it lies) */
+                if (c->mergeMask >> i & 1) {   /* (road surface beside a split street's lanes where the roads meet: as a lane - its picture 250 across, one along the piece, the road's
+                                                     colour; as ground it came stretched and shaded, a dark wedge beside the lanes - user note 2026-12-14 City 3262) */
+                    float ul[8]; int tw = ra && ra->global[18] >= 0 ? ra->global[18] : tex[i];   /* (the lanes' own WHITE picture - the PLAIN one is purpler - its middle, clear of its line) */
+                    ul[0] = 0.3f; ul[1] = 1; ul[2] = 0.7f; ul[3] = 1; ul[4] = 0.7f; ul[5] = 0; ul[6] = 0.3f; ul[7] = 0;
+                    if (getenv("RR_TESTMERGERED")) { if (*getenv("RR_TESTMERGERED") != '2') C3_Quad(c, a, b, cc, d, 0xff0000ffu); continue; }   /* (test: red; 2 = not drawn) */
+                    C3_QuadT(c, a, b, cc, d, C3_Colour(M_ROAD, 0, k), tw, ul); continue; }
                 C3_QuadTint(c, a, b, cc, d, 0xffffffffu, tex[i], uv, i == c->darkStrip ? 0xff8a8a8au : 0xffffffffu); gq = c->nv - 6;
                 if (!g_c3Editor && ra && ra->nground > C3_GCLIFF && (tex[i] == ra->ground0 + C3_GCLIFF || (ra->nground > C3_GSEACLIFF && tex[i] == ra->ground0 + C3_GSEACLIFF)) && (fabs(r0->h[i + 1] - r0->h[i]) > fabs(r0->u[i + 1] - r0->u[i]) * 0.8 || fabs(r1->h[i + 1] - r1->h[i]) > fabs(r1->u[i + 1] - r1->u[i]) * 0.8))
                     C3_Mark(c, m0, 0xfc);   /* (a cliff's face: rock - render3d.h vertex alpha 252, strata) */
@@ -3291,6 +3324,8 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
 {
     double sg = side ? 1 : -1, bd = g_c3BldgDepth > 0 ? g_c3BldgDepth : C3_BLDG, b0 = g_c3BldgBackOn ? g_c3BldgBack[0] : x0 + sg * bd, b1 = g_c3BldgBackOn ? g_c3BldgBack[1] : x1 + sg * bd;   /* (g_c3BldgBackOn: its back at these laterals - the fork's flatiron, its back along road B) */   /* (bd: its depth - g_c3BldgDepth, a fork's small buildings) */
     RxTex *tx = &ra->tex[fac];
+    {   static int lg = -2, a0, a1; if (lg == -2) { const char *e = getenv("RR_BLDLOG"); lg = e && sscanf(e, "%d %d", &a0, &a1) == 2; }   /* (test switch RR_BLDLOG="<from> <to>": every building there) */
+        if (lg > 0 && k >= a0 && k <= a1) LOG("bldlog k %d h %d side %d p %.2f..%.2f x %.0f %.0f back %d fh %.0f bk %d backrow %d '%.8s' corner %d %d", k, h, side, pa, pb, x0, x1, g_c3BldgBackOn, fh, c->bldKind, g_c3BackRow, tx->name, corner ? corner[0] : -1, corner ? corner[1] : -1); }
     /* the game puts the whole texture on each segment's facade (one sprite per view segment): stretched near the camera, narrow far out where its
        depth is squeezed.  Here half the copies of square texels: 0.5 or 1 per segment (compared side by side with the original) */
     double texel = fh / (tx->h > 0 ? tx->h : 1), sq = c->L / ((tx->w > 0 ? tx->w : 64) * texel), n = sq < 1.5 ? 0.5 : 1, per = c->L / n;
@@ -3583,6 +3618,9 @@ static void C3_Roadside(C3Course *c, int k, int h, const RoadSection *s0, double
     for (side = 0; side < 2; side++) {   /* (the curb where C3_Side ends the road: the inner of lane edge and road edge - the road edge pulled in
                                             road edge in beside a split and leaves the lane edge, City 3263..3302 after the join: a hole down to the backdrop) */
         if (C3_SideKind(ra, s0, k, h, side) != SEC_OPEN) continue;   /* (a terrain side of an open-road piece: C3_Strip's hillside) */
+        if (!g_c3Editor && !getenv("RR_OLDMERGETEX") && c->piece[k].layout == 2 && s0->kind == SEC_OPEN && ra->global[17] >= 0 && C3_InnerSide(c, k, h) == side && C3_Gap(c, k, h) < C3_MERGEGAP) continue;   /* (a split
+                                                                     street where the roads meet: its side facing the other road is road surface - C3_Strip's merge cells; its footpath lay flat
+                                                                     there at road height, a purple-brown band down the join - user note 2026-12-14 City 3262 "that shape in the road doesnt make sense") */
         {
         double e0 = (side ? (s0->laneEdgeR < s0->edgeR ? s0->laneEdgeR : s0->edgeR) : (s0->laneEdgeL > s0->edgeL ? s0->laneEdgeL : s0->edgeL)) + o0;
         double e1 = (side ? (s1->laneEdgeR < s1->edgeR ? s1->laneEdgeR : s1->edgeR) : (s1->laneEdgeL > s1->edgeL ? s1->laneEdgeL : s1->edgeL)) + o1;
@@ -3596,6 +3634,9 @@ static void C3_Roadside(C3Course *c, int k, int h, const RoadSection *s0, double
         if (C3_SideBreak(ra, s0, k, h, s1, k + 1, h, side)) { C3Row rn; C3_SectionAt(ra, s1, k + 1, h, o1, &rn); t1e = rn.h[side ? 9 : 5]; t1x = rn.h[side ? 10 : 4]; }   /* (the next piece's side another kind
                                                                           - terrain: the footpath down / up to its edge's heights, no step between them; user's note 2026-11-18) */
         int curb = RX_SideTex(ra, s0, k, h, side, 2), walk = RX_SideTex(ra, s0, k, h, side, 1), fac = RX_SideTex(ra, s0, k, h, side, 0);
+        {   static int lg = -2, a0, a1; if (lg == -2) { const char *e = getenv("RR_SIDELOG"); lg = e && sscanf(e, "%d %d", &a0, &a1) == 2; }   /* (test switch RR_SIDELOG="<from> <to>": each street side's edges) */
+            if (lg > 0 && k >= a0 && k <= a1) LOG("sidelog k %d h %d side %d inner %d e %.0f %.0f x %.0f %.0f o %.0f %.0f outer %.0f edge %.0f lane %.0f gap %.0f", k, h, side, C3_InnerSide(c, k, h), e0, e1, x0, x1, o0, o1,
+                side ? s0->outerR : s0->outerL, side ? s0->edgeR : s0->edgeL, side ? s0->laneEdgeR : s0->laneEdgeL, c->piece[k].layout == 2 ? C3_Gap(c, k, h) : -1.0); }
         { int o = C3_CellTex(ra, k, h, side, 0); if (o >= 0) walk = o; if ((o = C3_CellTex(ra, k, h, side, 5)) >= 0) curb = o; }   /* (its road side / road edge painted:
                                                                                                                                    the editor's cells 0 / 5) */
         double fh = fac >= 0 ? RX_FacadeHeight(ra, s0, k, h, side) : 0;
@@ -3613,7 +3654,13 @@ static void C3_Roadside(C3Course *c, int k, int h, const RoadSection *s0, double
                 if (pc == k) { pa = k + f; corner[0] = 1; xa = x0 + (x1 - x0) * f; ta = t0x + (t1x - t0x) * f; }
                 else { pb = k + 1 - f; corner[1] = 1; xb = x0 + (x1 - x0) * (1 - f); tb = t0x + (t1x - t0x) * (1 - f); }
             }
+            if (fac >= 0 && fh > 0 && pb - pa > 1e-3 && !g_c3Editor && c->piece[k].layout == 2 && C3_InnerSide(c, k, h) == side && !getenv("RR_OLDINNERBLD")) {   /* (a split street's side facing
+                the other road: the building no deeper than the line half way to it, none where that leaves less than 300 - A's own row at 3234..3236 stood its whole depth out on
+                fork B's footpath as the roads closed, user note 2026-12-14 City 3236 "This building is protruding too far out on fork path B"; RR_OLDINNERBLD=1 as before) */
+                double gp = C3_Gap(c, k, h), gq = C3_Gap(c, k + 1 < c->n ? k + 1 : k, h), room = (gp < gq ? gp : gq) * 0.5 - (fabs(xa) > fabs(xb) ? fabs(xa) : fabs(xb)) - 60;
+                if (gp < 1e29 && gq < 1e29 && room < C3_BLDG) { fh = room < 300 ? 0 : fh; g_c3BldgDepth = room; } }
             if (fac >= 0 && fh > 0 && pb - pa > 1e-3) C3_Building(c, k, h, side, pa, pb, xa, xb, ta, tb, fh, fac, ra, corner);
+            if (g_c3BldgDepth > 0) { g_c3BldgDepth = 0; fh = 0; }   /* (cut short: no back rows behind it either) */
             if (fac >= 0 && fh > 0 && pb - pa > 1e-3 && C3_BackRowAt(c, ra, k, h, side)) { double bh = RX_FacadeHeight(ra, s0, k, h, side); C3_BackRow(c, ra, k, h, side, pa, pb, xa, xb, ta, tb, bh, 1); C3_BackRow(c, ra, k, h, side, pa, pb, xa, xb, ta, tb, bh, 2); }   /* (the City's back rows) */
             if (fac >= 0 && fh > 0 && pb - pa > 1e-3 && !g_c3Editor && ra->ngen > 0 && ra->tex[ra->gen0].shopV > 0 && (C3_IsCross(c, k - 1, h) || C3_IsCross(c, k + 1, h))
                 && !(c->piece[k].layout == 2 && C3_InnerSide(c, k, h) == side)) {   /* (not on a split road's side facing the other road: the row ran out 8800 across it -
@@ -4427,6 +4474,10 @@ static void C3_Median(C3Course *c, int k, RxAssets *ra)
                                                                                    two rails of software (Sierra's fork), road surface darkened like c->darkStrip */
         (void)sa; if (g_c3GroundTrack == 2 && sb->kindArg[0] == 5 && (sb->kindArg[3] & 1) && ra->global[17] >= 0) t = -2 - ra->global[17]; }   /* (Sierra's only: elsewhere the
                                                                                    ground - Pacific Highway's fenced fork, user 2026-12-07 "the fork has like some weird asphalt texture it shoudl be grass") */
+    if (getenv("RR_NOJOINFILL") && C3_Dist(p[0], p[1]) < C3_JOINFILL) return;   /* (test switch) */
+    if (c->soft && g_c3GroundTrack == 1 && !getenv("RR_OLDJOINFILL") && C3_Dist(p[0], p[1]) < C3_JOINFILL && C3_Dist(p[3], p[2]) < C3_JOINFILL) return;   /* (The City: none - its strip of
+                                                                     darker road lay across A's lanes as the roads met, a dark wedge, user note 2026-12-14 City 3262 "that shape in the road
+                                                                     doesnt make sense"; its inner sides are road surface already, C3_MERGEGAP) */
     if (c->soft && g_c3GroundTrack != 5 && ra->global[17] >= 0 && C3_Dist(p[0], p[1]) < C3_JOINFILL && C3_Dist(p[3], p[2]) < C3_JOINFILL) {   /* (forks on: the roads about to meet - the original
                                                                                                     paints the narrow gap as road, its merge wedge: plain road surface) */
         int td = ra->global[17]; uv[0] = 0; uv[1] = 1; uv[2] = (float)(C3_Dist(p[0], p[1]) / 250.0); uv[3] = 1; uv[4] = (float)(C3_Dist(p[3], p[2]) / 250.0); uv[5] = 0; uv[6] = 0; uv[7] = 0;
@@ -5427,19 +5478,32 @@ static void C3_NapaFields(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
             {   int in = C3_InnerSide(c, k, h), bi = in == 1 ? C3_NP - 2 : 0;   /* (a split piece's inner side: no P3 wall - a fitted fork's stood on the line between the roads, its end out across the other one: user, 2026-11-27 "the trees are all out of whack here") */
                 if (ra && in >= 0 && C3_P3Wall(ra, tex[bi]) && !(c->bfit && c->bfit[k])) tex[bi] = tex[in == 1 ? C3_NP - 3 : 1]; }   /* (a fitted fork's: kept - it ends on the line
                                                                      between the roads, C3_WallInner: user note 2026-11-27 "in true 3d the wall here dissapears, but ive got redwood on the p3") */
-            c->darkStrip = -1;
+            c->darkStrip = -1; c->mergeMask = 0;
             if (ra && C3_NearForkJoin(c, k, h) && ra->global[18] >= 0 && (!c->soft || C3_Gap(c, k, h) < C3_DARKGAP)) {   /* (forks on: only where the roads are close -
                                                                                                                           Peninsula's join has its plain verge further out) */   /* where B's inner rail stands (Sierra 898..903) the inner shoulders are asphalt with the white edge line at
                                                                             the road (TEXG lane texture WHITE: the line on its u = 0 edge = the road side) - software's fork; the dark
                                                                             wedge beyond is the median (C3_Median) */
                 const RoadSection *sb = &c->piece[h ? k : (c->pairB ? c->pairB[k] : k)].halfB;
-                if (sb->kindArg[0] == 5 && (sb->kindArg[3] & 1) && ra->global[17] >= 0) { c->darkStrip = h ? 4 : 9; tex[c->darkStrip] = ra->global[17]; } }
+                if (sb->kindArg[0] == 5 && (sb->kindArg[3] & 1) && ra->global[17] >= 0 && !getenv("RR_NODARKSTRIP") && (g_c3GroundTrack != 1 || getenv("RR_OLDDARKSTRIP"))) { c->darkStrip   /* (not in
+                                                                     The City: its dark shoulder ran on past the fork's rails to the join, a purple-brown band across the street - user note
+                                                                     2026-12-14 City 3262 "that shape in the road doesnt make sense"; RR_OLDDARKSTRIP=1 as before) */ = h ? 4 : 9; tex[c->darkStrip] = ra->global[17]; } }
                 /* near a fork / join, where the inner side (A's right, B's left) has its rail (GroundMarkQueue side structure on the shoulder's outer edge), the shoulder
                    is dark road surface: the wedge the rails stand on in software (Sierra 898..903 on B) */
-            {   int in; if (ra && ra->global[17] >= 0 && p0->layout == 2 && s0->kind == SEC_OPEN && (in = C3_InnerSide(c, k, h)) >= 0 && C3_Gap(c, k, h) < C3_MERGEGAP) {
+            {   int in; static int nm = -1; if (nm < 0) nm = getenv("RR_NOMERGESTRIP") != NULL;   /* (test switch) */
+                if (!nm && ra && ra->global[17] >= 0 && p0->layout == 2 && s0->kind == SEC_OPEN && (in = C3_InnerSide(c, k, h)) >= 0 && C3_Gap(c, k, h) < C3_MERGEGAP) {
                     /* a split street where the roads are about to meet: its inner side (to the line half way, C3_InnerClamp) flat road surface - painted ground there (the City's
                        fork: CONCRETE, -4 .. 66 high) lay as a pale wedge between the two roads at the join (user note 2026-12-05, City 3260..3263 "this looks weird why is it here?") */
-                    int i; for (i = 0; i < 5; i++) { int t = in ? C3_NP - 2 - i : i, pt = in ? C3_NP - 1 - i : i; tex[t] = ra->global[17]; r0.h[pt] = 0; r1.h[pt] = 0; } } }
+                    int i, tr = ra->global[17];
+                    if (ra->ext && k < ra->next && !getenv("RR_OLDMERGETEX")) {   /* (the editor's road surface of that side's lanes, as C3_Lanes: the original's PLAIN lane picture is the City's purple-grey
+                                                                     asphalt - a dark wedge beside the street's own grey, user note 2026-12-14 City 3262 "that shape in the road doesnt make sense";
+                                                                     test switch RR_OLDMERGETEX=1 as before) */
+                        unsigned rv = ra->ext[k].road[h & 1][in ? 1 : 0];
+                        if ((rv & (RRC_BAND | RRC_TEXG)) == (RRC_BAND | RRC_TEXG) && ra->global[(rv >> 2) & 63] >= 0) tr = ra->global[(rv >> 2) & 63];
+                        else if ((rv & (RRC_BAND | RRC_GEN | RRC_TEXG)) == (RRC_BAND | RRC_GEN) && (int)(rv & 0xff) < ra->nroad) tr = ra->road0 + (int)(rv & 0xff); }
+                    {   static int lg = -1; if (lg < 0) lg = getenv("RR_SIDELOG") != NULL; if (lg && k % 4 == 0) LOG("mergestrip k %d h %d in %d tex %d (plain %d)", k, h, in, tr, ra->global[17]); }
+                    for (i = 0; i < 5; i++) { int t = in ? C3_NP - 2 - i : i, pt = in ? C3_NP - 1 - i : i; tex[t] = tr; if (getenv("RR_OLDMERGETEX")) { r0.h[pt] = 0; r1.h[pt] = 0; } else { r0.h[pt] = -4; r1.h[pt] = -4; c->mergeMask |= 1 << t; } } } }   /* (4 under the road: the
+                                                                     lanes reaching the line half way over it - C3_Lanes, The City - it fills only what they leave) */   /* (4 under the road:
+                                                                     where the other road's lanes lie over it they show, it fills only the gaps - on top it was a purple-brown band down the join) */
             c->wcap[0] = c->wcap[1] = 0;
             if (ra && (C3_P3Wall(ra, tex[0]) || C3_P3Wall(ra, tex[C3_NP - 2]))) {   /* (a P3 wall: where the piece before / after has not the same, its end closed - C3_Strip) */
                 int tp[C3_NP - 1], tn[C3_NP - 1], hp = h && k > 0 && c->piece[k - 1].layout == 2, sd; const RoadSection *sp = k > 0 ? (hp ? &c->piece[k - 1].halfB : &c->piece[k - 1].halfA) : NULL;

@@ -228,18 +228,21 @@ void __fastcall rr_ViewSegmentDraw(int seg)
             near_ = first;
             far_ = second;
         }
+        {   extern int rr_viewOneHalf; rr_viewOneHalf = !(char)far_[0x40] || !(char)near_[0x40];   /* (one half shown: the other's objects may be drawn with it - system\object_list.c) */
         if ((char)far_[0x40] != 0) {
             if (*(char *)(far_[3] + 0x38) == 5) AiZoneActions((int)far_);
             else                                VisibleObjectsHooks((int)far_, -10000, 10000);
         }
         if ((char)near_[0x40] != 0) {
-            if (*(char *)(near_[3] + 0x38) == 5) { AiZoneActions((int)near_); return; }
+            if (*(char *)(near_[3] + 0x38) == 5) { AiZoneActions((int)near_); rr_viewOneHalf = 0; return; }
             VisibleObjectsHooks((int)near_, -10000, 10000);
         }
+        rr_viewOneHalf = 0; }
         return;
     }
     if (*(char *)(first[3] + 0x38) == 5) { AiZoneActions((int)first); return; }
-    VisibleObjectsHooks((int)first, -10000, 10000);
+    {   extern int rr_viewOneHalf; rr_viewOneHalf = 1;   /* (one half here: the objects on the other half of a split piece may be drawn with it - system\object_list.c) */
+        VisibleObjectsHooks((int)first, -10000, 10000); rr_viewOneHalf = 0; }
 }
 
 /* draw both riders' sprites (and shadows) for the entry: AI rows use the swapped pair via g_viewOnRoadB */
