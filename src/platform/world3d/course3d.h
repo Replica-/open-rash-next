@@ -757,6 +757,24 @@ static void C3_WaterRow(const RxAssets *ra, const RoadSection *sec, int k, int h
     row->wm[side] = (unsigned char)C3_SideWater(ra, sec, k, h, side); row->wl[side] = row->h[side ? 14 : 0];
 }
 static void C3_EdgeStyle(const RxAssets *ra, int k, int h, int side, double *kmul, double *roll, double *gw, double *gd);
+/* the houses' back row (user, 2026-12-15 "where there are suburb houses can you do another set of houses behind the p1 houses to give the neighbour depth. feel free to push the
+   walls out abit"): on a side with houses (the Buildings list's suburbs or houses - C3_CabCode) the ground past P2 (row points 0..2 / 12..14: P3's hedges, the walls) is pushed
+   C3_HOUSEPUSH further out, eased in and out over C3_HOUSEEASE pieces either side; the game's only (the editor's P3D keeps the course as painted).  RR_OLDHOUSEPUSH=1 off */
+#define C3_HOUSEPUSH 1700.0
+#define C3_HOUSEEASE 12
+static int C3_CabCode(const RxAssets *ra, int k, int h, int side);   /* (below) */
+static int C3_HouseCode(int code);   /* (below) */
+static double C3_HousePush(const RxAssets *ra, int k, int h, int side)
+{   static const RxAssets *cra; static const void *cext; static int cn, old = -1; static float *w;
+    if (old < 0) old = getenv("RR_OLDHOUSEPUSH") != NULL;
+    if (old || g_c3Editor || !ra || !ra->ext || k < 0 || k >= ra->next) return 0;
+    if (cra != ra || cext != (const void *)ra->ext || cn != ra->next) { int n = ra->next, q, j, d; unsigned char *raw;
+        free(w); w = (float *)calloc((size_t)n * 4, sizeof(float)); raw = (unsigned char *)calloc((size_t)n * 4, 1); cra = ra; cext = ra->ext; cn = n;
+        if (!w || !raw) { free(w); free(raw); w = NULL; return 0; }
+        for (q = 0; q < 4; q++) for (j = 0; j < n; j++) raw[q * n + j] = (unsigned char)C3_HouseCode(C3_CabCode(ra, j, q >> 1, q & 1));
+        for (q = 0; q < 4; q++) for (j = 0; j < n; j++) { float m = 0; for (d = -C3_HOUSEEASE; d <= C3_HOUSEEASE; d++) if (j + d >= 0 && j + d < n && raw[q * n + j + d]) { float v = 1.0f - (float)abs(d) / (C3_HOUSEEASE + 1); if (v > m) m = v; } w[q * n + j] = m; }
+        free(raw); }
+    return w ? C3_HOUSEPUSH * w[((h & 1) * 2 + (side & 1)) * cn + k] : 0; }
 static void C3_SectionAt(const RxAssets *ra, const RoadSection *sec, int k, int h, double ofs, C3Row *row)   /* (piece k's: its sides' own kinds; the editor's heights -
                                                                                                          RrcExtra.lift: the curb's top, the verge's outer edge - an open-road
                                                                                                          side's flat ground beyond with it) */
@@ -773,6 +791,8 @@ static void C3_SectionAt(const RxAssets *ra, const RoadSection *sec, int k, int 
         if (!(L[0] | L[1]) || (sk != SEC_OPEN && sk != SEC_PROFILE)) continue;
         row->h[side ? 9 : 5] += L[0]; row->h[side ? 10 : 4] += L[1];
         if (sk == SEC_OPEN) for (i = 3; i <= 6; i++) row->h[side ? 8 + i : 6 - i] += L[1]; }
+    for (side = 0; side < 2; side++) { double pu = C3_HousePush(ra, k, h, side); if (pu > 0) for (i = 0; i <= 2; i++) row->u[side ? C3_NP - 1 - i : i] += (side ? 1 : -1) * pu; }   /* (room for the
+                                                                     houses' back row: the ground past P2 - the hedges, the walls - further out) */
     for (side = 0; side < 2; side++) { C3_WaterRow(ra, sec, k, h, side, row); C3_HoleRow(ra, sec, k, h, side, row); C3_CliffRow(ra, sec, k, h, side, row); C3_SeaCliffRow(ra, sec, k, h, side, row); }
     {   static int r0 = -2, r1 = -1; if (r0 == -2) { r0 = -1; if (getenv("RR_ROWLOG")) sscanf(getenv("RR_ROWLOG"), "%d %d", &r0, &r1); }   /* (test switch RR_ROWLOG="<from> <to>": those pieces' cross-sections) */
         if (r0 >= 0 && k >= r0 && k <= r1) { char b[600], *w = b; w += sprintf(w, "rowlog %d%c ed %x/%x |", k, h ? 'B' : 'A', C3_SideEd(ra, sec, k, h, 0), C3_SideEd(ra, sec, k, h, 1));
@@ -3028,6 +3048,7 @@ static int C3_CabCode(const RxAssets *ra, int k, int h, int side)   /* piece k's
     v = ra->ext[k].fac[h & 1][side & 1];
     if ((v & (RRC_BAND | RRC_GEN)) != (RRC_BAND | RRC_GEN) || (int)(v & 0xff) < C3_CABGEN || (int)(v & 0xff) >= C3_CABGEN + C3_NCABCODE) return -1;
     return (int)(v & 0xff) - C3_CABGEN; }
+static int C3_HouseCode(int code) { return code == C3_CAB_SUBURB || code == C3_CAB_HOUSE || code == C3_CAB_HOUSE2; }   /* (a lot painted as houses: C3_HousePush, the back row) */
 static int C3_CabAt(const C3Course *c, const RxAssets *ra, int k, int h, int side)   /* the same where buildings stand there (C3_SideBld) */
 {   const RoadSection *s;
     if (k < 0 || k >= c->n || (h && c->piece[k].layout != 2)) return -1;
@@ -3082,6 +3103,19 @@ typedef struct C3Cab { C3Course *c; double p0, uf, sg; int t0, h, gk; C3Row gr[2
                                                                      (h: the carriageway; gk / gr: the ground's rows last asked for - C3_CabGY) */
 static void C3_CabPt(const C3Cab *b, double a, double d, double y, float *o) { C3_Point(b->c, b->p0 + a / b->c->L, b->uf + b->sg * d, 0, o); o[1] = (float)y; }
 static int C3_PropSprite(C3Course *c, double pp, double x, double y, const char *name, int mirror);
+/* a lot's yard solid (user note 2026-12-15 Peninsula 1177 "everything on the side is an obstacle that can harm bikers. also fences should stop the player like how safety rails are
+   done"): its props, trees and the fence between lots C3_Obst; its front fence a barrier as the beach walls (c->sw: world3d.inc RR_CliffLimits holds the player off it, as a
+   guard rail).  Not for the back row (g_c3CabBack: out of reach).  RR_OLDYARDSOLID=1 as before */
+static int g_c3CabBack;
+static int C3_YardSolid(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDYARDSOLID") != NULL; return !old && !g_c3Editor && !g_c3CabBack; }
+static void C3_CabObstAt(const C3Cab *b, double a, double d, double r) { if (C3_YardSolid()) C3_Obst(b->c, b->p0 + a / b->c->L, b->uf + b->sg * d, r); }
+static void C3_CabFenceWall(const C3Cab *b, double a0, double a1, double d)   /* the front fence from a0 to a1 along the lot at depth d: a barrier on every piece it covers */
+{   C3Course *c = b->c; int k, sd = b->sg > 0 ? 1 : 0; double u = b->uf + b->sg * d;
+    if (!C3_YardSolid() || c->obH || !C3_ObRoom(c)) return;
+    for (k = (int)floor(b->p0 + a0 / c->L); k <= (int)floor(b->p0 + a1 / c->L); k++) { double mid = (k + 0.5 - b->p0) * c->L; float *e;
+        if (k < 0 || k >= c->n || mid < a0 || mid > a1) continue;   /* (a piece whose middle is in the run: the driveway's gap stays open) */
+        e = c->sw[k][sd];
+        if ((e[0] == 0 && e[1] == 0) || fabs(u) < fabs(e[0])) { e[0] = (float)u; e[1] = (float)u; } } }
 static int C3_CabSprite(const C3Cab *b, double a, double d, double y, const char *name, int mirror)   /* the course's sprite `name` standing at (a, d) of a lot, its foot at world height y (C3_PropSprite) */
 {   double pp = b->p0 + a / b->c->L, u = b->uf + b->sg * d; float o[3]; C3_Point(b->c, pp, u, 0, o);
     if (g_c3GroundTrack != 3) return 0;
@@ -3193,7 +3227,7 @@ static int C3_LawnTree(const C3CabPlan *P, int i, double *a, double *d, unsigned
 static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int side, double uf, double hr)   /* the lot's building (built with its first piece) - uf, hr: the front line's lateral and height there */
 {   C3Cab B; double W = P->W, D = P->D, fl, foot, ymin = 1e30, ymax = -1e30, E, R; unsigned s = P->s; int i; const unsigned WH = C3_CT(0xffffffu);
     B.c = c; B.sg = side ? 1 : -1; B.p0 = P->start + P->a0 / c->L; B.uf = uf + B.sg * P->sb; B.t0 = ra->cab0; B.h = h; B.gk = -1;
-    {   int ia, id; double rr = (W > D ? W : D) / 5.0 + 20; for (ia = 0; ia < 3; ia++) for (id = 0; id < 3; id++) C3_Obst(c, B.p0 + (ia + 0.5) * W / 3.0 / c->L, B.uf + B.sg * (id + 0.5) * D / 3.0, rr); }   /* (the cabin solid - user 2026-12-13 "all props ... should act like obstacles") */
+    if (!g_c3CabBack) {   int ia, id; double rr = (W > D ? W : D) / 5.0 + 20; for (ia = 0; ia < 3; ia++) for (id = 0; id < 3; id++) C3_Obst(c, B.p0 + (ia + 0.5) * W / 3.0 / c->L, B.uf + B.sg * (id + 0.5) * D / 3.0, rr); }   /* (the cabin solid - user 2026-12-13 "all props ... should act like obstacles") */
     for (i = 0; i < 6; i++) { float o[3]; double a = i & 1 ? W + 40 : -40, d = i < 2 ? -340 : i < 4 ? 0 : D + 40; C3_Point(c, B.p0 + a / c->L, B.uf + B.sg * d, hr, o); if (o[1] < ymin) ymin = o[1]; if (o[1] > ymax) ymax = o[1]; }
     fl = ymax + 30; foot = ymin - 60; E = fl + P->eave; R = E + P->rise;
     if (P->kind == C3_CAB_LOG || P->kind == C3_CAB_LODGE || P->kind == C3_CAB_RANGER) {
@@ -3362,6 +3396,7 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
             int gar = W > 1700; double am = gar ? (ge ? W - 300 : 300) : W * 0.5, dm = (hb0 + hb1) * 0.5 + (gl ? (ge ? -120 : 120) : 0), yg = fl - 30, df = -P->sb + 40, la = -P->a0 + 40, lb = P->lot - P->a0 - 40;
             double ma = am + (am < W * 0.5 ? 240 : -240), ba = gar ? (ge ? W - 660 : 660) : (W + 120 < lb ? W + 90 : -90);
             yg = C3_CabGY(&B, ma, df + 26);   /* (each prop on the ground under it, the fences along it: user, 2026-11-29 "the fences ... dont angle with the hills") */
+            C3_CabObstAt(&B, ma, df + 26, 18); C3_CabObstAt(&B, ba - 52, 55, 26); C3_CabObstAt(&B, ba + 52, 55, 26);   /* (the mailbox, the bins: solid) */
             if (!C3_CabSprite(&B, ma, df + 26, yg, "MAILBXS", (s >> 13) & 1)) {   /* the mailbox: the game's own (MAILBXS - two on posts), else its post and box */
                 C3_CabBox(&B, ma - 6, ma + 6, df + 20, df + 32, yg - 20, yg + 105, C3C_BOARD, 240, trim);
                 C3_CabBox(&B, ma - 16, ma + 16, df + 2, df + 50, yg + 105, yg + 140, -1, 0, mb[(s >> 13) % 4]); }
@@ -3376,7 +3411,7 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
                     if (!c->skRa || !C3_SpriteNamed(c, c->skRa, nm, &tt, &ax, &ay, &un)) continue;
                     {   double pp = B.p0 + ta / c->L, u = B.uf + B.sg * td, ht = C3_LAWNTREE_H0 + C3_LAWNTREE_HV * ((pk >> 8) % 100) / 100.0; float o[3]; C3_Point(c, pp, u, 0, o);
                         un = (float)(ht / (c->skRa->tex[tt].h > 0 ? c->skRa->tex[tt].h : 64));
-                        C3_Billboard(c, pp, u, C3_CabGY(&B, ta, td) - o[1], tt, ax, ay, un, (pk >> 5) & 1, c->skRa); }
+                        C3_Billboard(c, pp, u, C3_CabGY(&B, ta, td) - o[1], tt, ax, ay, un, (pk >> 5) & 1, c->skRa); C3_CabObstAt(&B, ta, td, 45); }   /* (its trunk solid) */
                     break; }
                 {   static int lg = -1, nl; if (lg < 0) lg = getenv("RR_LAWNLOG") != NULL; if (lg && nl < 60) { nl++; LOG("lawn tree piece %d side %d: %s", P->start, side, j < nn ? k_c3LawnTree[(pk + j) % nn] : "NONE of the pictures"); } } }   /* (test switch RR_LAWNLOG=1) */
             {   /* a wooden fence between this lot and the one before it (user, 2026-12-04 "and fences wooden fences between the properties"): grey-brown boards 150 high on posts,
@@ -3386,7 +3421,8 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
                 for (j = 0; j < ns; j++, ga = gb) { double e0 = d0 + (d1 - d0) * j / ns, e1 = d0 + (d1 - d0) * (j + 1) / ns; gb = C3_CabGY(&B, fa, e1);
                     C3_CabWall(&B, fa, e0, ga - 10, ga + 150, fa, e1, gb - 10, gb + 150, C3C_BOARD, 150, e0 - d0, wd);
                     C3_CabWall(&B, fa + 1, e1, gb - 10, gb + 150, fa + 1, e0, ga - 10, ga + 150, C3C_BOARD, 150, d0 - e1, wd);
-                    C3_CabBox(&B, fa - 8, fa + 9, e0 - 8, e0 + 8, ga - 20, ga + 162, C3C_BOARD, 240, ps); }
+                    C3_CabBox(&B, fa - 8, fa + 9, e0 - 8, e0 + 8, ga - 20, ga + 162, C3C_BOARD, 240, ps);
+                    { double e; for (e = e0; e < e1; e += 90) C3_CabObstAt(&B, fa, e, 40); } }   /* (the fence between the lots solid along its length) */
                 C3_CabBox(&B, fa - 8, fa + 9, d1 - 8, d1 + 8, gb - 20, gb + 162, C3C_BOARD, 240, ps); }
             if ((s >> 11) % 3) { double cut[2][2]; int q, e; unsigned ft = brick ? WH : (0xe8000000u | (((s >> 17) & 1 ? wt : trim) & 0xffffffu));
                 cut[0][0] = am - 190; cut[0][1] = am + 190; cut[1][0] = dm - 80; cut[1][1] = dm + 80;
@@ -3394,6 +3430,7 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
                 for (q = 0; q <= 2; q++) { double a0 = q == 0 ? la : cut[q - 1][1], a1 = q == 2 ? lb : cut[q][0];
                     if (q == 1 && cut[0][1] > cut[1][0]) continue;
                     if (a1 - a0 < 60) continue;
+                    C3_CabFenceWall(&B, a0, a1, df - 30);   /* (a barrier: the player held off it like a guard rail) */
                     {   int ns = (int)ceil((a1 - a0) / 240), j; double ga = C3_CabGY(&B, a0, df), gb;   /* (the run in lengths of 240 at most, each one's ends on the ground) */
                         for (j = 0; j < ns; j++, ga = gb) { double x0 = a0 + (a1 - a0) * j / ns, x1 = a0 + (a1 - a0) * (j + 1) / ns; gb = C3_CabGY(&B, x1, df);
                             if (brick) { C3_CabBeam(&B, x0, df, x1, df, 12, ga - 20, gb - 20, 82, C3C_BRICK, 140, WH); C3_CabBeam(&B, x0, df, x1, df, 16, ga + 62, gb + 62, 8, -1, 1, 0xffc8ccd0u); }
@@ -3730,12 +3767,13 @@ static void C3_BandBuildings(C3Course *c, int k, int h, const RoadSection *s0, c
         {   int pt = fb == 4 ? 2 : 2 + fb; i = side ? 8 + pt : 6 - pt; }   /* (their front's point in the row: the verge's edge / profile point fb - 1 - C3_SectionK) */
         if (C3_CabCode(ra, k, h, side) >= 0) { C3CabPlan P;   /* forest buildings: one a lot, built with its first piece; each piece its part of the footprint */
             if (C3_CabPlanAt(c, ra, k, h, side, &P)) { if (k == P.start) { C3_Cabin(c, ra, &P, h, side, r0->u[i], r0->h[i] < r1->h[i] ? r0->h[i] : r1->h[i]); if (!g_c3Editor) C3_Driveway(c, h, &P, side, r0->u[side ? 8 : 6], r0->u[i], ra);
-                    if (!g_c3Editor && g_c3GroundTrack == 3 && C3_CabCode(ra, k, h, side) == C3_CAB_SUBURB && !getenv("RR_OLDSUBURBROW")) {   /* (the next street's houses behind - a neighbourhood
-                                                                                     in depth, user note 2026-12-15 Peninsula 463 "put houses behind the p1 houses please to give the houses some depth") */
+                    if (!g_c3Editor && (P.kind == C3_CAB_HOUSE || P.kind == C3_CAB_HOUSE2) && C3_HouseCode(C3_CabCode(ra, k, h, side)) && !getenv("RR_OLDSUBURBROW")) {   /* (the next street's houses
+                                                                                     behind - a neighbourhood in depth, user note 2026-12-15 Peninsula 463 "put houses behind the p1 houses please to give the houses
+                                                                                     some depth"; then every course's houses - "where there are suburb houses ... another set of houses behind": C3_HousePush makes room) */
                         C3CabPlan Q = P; unsigned q = P.s * 2654435761u ^ 0x5bd1e995u; q ^= q >> 15;
                         Q.s = q; Q.kind = (q >> 4) % 100 < 50 ? C3_CAB_HOUSE : C3_CAB_HOUSE2; Q.sb = P.sb + P.D + 650 + (q >> 8) % 500; Q.a0 = P.a0 + ((double)((q >> 12) % 400) - 200);
                         if (Q.a0 < 60) Q.a0 = 60; if (Q.a0 + Q.W > P.lot - 60) Q.a0 = P.lot - 60 - Q.W;
-                        if (Q.a0 >= 60) C3_Cabin(c, ra, &Q, h, side, r0->u[i], r0->h[i] < r1->h[i] ? r0->h[i] : r1->h[i]); } }
+                        if (Q.a0 >= 60) { g_c3CabBack = 1; C3_Cabin(c, ra, &Q, h, side, r0->u[i], r0->h[i] < r1->h[i] ? r0->h[i] : r1->h[i]); g_c3CabBack = 0; } } }
                 C3_CabObst(c, &P, k, side, r0->u[i]); }
             continue; }
         if (!C3_BandFacade(ra, s0, k, h, side, &fac, &fh) || fh <= 0) continue;
