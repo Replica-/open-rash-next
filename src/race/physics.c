@@ -1019,6 +1019,33 @@ void __fastcall rr_RiderOffRoad(int r)
     sec = I32(r, 0x2c);
     hi = (I32(r, 0x28) + I32(r, 0x174)) >> 8;
     lo = (I32(r, 0x28) - I32(r, 0x174)) >> 8;
+    {   /* the scenery knocks the AI riders off too (user, 2026-12-15 "make sure the entire course for all courses respect obstacles that can impact the bikers ... Yes, AI too"):
+           an AI rider - or its bike, carrying it - in a solid thing of the True 3D course (the shim's RR_ObstacleAtRider: trees, rocks, props, fences, houses - carriageway A's
+           ground only, as the player's: race\player_control.c) gets the player's knock (the full knock, an eighth of the bike meter); not again until it is 2 pieces on, so
+           one tree is one crash (by position, not the clock: the races stay repeatable).  RR_NOAIOBST=1 off */
+        static int (__stdcall *obst)(unsigned, int); static int looked, off = -1; static int who[16]; static unsigned past[16];
+        int rd = I32(r, 0xc4) == 4 ? r : I32(r, 0xc4) == 8 ? I32(r, 0x1c4) : 0;
+        if (off < 0) off = getenv("RR_NOAIOBST") != NULL;
+        if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); obst = m ? (int (__stdcall *)(unsigned, int))GetProcAddress(m, "RR_ObstacleAtRider") : 0; looked = 1; }
+        if (obst && !off && rd && rd != g_playerRider && I32(rd, 0x2f4) == 0 && !((unsigned)sec >= 0x10000u && (U8(sec, 0x36) & 3) == 2)
+            && (unsigned)sec >= 0x10000u && abs(I32(r, 0x28) >> 8) > 200 + (-I32(sec, 0xe0) > I32(sec, 0xe4) ? (-I32(sec, 0xe0) > 500 ? -I32(sec, 0xe0) : 500) : (I32(sec, 0xe4) > 500 ? I32(sec, 0xe4) : 500))) {
+                                                                     /* (only off the original's road and its shoulder (200: they ride it, overtaking - Napa 546..573, a post there knocked a dozen
+                                                                     off) - the road at least 500 each way: a piece's section can be its 2-lane half while the riders use the 4 lanes of the
+                                                                     other (Napa 576..585: the rail fence at 420 stood in their lanes), both
+                                                                     halves - the lanes they keep to: a split road's section is one half (-500..0) while the riders of the other keep to 0..500, A's
+                                                                     median posts there knocked them off; where the True 3D road was edited narrower (the Peninsula's marsh, 3028..3379) they rode
+                                                                     its verge's posts; a boulder lying in the lanes knocked the whole field off, one after another - they cannot steer round what
+                                                                     they do not know) */
+            unsigned pos = (unsigned)I32(r, 0x1c); int i, slot = -1;
+            for (i = 0; i < 16; i++) if (who[i] == rd) { slot = i; break; }
+            if (slot < 0 || pos > past[slot] + 0x200 || pos + 0x200 < past[slot]) {
+                if (obst(pos, I32(r, 0x28) >> 8)) { int dmg = I32(rd, 0x2ec) / 8;
+                    if (slot < 0) { for (i = 0; i < 16; i++) if (!who[i]) { slot = i; break; } if (slot < 0) slot = (int)(((unsigned)rd >> 4) & 15); who[slot] = rd; }
+                    past[slot] = pos;
+                    { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "obstacle: AI rider %x knocked off at piece %d lat %d (road %d..%d, kind %d)", rd, pos >> 8, I32(r, 0x28) >> 8, I32(sec, 0xe0), I32(sec, 0xe4), *(char *)(sec + 0x3c));
+                      dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+                    RiderCollide(rd, 0x2000000, dmg < 1 ? 1 : dmg, 2); } } }
+    }
     if (g_playerRider && (r == g_playerRider || I32(g_playerRider, 0x2fc) == r)) {
         /* the True 3D ground's cliffs (user note 2026-12-03 Sierra: "the player cant clip through the cliffs. the cliffs should block them and also act like obstacles"; then
            "instead of bouncing. just make it stop the player"): the player and its bike kept off a cliff face (the shim's RR_CliffLimits: from the road out to the foot of the

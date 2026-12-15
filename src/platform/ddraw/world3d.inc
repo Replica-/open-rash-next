@@ -2006,6 +2006,10 @@ __declspec(dllexport) int __stdcall RR_ObstacleAt(unsigned pos, int lat)
                 if (lf >= 0) { const float *e = g_w3l.ob[lf][0]; lfi = W3ObstIn(&g_w3l, (unsigned)(e[0] * 256), (int)e[1]); }
                 LOG("obstacle: the live stretch %d..%d: %d, the first on piece %d (radius %.0f) - found again: %d", g_w3lo, g_w3hi, lt, lf, lf >= 0 ? g_w3l.ob[lf][0][2] : 0.0, lfi); } } }
     return W3ObstIn(&g_w3c, pos, lat); }
+/* the same for another rider (user, 2026-12-15 "Yes, AI too": the scenery knocks the AI riders off as well - race\physics.c): RR_ObstacleAt without the snow burst at the
+   player's bike (W3Splash throws it up there) */
+__declspec(dllexport) int __stdcall RR_ObstacleAtRider(unsigned pos, int lat)
+{   int puff = g_w3snowPuff, hit = RR_ObstacleAt(pos, lat); g_w3snowPuff = puff; return hit; }
 static int W3Trams(R3Vert *v, int cap, double vp)   /* this frame's trams into v (W3TramTex's texture); returns the vertices */
 {   Mesh3DOut o; int r, t, tex; static unsigned char near_[64][16]; double pl = vp + 1.0, L = g_w3c.L, TL = W3_TRAML / L;
     if (g_w3ntr < 0 || g_w3trExt != g_w3a.ext || g_w3trN != g_w3c.n) W3TramScan();

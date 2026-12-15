@@ -1075,6 +1075,10 @@ static void C3_ObstSnow(C3Course *c, double p, double x, double r) { C3_Obst(c, 
 static void C3_Obst(C3Course *c, double p, double x, double r)   /* something solid at piece position p, lateral x, radius r (carriageway A only: c->obH) */
 {   int k = (int)floor(p);
     if (c->obH || k < 0 || k >= c->n) return;
+    {   static int old = -1; const RoadSection *a = &c->piece[k].halfA; if (old < 0) old = getenv("RR_OLDOBSTONROAD") != NULL;   /* (never on carriageway A's road: ground drawn over it near
+                                                                     a fork - the Sierra's 192..210 - put trunks across the lanes, the riders knocked off in the middle of the road: user
+                                                                     2026-12-15 "Yes, AI too") */
+        if (!old && a->edgeR > a->edgeL && x > a->edgeL + 10 && x < a->edgeR - 10 && r < 200) return; }
     if (!C3_ObRoom(c)) return;
     if (c->nob[k] < C3_NOB) { float *e = c->ob[k][c->nob[k]++]; e[0] = (float)p; e[1] = (float)x; e[2] = (float)r; } }
 static int C3_ObRoom(C3Course *c)   /* (the per-piece tables: as long as the course) */
