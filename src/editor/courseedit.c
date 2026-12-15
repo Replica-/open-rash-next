@@ -5427,6 +5427,25 @@ static void SamplePenNotes2(const char *path)
 /* the Peninsula's marsh road bending (user, 2026-12-15 "make it abit more turn" - "More bends in road"; CE_PENBENDS=<path>): S-bends one after another over 2800 .. 3540 - each a
    curve sine over P pieces (the heading out and back: the road's way on the same), alternating, 26 at the most; one that brings the road nearer itself than it was (or than 9000)
    undone */
+static int CurveSpread(int a, int b, int lim)   /* pieces a .. b no sharper than lim (RoadSection.curve; CE_STEEP): a piece's turn past lim moved onto its nearest neighbours
+                                                   that have room, the same way - the stretch's whole turn as it was (its heading after it the same), the bend longer and gentler
+                                                   (user, 2026-12-15 "check the road angles in the marsh dont go above the threshold"); the pieces still too sharp: returned */
+{   int k, pass, left = 0;
+    for (pass = 0; pass < 40; pass++) { int moved = 0;
+        for (k = a; k <= b && k < g_c.n; k++) { RoadSection *s = &g_c.piece[k].halfA; int sg, ex, d;
+            if (g_c.piece[k].layout == 2 || (s->curve <= lim && s->curve >= -lim)) continue;
+            sg = s->curve > 0 ? 1 : -1; ex = s->curve - sg * lim; s->curve = sg * lim;
+            for (d = 1; ex && d < 200; d++) { int side; for (side = 0; side < 2 && ex; side++) { int j = side ? k + d : k - d, room; RoadSection *q;
+                if (j < a || j > b || j >= g_c.n || g_c.piece[j].layout == 2) continue;
+                q = &g_c.piece[j].halfA; room = sg > 0 ? lim - q->curve : q->curve + lim;
+                if (room <= 0) continue;
+                { int m = sg > 0 ? (ex < room ? ex : room) : (-ex < room ? -ex : room); q->curve += sg * m; ex -= sg * m; } } }
+            if (ex) s->curve += ex;   /* (no room anywhere near: as it was) */
+            moved = 1; }
+        if (!moved) break; }
+    for (k = a; k <= b && k < g_c.n; k++) { RoadPiece *pc = &g_c.piece[k]; Derive(&pc->halfA, 0xb8); if (pc->layout != 2) pc->halfB = pc->halfA; BlockSync(k);
+        if (pc->halfA.curve > lim || pc->halfA.curve < -lim) left++; }
+    return left; }
 static void SamplePenBends(const char *path)
 {   int k0 = 2800, nb = 0, z = 0, j; double g0;
     if (!g_ra.ext || g_c.n < 4600) { LOG("penbends: no course"); return; }
@@ -5434,7 +5453,7 @@ static void SamplePenBends(const char *path)
     while (k0 + 90 < 3540) { int P = 90 + (z * 37) % 30, sv[130], ok = !SampleSplitIn(k0, P);
         if (!ok) { k0 += 10; continue; }
         for (j = 0; j < P; j++) sv[j] = g_c.piece[k0 + j].halfA.curve;
-        SampleBend(k0, P, z & 1 ? -26 : 26); SampleCurveClamp(k0, P);
+        SampleBend(k0, P, z & 1 ? -26 : 26);   /* (no clamp: CurveSpread below keeps every piece within CE_STEEP, the turn kept) */
         for (j = 0; j < P; j++) if (g_c.piece[k0 + j].layout != 2) g_c.piece[k0 + j].halfB = g_c.piece[k0 + j].halfA;
         SampleFrames();
         {   double g = SampleSelfGap(160);
@@ -5442,6 +5461,7 @@ static void SamplePenBends(const char *path)
                 SampleFrames(); LOG("penbends: %d..%d undone (the road %.0f from itself)", k0, k0 + P, g); }
             else { nb++; LOG("penbends: an S-bend at %d..%d", k0, k0 + P); } }
         k0 += P + 12; z++; }
+    {   int left = CurveSpread(2717, 3639, CE_STEEP); SampleFrames(); LOG("penbends: the marsh's pieces within %d (%d still sharper); the road at least %.0f from itself", CE_STEEP, left, SampleSelfGap(160)); }
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     LOG("penbends: %d S-bends", nb);
     if (path) LOG("penbends: saved as %s: %d", path, SaveRrcTo(path)); }
