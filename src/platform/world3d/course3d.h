@@ -4380,6 +4380,7 @@ static void C3_SideStructs(C3Course *c, int k, int h, const RoadSection *s0, dou
                                                                                          original guard rail picture RRRAIL1 (Sierra): the modelled guard rail, C3_GuardRail) */
     else if (!_strnicmp(ra->tex[t].name, "RRRAIL", 6)) model = 1;
     if (model && g_c3GroundTrack == 1 && !g_c3Editor) return;   /* (no guard rail in The City - user note 2026-12-14 at 596) */
+    if (C3_Marsh(k) && !getenv("RR_OLDMARSHRAIL")) model = 1;   /* (the Peninsula's marsh: the safety rail only, not the track's fence too - user 2026-12-15 "dont have both fence and safety rail both") */
     if (g_c3GroundTrack == 5 && c->piece[k].layout == 2) model = 1;   /* (Pacific Highway's forks: a guard rail, not the track's split-rail fence - user, 2026-12-07 "the fence should be a
                                                                      safety rail not a fence") */
     for (side = 0; side < 2; side++) {

@@ -5446,7 +5446,7 @@ static void SamplePenBends(const char *path)
     LOG("penbends: %d S-bends", nb);
     if (path) LOG("penbends: saved as %s: %d", path, SaveRrcTo(path)); }
 /* the marsh's verges grass (user, 2026-12-15 "can you put swampy grass texture near the edges near the sides of the road please for the marash"; CE_PENVERGE=<path>): 2717 .. 3639
-   both sides, the verge (cell 0: gravel) LAWN - the game gives the marsh's LAWN its sage and brown tufts (world3d.inc); a house lot's verge as it is */
+   both sides, P0 (cell 1, outside the rail; the verge, cell 0, gravel as it was) LAWN - the game gives the marsh's LAWN its sage and brown tufts (world3d.inc); a house lot's verge as it is */
 static void SamplePenVerge(const char *path)
 {   int k, sd, n = 0; unsigned short g = (unsigned short)(RRC_BAND | RRC_GEN | C3_GLAWN);
     if (!g_ra.ext || g_c.n < 4600 || g_ra.next < 4600) { LOG("penverge: no course"); return; }
@@ -5455,7 +5455,7 @@ static void SamplePenVerge(const char *path)
         if (g_c.piece[k].layout == 2) continue;
         for (sd = 0; sd < 2; sd++) { unsigned short *set = NULL, *pv;
             if (C3_SideBld(&g_ra, &g_c.piece[k].halfA, k, 0, sd)) continue;
-            pv = CellVal(&g_ra.ext[k], 0, sd, 0, &set);
+            pv = CellVal(&g_ra.ext[k], 0, sd, 1, &set);   /* (P0: outside the guard rail - user "the grass should be on the outside of the safety rail please not inside it"; the verge gravel) */
             if (pv && *pv != g) { *pv = g; if (set) *set = 0; ch = 1; } }
         if (ch) { BlockSync(k); n++; } }
     g_noRedraw = 0; Redraw(); g_dirty = 1;
