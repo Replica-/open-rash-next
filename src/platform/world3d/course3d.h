@@ -710,7 +710,7 @@ static int C3_Marsh(int k) { static int old = -1; if (old < 0) old = getenv("RR_
 static void C3_QuadT(C3Course *c, const float *a, const float *b, const float *cc, const float *d, unsigned rgba, int tex, const float *uv);
 static void C3_QuadTint(C3Course *c, const float *a, const float *b, const float *cc, const float *d, unsigned rgba, int tex, const float *uv, unsigned tint);
 static void C3_MarshSprite(C3Course *c, double pp, double x, double y, int kind, unsigned h, const RxAssets *ra);   /* (below, past C3_FieldPic) */
-#define C3_MARSHWALLD 1600.0   /* (the swamp's wall of trees: how far out past P3, how high - C3_MarshWall) */
+#define C3_MARSHWALLD 300.0   /* (the swamp's wall of trees: how far out past P3, how high - C3_MarshWall) */
 #define C3_MARSHWALLH 2600.0
 static void C3_MarshWall(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int side, double b0, double b1, const RxAssets *ra);   /* (below) */
 static void C3_MarshTrees(C3Course *c, int k, double ua, double ub, double wa, double wb, double sg, double reach, const RxAssets *ra);   /* (below it) */
@@ -5742,7 +5742,7 @@ static void C3_MarshTrees(C3Course *c, int k, double ua, double ub, double wa, d
     for (j = 0; j < n; j++) { double f, pp, d, x, y; unsigned h; int kind;
         s = s * 1664525u + 1013904223u; f = (s >> 8) / 16777216.0; s = s * 1664525u + 1013904223u; pp = k + 0.02 + 0.96 * ((s >> 8) / 16777216.0); h = s * 2246822519u;
         d = (h >> 24) < 70 ? 1100 + 2400 * f : 3500 + 8000 * f;   /* (a few near - standing in the water only, never an avenue along the road on the land - the rest a loose treeline) */
-        if (!getenv("RR_OLDMARSHWALL")) d = 250 + (reach - 450 > 100 ? reach - 450 : 100) * f;   /* (all between P3 and the wall, the wall 30 % nearer the road: "close the gap between the walls and the road by 30%") */
+        if (!getenv("RR_OLDMARSHWALL")) d = -1800 + (reach + 1350 > 300 ? reach + 1350 : 300) * f;   /* (2026-12-15 "bring the walls/ trees in closer to the road": the wall just past P3, the trees in the water inside it, from 1800 inside P3) */   /* (all between P3 and the wall, the wall 30 % nearer the road: "close the gap between the walls and the road by 30%") */
         else if (d < 3500 && d > reach - 300) continue;
         x = ua + (ub - ua) * (pp - k) + sg * d; y = wa + (wb - wa) * (pp - k) - 20;
         kind = (h >> 5) % 10; kind = kind < 6 ? 4 : kind < 8 ? 6 : 5;

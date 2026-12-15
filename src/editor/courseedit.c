@@ -5445,6 +5445,22 @@ static void SamplePenBends(const char *path)
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     LOG("penbends: %d S-bends", nb);
     if (path) LOG("penbends: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the marsh's verges grass (user, 2026-12-15 "can you put swampy grass texture near the edges near the sides of the road please for the marash"; CE_PENVERGE=<path>): 2717 .. 3639
+   both sides, the verge (cell 0: gravel) LAWN - the game gives the marsh's LAWN its sage and brown tufts (world3d.inc); a house lot's verge as it is */
+static void SamplePenVerge(const char *path)
+{   int k, sd, n = 0; unsigned short g = (unsigned short)(RRC_BAND | RRC_GEN | C3_GLAWN);
+    if (!g_ra.ext || g_c.n < 4600 || g_ra.next < 4600) { LOG("penverge: no course"); return; }
+    g_noRedraw = 1;
+    for (k = 2717; k <= 3639; k++) { int ch = 0;
+        if (g_c.piece[k].layout == 2) continue;
+        for (sd = 0; sd < 2; sd++) { unsigned short *set = NULL, *pv;
+            if (C3_SideBld(&g_ra, &g_c.piece[k].halfA, k, 0, sd)) continue;
+            pv = CellVal(&g_ra.ext[k], 0, sd, 0, &set);
+            if (pv && *pv != g) { *pv = g; if (set) *set = 0; ch = 1; } }
+        if (ch) { BlockSync(k); n++; } }
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("penverge: %d pieces' verges grass", n);
+    if (path) LOG("penverge: saved as %s: %d", path, SaveRrcTo(path)); }
 /* the course's forks both ways (CE_FORKTWOWAY=<path to save to>; ForkTwoWay): every split piece whose halves are the road's lanes divided (A none our way, B none
    oncoming) - each road's lane grid centred on it */
 static void ForkTwoWayAll(const char *path)
@@ -6862,6 +6878,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PENUNFORK") && g_open) SamplePenUnfork(getenv("CE_PENUNFORK"));   /* (the Peninsula: its own forks' half roads made whole, 2026-12-15) */
     if (getenv("CE_PENNOTES2") && g_open) SamplePenNotes2(getenv("CE_PENNOTES2"));   /* (the Peninsula: 2 lanes a side, hedges nearer, junctions - 2026-12-15 evening) */
     if (getenv("CE_PENBENDS") && g_open) SamplePenBends(getenv("CE_PENBENDS"));   /* (the Peninsula: S-bends through the marsh - 2026-12-15) */
+    if (getenv("CE_PENVERGE") && g_open) SamplePenVerge(getenv("CE_PENVERGE"));   /* (the Peninsula: the marsh's verges grass - 2026-12-15) */
     if (getenv("CE_PENMARSH") && g_open) SamplePenMarsh(getenv("CE_PENMARSH"));   /* (the Peninsula: level 3 a marsh, 2026-12-15) */
     if (getenv("CE_PCHNOTES21") && g_open) SamplePchNotes21(getenv("CE_PCHNOTES21"));   /* (Pacific Highway: notes of 2026-12-13 13:04 .. 13:05) */   /* (a stretch's plain sand on the right made beach) */
     if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
