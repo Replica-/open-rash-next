@@ -211,8 +211,10 @@ static const char r3_hlsl[] =
     "      w1 = wa.rg + wb.rg - 1; h = (wa.b + wb.b) * 0.5; }\n"                                                                                                                         /* each scale twice, moving different ways at about the speed of */
     "    w2 = Wn.Sample(S, p / 820 + t * float2(-0.090, 0.110)).rg + Wn.Sample(S, p / 760 + float2(0.21, 0.83) + t * float2(0.120, 0.070)).rg - 1;\n"                         /* a wave that size - the sum keeps changing shape instead of */
     "    w3 = Wn.Sample(S, p / 280 + t * float2(0.300, -0.220)).rg + Wn.Sample(S, p / 310 + float2(0.55, 0.17) + t * float2(-0.250, -0.330)).rg - 1;\n"                       /* sliding: swells, a cross sea, chop (mipmapped: calm far off) */
-    "    g = w1 * 0.26 + w2 * 0.18 + w3 * 0.11 * saturate(1.3 - i.d / 9000); if (mh) g *= 0.35;\n"    "    Nw = normalize(float3(-g.x, 1, -g.y)); Rv = reflect(-V, Nw); fr = 0.02 + 0.98 * pow(1 - saturate(dot(Nw, V)), 5);\n"                                                        /* -> normal; Fresnel */
-    "    sk = lerp(wat.rgb * 0.6 + float3(0.02, 0.05, 0.08), float3(0.16, 0.30, 0.50) * (0.4 + 0.6 * max(max(wat.r, wat.g), wat.b)), saturate(Rv.y * 3));\n"   /* the sky it reflects: a deeper blue than the haze */
+    "    g = w1 * 0.26 + w2 * 0.18 + w3 * 0.11 * saturate(1.3 - i.d / 9000); if (mh) g *= 0.6;\n"    "    Nw = normalize(float3(-g.x, 1, -g.y)); Rv = reflect(-V, Nw); fr = 0.02 + 0.98 * pow(1 - saturate(dot(Nw, V)), 5);\n"                                                        /* -> normal; Fresnel */
+    "    sk = lerp(wat.rgb * 0.6 + float3(0.02, 0.05, 0.08), float3(0.16, 0.30, 0.50) * (0.4 + 0.6 * max(max(wat.r, wat.g), wat.b)), saturate(max(Rv.y, 0.15) * 3));\n"   /* the sky it reflects: a deeper blue than the haze (some of it even at
+                                                                     the grazing far edge - the horizon's own haze colour alone there laid an orange band along the far sea: note 2026-12-15 Peninsula 4225 "that haze
+                                                                     should just be water") */
     "    { float3 body = lerp(lerp(float3(0.03, 0.19, 0.23), float3(0.02, 0.09, 0.18), saturate(i.d / 25000)),\n"
     "                         lerp(float3(0.20, 0.44, 0.64), float3(0.13, 0.31, 0.55), saturate(i.d / 25000)), saturate(wat.w));\n"   /* (in the sun - wat.w, the glint: clear weather by day - the
                                                                      original's sea blue (SEA128 / WATER128, about 60 122 178); overcast, rain, snow, night: the dark teal - user, 2026-12-06 "the current
@@ -221,10 +223,10 @@ static const char r3_hlsl[] =
                                                                      under a dark sky, warm at dusk - user note 2026-12-15 Sierra 1458 "the water should ideally match the sky colour as much as possible,
                                                                      so when its dark the water is dark etc.") */
     "      body += float3(0.02, 0.10, 0.09) * saturate(h * 1.4 - 0.4) * saturate(1 - V.y);\n"                                                                                     /* light through the crests */
-    "      if (mh) { body = float3(0.15, 0.29, 0.34) * dot(body, float3(0.30, 0.59, 0.11)); sk *= 0.7; fr *= 0.75; }\n"   /* the Peninsula's marsh (vertex colour green over red and blue, course3d.h C3_MARSHT -
-                                                                     user, 2026-12-15 "make the swamp water much darker than normal water", then "more of a water colour please"): dark teal water, the sea's
-                                                                     light / weather in it, a softer mirror than the sea's */
-    "      c.rgb = lerp(body, sk, min(fr * 0.9, 0.4)); }\n"                                                                                                                        /* Fresnel, capped: never a mirror (user: "a little bit less shiny") */
+    "      if (mh) { body = float3(0.13, 0.28, 0.35) * dot(body, float3(0.30, 0.59, 0.11)) * 1.1; sk *= 0.92; fr = fr * 1.3 + 0.08; }\n"   /* the Peninsula's marsh (vertex colour green over red and blue, course3d.h C3_MARSHT -
+                                                                     user, 2026-12-15 "make the swamp water much darker than normal water", then "more of a water colour please", note 2858 "this doesnt look like water"): dark
+                                                                     teal water, the sea's light / weather in it, rippling, more of the sky in it than the sea (a still pond mirrors) */
+    "      c.rgb = lerp(body, sk, min(fr * 0.9, mh ? 0.62 : 0.4)); }\n"                                                                                                                        /* Fresnel, capped: never a mirror (user: "a little bit less shiny") */
     "    L = normalize(float3(-V.x, 0.22, -V.z)); sp = min(pow(saturate(dot(Rv, L)), 500) * 0.6, 0.4);\n"                                                                           /* the sun's glints off the bumps, softer */
     "    fo = smoothstep(0.86, 0.97, h) * saturate(1 - i.d / 7000) * 0.25; if (mh) { fo = 0; sp *= 0.4; }\n"                                                                                                    /* a touch of foam on the highest crests, near */
     "    c.rgb = lerp(c.rgb, float3(0.8, 0.84, 0.86), fo) + sp * wat.w * float3(1, 0.95, 0.82) / max(tint.rgb, 0.2); c.a = 1; }\n"

@@ -826,7 +826,8 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
             T->a[0] = A->x; T->a[1] = A->y; T->a[2] = A->z; T->b[0] = B->x; T->b[1] = B->y; T->b[2] = B->z; T->c[0] = C->x; T->c[1] = C->y; T->c[2] = C->z;
             T->ua = A->u; T->va = A->v; T->ub = B->u; T->vb = B->v; T->uc = C->u; T->vc = C->v; T->piece = pc;
             T->area = l * 0.5f; T->tex = (t >= 0 && t < g_w3a.ntex && g_w3grPx && g_w3grPx[t]) ? t : -1; T->rgba = A->rgba; T->dry = dry ? (t >= 0 && t < g_w3a.ntex && !_stricmp(g_w3a.tex[t].name, "SANDG") ? 2 : 1) : 0; if (dry) { T->tex = -1; T->rgba = T->dry == 2 ? 0xff48a8c8u : 0xff527e9au; }   /* (2: SANDG - dying grass, yellow tufts thick on it: user 2026-12-13 "yellow but with tuff yellow grass please like the grass is dying") */
-            if (mix == 2) { T->dry = 5; T->tex = -1; T->rgba = 0xff48a85au; mix = 0; }   /* (marsh: lush green, W3GrSpots varies it) */
+            if (mix == 2) { T->dry = 5; T->tex = -1; T->rgba = 0xff3a7646u; mix = 0; }   /* (marsh: a dull olive green, W3GrSpots varies it - note 2026-12-15 Peninsula 2724 "the grass tuff colours look
+                                                                                         too bright and sti8ck out too much"; was 0xff48a85a) */
             if (mix) { T->dry = 3; T->tex = -1; T->rgba = g_w3texAvg && (g_w3texAvg[t] >> 24) ? g_w3texAvg[t] : 0xff3a5a8au;
                 if (t == g_w3a.ground0 + C3_GFOREST) T->rgba = 0xff2e4426u;   /* (under the firs: their dark green) */
                 if (getenv("RR_GRASSLOG")) { static int nm; if (++nm % 1000 == 1) LOG("grasslog: forest-floor triangle %d (tex %d)", nm, t); } }   /* (the Sierra's forest floor: its colour, some green - W3GrSpots) */
