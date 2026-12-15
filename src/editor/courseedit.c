@@ -5424,6 +5424,27 @@ static void SamplePenNotes2(const char *path)
     LOG("pennotes2: lanes cut to 2 a side on %d pieces, hedges nearer on %d, %d junctions, marsh land lawn on %d", nl, nw, nj, nm);
     Redraw(); g_dirty = 1;
     if (path) LOG("pennotes2: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the Peninsula's marsh road bending (user, 2026-12-15 "make it abit more turn" - "More bends in road"; CE_PENBENDS=<path>): S-bends one after another over 2800 .. 3540 - each a
+   curve sine over P pieces (the heading out and back: the road's way on the same), alternating, 26 at the most; one that brings the road nearer itself than it was (or than 9000)
+   undone */
+static void SamplePenBends(const char *path)
+{   int k0 = 2800, nb = 0, z = 0, j; double g0;
+    if (!g_ra.ext || g_c.n < 4600) { LOG("penbends: no course"); return; }
+    g_noRedraw = 1; SampleFrames(); g0 = SampleSelfGap(160); if (g0 > 9000) g0 = 9000;
+    while (k0 + 90 < 3540) { int P = 90 + (z * 37) % 30, sv[130], ok = !SampleSplitIn(k0, P);
+        if (!ok) { k0 += 10; continue; }
+        for (j = 0; j < P; j++) sv[j] = g_c.piece[k0 + j].halfA.curve;
+        SampleBend(k0, P, z & 1 ? -26 : 26); SampleCurveClamp(k0, P);
+        for (j = 0; j < P; j++) if (g_c.piece[k0 + j].layout != 2) g_c.piece[k0 + j].halfB = g_c.piece[k0 + j].halfA;
+        SampleFrames();
+        {   double g = SampleSelfGap(160);
+            if (g < g0 - 1) { for (j = 0; j < P; j++) { RoadPiece *pc = &g_c.piece[k0 + j]; pc->halfA.curve = sv[j]; Derive(&pc->halfA, 0xb8); if (pc->layout != 2) pc->halfB = pc->halfA; BlockSync(k0 + j); }
+                SampleFrames(); LOG("penbends: %d..%d undone (the road %.0f from itself)", k0, k0 + P, g); }
+            else { nb++; LOG("penbends: an S-bend at %d..%d", k0, k0 + P); } }
+        k0 += P + 12; z++; }
+    g_noRedraw = 0; Redraw(); g_dirty = 1;
+    LOG("penbends: %d S-bends", nb);
+    if (path) LOG("penbends: saved as %s: %d", path, SaveRrcTo(path)); }
 /* the course's forks both ways (CE_FORKTWOWAY=<path to save to>; ForkTwoWay): every split piece whose halves are the road's lanes divided (A none our way, B none
    oncoming) - each road's lane grid centred on it */
 static void ForkTwoWayAll(const char *path)
@@ -6840,6 +6861,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PENNOTES1") && g_open) SamplePenNotes1(getenv("CE_PENNOTES1"));
     if (getenv("CE_PENUNFORK") && g_open) SamplePenUnfork(getenv("CE_PENUNFORK"));   /* (the Peninsula: its own forks' half roads made whole, 2026-12-15) */
     if (getenv("CE_PENNOTES2") && g_open) SamplePenNotes2(getenv("CE_PENNOTES2"));   /* (the Peninsula: 2 lanes a side, hedges nearer, junctions - 2026-12-15 evening) */
+    if (getenv("CE_PENBENDS") && g_open) SamplePenBends(getenv("CE_PENBENDS"));   /* (the Peninsula: S-bends through the marsh - 2026-12-15) */
     if (getenv("CE_PENMARSH") && g_open) SamplePenMarsh(getenv("CE_PENMARSH"));   /* (the Peninsula: level 3 a marsh, 2026-12-15) */
     if (getenv("CE_PCHNOTES21") && g_open) SamplePchNotes21(getenv("CE_PCHNOTES21"));   /* (Pacific Highway: notes of 2026-12-13 13:04 .. 13:05) */   /* (a stretch's plain sand on the right made beach) */
     if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
