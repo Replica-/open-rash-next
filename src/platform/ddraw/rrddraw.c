@@ -347,8 +347,9 @@ static void Present(Surf *s)
     if (g_headless || !g_ren || !g_tex) return;
     hold=W3StartHold();   /* a race about to fade in: drawn (the HD sky's first picture has holes) but not shown - the loading screen stays up (world3d.inc) */
     WinFit();
+    int plain = 0;   /* (a plain frame - a menu: shown twice below) */
     if (!GpuCompose(s)) {   /* GPU race: background + GPU world + overlay (gpuscene.inc) */
-    px=(DWORD*)malloc((size_t)s->w*s->h*4); if(!px) return; { Surf *v=TxClean(s); ToRGB32(v?v:s,px); }   /* (the shown copy without the text TxDraw draws sharp) */
+    plain = 1; px=(DWORD*)malloc((size_t)s->w*s->h*4); if(!px) return; { Surf *v=TxClean(s); ToRGB32(v?v:s,px); }   /* (the shown copy without the text TxDraw draws sharp) */
     SDL_UpdateTexture(g_tex,NULL,px,s->w*4);
     SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); MwDraw(px); SpDraw(px); free(px); TxDraw(s); }   /* (black bars: the draw colour is whatever an overlay last set) */
     { static int shot=-1; if(shot<0){ char *e=getenv("RR_SONGS_SHOT"); shot=(e && *e=='1'); } if(shot) SgDraw(); }   /* test switch RR_SONGS_SHOT=1: the ticker before the dumps (pictures of it) */
@@ -364,6 +365,14 @@ static void Present(Surf *s)
         if(mark){ FILETIME ft; unsigned long long ms; GetSystemTimePreciseAsFileTime(&ft); ms=((((unsigned long long)ft.dwHighDateTime<<32)|ft.dwLowDateTime)/10000ULL)%2000ULL;
             if(ms<100){ SDL_SetRenderDrawColor(g_ren,255,255,255,255); SDL_RenderFillRect(g_ren,NULL); } } }
     { PF_T0(pfF); if(!hold) SDL_RenderPresent(g_ren); PF_ADD(PF_FLIP, pfF); } PF_ADD(PF_PRESENT, pfT); PfEnd();
+    /* a menu frame presented a second time (user 2026-12-16, the Steam Deck: "when not in exclusive fullscreen, the menu options doesnt render properly or seems to always be behind
+       by one button push"): the game's menus present only when something changes, and composited (borderless / window under Proton) the last present can stay unshown until the
+       next one - one push behind.  The same picture drawn and presented again pushes it out.  Not in races (they present every frame).  RR_ONEPRESENT=1 once only */
+    {   static int one = -1; if (one < 0) one = getenv("RR_ONEPRESENT") != NULL;
+        if (plain && !hold && !one && !g_sceneThis && !g_inRace) { DWORD *q = (DWORD*)malloc((size_t)s->w*s->h*4);
+            if (q) { Surf *v=TxClean(s); ToRGB32(v?v:s,q); SDL_UpdateTexture(g_tex,NULL,q,s->w*4);
+                SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); MwDraw(q); SpDraw(q); free(q); TxDraw(s); SgDraw(); ShowRoadPos();
+                SDL_RenderPresent(g_ren); } } }
     /* no SDL_PollEvent here: SDL's pump steals the game's WM_KEYDOWN messages (it polls them with PeekMessage) */
 }
 static void InstallTrace(void);

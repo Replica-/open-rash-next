@@ -6,7 +6,9 @@
  * The keys live in the game's own 22-byte "Controls" table (11 slots of [joystick, key id]); the key id of a virtual key comes from the game's layout table (RR_InputSetup gives us both),
  * so the game reads exactly what is set here.  Pad bindings are kept in controller.ini (controller.inc).
  *
- *   Left/Right or Tab = other tab     Up/Down = action     Enter / click = change (then press a key / a pad button, Esc = cancel)     Delete = clear (controller) / default (keyboard)
+ *   Tab / LB / RB = other tab     Up/Down = action     Left/Right = 1st / 2nd binding     Enter / click = change (then press a key / a pad button, Esc = cancel)
+ *   Delete = clear (controller, 2nd keys) / default (1st keyboard key).  Every action has two bindings on each tab (user 2026-12-16 "allow multiple key bindings for the same action"):
+ *   the 2nd keyboard key types the 1st (controller.inc g_icAltVk), the 2nd pad input works as the 1st (g_padAct2); an input / key is on one binding only
  *   Done / Esc = save and leave       "Reset to defaults" = defaults of the current tab
  * RR_TEST_INPUTCFG=1 opens the screen by itself after 4 s of the time clock (tests).
  */
@@ -38,7 +40,7 @@ static const char *IcVkName(int vk, char *buf)
     sprintf(buf,"Key %d",vk); return buf; }
 
 /* ---- state ---- */
-typedef struct IcState { int tab, sel, capture; DWORD msgT; char msg[96]; } IcState;
+typedef struct IcState { int tab, sel, col, capture; DWORD msgT; char msg[96]; } IcState;   /* col: 0 the 1st binding, 1 the 2nd */
 #define IC_SEL_N (IC_ROWS+2)          /* rows + Reset + Done */
 
 static void IcMsg(IcState *s,const char *t){ strncpy(s->msg,t,sizeof s->msg-1); s->msg[sizeof s->msg-1]=0; s->msgT=GetTickCount(); }
@@ -46,6 +48,7 @@ static void IcSetKey(IcState *s,int row,int vk)
 {   BYTE id; int o; char t[96]; if(!g_icBlob || !g_icKeymap){ IcMsg(s,"Key table not available"); return; }
     id = (vk>0 && vk<256) ? g_icKeymap[vk] : 0;
     if(!id){ IcMsg(s,"That key cannot be used in the game"); return; }
+    for(o=0;o<IC_ROWS;o++) if(g_icAltVk[o]==vk){ g_icAltVk[o]=0; if(o!=row){ _snprintf(t,sizeof t,"Taken from %s (its 2nd key)",g_icLabel[o]); IcMsg(s,t); } }
     if(row>=IC_GAME_ROWS){   /* the shim's rows: their own keys; another row on that key gets this one's old key */
         int old=g_icOwnVk[row-IC_GAME_ROWS];
         for(o=0;o<IC_ROWS;o++) if(o!=row && IcActVk(o)==vk){
@@ -56,13 +59,19 @@ static void IcSetKey(IcState *s,int row,int vk)
         for(o=IC_GAME_ROWS;o<IC_ROWS;o++) if(g_icKeymap[g_icOwnVk[o-IC_GAME_ROWS]]==id){ g_icOwnVk[o-IC_GAME_ROWS]=ov?ov:g_icOwnDef[o-IC_GAME_ROWS]; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; } }
     for(o=0;o<IC_GAME_ROWS;o++) if(o!=row && g_icBlob[g_icSlot[o]*2+1]==id){ g_icBlob[g_icSlot[o]*2+1]=g_icBlob[g_icSlot[row]*2+1]; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; }
     g_icBlob[g_icSlot[row]*2+1]=id; g_icBlob[g_icSlot[row]*2]=0; }
-static void IcSetPad(IcState *s,int row,int pi)
-{   int o; char t[96]; if(pi<0){ g_padAct[row]=-1; return; }
-    for(o=0;o<IC_ROWS;o++) if(o!=row && g_padAct[o]==pi){ g_padAct[o]=g_padAct[row]; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; }
-    g_padAct[row]=pi; }
+static void IcSetAltKey(IcState *s,int row,int vk)   /* an action's 2nd keyboard key: not another action's 1st key; taken from another's 2nd */
+{   int o; char t[96];
+    if(vk<=0 || vk>=256 || vk==VK_ESCAPE){ IcMsg(s,"That key cannot be used"); return; }
+    for(o=0;o<IC_ROWS;o++) if(IcActVk(o)==vk){ if(o==row) IcMsg(s,"That is already its 1st key"); else { _snprintf(t,sizeof t,"That key is %s's - pick another",g_icLabel[o]); IcMsg(s,t); } return; }
+    for(o=0;o<IC_ROWS;o++) if(o!=row && g_icAltVk[o]==vk){ g_icAltVk[o]=0; _snprintf(t,sizeof t,"Taken from %s",g_icLabel[o]); IcMsg(s,t); }
+    g_icAltVk[row]=vk; }
+static void IcSetPad(IcState *s,int row,int col,int pi)   /* a pad input on one binding only: taken from wherever it was */
+{   int o, oc; char t[96]; int *slot=col?&g_padAct2[row]:&g_padAct[row]; if(pi<0){ *slot=-1; return; }
+    if((o=CtlPadUser(pi,&oc))>=0 && !(o==row && oc==col)){ if(oc) g_padAct2[o]=-1; else g_padAct[o]=-1; if(o!=row){ _snprintf(t,sizeof t,"Taken from %s",g_icLabel[o]); IcMsg(s,t); } }
+    *slot=pi; }
 static void IcResetTab(IcState *s)
-{   int i; if(s->tab==0){ if(g_icBlob) for(i=0;i<IC_GAME_ROWS;i++){ g_icBlob[g_icSlot[i]*2]=0; g_icBlob[g_icSlot[i]*2+1]=g_icDefId[i]; } for(i=IC_GAME_ROWS;i<IC_ROWS;i++) g_icOwnVk[i-IC_GAME_ROWS]=g_icOwnDef[i-IC_GAME_ROWS]; }
-    else for(i=0;i<IC_ROWS;i++) g_padAct[i]=g_padActDef[i];
+{   int i; if(s->tab==0){ if(g_icBlob) for(i=0;i<IC_GAME_ROWS;i++){ g_icBlob[g_icSlot[i]*2]=0; g_icBlob[g_icSlot[i]*2+1]=g_icDefId[i]; } for(i=IC_GAME_ROWS;i<IC_ROWS;i++) g_icOwnVk[i-IC_GAME_ROWS]=g_icOwnDef[i-IC_GAME_ROWS]; for(i=0;i<IC_ROWS;i++) g_icAltVk[i]=0; }
+    else for(i=0;i<IC_ROWS;i++){ g_padAct[i]=g_padActDef[i]; g_padAct2[i]=g_padAct2Def[i]; }
     IcMsg(s,"Defaults restored"); }
 static void IcSave(void)
 {   CtlSaveIni();
@@ -96,7 +105,7 @@ static const IcKey g_icKeys[] = {
  {0x6f,"/",202,0,10,10},{0x6a,"*",212,0,10,10},{0x6d,"-",222,0,10,10},{0x67,"7",192,10,10,10},{0x68,"8",202,10,10,10},{0x69,"9",212,10,10,10},{0x6b,"+",222,10,10,20},
  {0x64,"4",192,20,10,10},{0x65,"5",202,20,10,10},{0x66,"6",212,20,10,10},{0x61,"1",192,30,10,10},{0x62,"2",202,30,10,10},{0x63,"3",212,30,10,10},{0x60,"0",192,40,20,10},{0x6e,".",212,40,10,10} };
 
-static int IcRowOfVk(int vk){ int r; if(!g_icBlob || !g_icKeymap || vk<=0 || vk>=256) return -1; for(r=IC_GAME_ROWS;r<IC_ROWS;r++) if(vk==g_icOwnVk[r-IC_GAME_ROWS]) return r; for(r=0;r<IC_GAME_ROWS;r++){ BYTE id=g_icBlob[g_icSlot[r]*2+1]; if(id && id==g_icKeymap[vk]) return r; } return -1; }
+static int IcRowOfVk(int vk){ int r; if(!g_icBlob || !g_icKeymap || vk<=0 || vk>=256) return -1; for(r=0;r<IC_ROWS;r++) if(g_icAltVk[r]==vk) return r; for(r=IC_GAME_ROWS;r<IC_ROWS;r++) if(vk==g_icOwnVk[r-IC_GAME_ROWS]) return r; for(r=0;r<IC_GAME_ROWS;r++){ BYTE id=g_icBlob[g_icSlot[r]*2+1]; if(id && id==g_icKeymap[vk]) return r; } return -1; }
 
 static void IcDrawKeyboard(HDC dc,int ox,int oy,int unit,int ky,int sel,DWORD now)
 {   int i, selVk=IcActVk(sel>=0&&sel<IC_ROWS?sel:0); HFONT f=CreateFontA(13,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_ARIAL)), old=(HFONT)SelectObject(dc,f);
@@ -120,7 +129,7 @@ static void IcDrawKeyboard(HDC dc,int ox,int oy,int unit,int ky,int sel,DWORD no
 
 /* ---- pad picture ---- */
 typedef struct IcPadPart { int pi; int cx, cy; } IcPadPart;
-static int IcRowOfPad(int pi){ int r; for(r=0;r<IC_ROWS;r++) if(g_padAct[r]==pi) return r; return -1; }
+static int IcRowOfPad(int pi){ return CtlPadUser(pi,NULL); }
 static void IcPadLabel(HDC dc,int pi,int x,int y,UINT al)
 {   int r=IcRowOfPad(pi); if(r<0) return; IcText(dc,x,y,g_icLabel[r],g_icCol[r],al); }
 static COLORREF IcPadFill(int pi,int sel,DWORD now,COLORREF base,COLORREF *frame)
@@ -162,6 +171,13 @@ static void IcDrawPad(HDC dc,int ox,int oy,int sel,DWORD now)
 
 /* ---- the whole screen ---- */
 #define IC_LX 18
+#define IC_C0 128   /* the 1st binding's column (from IC_LX); the 2nd IC_CW further */
+#define IC_CW 76
+static const char *IcBindName(int tab,int row,int col,char *b)   /* a binding, short (the list's columns) */
+{   static const char *const sh[PI_N]={ "A","B","X","Y","LB","RB","LT","RT","D-pad Up","D-pad Down","D-pad Left","D-pad Right","LS Up","LS Down","LS Left","LS Right","RS Up","RS Down","RS Left","RS Right","LS click","RS click","Start","Back" };
+    if(tab==1){ int p=col?g_padAct2[row]:g_padAct[row]; strcpy(b,p>=0?sh[p]:"-"); return b; }
+    {   int vk=col?g_icAltVk[row]:IcActVk(row); if(!vk){ strcpy(b,"-"); return b; } IcVkName(vk,b);
+        if(!strcmp(b,"Left Arrow")) strcpy(b,"Left"); else if(!strcmp(b,"Right Arrow")) strcpy(b,"Right"); else if(!strcmp(b,"Up Arrow")) strcpy(b,"Up"); else if(!strcmp(b,"Down Arrow")) strcpy(b,"Down"); return b; } }
 #define IC_LY 78
 #define IC_DY 19
 static void IcDraw(Surf *tmp,const Surf *base,const IcState *s,DWORD now)
@@ -175,16 +191,19 @@ static void IcDraw(Surf *tmp,const Surf *base,const IcState *s,DWORD now)
     SelectObject(dc,row);
     for(i=0;i<2;i++){ int x=380+i*130; const char *n=i?"Controller":"Keyboard"; COLORREF c=(s->tab==i)?RGB(255,235,80):RGB(150,150,170);
         IcBox(dc,x,20,120,28,s->tab==i?RGB(70,44,16):RGB(24,24,44),c,8); IcText(dc,x+60,22,n,c,TA_CENTER|TA_TOP); }
-    SelectObject(dc,fSm); IcText(dc,630,52,"Tab / Left / Right: switch",RGB(150,150,175),TA_RIGHT|TA_TOP);
+    SelectObject(dc,fSm); IcText(dc,630,52,"Tab / LB / RB: switch",RGB(150,150,175),TA_RIGHT|TA_TOP);
     /* action list */
+    SelectObject(dc,fSm); IcText(dc,IC_LX+IC_C0,IC_LY-15,"1st",RGB(150,150,175),TA_LEFT|TA_TOP); IcText(dc,IC_LX+IC_C0+IC_CW,IC_LY-15,"2nd",RGB(150,150,175),TA_LEFT|TA_TOP);
     for(i=0;i<IC_SEL_N;i++){ int y=IC_LY+i*IC_DY+(i>=IC_ROWS?10:0), on=(i==s->sel); COLORREF c=on?RGB(255,235,80):RGB(235,235,240);
         if(on){ POINT a[3]; a[0].x=IC_LX-2; a[0].y=y+4; a[1].x=IC_LX-2; a[1].y=y+16; a[2].x=IC_LX+8; a[2].y=y+10; IcPoly(dc,a,3,RGB(255,235,80),RGB(255,235,80)); }
         if(i<IC_ROWS){ char nm[40]; IcBox(dc,IC_LX+14,y+4,12,12,g_icCol[i],RGB(255,255,255),3);
             SelectObject(dc,row); IcText(dc,IC_LX+34,y,g_icLabel[i],c,TA_LEFT|TA_TOP);
             SelectObject(dc,fMid);
-            if(s->capture && on){ IcText(dc,IC_LX+150,y+2,((now/300)&1)?(s->tab==0?"Press a key...":"Press a button..."):"",RGB(255,120,60),TA_LEFT|TA_TOP); }
-            else if(s->tab==0) IcText(dc,IC_LX+150,y+2,IcVkName(IcActVk(i),nm),on?RGB(255,235,80):RGB(190,230,255),TA_LEFT|TA_TOP);
-            else IcText(dc,IC_LX+150,y+2,g_padAct[i]>=0?g_piName[g_padAct[i]]:"(none)",on?RGB(255,235,80):RGB(190,230,255),TA_LEFT|TA_TOP); }
+            SelectObject(dc,fSm);
+            {   int cc; for(cc=0;cc<2;cc++){ int x=IC_LX+IC_C0+cc*IC_CW; char sb[40]; COLORREF tc=(on && s->col==cc)?RGB(255,235,80):RGB(190,230,255);
+                    if(on && s->col==cc) IcBox(dc,x-3,y+1,IC_CW-4,IC_DY-2,RGB(70,44,16),RGB(255,235,80),5);
+                    if(s->capture && on && s->col==cc){ IcText(dc,x,y+3,((now/300)&1)?(s->tab==0?"Press a key":"Press a button"):"",RGB(255,120,60),TA_LEFT|TA_TOP); continue; }
+                    IcText(dc,x,y+3,IcBindName(s->tab,i,cc,sb),tc,TA_LEFT|TA_TOP); } } }
         else { SelectObject(dc,row); IcText(dc,IC_LX+34,y,i==IC_ROWS?"Reset to defaults":"Done",c,TA_LEFT|TA_TOP); } }
     /* picture */
     SelectObject(dc,fMid);
@@ -196,15 +215,15 @@ static void IcDraw(Surf *tmp,const Surf *base,const IcState *s,DWORD now)
     { int px=300, py=326; IcBox(dc,px,py,332,86,RGB(16,16,34),RGB(90,90,130),8);
       if(s->sel<IC_ROWS){ char nm[48]; _snprintf(t,sizeof t,"%s",g_icLabel[s->sel]); IcText(dc,px+10,py+6,t,g_icCol[s->sel],TA_LEFT|TA_TOP);
         SelectObject(dc,fSm);
-        if(s->tab==0) _snprintf(t,sizeof t,"Keyboard: %s    Controller: %s",IcVkName(IcActVk(s->sel),nm),g_padAct[s->sel]>=0?g_piName[g_padAct[s->sel]]:"(none)"); else _snprintf(t,sizeof t,"Controller: %s    Keyboard: %s",g_padAct[s->sel]>=0?g_piName[g_padAct[s->sel]]:"(none)",IcVkName(IcActVk(s->sel),nm));
+        {   char a[40], b2[40], c3[40], d4[40]; _snprintf(t,sizeof t,"Keyboard: %s / %s    Controller: %s / %s",IcBindName(0,s->sel,0,a),IcBindName(0,s->sel,1,b2),IcBindName(1,s->sel,0,c3),IcBindName(1,s->sel,1,d4)); (void)nm; }
         IcText(dc,px+10,py+28,t,RGB(225,225,240),TA_LEFT|TA_TOP);
-        IcText(dc,px+10,py+46,s->tab==0?"Enter: change the key    Delete: back to the default key":"Enter: change the button    Delete: remove",RGB(150,150,175),TA_LEFT|TA_TOP);
+        IcText(dc,px+10,py+46,s->tab==0?(s->col?"Enter: change the 2nd key    Delete: remove it":"Enter: change the key    Delete: back to the default key"):"Enter: change the button    Delete: remove",RGB(150,150,175),TA_LEFT|TA_TOP);
         IcText(dc,px+10,py+62,s->tab==1?"Race only - menus keep the fixed pad navigation (A = OK, B = back).":"The controller types these keys during a race, so both always agree.",RGB(150,150,175),TA_LEFT|TA_TOP); }
       else { SelectObject(dc,fMid); IcText(dc,px+10,py+6,s->sel==IC_ROWS?"Reset to defaults":"Done",RGB(255,235,80),TA_LEFT|TA_TOP); SelectObject(dc,fSm);
         IcText(dc,px+10,py+28,s->sel==IC_ROWS?(s->tab==0?"Puts back the keyboard keys the game ships with.":"Puts back the default controller layout."):"Saves everything and returns to the Restroom.",RGB(225,225,240),TA_LEFT|TA_TOP); } }
     /* message line */
     SelectObject(dc,fMid); if(s->msg[0] && now-s->msgT<2500) IcText(dc,18,444,s->msg,RGB(255,200,90),TA_LEFT|TA_TOP);
-    SelectObject(dc,fSm); IcText(dc,18,462,"Up/Down: action   Enter: change   Delete: default   Tab: keyboard / controller   Esc: done",RGB(150,150,175),TA_LEFT|TA_TOP);
+    SelectObject(dc,fSm); IcText(dc,18,462,"Up/Down: action   Left/Right: 1st / 2nd   Enter: change   Delete: clear   Tab / LB / RB: keyboard / controller   Esc: done",RGB(150,150,175),TA_LEFT|TA_TOP);
     (void)r; SelectObject(dc,old); DeleteObject(title); DeleteObject(row); DeleteObject(fSm); DeleteObject(fMid); GdiFlush(); }
 
 /* ---- input ---- */
@@ -213,11 +232,13 @@ static int IcRowAt(int y){ int i; for(i=0;i<IC_SEL_N;i++){ int yy=IC_LY+i*IC_DY+
 static int IcKeyDown(IcState *s,int vk)
 {   if(s->capture){
         if(vk==VK_ESCAPE){ s->capture=0; g_icPadCapture=0; return 0; }
-        if(s->tab==0){ s->capture=0; IcSetKey(s,s->sel,vk); }
+        if(s->tab==0){ s->capture=0; if(s->col) IcSetAltKey(s,s->sel,vk); else IcSetKey(s,s->sel,vk); }
         return 0; }                                           /* the controller tab waits for a pad button (IcPadPoll) */
     if(vk==VK_ESCAPE) return 1;
     if(vk==VK_UP){ s->sel=(s->sel+IC_SEL_N-1)%IC_SEL_N; return 0; } if(vk==VK_DOWN){ s->sel=(s->sel+1)%IC_SEL_N; return 0; }
-    if(vk==VK_TAB || vk==VK_LEFT || vk==VK_RIGHT){ s->tab=!s->tab; return 0; }
+    if(vk==VK_TAB || ((vk==VK_LEFT || vk==VK_RIGHT) && s->sel>=IC_ROWS)){ s->tab=!s->tab; return 0; }
+    if(vk==VK_LEFT || vk==VK_RIGHT){ s->col=!s->col; return 0; }
+    if(vk==VK_DELETE && s->sel<IC_ROWS && s->col){ if(s->tab==0) g_icAltVk[s->sel]=0; else g_padAct2[s->sel]=-1; return 0; }
     if(vk==VK_DELETE && s->sel<IC_ROWS){ if(s->tab==0){ if(s->sel>=IC_GAME_ROWS) IcSetKey(s,s->sel,g_icDefVk[s->sel]); else if(g_icBlob){ g_icBlob[g_icSlot[s->sel]*2+1]=0; IcSetKey(s,s->sel,g_icDefVk[s->sel]); } } else g_padAct[s->sel]=-1; return 0; }
     if(vk==VK_RETURN || vk==VK_SPACE){
         if(s->sel==IC_ROWS){ IcResetTab(s); return 0; }
@@ -228,7 +249,7 @@ static void IcPadPoll(IcState *s)
 {   static int prev[PI_N]; int on[PI_N], i;
     if(!s->capture || s->tab!=1){ memset(prev,0,sizeof prev); return; }
     if(!CtlPadRead(on)) return;
-    for(i=0;i<PI_N;i++){ if(on[i] && !prev[i]){ IcSetPad(s,s->sel,i); s->capture=0; g_icPadCapture=0; break; } }
+    for(i=0;i<PI_N;i++){ if(on[i] && !prev[i]){ IcSetPad(s,s->sel,s->col,i); s->capture=0; g_icPadCapture=0; break; } }
     for(i=0;i<PI_N;i++) prev[i]=on[i]; }
 
 /* returns 1 when the original page must be shown instead (no key table) */
@@ -246,7 +267,7 @@ __declspec(dllexport) int __stdcall RR_InputConfig(BYTE *blob, BYTE *keymap)
             if(m.message==WM_KEYDOWN || m.message==WM_SYSKEYDOWN){ if(IcKeyDown(&s,(int)m.wParam)) done=1; dirty=1; continue; }
             if(MSG_LDOWN(m)){ int x, y, r; MsgFramePos(&m,&x,&y);
                 if(y>=20 && y<=48 && x>=380 && x<640){ s.tab=(x>=510); s.capture=0; g_icPadCapture=0; dirty=1; continue; }
-                if(x<300 && (r=IcRowAt(y))>=0){ s.sel=r; s.capture=0; g_icPadCapture=0; if(IcKeyDown(&s,VK_RETURN)) done=1; dirty=1; } continue; }
+                if(x<300 && (r=IcRowAt(y))>=0){ s.sel=r; if(r<IC_ROWS) s.col=(x>=IC_LX+IC_C0+IC_CW-3); s.capture=0; g_icPadCapture=0; if(IcKeyDown(&s,VK_RETURN)) done=1; dirty=1; } continue; }
             if(m.message==WM_MOUSEMOVE && !s.capture && (m.wParam==0)){ int x, y, r; MsgFramePos(&m,&x,&y); if(x<300 && (r=IcRowAt(y))>=0 && r!=s.sel){ s.sel=r; dirty=1; } continue; }
             if(m.message==WM_KEYUP || m.message==WM_SYSKEYUP || m.message==WM_CHAR || m.message==WM_LBUTTONUP || m.message==WM_MOUSEMOVE) continue;
             DispatchMessageA(&m); }
@@ -268,7 +289,7 @@ __declspec(dllexport) int __stdcall RR_ItemKey(int k){ if(!g_ctlIniRead) CtlLoad
 static void IcHudLabel(int r, char *b, int n)
 {   static DWORD lastT; static int pad; DWORD now=GetTickCount(); char k[40];
     if(now-lastT>1000){ int on[PI_N]; lastT=now; pad=CtlPadRead(on); }
-    if(pad && r>=0 && r<IC_ROWS && g_padAct[r]>=0){ static const char *const sh[PI_N]={ "A","B","X","Y","LB","RB","LT","RT","D-UP","D-DOWN","D-LEFT","D-RIGHT","LS-UP","LS-DOWN","LS-LEFT","LS-RIGHT","RS-UP","RS-DOWN","RS-LEFT","RS-RIGHT","LS","RS","START","BACK" }; lstrcpynA(b,sh[g_padAct[r]],n); return; }
+    if(pad && r>=0 && r<IC_ROWS && (g_padAct[r]>=0 || g_padAct2[r]>=0)){ int p=g_padAct[r]>=0?g_padAct[r]:g_padAct2[r]; static const char *const sh[PI_N]={ "A","B","X","Y","LB","RB","LT","RT","D-UP","D-DOWN","D-LEFT","D-RIGHT","LS-UP","LS-DOWN","LS-LEFT","LS-RIGHT","RS-UP","RS-DOWN","RS-LEFT","RS-RIGHT","LS","RS","START","BACK" }; lstrcpynA(b,sh[p],n); return; }
     IcVkName(IcActVk(r),k); CharUpperA(k); lstrcpynA(b,k,n); }
 
 /* test hook: RR_TEST_INPUTCFG=1 opens the screen once, 4 s after the start of the time clock, with a built-in table when the game did not give us one */

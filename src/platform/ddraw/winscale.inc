@@ -75,6 +75,8 @@ static void VidLoad(void)
 {   FILE *f; char line[160];
     int iniDeck=-1;   /* (video.ini's gfx_device: the machine its True 3D detail settings were made on - 0 a PC, 1 a Steam Deck) */
     VidGfxPreset(VidOnDeck());   /* (the detail defaults; video.ini overrides them) */
+    if(VidOnDeck()) g_vid.mode=VM_BORDERLESS;   /* (the Steam Deck: borderless fullscreen at its own screen mode - 1280x800 at its own refresh - not a 640x480 window, 4:3, so no widescreen
+                                                   races: user 2026-12-16 "on the steam deck its not full wide screen by default?"; video.ini overrides it) */
     g_vidPersist = !(getenv("RR_HEADLESS") || getenv("RR_SCRIPT"));
     if(getenv("RR_VIDEOINI")) { g_vidPersist=0; if(!(f=fopen(getenv("RR_VIDEOINI"),"r"))) return; }   /* (test switch RR_VIDEOINI: read, never written) */
     else if(!g_vidPersist || !(f=fopen("video.ini","r"))) return;
@@ -122,8 +124,7 @@ static const int g_trafficPct[4] = { 100, 150, 200, 300 };
 static const char *const g_trafficName[4] = { "Default", "More", "Heavy", "Rush hour" };
 /* the police: 0 = the original, else the seconds between police riders (src\system\game_step.c police_tick; Game Options > Police); test switch RR_POLICE=<0..3> */
 static const int g_policeSecs[4] = { 0, 90, 45, 20 };
-static const char *const g_policeName[4] = { "Default", "Sometimes", "Often", "Relentless" };
-__declspec(dllexport) int __stdcall RR_Police(void){ static int env=-2; if(env==-2){ const char *e=getenv("RR_POLICE"); env=(e && *e)?VidClamp(atoi(e),0,3):-1; } return g_policeSecs[env>=0?env:VidClamp(g_vid.police,0,3)]; }
+__declspec(dllexport) int __stdcall RR_Police(void){ static int env=-2; if(env==-2){ const char *e=getenv("RR_POLICE"); env=(e && *e)?VidClamp(atoi(e),0,3):-1; } return g_policeSecs[env>=0?env:0]; }   /* (no option any more: the level's and course's own police - user 2026-12-16; video.ini's police= is ignored; test switch RR_POLICE kept) */
 __declspec(dllexport) int __stdcall RR_Traffic(void){ static int env=-2; if(env==-2){ const char *e=getenv("RR_TRAFFIC"); env=(e && *e)?VidClamp(atoi(e),0,3):-1; } return g_trafficPct[env>=0?env:0]; }   /* (the Game Options row is gone, 2026-11-30: the original rate unless a test sets RR_TRAFFIC) */
 
 /* ---------------------------------------------------------------- window modes */

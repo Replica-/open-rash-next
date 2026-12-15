@@ -273,7 +273,7 @@ static void VcAdjust(VcState *s,int row,int dir)
     case VC_VIDEOS: g_vid.videos=!g_vid.videos; break; }
     VidSave(); }
 static void VcReset(VcState *s)
-{   g_vid.mode=VM_WINDOW; g_vid.winW=g_vid.winH=0; g_vid.fsW=g_vid.fsH=g_vid.fsHz=0; g_vid.fps=1; g_vid.segpos=0; g_vid.videos=0; g_vid.filter=0; g_vid.vsync=0; g_vid.fsPref=VM_BORDERLESS; VidGfxPreset(VidOnDeck()); VidApply(); VidSave(); VcMsg(s,"Defaults restored"); }
+{   g_vid.mode=VidOnDeck()?VM_BORDERLESS:VM_WINDOW; g_vid.winW=g_vid.winH=0; g_vid.fsW=g_vid.fsH=g_vid.fsHz=0; g_vid.fps=1; g_vid.segpos=0; g_vid.videos=0; g_vid.filter=0; g_vid.vsync=0; g_vid.fsPref=VM_BORDERLESS; VidGfxPreset(VidOnDeck()); VidApply(); VidSave(); VcMsg(s,"Defaults restored"); }
 
 /* ---- drawing ---- */
 static const char *const g_vcHelp[VC_ROWS][2] = {

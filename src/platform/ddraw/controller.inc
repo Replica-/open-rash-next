@@ -4,12 +4,15 @@
  *
  * Two layers:
  *   - menus: fixed navigation (D-pad / left stick = arrows, A / Start = Enter, B / Back = Esc ...), editable only through controller.ini (NAME=KEY, legacy);
- *   - races: every game action (accelerate, brake, turn ...) is bound to ONE pad input on the "Configure Input" screen (inputcfg.inc).  The pad then types whatever key the player has set
- *     for that action on the keyboard page, so keyboard and controller always agree.  The D-pad also steers / accelerates / brakes, Start and Back = Esc (pause / quit).
+ *   - races: every game action (accelerate, brake, turn ...) is bound to up to TWO pad inputs on the "Configure Input" screen (inputcfg.inc).  The pad then types whatever key the player
+ *     has set for that action on the keyboard page, so keyboard and controller always agree; an action's second keyboard key (g_icAltVk) types its first one the same way.
+ *     By default the D-pad steers (Left / Right), brakes (Down) and boosts (Up) as the actions' second inputs; Start and Back = Esc (pause / quit).  (User 2026-12-16 "also make the d-pad
+ *     also steer and break and nitro please / allow multiple key bindings for the same action in the options and settings".)
  * Persisted in "controller.ini" next to the game (cwd), '#' comments:
  *   legacy menu mapping : NAME=KEY      NAME: DPAD_UP DPAD_DOWN DPAD_LEFT DPAD_RIGHT A B X Y LB RB BACK START LS RS LT RT STICK_UP STICK_DOWN STICK_LEFT STICK_RIGHT   (left stick)
  *                         KEY : ENTER ESC SPACE UP DOWN LEFT RIGHT TAB DELETE INSERT HOME END PAGEUP PAGEDOWN CTRL SHIFT ALT BACK, A..Z, 0..9, F1..F12, NUMPAD0..NUMPAD9, DECIMAL, a decimal VK, or NONE
- *   race actions        : ACTION=INPUT  ACTION: ACCELERATE BRAKE TURN_LEFT TURN_RIGHT LEAN_1 LEAN_2 NITRO SWING KICK BACKHAND DISMOUNT
+ *   race actions        : ACTION=INPUT  ACTION: ACCELERATE BRAKE TURN_LEFT TURN_RIGHT LEAN_1 LEAN_2 NITRO SWING KICK BACKHAND DISMOUNT BLOCK USE_ITEM NEXT_ITEM MEDIKIT ADRENALINE;
+ *                         ACTION_2=INPUT its second input; ALTKEY_ACTION=<decimal VK> its second keyboard key (0 none); VERSION=2 (older files: the items moved off the D-pad)
  *                         INPUT : A B X Y LB RB LT RT LS RS START BACK DPAD_UP/DOWN/LEFT/RIGHT STICK_UP/DOWN/LEFT/RIGHT (left stick) RSTICK_UP/DOWN/LEFT/RIGHT, or NONE
  * RR_CONTROLLER=off disables it; it is never active in the headless / scripted test modes and only while a window of the game is in the foreground (rrddraw.c RrOurFocus).
  */
@@ -18,7 +21,8 @@ typedef struct { DWORD packet; CtlPad pad; } CtlState;
 typedef DWORD (WINAPI *CtlGetState)(DWORD, CtlState *);
 enum { CB_DUP, CB_DDOWN, CB_DLEFT, CB_DRIGHT, CB_START, CB_BACK, CB_LS, CB_RS, CB_LB, CB_RB, CB_A, CB_B, CB_X, CB_Y, CB_LT, CB_RT, CB_SU, CB_SD, CB_SL, CB_SR, CB_N };
 static const char *g_ctlName[CB_N] = { "DPAD_UP","DPAD_DOWN","DPAD_LEFT","DPAD_RIGHT","START","BACK","LS","RS","LB","RB","A","B","X","Y","LT","RT","STICK_UP","STICK_DOWN","STICK_LEFT","STICK_RIGHT" };
-static int g_ctlVk[CB_N] = { 38,40,37,39, 13,27, 0,0, 0,0, 13,27,32,0x64, 40,38, 38,40,37,39 };   /* menu defaults: pad = arrows, A/Start = Enter, B/Back = Esc, X = Space, Y = NumPad4, RT = up, LT = down */
+static int g_ctlVk[CB_N] = { 38,40,37,39, 13,27, 0,0, 9,9, 13,27,32,0x64, 40,38, 38,40,37,39 };   /* menu defaults: pad = arrows, A/Start = Enter, B/Back = Esc, X = Space, Y = NumPad4, RT = up, LT = down,
+                                                                                                  LB / RB = Tab (the Configure Input screen's tabs) */
 
 /* ---- game actions that a pad input can be bound to (the rows of the "Configure Input" screen, see inputcfg.inc) ---- */
 enum { IC_ROWS = 16, IC_GAME_ROWS = 11, IC_BLOCK = 11, IC_USEITEM = 12, IC_NEXTITEM = 13, IC_MEDIKIT = 14, IC_ADREN = 15 };
@@ -34,8 +38,14 @@ static const char *const g_piName[PI_N] = { "A","B","X","Y","LB","RB","LT","RT",
                                            "Right stick Up","Right stick Down","Right stick Left","Right stick Right","Left stick click","Right stick click","Start","Back" };
 static const char *const g_piIni[PI_N] = { "A","B","X","Y","LB","RB","LT","RT","DPAD_UP","DPAD_DOWN","DPAD_LEFT","DPAD_RIGHT","STICK_UP","STICK_DOWN","STICK_LEFT","STICK_RIGHT",
                                           "RSTICK_UP","RSTICK_DOWN","RSTICK_LEFT","RSTICK_RIGHT","LS","RS","START","BACK" };
-static const int g_padActDef[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS, PI_RS, PI_DU, PI_DR, PI_DL, PI_DD };   /* (Block: the right stick click; the D-pad: Up use item, Right next item, Left medikit, Down adrenaline) */   /* defaults: RT / LT = gas / brake, left stick = steer, LB / RB = lean left / right, Y = nitro, X = punch (swing), B = kick, A = backhand, left stick click = dismount */
-static int g_padAct[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS, PI_RS, PI_DU, PI_DR, PI_DL, PI_DD };   /* action row -> pad input (-1 = none), edited on the Configure Input screen */
+static const int g_padActDef[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS, PI_RS, PI_RSU, PI_RSR, PI_RSL, PI_RSD };   /* (the items on the right
+                                                                     stick since 2026-12-16 - the D-pad drives: g_padAct2Def) */   /* (Block: the right stick click; the D-pad: Up use item, Right next item, Left medikit, Down adrenaline) */   /* defaults: RT / LT = gas / brake, left stick = steer, LB / RB = lean left / right, Y = nitro, X = punch (swing), B = kick, A = backhand, left stick click = dismount */
+static int g_padAct[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS, PI_RS, PI_RSU, PI_RSR, PI_RSL, PI_RSD };   /* action row -> pad input (-1 = none), edited on the Configure Input screen */
+static const int g_padAct2Def[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_DU, -1, -1, -1, -1, -1, -1, -1, -1, -1 };   /* each action's second pad input: the D-pad brakes, steers, boosts */
+static int g_padAct2[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_DU, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static int g_icAltVk[IC_ROWS];   /* each action's second keyboard key (0 none): held in a race, the action's first key is typed */
+static int CtlPadUser(int pi, int *col)   /* the action row holding pad input pi (its column in *col), -1 none */
+{   int r; if(pi<0) return -1; for(r=0;r<IC_ROWS;r++){ if(g_padAct[r]==pi){ if(col) *col=0; return r; } if(g_padAct2[r]==pi){ if(col) *col=1; return r; } } return -1; }
 static const int g_cbToPi[CB_N] = { PI_DU, PI_DD, PI_DL, PI_DR, PI_START, PI_BACK, PI_LS, PI_RS, PI_LB, PI_RB, PI_A, PI_B, PI_X, PI_Y, PI_LT, PI_RT, PI_SU, PI_SD, PI_SL, PI_SR };
 static const WORD g_piMask[PI_N] = { 0x1000,0x2000,0x4000,0x8000,0x0100,0x0200,0,0,0x0001,0x0002,0x0004,0x0008,0,0,0,0,0,0,0,0,0x0040,0x0080,0x0010,0x0020 };
 static int IcActVk(int row);                 /* inputcfg.inc: the keyboard key the player has set for that action (0 = none) */
@@ -56,24 +66,38 @@ static int CtlKeyVk(const char *k)
 }
 static int g_ctlIniRead;
 static void CtlLoadIni(void)
-{   FILE *f=fopen("controller.ini","r"); char line[200];
+{   FILE *f=fopen("controller.ini","r"); char line[200]; int ver=1;
     g_ctlIniRead=1; if(!f) return;
     while(fgets(line,sizeof line,f)){ char *eq,*k; int i; if(line[0]=='#'||line[0]==';') continue; eq=strchr(line,'='); if(!eq) continue; *eq=0; k=eq+1;
         { char *e=k+strlen(k); while(e>k && (e[-1]=='\n'||e[-1]=='\r'||e[-1]==' '||e[-1]=='\t')) *--e=0; while(*k==' '||*k=='\t') k++; }
         { char *e=line+strlen(line); while(e>line && (e[-1]==' '||e[-1]=='\t')) *--e=0; }
+        if(!_stricmp(line,"VERSION")){ ver=atoi(k); continue; }
+        if(!_strnicmp(line,"ALTKEY_",7)){ for(i=0;i<IC_ROWS;i++) if(!_stricmp(line+7,g_icIni[i])){ int v=atoi(k); g_icAltVk[i]=(v>0 && v<256)?v:0; break; } continue; }
+        {   size_t n=strlen(line); if(n>2 && !strcmp(line+n-2,"_2")){ line[n-2]=0;   /* ACTION_2: the second input */
+                for(i=0;i<IC_ROWS;i++) if(!_stricmp(line,g_icIni[i])){ int p=-1, j; if(_stricmp(k,"NONE")) for(j=0;j<PI_N;j++) if(!_stricmp(k,g_piIni[j])){ p=j; break; } g_padAct2[i]=p; break; }
+                continue; } }
         for(i=0;i<IC_ROWS;i++) if(!_stricmp(line,g_icIni[i])){ int p=-1, j; if(_stricmp(k,"NONE")) for(j=0;j<PI_N;j++) if(!_stricmp(k,g_piIni[j])){ p=j; break; } g_padAct[i]=p; break; }
         if(i<IC_ROWS) continue;
         if(!_strnicmp(line,"KEY_",4)){ for(i=IC_GAME_ROWS;i<IC_ROWS;i++) if(!_stricmp(line+4,g_icIni[i])){ int v=CtlKeyVk(k); if(v>0 && v<256) g_icOwnVk[i-IC_GAME_ROWS]=v; break; } continue; }
         for(i=0;i<CB_N;i++) if(!_stricmp(line,g_ctlName[i])){ g_ctlVk[i]=CtlKeyVk(k); break; } }
     fclose(f);
+    if(ver<2){ int r, pi;   /* a file from before the second inputs: the items off the D-pad (onto the right stick, where free), the D-pad's second inputs where free, LB / RB = Tab */
+        static const int oldItem[4] = { PI_DU, PI_DR, PI_DL, PI_DD };
+        for(r=IC_ROWS-4;r<IC_ROWS;r++) if(g_padAct[r]==oldItem[r-(IC_ROWS-4)] && CtlPadUser(g_padActDef[r],NULL)<0) g_padAct[r]=g_padActDef[r];
+        for(r=0;r<IC_ROWS;r++){ pi=g_padAct2Def[r]; g_padAct2[r]=(pi>=0 && CtlPadUser(pi,NULL)<0)?pi:-1; }
+        if(!g_ctlVk[8]) g_ctlVk[8]=9; if(!g_ctlVk[9]) g_ctlVk[9]=9;
+        LOG("controller: controller.ini from before version 2 - the D-pad now steers / brakes / boosts"); }
 }
 static void CtlSaveIni(void)
 {   FILE *f; int i;
     if(!g_icPersist) return;
     f=fopen("controller.ini","w"); if(!f) return;
     fputs("# Game controller mapping, written by the Configure Input screen (Restroom). Delete a line to get its default back.\n",f);
-    fputs("# Race actions: ACTION=INPUT   (INPUT: A B X Y LB RB LT RT LS RS START BACK DPAD_UP/DOWN/LEFT/RIGHT STICK_UP/DOWN/LEFT/RIGHT RSTICK_UP/DOWN/LEFT/RIGHT NONE)\n",f);
-    for(i=0;i<IC_ROWS;i++) fprintf(f,"%s=%s\n",g_icIni[i],g_padAct[i]>=0?g_piIni[g_padAct[i]]:"NONE");
+    fputs("VERSION=2\n",f);
+    fputs("# Race actions: ACTION=INPUT, ACTION_2=its second INPUT   (INPUT: A B X Y LB RB LT RT LS RS START BACK DPAD_UP/DOWN/LEFT/RIGHT STICK_UP/DOWN/LEFT/RIGHT RSTICK_UP/DOWN/LEFT/RIGHT NONE)\n",f);
+    for(i=0;i<IC_ROWS;i++) fprintf(f,"%s=%s\n%s_2=%s\n",g_icIni[i],g_padAct[i]>=0?g_piIni[g_padAct[i]]:"NONE",g_icIni[i],g_padAct2[i]>=0?g_piIni[g_padAct2[i]]:"NONE");
+    fputs("# Each action's second keyboard key (decimal virtual-key code, 0 = none)\n",f);
+    for(i=0;i<IC_ROWS;i++) fprintf(f,"ALTKEY_%s=%d\n",g_icIni[i],g_icAltVk[i]);
     fputs("# The keyboard keys of Block, Use item, Next item, Medikit, Adrenaline (decimal virtual-key codes)\n",f);
     for(i=IC_GAME_ROWS;i<IC_ROWS;i++) fprintf(f,"KEY_%s=%d\n",g_icIni[i],g_icOwnVk[i-IC_GAME_ROWS]);
     fputs("# Menu navigation: NAME=KEY (key names or a decimal virtual-key code, NONE)\n",f);
@@ -114,14 +138,14 @@ static DWORD WINAPI CtlThread(LPVOID unused)
         if(g_log){ static DWORD lastLog; if(now-lastLog>5000){ int tmp[PI_N], pads=CtlPadRead(tmp), held=0, i; HWND fg=GetForegroundWindow(); DWORD pid=0; lastLog=now; for(i=0;i<PI_N;i++) held+=tmp[i]; if(fg) GetWindowThreadProcessId(fg,&pid);   /* (RR_LOG: what the pad thread sees - the Steam Deck: user, "steam deck controls didnt work") */
             LOG("controller: pad %s, %d inputs held, foreground %p (process %lu, ours %lu, game window %p) -> %s", pads ? "connected" : "none", held, (void*)fg, (unsigned long)pid, (unsigned long)GetCurrentProcessId(), (void*)g_hwnd, RrOurFocus() ? "reading" : "ignored (not focused)"); } }
         if(g_hwnd && RrOurFocus() && !g_icPadCapture)
-        {   CtlPadRead(on);
+        {   CtlPadRead(on);   /* (no pad: all off - the second keyboard keys below still work) */
             if(race)
-            {   int r, a;
-                for(r=0;r<IC_ROWS;r++){ int p=g_padAct[r]; if(p>=0 && on[p]){ int v=IcActVk(r); if(v) want[v]=1; } }
-                {   int d; for(d=0;d<4;d++){ int pi=PI_DU+d, used=0; for(r=0;r<IC_ROWS;r++) if(g_padAct[r]==pi) used=1;   /* the D-pad also drives - where no action is on it (the items' quick-use) */
-                        if(on[pi] && !used){ a=IcActVk(d==0?0:d==1?1:d==2?2:3); if(a) want[a]=1; } } }
+            {   int r;
+                for(r=0;r<IC_ROWS;r++){ int p=g_padAct[r], p2=g_padAct2[r]; if((p>=0 && on[p]) || (p2>=0 && on[p2])){ int v=IcActVk(r); if(v) want[v]=1; } }   /* (either of its inputs) */
                 if(on[PI_START]||on[PI_BACK]) want[27]=1;
             }
+            if(race){ int r; for(r=0;r<IC_ROWS;r++){ int a2=g_icAltVk[r]; if(a2 && (GetAsyncKeyState(a2)&0x8000)){ int v=IcActVk(r); if(v && v!=a2) want[v]=1; } } }   /* an action's second key held: its first key */
+
             else
             {   int b; for(b=0;b<CB_N;b++){ int v=g_ctlVk[b]; if(v && on[g_cbToPi[b]]) want[v]=1; } }
         }
