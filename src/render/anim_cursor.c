@@ -458,7 +458,7 @@ extern int rr_shadowGen;   /* src\road\road_build.c */
 static struct { int src, pos, set; unsigned char kind, code, a4; } g_tpRec[TP_REC]; static int g_tpRecN;   /* the course data's own pedestrians as they were spawned (rr_ScriptRowEmit): their codes,
                                                                      the set their slot held then */
 #define TP_SETS (&(*(int *)&rec_featureAccum1.tbl_spriteSetIds))
-extern int g_tpTag;   /* road\debris.c: the set id a town pedestrian's pictures belong to (TpNote / TpStale) */
+extern int g_tpTag, g_tpFlip;   /* road\debris.c: the set id a town pedestrian's pictures belong to (TpNote / TpStale) */
 int TpPrivMem(int set, int load);   /* road\debris.c: a set's own copy for the towns' pedestrians */
 static int s_slotSet[4], s_slotAge[4], s_slotClock;   /* (when each slot last took a new set: the youngest are the last to be reloaded) */
 static void TownPedsAge(void)
@@ -512,7 +512,9 @@ static void TownPedsFire(void)   /* the queued spots the rider has come near: sp
                                                                      TownPedsJog) */
                 for (m = 0; m < nk; m++) if (TownPedsJog(kset[m], kid[m])) jg[nj++] = m;
                 if (nj) q = jg[(h >> 4) % (unsigned)nj]; else for (m = 0; m < nk && TownPedsSuit(kset[q], kid[q]); m++) q = (q + 1) % nk; }   /* (no jogger loaded: the next not in a suit) */
-            g_tpTag = kset[q]; DebrisSpawn(kk[q], kid[q], (s_tq[i].lat + j) * 0x100, ka4[q], s_tq[i].obj); g_tpTag = -1; }
+            g_tpFlip = s_tq[i].tk == 3 && !TownPedsOld() && TownPedsJog(kset[q], kid[q]) ? 2 | ((h >> 2) & 1) : 0;   /* (a jogger: either way, at random - user 2026-12-16
+                                                                     "the joggers should run in both directions ... just make it random") */
+            g_tpTag = kset[q]; DebrisSpawn(kk[q], kid[q], (s_tq[i].lat + j) * 0x100, ka4[q], s_tq[i].obj); g_tpTag = -1; g_tpFlip = 0; }
         s_tq[i].obj = 0; } }
 #define TP_CITY 58   /* (The City past level 3's finish: one footpath piece-side in TP_CITY gets one more - ~30 % on top of the course data's own there: a level 5 race 3863..4737
                         had 63 of its own, 1 in 6 gave 217 more, 1 in 68 gave 16 (25 %); RR_CITYPEDS=<n> test switch) */

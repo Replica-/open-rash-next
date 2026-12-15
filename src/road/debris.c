@@ -33,7 +33,10 @@ unsigned __stdcall rr_RoadObjectListFirst(void) { return WheelMarksEnable(1); }
    again, RiderPartTablesBuild / StripCellPick crashed) */
 int g_tpTag = -1;   /* (TownPeds: the set id around its DebrisSpawn) */
 #define TP_MAX 64
-static struct { int p, slot, set, mem; } s_tp[TP_MAX]; static int s_tpN;
+static struct { int p, slot, set, mem, flip, run; } s_tp[TP_MAX]; static int s_tpN;
+int TpJogInfo(unsigned rec) { int i; if (!rec) return 0; for (i = 0; i < TP_MAX; i++) if (s_tp[i].p == (int)rec) return s_tp[i].flip; return 0; }   /* (render\gpu_scene.c: a town jogger's
+                                                                     picture faced its way) */
+int g_tpFlip;   /* (TownPeds: 1 around a DebrisSpawn whose pedestrian runs the other way - render\anim_cursor.c, the Peninsula's joggers) */
 /* the towns' pedestrians' OWN copies of their picture sets (user, 2026-11-30 "Yes, try it" - pedestrians in the Highway's later towns, where the course streams no
    pedestrian set): each set a course pedestrian is spawned from is also loaded once into memory of its own (ResourceCopy into a fresh buffer, as SlotBind loads a slot),
    never reloaded or freed (a few hundred KB a set; on a later race a set of the same id from another file is told apart by its file entry).  A town pedestrian whose set
@@ -84,7 +87,7 @@ static void TpNote(int r, int code)
     if (g_tpTag < 0 || !r) return;
     for (i = 0; i < TP_MAX && fr < 0; i++) if (!s_tp[i].p) fr = i;
     if (fr < 0) fr = s_tpN % TP_MAX;
-    s_tp[fr].p = r; s_tp[fr].slot = (code >> 6) & 3; s_tp[fr].set = g_tpTag; s_tp[fr].mem = TpPrivMem(g_tpTag, 0); s_tpN++; }
+    s_tp[fr].p = r; s_tp[fr].slot = (code >> 6) & 3; s_tp[fr].set = g_tpTag; s_tp[fr].mem = TpPrivMem(g_tpTag, 0); s_tp[fr].flip = g_tpFlip; s_tp[fr].run = 0; s_tpN++; }
 static void RoadsideObjectDrawBody(int p, int q);
 RR_REPLACE_FAST(RoadsideObjectDraw, rr_RoadsideObjectDraw, 8);
 void __fastcall rr_RoadsideObjectDraw(int p, int q)
@@ -255,6 +258,13 @@ static void PedestrianTickBody(int *t)
     int r, has, st, tmp = 0;
     unsigned char bv = 0;
     if (TpStale((int)t)) return;   /* (a town pedestrian whose pictures are gone - TpStale) */
+    {   int i; for (i = 0; i < TP_MAX && s_tp[i].p != (int)t; i++) ;   /* a town jogger (the Peninsula: g_tpFlip bit 1) - always running along its path, either way (bit 0), its run
+                                                                     animation started once; it never stops to wait for the rider as the course's people do (user 2026-12-16 "the joggers should run
+                                                                     in both directions please from left to right, and right to left just make it random") */
+        if (i < TP_MAX && (s_tp[i].flip & 2) && t[0x1e8 / 4] != 2 && t[0x1e8 / 4] < 3) {
+            if (!s_tp[i].run) { s_tp[i].run = 1; t[0x1e8 / 4] = 1; if (B(0x1e0)) AnimSetMode((int)anim, 5); }
+            t[0x1f0 / 4] = (s_tp[i].flip & 1) ? 0 : -0x800000; t[0x1f4 / 4] = 8;
+            goto apply; } }
     r = (int)AiNearestOvertakeTarget((int)t);
     has = (r != -1);
     t[0x1f4 / 4] = 0;
@@ -358,6 +368,11 @@ reset:
     t[0x1f4 / 4] = 0;
 apply:
     B(0x1fd) = 0;
+    {   int i; for (i = 0; i < TP_MAX; i++) if (s_tp[i].p == (int)t) { if ((s_tp[i].flip & 3) == 1) { int v = (t[0x1f0 / 4] + 0x800000) & 0xffffff; t[0x1f0 / 4] = v > 0x7fffff ? v - 0x1000000 : v; }
+            {   static int on = -1, nl; char e[4]; if (on < 0) on = GetEnvironmentVariableA("RR_JOGLOG", e, sizeof e) > 0;   /* (test switch: town pedestrians' way and place) */
+                if (on && (nl++ % 97) == 0 && nl < 40000) { char b[200]; void (__stdcall *dl)(const char *) = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog"); if (dl) { wsprintfA(b, "jogdir %x flip %d at %d f %d %d %d %d %d %d %d %d", (int)t, s_tp[i].flip | (t[0x1f0 / 4] < 0 ? 2 : 0), t[0x134 / 4], t[0x5c / 4], t[0xec / 4], t[0x1c / 4], t[0x20 / 4], t[0x24 / 4], t[0x30 / 4], t[0x34 / 4], t[0x38 / 4]); dl(b); } } }
+            break; } }   /* (a town pedestrian running the other way:
+                                                                     its heading, a 24-bit angle, turned half round - g_tpFlip) */
     { int n = t[0x1f4 / 4] * 100; ObjectAccumulateSpeed((int)t, t[0x1f0 / 4], n, n); }
 done:
     if (B(0x1e0)) {

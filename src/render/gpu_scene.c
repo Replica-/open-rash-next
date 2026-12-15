@@ -152,6 +152,13 @@ void rr_GpuTextured(const int *node, const int *v, const double *hv, const int *
     g.w = obj[8]; g.h = obj[9];        /* object dwords 8 / 9 = size of mip level 0 */
     g.pitch = 0; g.flags = (obj[3] & 2) ? RRG_KEY : 0; g.colour = -1; g.world = world; g.depth = depth; g.objDepth = objDepth; memcpy(g.name, obj + 4, sizeof g.name);   /* name: texture object words 4..5 */
     g.objKind = objDepth >= 0 ? rr_World3DObjInfo(&g.objYaw, &g.objLat, &g.objId) : (g.objYaw = g.objLat = 0, g.objId = 0, RRO_NONE);   /* (W3_OBJ just looked this record up) */
+    { extern int TpJogInfo(unsigned rec); static int on = -1; char e[4]; if (on < 0) on = GetEnvironmentVariableA("RR_JOGLOG", e, sizeof e) > 0;   /* (test switch: a town jogger's place and picture's way) */
+      if (on && g.objKind == RRO_NONE && (TpJogInfo(g.objId) & 2)) { void (__stdcall *dl)(const char *) = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog"); char b[120];
+          if (dl) { wsprintfA(b, "jogpic %x flip %d mx %d pos %d lat %d sx %d", g.objId, TpJogInfo(g.objId), (int)mx, (int)(objDepth * 1000.0f), *(int *)(g.objId + 0x50), (int)g.x[0]); dl(b); } } }
+    { extern int TpJogInfo(unsigned rec); int ji = g.objKind == RRO_NONE ? TpJogInfo(g.objId) : 0;   /* (a town jogger, the Peninsula: facing the way it runs - its pictures run
+                                                                     to the left; away from the camera that is toward the road's far end (left of the screen on the road's right, right of it on
+                                                                     the left), toward the camera the other way - road\debris.c g_tpFlip, bit 0: toward the camera) */
+      if (ji & 2) mx = (char)(((ji & 1) != 0) ^ (*(int *)(g.objId + 0x50) < 0)); }
     for (i = 0; i < RRG_MAXMIP; i++) g.bits[i] = 0;
     g.riderSprite = -1; g.riderRow = -1;
     g.objFlags = ObjFlags(&g);
