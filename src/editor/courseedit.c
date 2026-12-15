@@ -5361,6 +5361,32 @@ static void SamplePenMarsh(const char *path)
     LOG("penmarsh: water %d cells, grass %d cells, heights %d sides, rails %d sides", nw, ng, nh, nr);
     Redraw(); g_dirty = 1;
     if (path) LOG("penmarsh: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the Peninsula's own forks gone for good (user, 2026-12-15 "there is no fork there so why still list it? remove the fork/join properties if there is no fork there"; "youve also
+   removed a lane weirdly there with too much space on the side walk"): the track's splits are single road A (g_optNoTrackForks) but A kept its half of the split - the right lanes
+   (B's: 1044..1443, 3028..3380, 4080..4925) missing, the riders riding them over the verge.  Every such piece's A right side out to B's outer edge (lanes, edge, lane lines, verge,
+   profile, walls, objects moved with it - LaneSetMin), B made A again, the joins' marker lanes as the road on; then the marsh again (its shoulder rule gone with the lanes).  CE_PENUNFORK=<path> */
+static void SamplePenUnfork(const char *path)
+{   int k, n = 0, h0 = g_half;
+    if (!g_ra.ext || g_c.n < 4600 || g_ra.next < 4600) { LOG("penunfork: no course"); return; }
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = 1; k < g_c.n && k < g_ra.next; k++) { RoadPiece *p = &g_c.piece[k]; RoadSection *a = &p->halfA; const RoadSection *b = &p->halfB; int want;
+        if (p->layout != 0 || b->edgeR <= a->edgeR + 100 || b->edgeR < 400) continue;   /* (layout 0: a split of the track's own made single road - g_optNoTrackForks) */
+        want = (b->edgeR * 256 + 125) / 250;
+        TerrRec(k); LaneSetMin(k, 1, want, 0); BlockSync(k); n++; }
+    for (k = 1; k < g_c.n && k < g_ra.next; k++) { RoadPiece *p = &g_c.piece[k]; RoadSection *a = &p->halfA;   /* (the joins' marker pieces: lanes 257 / 1 with the full edge - as the road on) */
+        if (p->layout != 0 || (a->laneR & 0xff) != 1 || k + 1 >= g_c.n) continue;
+        {   const RoadSection *q = &g_c.piece[k - 1].halfA; int i;   /* (its right side as the piece before's - lanes, edges, verge, profile points, walls: its verge had stayed on the half road's
+                                                                         edge, the rail swinging in across the lanes - seen at 3380) */
+            TerrRec(k);
+            a->laneR = q->laneR; a->lanesR = q->lanesR; a->edgeR = q->edgeR; a->laneEdgeR = q->laneEdgeR; a->extR = q->extR; a->outerR = q->outerR; a->shoulderW[1] = q->shoulderW[1];
+            for (i = 0; i < 3; i++) { a->profile[(i * 2 + 1) * 2] = q->profile[(i * 2 + 1) * 2]; a->profile[(i * 2 + 1) * 2 + 1] = q->profile[(i * 2 + 1) * 2 + 1]; }
+            a->wall[3] = q->wall[3]; a->wall[4] = q->wall[4]; a->width = a->laneEdgeR - a->laneEdgeL; }
+        p->halfB = p->halfA; BlockSync(k); n++; }
+    TerrEnd(); g_noRedraw = 0; g_half = h0;
+    LOG("penunfork: %d pieces of the track's own splits made the whole road", n);
+    SamplePenMarsh(NULL);
+    Redraw(); g_dirty = 1;
+    if (path) LOG("penunfork: saved as %s: %d", path, SaveRrcTo(path)); }
 /* the course's forks both ways (CE_FORKTWOWAY=<path to save to>; ForkTwoWay): every split piece whose halves are the road's lanes divided (A none our way, B none
    oncoming) - each road's lane grid centred on it */
 static void ForkTwoWayAll(const char *path)
@@ -6775,6 +6801,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_SIERRANOTES6") && g_open) SampleSierraNotes6(getenv("CE_SIERRANOTES6"));   /* (the Sierra: notes of 2026-12-15 00:29 .. 00:34) */
     if (getenv("CE_SIERRANOTES7") && g_open) SampleSierraNotes7(getenv("CE_SIERRANOTES7"));
     if (getenv("CE_PENNOTES1") && g_open) SamplePenNotes1(getenv("CE_PENNOTES1"));
+    if (getenv("CE_PENUNFORK") && g_open) SamplePenUnfork(getenv("CE_PENUNFORK"));   /* (the Peninsula: its own forks' half roads made whole, 2026-12-15) */
     if (getenv("CE_PENMARSH") && g_open) SamplePenMarsh(getenv("CE_PENMARSH"));   /* (the Peninsula: level 3 a marsh, 2026-12-15) */
     if (getenv("CE_PCHNOTES21") && g_open) SamplePchNotes21(getenv("CE_PCHNOTES21"));   /* (Pacific Highway: notes of 2026-12-13 13:04 .. 13:05) */   /* (a stretch's plain sand on the right made beach) */
     if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
