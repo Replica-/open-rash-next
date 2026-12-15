@@ -223,7 +223,7 @@ static const char r3_hlsl[] =
                                                                      under a dark sky, warm at dusk - user note 2026-12-15 Sierra 1458 "the water should ideally match the sky colour as much as possible,
                                                                      so when its dark the water is dark etc.") */
     "      body += float3(0.02, 0.10, 0.09) * saturate(h * 1.4 - 0.4) * saturate(1 - V.y);\n"                                                                                     /* light through the crests */
-    "      if (mh) { body = float3(0.13, 0.28, 0.35) * dot(body, float3(0.30, 0.59, 0.11)) * 1.1; sk *= 0.92; fr = fr * 1.3 + 0.08; }\n"   /* the Peninsula's marsh (vertex colour green over red and blue, course3d.h C3_MARSHT -
+    "      if (mh) { body = float3(0.13, 0.31, 0.24) * dot(body, float3(0.30, 0.59, 0.11)) * 1.1; sk = lerp(sk, float3(0.30, 0.42, 0.30) * dot(sk, float3(0.30, 0.59, 0.11)) * 1.5, 0.45) * 0.92; fr = fr * 1.3 + 0.08; }\n"   /* the Peninsula's marsh (vertex colour green over red and blue, course3d.h C3_MARSHT -
                                                                      user, 2026-12-15 "make the swamp water much darker than normal water", then "more of a water colour please", note 2858 "this doesnt look like water"): dark
                                                                      teal water, the sea's light / weather in it, rippling, more of the sky in it than the sea (a still pond mirrors) */
     "      c.rgb = lerp(body, sk, min(fr * 0.9, mh ? 0.62 : 0.4)); }\n"                                                                                                                        /* Fresnel, capped: never a mirror (user: "a little bit less shiny") */

@@ -819,14 +819,16 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
             if (green && C3_TexMowed(&g_w3a, t) && !W3SierraTufts()) green = 0;   /* (mowed grass: course3d.h C3_TexMowed - on the Sierra tufts all the same: user note 2026-12-15 at 865
                                                                                      "make sure theres tuffs on this grass") */
             if (!green && W3DuffMix(t)) { green = 1; mix = 1; }
-            if (g_w3hdTrack == 3 && t == g_w3a.ground0 + C3_GSANDGRASS && C3_Marsh(cc->vpiece ? cc->vpiece[i] : 0)) { green = 1; mix = 2; } }   /* (the Peninsula's marsh islands - course3d.h
+            if (g_w3hdTrack == 3 && t == g_w3a.ground0 + C3_GSANDGRASS && C3_Marsh(cc->vpiece ? cc->vpiece[i] : 0)) { green = 1; mix = 2; }
+            if (g_w3hdTrack == 3 && t == g_w3a.ground0 + C3_GLAWN && C3_Marsh(cc->vpiece ? cc->vpiece[i] : 0) && !getenv("RR_OLDMARSHLAWN")) { green = 1; mix = 2; } }   /* (the marsh's land
+                                                                                     - LAWN since 2026-12-15 - its tufts as the islands', not mowed: user "the grass teerrain used has no tuffs?") */   /* (the Peninsula's marsh islands - course3d.h
                                                                                      C3_MarshIslands: thick tall tufts out of the water) */
         if (!green) { if (arr == &g_w3gr && t >= 0 && t < g_w3a.ntex) W3SoilAdd(A, B, C, t, cc->vpiece ? cc->vpiece[i] : 0); continue; }
         {   W3GrTri TT, *T = &TT; int pc = cc->vpiece ? cc->vpiece[i] : 0; const C3Frame *F;
             T->a[0] = A->x; T->a[1] = A->y; T->a[2] = A->z; T->b[0] = B->x; T->b[1] = B->y; T->b[2] = B->z; T->c[0] = C->x; T->c[1] = C->y; T->c[2] = C->z;
             T->ua = A->u; T->va = A->v; T->ub = B->u; T->vb = B->v; T->uc = C->u; T->vc = C->v; T->piece = pc;
             T->area = l * 0.5f; T->tex = (t >= 0 && t < g_w3a.ntex && g_w3grPx && g_w3grPx[t]) ? t : -1; T->rgba = A->rgba; T->dry = dry ? (t >= 0 && t < g_w3a.ntex && !_stricmp(g_w3a.tex[t].name, "SANDG") ? 2 : 1) : 0; if (dry) { T->tex = -1; T->rgba = T->dry == 2 ? 0xff48a8c8u : 0xff527e9au; }   /* (2: SANDG - dying grass, yellow tufts thick on it: user 2026-12-13 "yellow but with tuff yellow grass please like the grass is dying") */
-            if (mix == 2) { T->dry = 5; T->tex = -1; T->rgba = 0xff3a7646u; mix = 0; }   /* (marsh: a dull olive green, W3GrSpots varies it - note 2026-12-15 Peninsula 2724 "the grass tuff colours look
+            if (mix == 2) { T->dry = 5; T->tex = -1; T->rgba = getenv("RR_OLDMARSHTUFT") ? 0xff3a7646u : ((unsigned)i * 2654435761u >> 13) % 3 == 0 ? 0xff3c5c78u : 0xff5a7a68u; mix = 0; }   /* (2026-12-15 at 3520: the swamp trees' sage green, every third patch brown - "more matching colour with the swamp trees and alternate brown tuffs") */   /* (marsh: a dull olive green, W3GrSpots varies it - note 2026-12-15 Peninsula 2724 "the grass tuff colours look
                                                                                          too bright and sti8ck out too much"; was 0xff48a85a) */
             if (mix) { T->dry = 3; T->tex = -1; T->rgba = g_w3texAvg && (g_w3texAvg[t] >> 24) ? g_w3texAvg[t] : 0xff3a5a8au;
                 if (t == g_w3a.ground0 + C3_GFOREST) T->rgba = 0xff2e4426u;   /* (under the firs: their dark green) */
