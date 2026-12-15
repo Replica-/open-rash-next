@@ -1233,7 +1233,7 @@ static void C3_DuffFloor(C3Course *c, int k, double u0, double u1, double h0, do
                 C3_Upright(c, pp + dp, x + dx, y, ht * 1.7, ht, ((s >> 5) % 314) / 100.0, fern, tint); } }
         else if (kind < 50 && yard) { if (bush >= 0) { double ht = 90 + (s >> 8) % 90; const RxTex *bt = &ra->tex[bush];   /* (a house's yard: a low bush, no log - user note 2026-12-15 at 514
                                                                                          "not just random logs in front of the houses") */
-                C3_Upright(c, pp, x, y, ht * (bt->h > 0 ? (double)bt->w / bt->h : 1.0), ht, ((s >> 5) % 314) / 100.0, bush, 0xe8c8f0d0u); } }
+                C3_Upright(c, pp, x, y, ht * (bt->h > 0 ? (double)bt->w / bt->h : 1.0), ht, ((s >> 5) % 314) / 100.0, bush, 0xe8c8f0d0u); C3_Obst(c, pp, x, 30); } }
         else if (kind < 50) {   /* a fallen log: an six-sided trunk lying half sunk in the litter */
             double ln = 240 + (s >> 8) % 320, rr = 15 + (s >> 13) % 16, th = ((s >> 3) % 628) / 100.0, ca = cos(th), sa = sin(th); float P[2][6][3]; int e, j;
             int bv = (int)((s >> 17) % 18); unsigned bark = 0xff000000u | (unsigned)(34 + bv) << 16 | (unsigned)(46 + bv) << 8 | (unsigned)(64 + bv * 2);
@@ -1245,13 +1245,13 @@ static void C3_DuffFloor(C3Course *c, int k, double u0, double u1, double h0, do
             for (j = -1; j <= 1; j++) { double pj = pp + j * 0.33 * ln * ca / c->L, xj = x + j * 0.33 * ln * sa; if ((int)floor(pj) == k) C3_Obst(c, pj, xj, rr + 14); } }
         else if (kind < 66) { r = 24 + (s >> 8) % 70; g = 110 + (int)((s >> 16) % 50);   /* a mossy rock */
             col = 0xff000000u | (unsigned)(g * 0.66) << 16 | (unsigned)(g * 0.95) << 8 | (unsigned)(g * 0.76);
-            C3_Rock(c, pp, x, y - r * 0.2, r, s, col, ra->rockTex); if (r > 50) C3_Obst(c, pp, x, r * 0.8); }
+            C3_Rock(c, pp, x, y - r * 0.2, r, s, col, ra->rockTex); if (r > 30) C3_Obst(c, pp, x, r * 0.8); }   /* (every rock you could hit solid: user 2026-12-15 "all courses respect obstacles ... the same way") */
         else if (kind < 74) { double sr = 16 + (s >> 8) % 14, sh = 24 + (s >> 12) % 40, dp = sr / c->L; float q[8][3]; int j, f2; static const int fc[5][4] = { { 0, 1, 5, 4 }, { 1, 3, 7, 5 }, { 3, 2, 6, 7 }, { 2, 0, 4, 6 }, { 4, 5, 7, 6 } };
             for (j = 0; j < 8; j++) C3_Point(c, pp + (j & 1 ? dp : -dp), x + (j & 2 ? sr : -sr), y - 10 + (j & 4 ? sh + 10 : 0), q[j]);   /* a stump */
             for (f2 = 0; f2 < 5; f2++) C3_Quad(c, q[fc[f2][0]], q[fc[f2][1]], q[fc[f2][2]], q[fc[f2][3]], f2 == 4 ? 0xff5c88b4u : 0xff28405au);
             C3_Obst(c, pp, x, sr + 6); }
         else if (kind < 86 && bush >= 0) { double ht = 110 + (s >> 8) % 120; const RxTex *bt = &ra->tex[bush];   /* a low bush (huckleberry, salal) */
-            C3_Upright(c, pp, x, y, ht * (bt->h > 0 ? (double)bt->w / bt->h : 1.0), ht, ((s >> 5) % 314) / 100.0, bush, 0xe8c8f0d0u); }
+            C3_Upright(c, pp, x, y, ht * (bt->h > 0 ? (double)bt->w / bt->h : 1.0), ht, ((s >> 5) % 314) / 100.0, bush, 0xe8c8f0d0u); C3_Obst(c, pp, x, 30); }
         /* (else nothing: the duff's own cones and twigs - its picture) */
     }
 }
@@ -1528,7 +1528,7 @@ static void C3_HutHill(C3Course *c, int k, const RoadSection *s0, const C3Row *r
             if (!C3_SpriteNamed(c, ra, nm, &tt, &ax, &ay, &un)) continue;
             ht = isTree ? 700 + 500 * (((s >> 5) % 100) / 100.0) : 200 + 180 * (((s >> 5) % 100) / 100.0);
             un = (float)(ht / (ra->tex[tt].h > 0 ? ra->tex[tt].h : 64));
-            C3_Billboard(c, pp, x, y - 15, tt, ax, ay, un, (s >> 30) & 1, ra); } } }
+            C3_Billboard(c, pp, x, y - 15, tt, ax, ay, un, (s >> 30) & 1, ra); C3_Obst(c, pp, x, 35); } } }
 static void C3_CliffTops(C3Course *c, int k, const C3Row *r0, const C3Row *r1)   /* the Pacific Coast Highway's cliff tops by the road: each side's first raised point (over 600) whose span
                                                                                   on out is no cliff face (it rises less than 0.8 across) - the greenery from there (C3_CliffTopGreen) */
 {   int side, i;
@@ -1587,7 +1587,7 @@ static void C3_CliffFoot(C3Course *c, int k, int h, const RoadSection *s0, const
             if (!C3_SpriteNamed(c, ra, nm, &tt, &ax, &ay, &un)) continue;
             ht = 110 + 130 * (((s >> 5) % 100) / 100.0);
             un = (float)(ht / (ra->tex[tt].h > 0 ? ra->tex[tt].h : 64));
-            C3_Billboard(c, pp, x, y - 15, tt, ax, ay, un, (s >> 30) & 1, ra); } } }
+            C3_Billboard(c, pp, x, y - 15, tt, ax, ay, un, (s >> 30) & 1, ra); C3_Obst(c, pp, x, 35); } } }
 static const char *const k_c3BinSpr[] = { "TRSHBNA", "TRSHBNB", "TRASHA", "TRASHB", NULL }, *const k_c3CairnSpr[] = { "ROCKS", "TRSHBNA", "TRASHA", NULL };
 static void C3_StreetProps(C3Course *c, int k, int left, double u0, double u1, double h0, double v0, double v1, double g0, int houses)   /* (houses: the suburbs - hydrants, lamps, post boxes, bus stops) */
 {   int i, n = houses || g_c3GroundTrack == 3 ? 1 : 3;   /* (a city pavement: up to three a piece - user note 2026-11-29 "put props on the concrete please more props like whats in city";
@@ -1829,7 +1829,7 @@ static void C3_GroundTrees(C3Course *c, int k, double u0, double u1, double h0, 
                 t = pp - k; a0 = u0 + (v0 - u0) * t; a1 = u1 + (v1 - u1) * t; y0 = h0 + (g0 - h0) * t; y1 = h1 + (g1 - h1) * t;
                 x = a0 + (a1 - a0) * f; y = y0 + (y1 - y0) * f - 40;
                 if (g == 0) { C3_Obst(c, pp, x, hw * 0.2); if (c->ntr && (int)pp < c->obN && c->ntr[(int)pp] < 255) c->ntr[(int)pp]++; }
-                else if (g_c3GroundTrack == 2 && g != C3_GPALMS && fabs(x) < 2600 && !getenv("RR_OLDTREEOBST")) C3_Obst(c, pp, x, hw * 0.14 < 70 ? hw * 0.14 : 70);   /* (the Sierra's firs and other trees: their trunks
+                else if (g != C3_GPALMS && fabs(x) < 2600 && !getenv("RR_OLDTREEOBST") && (g_c3GroundTrack == 2 || !getenv("RR_OLDTREEOBSTALL"))) C3_Obst(c, pp, x, hw * 0.14 < 70 ? hw * 0.14 : 70);   /* (the Sierra's firs and other trees: their trunks
                                                                                      solid too - user note 2026-12-15 at 2785 "trees here should act as obstacles that can hurt the bikers") */   /* (REDWOOD: its trunk is solid - user, 2026-11-24 "if i ride into obstacles defined in the redwood sprites i should get smacked off") */
                 if (g == C3_GPALMS) C3_Obst(c, pp, x, 40);   /* (a palm's trunk: solid) */
                 if (lean) uq = x < 0 ? uvm : uv;   /* (the leaning palm: its top away from the road - the picture leans right; one picture across the road, not two crossed - its crown stands off its foot) */
@@ -2286,7 +2286,7 @@ static void C3_YardFloor(C3Course *c, int k, double u0, double u1, double h0, do
             for (j = 0; j < 6; j++) C3_Quad(c, P[0][j], P[0][(j + 1) % 6], P[1][(j + 1) % 6], P[1][j], 0xff30445au);
             for (e = 0; e < 2; e++) for (j = 1; j < 5; j++) C3_Quad(c, P[e][0], P[e][j], P[e][j + 1], P[e][j + 1], 0xff6c9ec8u);
             C3_Obst(c, pp, x, rr + 20); }
-        else if (kind < 84) C3_Rock(c, pp, x, y - 8, 40 + (s >> 8) % 40, s, 0xff28405eu, -1);   /* (a heap of bark) */
+        else if (kind < 84) { C3_Rock(c, pp, x, y - 8, 40 + (s >> 8) % 40, s, 0xff28405eu, -1); C3_Obst(c, pp, x, 40); }   /* (a heap of bark) */
         else { double sr = 22 + (s >> 8) % 16, sh = 26 + (s >> 12) % 40, dp = sr / c->L; float q2[8][3]; int j, f2; static const int fc[5][4] = { { 0, 1, 5, 4 }, { 1, 3, 7, 5 }, { 3, 2, 6, 7 }, { 2, 0, 4, 6 }, { 4, 5, 7, 6 } };
             for (j = 0; j < 8; j++) C3_Point(c, pp + (j & 1 ? dp : -dp), x + (j & 2 ? sr : -sr), y - 10 + (j & 4 ? sh + 10 : 0), q2[j]);   /* (a stump) */
             for (f2 = 0; f2 < 5; f2++) C3_Quad(c, q2[fc[f2][0]], q2[fc[f2][1]], q2[fc[f2][2]], q2[fc[f2][3]], f2 == 4 ? 0xff5c88b4u : 0xff28405au);
@@ -3311,7 +3311,7 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
                 C3_CabQ(&B, q, -1, NULL, 0xffd0ccc8u); }
             C3_CabBox(&B, ca - 30, ca + 30, D * 0.4 + 6, D * 0.4 + 70, fl, cy - 20, C3C_METAL, 64, C3_CT(0x2a5a9au)); }   /* (its frame, painted) */
         C3_CabBox(&B, W * 0.08, W * 0.36, D * 0.62, D * 0.9, fl, fl + 170, C3C_BOARD, 120, C3_CT(0x8cb8dcu));   /* (fresh-sawn lumber) */
-        {   float o[3]; (void)o; C3_Rock(c, B.p0 + (W * 0.86) / c->L, B.uf + B.sg * (D * 0.72), fl - 20, 120, s, 0xff7ab0d8u, -1); } }   /* (sawdust) */
+        {   float o[3]; (void)o; C3_Rock(c, B.p0 + (W * 0.86) / c->L, B.uf + B.sg * (D * 0.72), fl - 20, 120, s, 0xff7ab0d8u, -1); C3_CabObstAt(&B, W * 0.86, D * 0.72, 100); } }   /* (sawdust) */
     else if (P->kind == C3_CAB_BEACH) {   /* a beach house: on stilts, painted weatherboards, a low roof, a deck along its front with a rail, steps down to the sand */
         static const unsigned pT[6] = { 0xf4f4f4u, 0xe0c090u, 0xc8e8b0u, 0x90e0f0u, 0xc8b8f0u, 0xd8d8a0u };   /* (ABGR: white, sky blue, mint, butter yellow, pink, duck egg) */
         double st = 240, f2 = fl + st, E2 = f2 + P->eave, R2 = E2 + P->rise, oh = 90, sl = P->rise / (D * 0.5), a; unsigned wt = C3_CT(pT[s % 6]), rt = (s >> 5) % 3 ? C3_CT(0xe8e8e8u) : C3_CT(0x6a8ab4u), trim = C3_CT(0xf8f8f8u); int roofX = (s >> 5) % 3 ? C3C_METAL : C3C_TILE;
@@ -4296,7 +4296,7 @@ static void C3_GoreGreen(C3Course *c, int k)   /* the grass between the Pacific 
                                        A, the bushes at A's height hung over B's side) */
                 const RoadSection *b = &c->piece[k].halfB; const C3Frame *f0 = c->fr; double ub = (fi ? b->edgeL : b->edgeR) - s * (C3_GOREIN + fabs(xb));
                 c->fr = c->frameB; C3_Billboard(c, k + t, ub, -12, tt, ax, ay, un, (r >> 31) & 1, ra); c->fr = f0; }
-            else C3_Billboard(c, k + t, bx, -12, tt, ax, ay, un, (r >> 31) & 1, ra); } }
+            else { C3_Billboard(c, k + t, bx, -12, tt, ax, ay, un, (r >> 31) & 1, ra); C3_Obst(c, k + t, bx, 35); } } }
 }
 /* the side of half h's split piece k facing the other half (a fitted fork: C3_FitInner; else A's right, B's left), -1 not split */
 static int C3_InnerSide(const C3Course *c, int k, int h)
