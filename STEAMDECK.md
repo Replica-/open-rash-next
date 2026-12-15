@@ -130,6 +130,7 @@ Then make one folder (for example `C:\Games\roadrashnext`) that holds:
 | From | Into the folder |
 |---|---|
 | your game folder `data\` (`AUDIO\`, `DATA\`, `IMAGES\`, `TEXT\`, `VIDEO_UP\`, ..., plus `fonts\` and `mod\` if you have them) | as it is |
+| `data\mods\courses\t1.rrc` .. `t5.rrc` (the Course Editor's edits: forks, bends, the Peninsula's marsh, ...) | `mods\courses\` |
 | `analysis\build\OpenRash.exe` | `OpenRash.exe` |
 | `analysis\build\sdl\rrddraw.dll`, `rrdsound.dll`, `SDL3.dll` | as they are |
 | `C:\Windows\SysWOW64\d3dcompiler_47.dll` (the 32-bit shader compiler) | renamed to **`rr_d3dcompiler_47.dll`** |
@@ -157,7 +158,44 @@ Anton-Regular.ttf  Arimo-Regular.ttf  Arimo-Bold.ttf  BarlowCondensed-Medium.ttf
 
 The game loads them from there at start-up, for itself only. Nothing is installed.
 
+**The course edits matter:** the game reads `mods\courses\t<n>.rrc` at every race start and builds the True 3D course from the
+original road plus those edits. Without them the Deck runs the original, unedited courses: no forks as edited, old bends, a
+different-looking level (2026-12-16: the Deck showed "an older version of the level" for exactly this reason). Only the five
+`t<n>.rrc` files are read; the editor's `.bak_*` / `.now_*` copies are not needed. `world3d\*.rrx` files are not needed either:
+the course file is made again at every race start (`CourseFile` in `src\render\world3d_feed.c`; the cache is off unless
+`RR_W3CACHE=1`).
+
 ## 2. Copy it to the Deck
+
+### The usual way: GitHub Sync's Deck tab
+
+The **GitHub Sync** app (`C:\development\s3\GitHubSync`, installed at `%LOCALAPPDATA%\GitHubSync\GitHubSync.exe`, Desktop / Start
+menu shortcut "GitHub Sync") has a Deck release entry **road-rash-next** that copies to `/home/deck/Games/roadrashnext`. Its file
+list is `RoadRashNext.Files()` in `DeckGames.cs`:
+
+- `analysis\build\OpenRash.exe`, `analysis\build\sdl\rrddraw.dll`, `rrdsound.dll`, `SDL3.dll`, and `SysWOW64\d3dcompiler_47.dll` as
+  `rr_d3dcompiler_47.dll`;
+- `data\AUDIO`, `DATA`, `IMAGES`, `TEXT`, `VIDEO_UP`, `fonts`, `mod` (no `.dmp` / `.log` / `.tmp` / `.bak`);
+- `data\mods\courses\t<n>.rrc` (added 2026-12-16 - it was missing, see above);
+- `data\world3d\t<n>_l<n>.rrx` (not read by the game; harmless).
+
+It never sends `video.ini`, `RoadRash.cfg`, `controller.ini` or saves, so the Deck keeps its own settings. Both
+`scripts\build_ddraw.ps1` (the DLL) and `scripts\build.ps1` (the exe) must have been run first: `build.ps1` alone leaves an old DLL.
+When you change the list, rebuild the app with `dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true`
+and copy `GitHubSync.exe` into `%LOCALAPPDATA%\GitHubSync`.
+
+### Checking the Deck over SSH
+
+`ssh steamdeck` works from this PC (key `~/.ssh/id_ed25519_deck`; details in `D:\development\steam-deck\README.md`). It fails
+with a timeout while the Deck sleeps. Useful checks (read-only):
+
+```sh
+ssh steamdeck 'cd ~/Games/roadrashnext && ls -la --time-style=+%F_%H:%M; ls mods/courses; head -20 video.ini'
+```
+
+Compare file dates and sizes with `analysis\build` and `data\mods\courses`. SSH as `deck` has no sudo and cannot power the Deck off.
+
+### By hand
 
 Any of these works:
 
@@ -198,7 +236,10 @@ works:
 
 - **Menus:** D-pad / left stick to move, **A** or **Start** to choose, **B** or **Back** to go back.
 - **Races:** set each action (accelerate, brake, turn, lean, nitro, swing, kick, backhand, dismount) to a button under
-  **Game Options > Configure Input**. The D-pad also steers, accelerates and brakes; **Start** pauses. The bindings are saved in `controller.ini`.
+  **Game Options > Configure Input**: each action has two columns, "1st" and "2nd" (a second key and a second pad input). By
+  default the D-pad steers (left / right), brakes (down) and boosts (up); **Start** pauses. The bindings are saved in `controller.ini`.
+- **Display:** on a Deck the default is borderless fullscreen (Video Options), set when there is no `video.ini` yet. A `video.ini`
+  written earlier keeps its own mode (the Deck's own had `mode=2`, exclusive fullscreen, on 2026-12-16).
 - The game only reads the controller while its window has focus. In Gaming Mode it always has focus.
 
 ## 6. Frame rate
@@ -223,4 +264,6 @@ shows less than 60:
 | Plain or wrong fonts in the menus | `data\fonts\` is missing (see "Fonts" above). |
 | The game closes at once or reports missing files | **Start In** does not point at the game folder, or `AUDIO\`, `DATA\`, ... are not in it. |
 | The controller does nothing, the touchscreen / trackpad does | Check that Steam Input is on for the game (controller icon in its properties) and uses a Gamepad layout. With `RR_LOG=rr_log.txt` the log has a line about the controller every 5 seconds. |
+| A course looks like an older version (no edited forks, old bends) | `mods\courses\t<n>.rrc` is missing or old on the Deck: copy `data\mods\courses\t1.rrc` .. `t5.rrc`. |
+| Napa / scenery changes from the PC missing | An old `rrddraw.dll`: run `scripts\build_ddraw.ps1` before sending (`build.ps1` builds only the exe). |
 | Settings from the PC show up on the Deck | A PC `video.ini` was copied. Delete it, or ignore it: the Deck uses its own preset (see section 4). |
