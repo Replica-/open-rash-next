@@ -700,6 +700,8 @@ static int C3_ExtSideHas(const RxAssets *ra, int k, int h, int side, int g);   /
 #define C3_MARSH0 2717
 #define C3_MARSH1 3640
 #define C3_GSANDGRASS 34
+#define C3_C3MARSHLAND(ra) (getenv("RR_OLDMARSHLAND") ? C3_GSANDGRASS : C3_GLAWN)   /* the marsh's land (the grass out past its water, a step in the water drawn as ground): LAWN's even grass, not
+                                                                           SANDGRASS's sand with grass blotches (note 2026-12-15 Peninsula 2746 "this texture is awful") */
 #define C3_MARSHW 0xfd30502au   /* (the sea's water shader - it reflects the sky, as in the user's marsh photo - a little darker) */
 #define C3_MARSHCOVER 0.30  /* (the share of the marsh's water under islands - user, 2026-12-15 "make it 20% just water please, now it looks super dense": 80 % open water) */
 #define C3_MARSHT 0xfd50a048u   /* (green over red and blue: the water shader makes it the marsh - render3d.h, user 2026-12-15 "much darker than normal water") */
@@ -2625,7 +2627,7 @@ static void C3_Strip(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int k
                     double w0 = r0->h[i] < r0->h[i + 1] ? r0->h[i] : r0->h[i + 1], w1 = r1->h[i] < r1->h[i + 1] ? r1->h[i] : r1->h[i + 1];
                     if (fabs(w1 - w0) > 150) { float ur[8]; int m1 = c->nv;
                         if (C3_Marsh(k) && ra->nground > C3_GSANDGRASS) { ur[0] = 0; ur[1] = 1; ur[2] = (float)(C3_Dist(a, b) / 700); ur[3] = 1; ur[4] = ur[2]; ur[5] = 0; ur[6] = 0; ur[7] = 0;
-                            C3_QuadTint(c, a, b, cc, d, 0xff5ab04au, ra->ground0 + C3_GSANDGRASS, ur, 0xff4a9a3cu); continue; }
+                            C3_QuadTint(c, a, b, cc, d, 0xff5ab04au, ra->ground0 + C3_C3MARSHLAND(ra), ur, 0xff4a9a3cu); continue; }
                         ur[0] = 0; ur[1] = (float)(C3_Dist(a, d) / C3_ROCKPER); ur[2] = (float)(C3_Dist(a, b) / C3_ROCKPER); ur[3] = ur[1]; ur[4] = (float)(C3_Dist(d, cc) / C3_ROCKPER); ur[5] = 0; ur[6] = 0; ur[7] = 0;
                         C3_QuadTint(c, a, b, cc, d, 0xffffffffu, ra->ground0 + C3_GCLIFF, ur, 0xffffffffu); C3_Mark(c, m1, 0xfc); continue; } }
                 if (C3_IsWaterTex(ra, tex[i]) && ra->nground > C3_GCLIFF && !g_c3Editor && (fabs(r0->h[i + 1] - r0->h[i]) > fabs(r0->u[i + 1] - r0->u[i]) * 0.8 || fabs(r1->h[i + 1] - r1->h[i]) > fabs(r1->u[i + 1] - r1->u[i]) * 0.8)) {
@@ -4479,7 +4481,7 @@ static void C3_Water(C3Course *c, int k, const C3Row *R0, const C3Row *R1, const
         if (C3_Marsh(k)) {   /* (the marsh: dark, and its islands over the first stretch out) */
             double ua = r0->u[side ? 14 : 0], ub = r1->u[side ? 14 : 0], ww = C3_MarshReach(c, ra, k, side), fw = side ? (ww < 20000 ? ww : 20000) : -(ww < 20000 ? ww : 20000);
             if (ww >= C3_SEA) C3_QuadTint(c, a0, b0, b1, a1, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, uv, C3_MARSHT);
-            else { C3_WaterBand(c, k, r0, r1, side, 0, ww, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, C3_MARSHT); C3_WaterBand(c, k, r0, r1, side, ww, C3_SEA, 0xff5ab04au, ra && ra->nground > C3_GSANDGRASS ? ra->ground0 + C3_GSANDGRASS : -1, 0xff4a9a3cu); }
+            else { C3_WaterBand(c, k, r0, r1, side, 0, ww, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, C3_MARSHT); C3_WaterBand(c, k, r0, r1, side, ww, C3_SEA, 0xff5ab04au, ra && ra->nground > C3_GLAWN ? ra->ground0 + C3_C3MARSHLAND(ra) : -1, 0xff4a9a3cu); }
             C3_MarshIslands(c, k, side ? ua : ua + fw, side ? ua + fw : ua, r0->wl[side], side ? ub : ub + fw, side ? ub + fw : ub, r1->wl[side], ra);
             C3_MarshTrees(c, k, ua, ub, r0->wl[side], r1->wl[side], side ? 1 : -1, ww, ra); }   /* (and the swamp trees out there) */
         else
@@ -4494,7 +4496,7 @@ static void C3_Water(C3Course *c, int k, const C3Row *R0, const C3Row *R1, const
             if (C3_Marsh(k)) { double ww = C3_MarshReach(c, ra, k, side);   /* (the marsh on out: still and dark too - near its ends grass past its reach) */
                 if (ww >= 3 * C3_SEA) C3_QuadTint(c, a0, b0, b1, a1, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, uv, C3_MARSHT);
                 else { if (ww > C3_SEA) C3_WaterBand(c, k, r0, r1, side, C3_SEA, ww, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, C3_MARSHT);
-                    C3_WaterBand(c, k, r0, r1, side, ww > C3_SEA ? ww : C3_SEA, 3 * C3_SEA, 0xff5ab04au, ra && ra->nground > C3_GSANDGRASS ? ra->ground0 + C3_GSANDGRASS : -1, 0xff4a9a3cu); } }
+                    C3_WaterBand(c, k, r0, r1, side, ww > C3_SEA ? ww : C3_SEA, 3 * C3_SEA, 0xff5ab04au, ra && ra->nground > C3_GLAWN ? ra->ground0 + C3_C3MARSHLAND(ra) : -1, 0xff4a9a3cu); } }
             else C3_QuadTint(c, a0, b0, b1, a1, 0xfd5a3a1cu, ra ? ra->ground0 + C3_GWATER : -1, uv, 0xfd9aa0a8u); } }
 }
 

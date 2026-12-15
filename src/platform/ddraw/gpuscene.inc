@@ -173,9 +173,19 @@ static int GpuCarPaint(DWORD *dst, int dw, int dh, const DWORD *orig, int w, int
    colours (the saturated pixels that are not skin) turned to another hue, darker or lighter; skin, hair, grey / black / white clothes as they are.
    Test switch RR_PEDVAR=<1..7>: every pedestrian in that outfit, 0 = all their own */
 #define GP_NVAR 7
+static int GpuPedAnimated(const RrGpuQuad *q)   /* 1: this pedestrian (its record) has been seen in more than one picture - a walker crossing the road; its stride's wide frames failed the
+                                                   "standing" test, its upright ones passed, so it swapped between another person / outfit and its own at every step (note 2026-12-15 Peninsula 54
+                                                   "this pedestrian warps between different frames of differnt people"): such a one stays as it is.  RR_OLDPEDANIM=1 as before */
+{   static struct { unsigned id; char nm[8]; unsigned char anim, used; } t[1024]; static int old = -1; unsigned i, j;
+    if (old < 0) old = getenv("RR_OLDPEDANIM") != NULL;
+    if (old) return 0;
+    for (j = 0, i = (q->objId >> 3) * 2654435761u >> 22; j < 16; j++, i = (i + 1) & 1023) {
+        if (!t[i].used) { t[i].used = 1; t[i].id = q->objId; memcpy(t[i].nm, q->name, 8); t[i].anim = 0; return 0; }
+        if (t[i].id == q->objId) { if (!t[i].anim && memcmp(t[i].nm, q->name, 8)) t[i].anim = 1; return t[i].anim; } }
+    return 1; }   /* (the table full there: as it is - safe) */
 static int GpuPedVar(const RrGpuQuad *q, int w, int h)
 {   unsigned r; static int force = -2;
-    if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || w < 8 || h < w * 1.4) return 0;
+    if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || GpuPedAnimated(q) || w < 8 || h < w * 1.4) return 0;
     if (force == -2) { const char *e = getenv("RR_PEDVAR"); force = e && *e ? atoi(e) : -1; }
     if (force >= 0) return force <= GP_NVAR ? force : 0;
     r = q->objId * 2654435761u; r ^= r >> 15; r *= 2246822519u; r ^= r >> 13;
@@ -205,7 +215,7 @@ static void GpuNewPedLoad(void)
     LOG("new pedestrians: %d pictures (mod\\peds)", g_gpNewN); }
 static int GpuNewPed(const RrGpuQuad *q, int w, int h)   /* 0, or which new pedestrian this standing pedestrian is drawn as */
 {   unsigned r; static int force = -2;
-    if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || w < 8 || h < w * 1.4) return 0;
+    if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || GpuPedAnimated(q) || w < 8 || h < w * 1.4) return 0;
     if (g_gpNewN < 0) GpuNewPedLoad();
     if (force == -2) { const char *e = getenv("RR_NEWPED"); force = e && *e ? atoi(e) : -1; }
     if (force >= 0) return force <= g_gpNewN ? force : 0;

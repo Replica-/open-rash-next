@@ -5351,7 +5351,7 @@ static void SamplePenMarsh(const char *path)
         if (g_c.piece[k].layout == 2) continue;
         for (side = 0; side < 2; side++) { int c, v, bl = side == 1 && k >= 3028 && k < 3380 && g_c.piece[k].halfA.laneR == 0;   /* (bl: the riders' right-hand lanes run over
                                                                     this side's verge and P0 - the track's own split made single road, B not drawn: P0 kept solid, a concrete shoulder at road level, no rail) */
-            unsigned short g = (unsigned short)(RRC_BAND | RRC_GEN | (marsh ? C3_GWATER : C3_GSANDGRASS));
+            unsigned short g = (unsigned short)(RRC_BAND | RRC_GEN | (marsh ? C3_GWATER : C3_GLAWN));
             if (C3_SideBld(&g_ra, &g_c.piece[k].halfA, k, 0, side)) continue;   /* (the houses' lots: left as they are) */
             for (c = 1; c <= 4; c++) { unsigned short gg = bl && c == 1 ? (unsigned short)(RRC_BAND | RRC_GEN | C3_GCONCRETE) : g, *set = NULL, *pv = CellVal(x, 0, side, c, &set); if (pv && *pv != gg) { *pv = gg; if (set) *set = 0; ch = 1; if (marsh) nw++; else ng++; } }
             if (marsh && VtxOk(k, side, 4)) { int moved = 0; for (v = 2; v <= 4; v++) { double want = bl && v == 2 ? 0 : -60, cur = VtxGet(k, side, v) - VtxGet(k, side, 1); if (fabs(cur - want) > 2) { if (!moved) { TerrRec(k); moved = 1; } VtxAdd(k, side, v, (int)floor(want - cur + 0.5)); } } nh += moved; ch |= moved; }
@@ -5387,6 +5387,43 @@ static void SamplePenUnfork(const char *path)
     SamplePenMarsh(NULL);
     Redraw(); g_dirty = 1;
     if (path) LOG("penunfork: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the Peninsula's notes of 2026-12-15 evening (CE_PENNOTES2=<path>): (1) never more than 2 lanes a side on the single road ("why does this map start with 6 lanes can you just
+   reduce it to 4, 2 on either side" at 136, "should really be only 4 lanes here too" at 1111) - LaneSetMin moves the verge and all beyond it in with the edge; (2) 1840 .. 2140 the
+   hedges and shrubs nearer the road on both sides ("bring the left wall closer", "too much gap on the right", "both sides ... way too much gap", "still too much space on the left
+   here reduce the space between road and shrubs" - 1880, 1985, 2066, 1937): P1 150 past P0, P2 550 past that, eased in over 12 pieces at each end; (3) three T junctions around
+   2267, apart ("can you put some intersections here please, space them out abit"): a side street to P3 with a stop sign, right / left / right */
+static void SamplePenNotes2(const char *path)
+{   int k, sd, nl = 0, nw = 0, nj = 0, nm = 0, h0 = g_half; static const int jk[3][2] = { { 2195, 1 }, { 2267, 0 }, { 2340, 1 } };
+    if (!g_ra.ext || g_c.n < 4600 || g_ra.next < 4600) { LOG("pennotes2: no course"); return; }
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = 0; k < g_c.n && k < g_ra.next; k++) { RoadPiece *p = &g_c.piece[k]; RoadSection *a = &p->halfA; int ch = 0;
+        if (p->layout == 2) continue;   /* (the forks as they are) */
+        if (a->laneL > 0x200) { if (!ch) TerrRec(k); ch = 1; LaneSetMin(k, 0, 0x200, 0); }
+        if (a->laneR > 0x200) { if (!ch) TerrRec(k); ch = 1; LaneSetMin(k, 1, 0x200, 0); }
+        if (ch) { BlockSync(k); nl++; } }
+    for (k = 1828; k <= 2152 && k < g_c.n; k++) { double w = k < 1840 ? (k - 1827) / 13.0 : k > 2140 ? (2153 - k) / 13.0 : 1.0; int ch = 0;
+        if (g_c.piece[k].layout == 2) continue;
+        for (sd = 0; sd < 2; sd++) { double o2, o3, o4, n3, n4;
+            if (!VtxOk(k, sd, 4)) continue;
+            o2 = VtxOut(k, sd, 2); o3 = VtxOut(k, sd, 3); o4 = VtxOut(k, sd, 4);
+            if (o3 < o2 + 600) continue;
+            n3 = o3 + (o2 + 150 - o3) * w; n4 = o4 + (n3 + 550 - o4) * w;
+            if (!ch) TerrRec(k); ch = 1;
+            VtxOutSet(k, sd, 3, n3); VtxOutSet(k, sd, 4, n4); }
+        if (ch) { BlockSync(k); nw++; } }
+    for (k = 2717; k <= 3639 && k < g_ra.next; k++) { int c, ch = 0; unsigned short g = (unsigned short)(RRC_BAND | RRC_GEN | C3_GLAWN);   /* (4) the marsh's land LAWN, not SANDGRASS
+                                                                            ("this texture is awful can you change it please" at 2746; "the terrain looks horribel" at 2724) */
+        if (g_c.piece[k].layout == 2) continue;
+        for (sd = 0; sd < 2; sd++) for (c = 1; c <= 4; c++) { unsigned short *set = NULL, *pv = CellVal(&g_ra.ext[k], 0, sd, c, &set);
+            if (pv && *pv == (unsigned short)(RRC_BAND | RRC_GEN | C3_GSANDGRASS)) { *pv = g; if (set) *set = 0; ch = 1; } }
+        if (ch) { BlockSync(k); nm++; } }
+    TerrEnd(); g_noRedraw = 0; g_half = h0;
+    for (k = 0; k < 3; k++) { int j = jk[k][0], s2 = jk[k][1];
+        if (SampleSplitIn(j - 6, 14) || SampleSpecialIn(j - 6, 14)) { LOG("pennotes2: junction %d skipped", j); continue; }
+        SamplePaint(0, "JUNCTION", j, 2, 0, 0, 6); SampleCells(2, "SIDE STREET", j, 2, 0, s2, 0, 4); SamplePaint(2, "STOP SIGN", j + 2, 1, 0, s2, 0); nj++; }
+    LOG("pennotes2: lanes cut to 2 a side on %d pieces, hedges nearer on %d, %d junctions, marsh land lawn on %d", nl, nw, nj, nm);
+    Redraw(); g_dirty = 1;
+    if (path) LOG("pennotes2: saved as %s: %d", path, SaveRrcTo(path)); }
 /* the course's forks both ways (CE_FORKTWOWAY=<path to save to>; ForkTwoWay): every split piece whose halves are the road's lanes divided (A none our way, B none
    oncoming) - each road's lane grid centred on it */
 static void ForkTwoWayAll(const char *path)
@@ -6802,6 +6839,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_SIERRANOTES7") && g_open) SampleSierraNotes7(getenv("CE_SIERRANOTES7"));
     if (getenv("CE_PENNOTES1") && g_open) SamplePenNotes1(getenv("CE_PENNOTES1"));
     if (getenv("CE_PENUNFORK") && g_open) SamplePenUnfork(getenv("CE_PENUNFORK"));   /* (the Peninsula: its own forks' half roads made whole, 2026-12-15) */
+    if (getenv("CE_PENNOTES2") && g_open) SamplePenNotes2(getenv("CE_PENNOTES2"));   /* (the Peninsula: 2 lanes a side, hedges nearer, junctions - 2026-12-15 evening) */
     if (getenv("CE_PENMARSH") && g_open) SamplePenMarsh(getenv("CE_PENMARSH"));   /* (the Peninsula: level 3 a marsh, 2026-12-15) */
     if (getenv("CE_PCHNOTES21") && g_open) SamplePchNotes21(getenv("CE_PCHNOTES21"));   /* (Pacific Highway: notes of 2026-12-13 13:04 .. 13:05) */   /* (a stretch's plain sand on the right made beach) */
     if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
