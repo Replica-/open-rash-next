@@ -1091,6 +1091,7 @@ static int C3_TexDirt(const RxAssets *ra, int t)
    lateral x, ground height y; size r (lateral units), seed s */
 static int C3_ObRoom(C3Course *c);
 static void C3_Obst(C3Course *c, double p, double x, double r);
+static int C3_RailCrash(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDRAILCRASH") != NULL; return old; }   /* (guard / sand rails: a crash line only with RR_OLDRAILCRASH=1) */
 static void C3_ObstLine(C3Course *c, int k, double x0, double x1, double r)   /* a rail, a wall: solid along it, piece k (x0) .. k + 1 (x1), every sixth of a piece (user 2026-12-13
                                                                      "all props, 3d or normal should act like obstacles") */
 {   int q; for (q = 0; q < 6; q++) { double t = (q + 0.5) / 6.0; C3_Obst(c, k + t, x0 + (x1 - x0) * t, r); } }
@@ -4210,6 +4211,42 @@ static double C3_OffFace(C3Course *c, int k, int h, double gx, double *gh)   /* 
         for (d = 30; d <= 900 && fabs(gx) - d > 100; d += 30) { double g2 = C3_GroundAt(c, k, h, gx - sg * d); if (g2 < best - 1) { best = g2; bx = gx - sg * d; } }
         if (*gh - best > 250) { *gh = best; return bx; } }
     return gx; }
+/* power lines (user note 2026-12-16, Napa Valley 697 "can you connect the power lines please with a powerline, do it for all power lines"): a telephone / power pole (the
+   course's TELE pictures: object rows mostly, 6 .. 25 pieces apart on Napa Valley) strung to the one before it on its side of the road - the nearest TELE within C3_WIREBACK pieces back, no further than C3_WIREGAP across - by four
+   sagging wires from its cross-arm's insulators (the HD picture's: 4 % of its height down, at -29 / -18 / +14 / +25 % of its width from the pole, mirrored with it) to the
+   other's.  Thin dark tubes, C3_WIRESEG segments each, sagging C3_WIRESAG at mid span.  Not solid.  RR_NOWIRES=1 none */
+#define C3_WIREBACK 30
+#define C3_WIREGAP 1500.0
+#define C3_WIRESEG 6
+#define C3_WIRESAG 70.0
+static int C3_IsPole(const RxAssets *ra, int t) { return t >= 0 && t < ra->ntex && !_strnicmp(ra->tex[t].name, "TELE", 4); }
+static void C3_PoleTop(const RxAssets *ra, int t, int ax, int ay, int mirror, float unit, double *top, double off[4])
+{   static const double f[4] = { -0.29, -0.18, 0.14, 0.25 }; const RxTex *tx = &ra->tex[t]; int i; double pole = tx->w * 0.605 - ax;   /* (the pole's line: 60.5 % across the picture) */
+    *top = unit * (ay - 0.045 * tx->h);
+    for (i = 0; i < 4; i++) off[i] = (mirror ? -1 : 1) * unit * (pole + f[i] * tx->w); }
+static void C3_Wire(C3Course *c, double p0, double u0, double h0, double p1, double u1, double h1)   /* one wire, sagging */
+{   int q; for (q = 0; q < C3_WIRESEG; q++) { double t0 = (double)q / C3_WIRESEG, t1 = (double)(q + 1) / C3_WIRESEG, sag = C3_WIRESAG * (1 + (p1 - p0) / 8);
+        C3_SBBeam(c, p0 + (p1 - p0) * t0, u0 + (u1 - u0) * t0, h0 + (h1 - h0) * t0 - sag * 4 * t0 * (1 - t0), p0 + (p1 - p0) * t1, u0 + (u1 - u0) * t1, h0 + (h1 - h0) * t1 - sag * 4 * t1 * (1 - t1), 1.1, 0xff1c1c20u); } }
+static void C3_PoleWires(C3Course *c, int k, int h, double gx, double gh, int t, int ax, int ay, int mirror, float unit, RxAssets *ra)
+{   int j, i, w; double top, off[4];
+    {   static int off0 = -1; if (off0 < 0) off0 = getenv("RR_NOWIRES") != NULL; if (off0) return; }
+    C3_PoleTop(ra, t, ax, ay, mirror, unit, &top, off);
+    for (j = k - 1; j >= 0 && j >= k - C3_WIREBACK; j--) {
+        const RoadPiece *pj = &c->piece[j]; const RoadSection *sj; int a1, a2, tq; if (h && pj->layout != 2) return; sj = h ? &pj->halfB : &pj->halfA;
+        for (i = 0; i < sj->spriteN && i < 2; i++) { double gx2, gh2, top2, off2[4];   /* (a section sprite) */
+            tq = RX_NarrTex(ra, j, h, sj->sprite[i].code, 4, 1, &a1, &a2); if (!C3_IsPole(ra, tq)) continue;
+            gx2 = C3_SpriteX(sj, sj->sprite[i].x); if ((gx2 > 0) != (gx > 0) || fabs(gx2 - gx) > C3_WIREGAP) continue;
+            gh2 = C3_GroundAt(c, j, h, gx2); if (gh2 < sj->sprite[i].h) gh2 = sj->sprite[i].h;
+            C3_PoleTop(ra, tq, a1, a2, sj->sprite[i].flags & 1, 2.0f, &top2, off2);
+            for (w = 0; w < 4; w++) C3_Wire(c, j + 0.5, gx2 + off2[w], gh2 + top2, k + 0.5, gx + off[w], gh + top);
+            return; }
+        if (sj->rowN && (sj->rowCode & 0x3f) != 0x3f && C3_IsPole(ra, tq = RX_NarrTex(ra, j, h, sj->rowCode, 0, 0, &a1, &a2)))   /* (an object row: its nearest on this side) */
+            for (i = 0; i < sj->rowN && i < 8; i++) { double gx2 = C3_SpriteX(sj, sj->rowX[i]), gh2, top2, off2[4], g0 = sj->rowH[i] > 0x3e6 ? 0 : sj->rowH[i];
+                if ((gx2 > 0) != (gx > 0) || fabs(gx2 - gx) > C3_WIREGAP) continue;
+                gh2 = C3_GroundAt(c, j, h, gx2); if (gh2 < g0) gh2 = g0;
+                C3_PoleTop(ra, tq, a1, a2, sj->rowFlags & 1, sj->rowScale * 0.25f, &top2, off2);
+                for (w = 0; w < 4; w++) C3_Wire(c, j + 0.5, gx2 + off2[w], gh2 + top2, k + 0.5, gx + off[w], gh + top);
+                return; } } }
 static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o, RxAssets *ra)
 {
     if (!h && C3_FallSite(c, k, ra) >= 0) return;   /* (a waterfall's basin and bridge: nothing of the original's standing in the water - user note 2026-12-06 piece 3481 "Trees should not be here") */
@@ -4232,7 +4269,8 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
               double cx; int pit = C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, s->sprite[i].x, &px, &hp, &gh, &cx); if (pit) { gx = px + o; C3_TreePit(c, k + 0.5, gx, hp, gh); C3_Leaves(c, k + 0.5, gx, hp, gh, cx + o, C3_LeafColour(ra, t)); }
               if (!pit && !C3_IsTree(ra, t) && !C3_PatchKind(ra, t)) gx = C3_OffFacade(c, k, h, s, o, ra, t, ax, 2.0f, gx, &gh, s->sprite[i].h);   /* (off the building front) */
               if (C3_PatchKind(ra, t)) C3_Patch(c, k + 0.5, gx, gh, t, ax, 2.0f, C3_PatchKind(ra, t), ra);   /* (a road patch: flat) */
-              else C3_BillboardEx(c, k + 0.5, gx, gh, t, ax, ay, 2.0f, s->sprite[i].flags & 1, ra, pit); }   /* (in a pit: cut at its ground line) */
+              else { C3_BillboardEx(c, k + 0.5, gx, gh, t, ax, ay, 2.0f, s->sprite[i].flags & 1, ra, pit); if (C3_IsPole(ra, t) && o == 0) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, s->sprite[i].flags & 1, 2.0f, ra); } }   /* (in a pit: cut at
+                                                                     its ground line; a power pole: wired to the one before - C3_PoleWires) */
     { const char *e = getenv("RR_SPRLOG"); int tr; if (e && s->rowN && (s->rowCode & 0x3f) != 0x3f && (tr = RX_NarrTex(ra, k, h, s->rowCode, 0, 0, &ax, &ay)) >= 0 && (*e == '*' || !_strnicmp(ra->tex[tr].name, e, strlen(e))))
         LOG("world3d: row %s piece %d%c n %d code %02x", ra->tex[tr].name, k, h ? 'B' : 'A', s->rowN, s->rowCode); }   /* (test switch RR_SPRLOG) */
     if (s->rowN && (s->rowCode & 0x3f) != 0x3f && (t = RX_NarrTex(ra, k, h, s->rowCode, 0, 0, &ax, &ay)) >= 0)   /* the object row (rr_OwnerEntriesInRange, kind 0) */
@@ -4245,7 +4283,8 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
               if (C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, s->rowX[i], &px, &hp, &gh, &cx)) { pit = 1; gx = px + o; pp = k + 0.5 + (i % 3 - 1) * 0.3; C3_TreePit(c, pp, gx, hp, gh); C3_Leaves(c, pp, gx, hp, gh, cx + o, col ? col : (col = C3_LeafColour(ra, t))); }   /* (several in a row: spread along the kerb, not stacked) */
               if (C3_PatchKind(ra, t)) { C3_Patch(c, k + 0.5, gx, gh, t, ax, s->rowScale * 0.25f, C3_PatchKind(ra, t), ra); continue; }   /* (a road patch: flat) */
               if (!pit && !C3_IsTree(ra, t)) gx = C3_OffFacade(c, k, h, s, o, ra, t, ax, s->rowScale * 0.25f, gx, &gh, g0);   /* (off the building front) */
-              C3_BillboardEx(c, pp, gx, gh, t, ax, ay, s->rowScale * 0.25f, s->rowFlags & 1, ra, pit); }   /* (in a pit: cut at its ground line) */
+              C3_BillboardEx(c, pp, gx, gh, t, ax, ay, s->rowScale * 0.25f, s->rowFlags & 1, ra, pit);   /* (in a pit: cut at its ground line) */
+              if (C3_IsPole(ra, t) && o == 0 && !pit && pp == k + 0.5) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, s->rowFlags & 1, s->rowScale * 0.25f, ra); }   /* (a power pole: wired) */
 #undef C3_INBLDG
 #undef C3_BEACHTREE
 }
@@ -4256,7 +4295,9 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
    game's physics pushes the riders back at - steel posts every quarter piece just behind it, spacer blocks, and in front of them the beam: a W profile (two ridges, a
    groove) 36 high, its top at 84, each face its own shade of galvanised steel (the lit upper faces bright, the under faces dark).  Solid only as the game has it (physics) */
 static void C3_GuardRail(C3Course *c, int k, double x0, double x1, int side)
-{   if (c->piece[k].layout != 2) C3_ObstLine(c, k, x0, x1, 28);   /* (solid: ridden into, a crash - not on a fork: its rails at the gore, where the game and the course part ways) */
+{   if (c->piece[k].layout != 2 && C3_RailCrash()) C3_ObstLine(c, k, x0, x1, 28);   /* (not a crash any more: the game's own wall at its line pushes the rider back - user note
+                                                                     2026-12-16 Napa Valley 697 "guard rails should not knock the player off the bike on contact it should form a wall first, can you
+                                                                     use default behaviour for safety rails"; RR_OLDRAILCRASH=1 a crash as before) */
     static const double pd[7] = { 0, 6, 6, 1.5, 6, 6, 0 }, ph[7] = { 84, 79, 73, 66, 59, 53, 48 };   /* (the profile: depth towards the road, height) */
     static const unsigned col[6] = { 0xffd8d2ccu, 0xffc4beb8u, 0xff86807cu, 0xffccc6c0u, 0xffaaa49fu, 0xff726e6au };   /* (ABGR) */
     static const int fc[5][4] = { { 0, 1, 5, 4 }, { 1, 3, 7, 5 }, { 3, 2, 6, 7 }, { 2, 0, 4, 6 }, { 4, 5, 7, 6 } };
@@ -4321,12 +4362,14 @@ static void C3_ForkGore(C3Course *c, int k)
             else if ((rb - ra) * s < 8) ra = rb = mid;
             x[e][0] = ra; x[e][1] = rb; } }
     C3_GuardRail(c, k, x[0][0], x[1][0], fi); C3_GuardRail(c, k, x[0][1], x[1][1], !fi);   /* (each beam facing its own road) */
-    for (q = 0; q < 4; q++) { double t = q / 4.0; C3_Obst(c, k + t, x[0][0] + (x[1][0] - x[0][0]) * t, 12); C3_Obst(c, k + t, x[0][1] + (x[1][1] - x[0][1]) * t, 12); }
+    if (C3_RailCrash()) for (q = 0; q < 4; q++) { double t = q / 4.0; C3_Obst(c, k + t, x[0][0] + (x[1][0] - x[0][0]) * t, 12); C3_Obst(c, k + t, x[0][1] + (x[1][1] - x[0][1]) * t, 12); }   /* (the gore's
+                                                                     rails: not solid - they are A's lateral, and a rider bound for B is still on the game's A there: posts in its lanes, knocked
+                                                                     off by nothing it could see - user note 2026-12-16 Napa Valley 697 "Theres an invisible obstacle here on fork 1 Path b") */
     if (g0 < C3_GORENOSE && k + C3_SEPK < c->n && c->piece[k + C3_SEPK].layout == 2) {   /* the fork's nose (not the join's - its roads closing): the barrels, 3 / 2 / 1 in front of it */
         static const double bp[6] = { 0.10, 0.10, 0.10, 0.22, 0.22, 0.34 }, bu[6] = { -48, 0, 48, -24, 24, 0 }; int b; double m = (a0 + b0) * 0.5;
         /* the game's own crash-barrel picture CONTNBY (three yellow chevron barrels in one sprite; user note 2026-12-10 track 4 piece 680 "replace these with the sprites please"):
            two of them in front of the nose in place of the six modelled barrels; the modelled ones only where the course has no picture (the editor's flat view) */
-        if (C3_PropSprite(c, k - 0.16, m - 30, 0, "CONTNBY", 0)) { C3_PropSprite(c, k - 0.32, m + 34, 0, "CONTNBY", 1); C3_Obst(c, k - 0.16, m - 30, 34); C3_Obst(c, k - 0.32, m + 34, 34); }
+        if (C3_PropSprite(c, k - 0.16, m - 30, 0, "CONTNBY", 0)) { C3_PropSprite(c, k - 0.32, m + 34, 0, "CONTNBY", 1); if (C3_RailCrash()) { C3_Obst(c, k - 0.16, m - 30, 34); C3_Obst(c, k - 0.32, m + 34, 34); } }   /* (the nose's barrels: not solid either - the same note) */
         else for (b = 0; b < 6; b++) C3_Barrel(c, k - bp[b], m + bu[b], 0); }
 }
 static int C3_LevelOf(const C3Course *c, int k);
@@ -4359,7 +4402,7 @@ static int C3_InnerSide(const C3Course *c, int k, int h)
 {   int fi; if (k < 0 || k >= c->n || c->piece[k].layout != 2) return -1; fi = C3_FitInner(c, k, h); return fi >= 0 ? fi : (h ? 0 : 1); }
 /* a beach's safety rail (user, 2026-11-29: "use a sand safety rail variety"): a weathered timber beam, sun-bleached, on square timber posts sunk in the sand - the guard rail's line and height */
 static void C3_SandRail(C3Course *c, int k, double x0, double x1, int side)
-{   C3_ObstLine(c, k, x0, x1, 28);   /* (solid) */
+{   if (C3_RailCrash()) C3_ObstLine(c, k, x0, x1, 28);   /* (the game's wall only, as the guard rail: C3_RailCrash) */
     static const int fc[5][4] = { { 0, 1, 5, 4 }, { 1, 3, 7, 5 }, { 3, 2, 6, 7 }, { 2, 0, 4, 6 }, { 4, 5, 7, 6 } };
     double sg = side ? 1 : -1; int q, j, f, b;
     for (b = 0; b < 2; b++) { double y0 = b ? 40 : 64, y1 = b ? 50 : 80; float pq[8][3]; unsigned col = b ? 0xff7a9cb4u : 0xff8cb0c8u;   /* (two beams; ABGR: weathered pale wood) */

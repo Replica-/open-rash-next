@@ -721,14 +721,22 @@ static int g_grLast; static float g_grLastMs;   /* (the last frame's tufts and C
    shot_20261115_025517_197 as high and then ramp it down ... just calculate it dynamically"): spots, strip and cap x 1 / 0.6 / 0.3, the reach x 1 / 0.8 / 0.65 */
 static float W3GrLevel(void) { static const float k[4] = { 0, 0.3f, 0.6f, 1.0f }; return k[g_vid.grass & 3]; }
 static float W3GrSide(float lat);   /* (below) */
+static int W3OldForkTuft(void);   /* (below) */
 /* one ground triangle into the grass's list: big ones in small parts (W3GrSplit), the parts wholly outside the grass's strip by the road (W3GrSide 0)
    left out - the strip stays a few thousand small triangles, the far fields none */
-static void W3GrAdd(W3GrTri **arr, int *nn, int *capp, W3GrTri *T, int depth)
+static float W3GrLatMin(const W3GrTri *T)   /* triangle T's corner nearest the road (0: across it) - on a split piece the nearer of A and B (RR_OLDFORKTUFT=1: A alone;
+                                               user note 2026-12-16 Napa Valley 697 "on fork b there is no tuffs at all": B's side, ~14000 off A, had been dropped) */
 {   float l0 = (T->a[0] - T->fx) * T->fc - (T->a[2] - T->fz) * T->fs, l1 = (T->b[0] - T->fx) * T->fc - (T->b[2] - T->fz) * T->fs, l2 = (T->c[0] - T->fx) * T->fc - (T->c[2] - T->fz) * T->fs;
-    float latMin = (l0 > 0) == (l1 > 0) && (l1 > 0) == (l2 > 0) ? fminf(fabsf(l0), fminf(fabsf(l1), fabsf(l2))) : 0; W3GrTri q[4]; int k;
+    float la = (l0 > 0) == (l1 > 0) && (l1 > 0) == (l2 > 0) ? fminf(fabsf(l0), fminf(fabsf(l1), fabsf(l2))) : 0;
+    if (T->fork && !W3OldForkTuft()) { float m0 = (T->a[0] - T->bx) * T->bc - (T->a[2] - T->bz) * T->bs, m1 = (T->b[0] - T->bx) * T->bc - (T->b[2] - T->bz) * T->bs, m2 = (T->c[0] - T->bx) * T->bc - (T->c[2] - T->bz) * T->bs,
+        lb = (m0 > 0) == (m1 > 0) && (m1 > 0) == (m2 > 0) ? fminf(fabsf(m0), fminf(fabsf(m1), fabsf(m2))) : 0; if (lb < la) la = lb; }
+    return la; }
+static void W3GrAdd(W3GrTri **arr, int *nn, int *capp, W3GrTri *T, int depth)
+{   float latMin = W3GrLatMin(T); W3GrTri q[4]; int k;
     if (latMin > 9000) return;   /* (well past the grass, whatever the F10 panel sets) */
     if (depth < 8 && W3GrSplit(T, q)) { for (k = 0; k < 4; k++) W3GrAdd(arr, nn, capp, &q[k], depth + 1); return; }
-    {   float mx = (T->a[0] + T->b[0] + T->c[0]) / 3, mz = (T->a[2] + T->b[2] + T->c[2]) / 3; T->lat = (float)fabs((mx - T->fx) * T->fc - (mz - T->fz) * T->fs); }
+    {   float mx = (T->a[0] + T->b[0] + T->c[0]) / 3, mz = (T->a[2] + T->b[2] + T->c[2]) / 3; T->lat = (float)fabs((mx - T->fx) * T->fc - (mz - T->fz) * T->fs);
+        if (T->fork && !W3OldForkTuft()) { float lb = (float)fabs((mx - T->bx) * T->bc - (mz - T->bz) * T->bs); if (lb < T->lat) T->lat = lb; } }   /* (a split piece: the nearer road) */
     {   const float *V3[3] = { T->a, T->b, T->c }; float r2 = 0, e2; int q;   /* (the centre and bounding sphere W3Grass tests each frame: once here) */
         T->mx = (T->a[0] + T->b[0] + T->c[0]) / 3; T->my = (T->a[1] + T->b[1] + T->c[1]) / 3; T->mz = (T->a[2] + T->b[2] + T->c[2]) / 3;
         for (q = 0; q < 3; q++) { e2 = (V3[q][0] - T->mx) * (V3[q][0] - T->mx) + (V3[q][1] - T->my) * (V3[q][1] - T->my) + (V3[q][2] - T->mz) * (V3[q][2] - T->mz); if (e2 > r2) r2 = e2; }
@@ -804,6 +812,8 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
                                                      untextured diamonds of ~135 units at most; ground is never a flat-colour triangle smaller than one tuft) */
         if (t >= 0 && t < g_w3a.ntex && g_w3a.tex[t].edgeOf) continue;   /* (a torn blend edge, course3d.h C3_Blend: laid over ground that has its own tufts - its spots the same, each
                                                                           tuft twice, a little higher and another colour, fighting for the depth: user, 2026-11-19 "the grass tuffs is overlapping") */
+        if (dry && g_w3hdTrack == 4 && t >= 0 && t < g_w3a.ntex && !_strnicmp(g_w3a.tex[t].name, "HILL11", 6) && !getenv("RR_OLDSTRAW")) dry = 0;   /* (Napa's straw hillside, laid as dirt:
+                                                         grass tufts in its own colours, not the dirt's sparse scrub - user note 2026-12-16 at 697) */
         if (dry) green = 1;
         else if (t < 0 || t >= g_w3a.ntex) green = l * 0.5f >= 25000 && W3IsGreen(A->rgba);   /* (flat colour: green ground only when big - the far fields; an umbrella's panel, a towel, a
                                                             box are small: user note 2026-11-29 "Theres grass on the green umbrellas can you remove the automatic classification of grass") */
@@ -817,7 +827,9 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
                                                          grass grows tufts - the grey-green HILL41A failed the green test; their tufts take the ground's own colour - user, 2026-12-07 "they should all have the
                                                          tuffs"; the HILL40 pictures are no grass: "hill400 is not, hill40a is not hill40b, hill40c is not") */
                 if (!_strnicmp(x->name, "SURF", 4)) g_w3texGreen[t] = 0;   /* (the sea's foam is no grass) */
-                if (n2 && !_stricmp(x->name, "SANDG")) g_w3texGreen[t] = 1;   /* (SANDG: dying grass - tufts in its own straw colour, user 2026-12-13 "tuff yellow grass please like the grass is dying") */
+                if (n2 && !_stricmp(x->name, "SANDG")) g_w3texGreen[t] = 1;
+                if (n2 && g_w3hdTrack == 4 && !_strnicmp(x->name, "HILL11", 6) && !getenv("RR_OLDSTRAW")) g_w3texGreen[t] = 1;   /* (Napa's straw hillside: tufts in its own colours - user note
+                                                         2026-12-16 at 697 "put tuffs on it matching the colour of the texture") */   /* (SANDG: dying grass - tufts in its own straw colour, user 2026-12-13 "tuff yellow grass please like the grass is dying") */
                 if (n2 && g_w3texAvg) g_w3texAvg[t] = 0xff000000u | (unsigned)(r / n2) | ((unsigned)(g / n2) << 8) | ((unsigned)(b / n2) << 16);
                 if (getenv("RR_GRASSLOG") && n2) LOG("grasslog: %.8s avg %.0f %.0f %.0f green %d mowed %d", x->name, r / n2, g / n2, b / n2, g_w3texGreen[t], C3_TexMowed(&g_w3a, t));   /* (test switch RR_GRASSLOG=1: each ground picture's grass test) */
                 if (g_w3texGreen[t] == 1 && g_w3grPx) g_w3grPx[t] = W3GrBlur(rgba, x->w, x->h); else free(rgba); }
@@ -843,7 +855,8 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
             F = g_w3c.frame ? &g_w3c.frame[pc < 0 ? 0 : pc >= g_w3c.n ? g_w3c.n - 1 : pc] : NULL;   /* (how far from the road's centre line: tufts thicker near it) */
             T->fx = F ? (float)F->x : 0; T->fz = F ? (float)F->z : 0; T->fc = F ? (float)cos(F->heading) : 0; T->fs = F ? (float)sin(F->heading) : 0;
             {   const RoadSection *rs = &cc->piece[pc < 0 ? 0 : pc >= cc->n ? cc->n - 1 : pc].halfA; T->eL = (float)rs->edgeL; T->eR = (float)rs->edgeR; }   /* (its piece's road edges: the strip beside them, W3Grass) */
-            T->fork = pc >= 0 && pc < g_w3c.n && g_w3c.frameB && g_w3c.piece[pc].layout == 2 && W3EdFork(pc);   /* (a Course Editor fork: B's road too - W3GrSpots keeps the tufts off both) */
+            T->fork = pc >= 0 && pc < g_w3c.n && g_w3c.frameB && g_w3c.piece[pc].layout == 2 && (W3EdFork(pc) || !W3OldForkTuft());   /* (every split piece since 2026-12-16 - a
+                                                         fork's B side had no tufts, measured from A alone: user note at Napa Valley 697 "on fork b there is no tuffs at all") */   /* (a Course Editor fork: B's road too - W3GrSpots keeps the tufts off both) */
             if (T->fork) { const C3Frame *B = &g_w3c.frameB[pc]; const RoadSection *rb = &g_w3c.piece[pc].halfB; T->bx = (float)B->x; T->bz = (float)B->z; T->bc = (float)cos(B->heading); T->bs = (float)sin(B->heading);
                 T->bL = (float)rb->edgeL; T->bR = (float)rb->edgeR; }
             W3GrAdd(arr, nn, capp, T, 0); } }
@@ -891,8 +904,7 @@ static int W3GrSpots(int set, int i, const W3GrTri *T, float lowF, float share, 
     if (g_grSpN[set][i] >= 0) { *out = g_grSp[set][i]; return g_grSpN[set][i]; }
     g_grSpN[set][i] = 0;
     if (fabsf(det) < 1e-3f) return 0; idet = 1 / det;
-    {   float l0 = (T->a[0] - T->fx) * T->fc - (T->a[2] - T->fz) * T->fs, l1 = (T->b[0] - T->fx) * T->fc - (T->b[2] - T->fz) * T->fs, l2 = (T->c[0] - T->fx) * T->fc - (T->c[2] - T->fz) * T->fs;
-        latMin = (l0 > 0) == (l1 > 0) && (l1 > 0) == (l2 > 0) ? fminf(fabsf(l0), fminf(fabsf(l1), fabsf(l2))) : 0; }   /* (its corner nearest the road: the most it holds) */
+    latMin = W3GrLatMin(T);   /* (its corner nearest the road: the most it holds) */
     dryF = T->dry == 5 ? 2.2f : T->dry == 3 ? 0.55f : T->dry == 2 ? (T->lat < 520 ? 0 : 0.42f) : T->dry ? (T->lat < 1100 || !g_vid.ground ? 0 : 0.15f) : T->tex >= 0 && !_stricmp(g_w3a.tex[T->tex].name, "SANDG") ? 0.5f : 1;   /* (SANDG, dying grass: half the tufts - user 2026-12-13 "should be half of what it is normally") */   /* (dirt: sparse dry scrub, none on the verge; Ground detail off: none) */
     densMax = W3GrSide(latMin) * dryF * lowF * share;
     if (!T->dry && latMin < fmaxf(fabsf(T->eL), fabsf(T->eR)) + g_grStripW && densMax < dryF * g_grStrip * lowF) densMax = dryF * g_grStrip * lowF;   /* (it reaches the strip by the road) */
@@ -914,9 +926,13 @@ static int W3GrSpots(int set, int i, const W3GrTri *T, float lowF, float share, 
             if (T->fork) { float m = (20.0f + (h >> 7) % 16) * g_grSize, la = (p[0] - T->fx) * T->fc - (p[2] - T->fz) * T->fs, lb = (p[0] - T->bx) * T->bc - (p[2] - T->bz) * T->bs;   /* (a fork's ground
                                                          between the roads, user 2026-11-23: no tuft reaching over either road - near the fork the wedge is a few units wide) */
                 if ((la > T->eL - m && la < T->eR + m) || (lb > T->bL - m && lb < T->bR + m)) continue; }
-            {   float ls = (p[0] - T->fx) * T->fc - (p[2] - T->fz) * T->fs, lat = fabsf(ls), de = fminf(fabsf(ls - T->eL), fabsf(ls - T->eR));
+            {   float ls = (p[0] - T->fx) * T->fc - (p[2] - T->fz) * T->fs, lat = fabsf(ls), de = fminf(fabsf(ls - T->eL), fabsf(ls - T->eR)), eL = T->eL, eR = T->eR;
+                if (T->fork && !W3OldForkTuft()) { float lsb = (p[0] - T->bx) * T->bc - (p[2] - T->bz) * T->bs, deb = fminf(fabsf(lsb - T->bL), fabsf(lsb - T->bR));   /* (a fork: from the
+                                                         nearer road - from A's alone B's ground, up to 14000 off, had none: user note 2026-12-16 Napa Valley 697 "on fork b there is no
+                                                         tuffs at all"; RR_OLDFORKTUFT=1 as before) */
+                    if (deb < de) { ls = lsb; lat = fabsf(lsb); de = deb; eL = T->bL; eR = T->bR; } }
                 dens = W3GrSide(lat) * dryF * lowF * share;   /* (thinner the further it is from the road) */
-                if (!T->dry && de < g_grStripW && lat > fminf(fabsf(T->eL), fabsf(T->eR))) {   /* (the strip: thickest at the road's edge, fading out across its width -
+                if (!T->dry && de < g_grStripW && lat > fminf(fabsf(eL), fabsf(eR))) {   /* (the strip: thickest at the road's edge, fading out across its width -
                                                                                                   user, "keep the strip width but make it fall off alot earlier so it doesnt look so abrupt") */
                     float sd = dryF * g_grStrip * lowF * (de < 0.1f * g_grStripW ? 1.0f : expf(-(de - 0.1f * g_grStripW) / (0.18f * g_grStripW))); if (sd > dens) dens = sd; } }   /* (the strip just outside the road's edges: thick) */
             if (th >= dens) continue;   /* (never drawn: the per-frame thinning only lowers it) */
@@ -977,12 +993,12 @@ static float W3GrSide(float lat)   /* how thick the grass is by its distance fro
 {   float fa = g_grFall > 1 ? g_grFall : 1, f;
     if (lat - g_grFull > 4.893f * fa) return 0;   /* (4 e^-x < 0.03 past x = ln(133.3) = 4.8929: no expf for the far ground) */
     f = lat < g_grFull ? 4.0f : 4.0f * expf(-(lat - g_grFull) / fa); return f < 0.03f ? 0 : f; }   /* (g_grFull, g_grFall: 1400, 550) */
+static int W3OldForkTuft(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDFORKTUFT") != NULL; return old; }   /* (test switch RR_OLDFORKTUFT=1: a split piece's tufts from A alone) */
 static float W3GrDensMax(W3GrTri *T, float lowF, float share)   /* the most tufts a cell of triangle T holds (its corner nearest the road) - kept in it until a
                                                                    grass setting changes (g_grSpKey): ground that holds none skipped at once, in view or not (2026-12-01) */
-{   float l0, l1, l2, latMin, dryF, dm;
+{   float latMin, dryF, dm;
     if (T->dkey == g_grSpKey) return T->dmax;
-    l0 = (T->a[0] - T->fx) * T->fc - (T->a[2] - T->fz) * T->fs; l1 = (T->b[0] - T->fx) * T->fc - (T->b[2] - T->fz) * T->fs; l2 = (T->c[0] - T->fx) * T->fc - (T->c[2] - T->fz) * T->fs;
-    latMin = (l0 > 0) == (l1 > 0) && (l1 > 0) == (l2 > 0) ? fminf(fabsf(l0), fminf(fabsf(l1), fabsf(l2))) : 0;
+    latMin = W3GrLatMin(T);
     dryF = T->dry == 5 ? 2.2f : T->dry == 3 ? 0.55f : T->dry == 2 ? (T->lat < 520 ? 0 : 0.42f) : T->dry ? (T->lat < 1100 || !g_vid.ground ? 0 : 0.15f) : T->tex >= 0 && !_stricmp(g_w3a.tex[T->tex].name, "SANDG") ? 0.5f : 1;   /* (2: dying grass, SANDG) */   /* (dirt: sparse dry scrub, none on the verge; Ground detail off: none) */
     dm = W3GrSide(latMin) * dryF * lowF * share;
     if (!T->dry && latMin < fmaxf(fabsf(T->eL), fabsf(T->eR)) + g_grStripW && dm < dryF * g_grStrip * lowF) dm = dryF * g_grStrip * lowF;   /* (it reaches the strip by the road) */
