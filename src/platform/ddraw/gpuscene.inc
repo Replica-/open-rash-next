@@ -183,9 +183,13 @@ static int GpuPedAnimated(const RrGpuQuad *q)   /* 1: this pedestrian (its recor
         if (!t[i].used) { t[i].used = 1; t[i].id = q->objId; memcpy(t[i].nm, q->name, 8); t[i].anim = 0; return 0; }
         if (t[i].id == q->objId) { if (!t[i].anim && memcmp(t[i].nm, q->name, 8)) t[i].anim = 1; return t[i].anim; } }
     return 1; }   /* (the table full there: as it is - safe) */
+static int GpuPedJogger(const RrGpuQuad *q) { return !memcmp(q->name, "MJOG", 4); }   /* (the original's jogger: MJOG100 .. 113) */
+static int GpuPedSuit(const RrGpuQuad *q) { return !memcmp(q->name, "AVGMSM", 6) || !memcmp(q->name, "BUSM", 4) || !memcmp(q->name, "BUSW", 4); }   /* (the people in suits) */
 static int GpuPedVar(const RrGpuQuad *q, int w, int h)
 {   unsigned r; static int force = -2;
-    if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || GpuPedAnimated(q) || w < 8 || h < w * 1.4) return 0;
+    if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || w < 8) return 0;
+    if (!(GpuPedJogger(q) && !getenv("RR_OLDJOGGERS")) && (GpuPedAnimated(q) || h < w * 1.4)) return 0;   /* (a jogger: every frame of its run in its own colours - one person, by its record;
+                                                                     user note 2026-12-15 Peninsula 3747 "put more jogger varieties ... change their cloth colour randomly per jogger") */
     if (force == -2) { const char *e = getenv("RR_PEDVAR"); force = e && *e ? atoi(e) : -1; }
     if (force >= 0) return force <= GP_NVAR ? force : 0;
     r = q->objId * 2654435761u; r ^= r >> 15; r *= 2246822519u; r ^= r >> 13;
@@ -215,12 +219,17 @@ static void GpuNewPedLoad(void)
     LOG("new pedestrians: %d pictures (mod\\peds)", g_gpNewN); }
 static int GpuNewPed(const RrGpuQuad *q, int w, int h)   /* 0, or which new pedestrian this standing pedestrian is drawn as */
 {   unsigned r; static int force = -2;
-    if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || GpuPedAnimated(q) || w < 8 || h < w * 1.4) return 0;
+    if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || w < 8) return 0;
+    if (getenv("RR_PEDNAMELOG")) { static char seen[64][9]; static int ns; int i; for (i = 0; i < ns && memcmp(seen[i], q->name, 8); i++) ;   /* (test switch: each pedestrian picture's name, once) */
+        if (i == ns && ns < 64) { memcpy(seen[ns], q->name, 8); seen[ns][8] = 0; LOG("pedname: %.8s %dx%d anim %d", seen[ns], w, h, GpuPedAnimated(q)); ns++; } }
+    if (GpuPedAnimated(q) || h < w * 1.4) return 0;
     if (g_gpNewN < 0) GpuNewPedLoad();
     if (force == -2) { const char *e = getenv("RR_NEWPED"); force = e && *e ? atoi(e) : -1; }
     if (force >= 0) return force <= g_gpNewN ? force : 0;
     if (g_gpNewN <= 0) return 0;
     r = q->objId * 0x9e3779b1u ^ 0x5bd1e995u; r ^= r >> 16; r *= 0x85ebca6bu; r ^= r >> 13;
+    if (GpuPedSuit(q) && !getenv("RR_OLDSUITS")) return 1 + (int)((r >> 8) % (unsigned)g_gpNewN);   /* (a standing person in a suit: always one of the new people - user note 2026-12-15
+                                                                     Peninsula 3747 "can you replace the suits") */
     return (r % 3u) ? 0 : 1 + (int)((r >> 8) % (unsigned)g_gpNewN); }
 static void GpuNewPedFit(DWORD *px, int w, int h, int n, int hd)   /* the new picture into the texture: as tall as it fits (the shadow at the bottom), centred, nearest - with
                                                                        HD art (hd: the texture is the 4x one) the 4x picture, each texel the mean of the picture's under it */

@@ -775,6 +775,12 @@ static int W3SoilAt(float x, float z, int kc, float *col)   /* 1: (x, z) is on s
 /* the Sierra's forest floor (REDWOOD, REDWOOD DUFF, RAIL FENCE grounds) grows tufts too: in the floor's own colour, about two in five green (user notes 2026-12-15 at 514 "can you put
    some tuffs for the lawns please ... make the tuffs match the terrain colour and mix green tuffs into it", 1651 "random tuffs of grass ... all throughout the trees", 2472 "mix it with
    red and green tuffs on this terrain"); W3GrTri.dry 3.  RR_OLDSIERRATUFTS=1 as before */
+static int W3PenLawnTufts(int t, int k)   /* the Peninsula's LAWN away from houses (no buildings either side of piece k): tufts, not mowed - the hills' grass (note 2026-12-15 at 2056
+                                            "looks very plain"); a house's lawn mowed as before.  RR_OLDLAWNTUFTS=1: mowed everywhere */
+{   static int old = -1; int sd; if (old < 0) old = getenv("RR_OLDLAWNTUFTS") != NULL;
+    if (old || g_w3hdTrack != 3 || g_w3a.nground <= C3_GLAWN || t != g_w3a.ground0 + C3_GLAWN || k < 0 || k >= g_w3c.n) return 0;
+    for (sd = 0; sd < 2; sd++) if (C3_SideBld(&g_w3a, &g_w3c.piece[k].halfA, k, 0, sd)) return 0;
+    return 1; }
 static int W3SierraTufts(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDSIERRATUFTS") != NULL; return !old && g_w3hdTrack == 2; }
 static int W3SnowPiece(int k)   /* the Sierra: piece k has snow (SNOW ground) on a side - its tufts frosted */
 {   int h, s;
@@ -816,11 +822,12 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
                 if (getenv("RR_GRASSLOG") && n2) LOG("grasslog: %.8s avg %.0f %.0f %.0f green %d mowed %d", x->name, r / n2, g / n2, b / n2, g_w3texGreen[t], C3_TexMowed(&g_w3a, t));   /* (test switch RR_GRASSLOG=1: each ground picture's grass test) */
                 if (g_w3texGreen[t] == 1 && g_w3grPx) g_w3grPx[t] = W3GrBlur(rgba, x->w, x->h); else free(rgba); }
             green = g_w3texGreen ? g_w3texGreen[t] == 1 : 0;
-            if (green && C3_TexMowed(&g_w3a, t) && !W3SierraTufts()) green = 0;   /* (mowed grass: course3d.h C3_TexMowed - on the Sierra tufts all the same: user note 2026-12-15 at 865
+            if (green && C3_TexMowed(&g_w3a, t) && !W3SierraTufts() && !W3PenLawnTufts(t, cc->vpiece ? cc->vpiece[i] : 0)) green = 0;   /* (mowed grass: course3d.h C3_TexMowed - on the Sierra tufts all the same: user note 2026-12-15 at 865
                                                                                      "make sure theres tuffs on this grass") */
             if (!green && W3DuffMix(t)) { green = 1; mix = 1; }
             if (g_w3hdTrack == 3 && t == g_w3a.ground0 + C3_GSANDGRASS && C3_Marsh(cc->vpiece ? cc->vpiece[i] : 0)) { green = 1; mix = 2; }
-            if (g_w3hdTrack == 3 && t == g_w3a.ground0 + C3_GLAWN && C3_Marsh(cc->vpiece ? cc->vpiece[i] : 0) && !getenv("RR_OLDMARSHLAWN")) { green = 1; mix = 2; } }   /* (the marsh's land
+            if (g_w3hdTrack == 3 && t == g_w3a.ground0 + C3_GLAWN && C3_Marsh(cc->vpiece ? cc->vpiece[i] : 0) && !getenv("RR_OLDMARSHLAWN")) { green = 1; mix = 2; }
+            if (g_w3hdTrack == 3 && g_w3a.ncab && t == g_w3a.cab0 + C3C_SWGRASS) { green = 1; mix = 2; }   /* (the marsh's own grass, SWGRASS: its tufts) */ }   /* (the marsh's land
                                                                                      - LAWN since 2026-12-15 - its tufts as the islands', not mowed: user "the grass teerrain used has no tuffs?") */   /* (the Peninsula's marsh islands - course3d.h
                                                                                      C3_MarshIslands: thick tall tufts out of the water) */
         if (!green) { if (arr == &g_w3gr && t >= 0 && t < g_w3a.ntex) W3SoilAdd(A, B, C, t, cc->vpiece ? cc->vpiece[i] : 0); continue; }

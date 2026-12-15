@@ -713,6 +713,7 @@ static void C3_MarshSprite(C3Course *c, double pp, double x, double y, int kind,
 #define C3_MARSHWALLD 300.0   /* (the swamp's wall of trees: how far out past P3, how high - C3_MarshWall) */
 #define C3_MARSHWALLH 2600.0
 static void C3_MarshWall(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int side, double b0, double b1, const RxAssets *ra);   /* (below) */
+static void C3_MarshProps(C3Course *c, int k, const C3Row *r0, int side, const RxAssets *ra);   /* (below) */
 static void C3_MarshTrees(C3Course *c, int k, double ua, double ub, double wa, double wb, double sg, double reach, const RxAssets *ra);   /* (below it) */
 static void C3_MarshIslands(C3Course *c, int k, double u0, double u1, double w0, double v0, double v1, double w1, const RxAssets *ra)   /* row k: u0 .. u1 at water height w0; k + 1: v0 .. v1, w1 */
 {   double w = fabs(u1 - u0) > fabs(v1 - v0) ? fabs(u1 - u0) : fabs(v1 - v0), at[40][3]; unsigned s = (unsigned)k * 2654435761u ^ (unsigned)(int)(u0 * 3.0) * 40503u; int n, j, t, na = 0, m;
@@ -1220,7 +1221,7 @@ static void C3_TreeSize(int g, double *ht0, double *htv, double *sp) { if (g == 
                                  picture's top / bottom edge (the sampler wraps: the top row took the bottom's dark foliage, a thin black line over every far hedge -
                                  user, 2026-11-24 "theres a black line here") */
 /* the forest buildings' kinds and materials (C3_Cabin, ground_art.h C3_CabinArt) */
-enum { C3C_LOGS, C3C_BOARD, C3C_SHINGLE, C3C_METAL, C3C_STONE, C3C_WINDOW, C3C_DOOR, C3C_FERN, C3C_CLAP, C3C_TILE, C3C_BRICK, C3C_GARAGE, C3C_HWIN, C3C_HDOOR, C3C_PICKET, C3C_SGN0, C3C_SGNEND = C3C_SGN0 + 13, C3C_CLOUD = C3C_SGNEND, C3C_RLOG, C3C_SNOWMAN, C3C_VINE0, C3C_VINE1, C3C_FLW0, C3C_MRS0 = C3C_FLW0 + 6, C3C_TRE0 = C3C_MRS0 + 4, C3C_SWWALL = C3C_TRE0 + 3, C3C_NTEX = C3C_SWWALL + 1 };   /* (C3C_TRE0 + 0 .. 2: the marsh's swamp trees, 512 square - hd\fields\SWTREE0 .. 2.png: a bald cypress, a dead one, a tupelo) */   /* (C3C_MRS0 + 0 .. 3: the Peninsula marsh's sprites - hd\fields\MARSH0 .. 3.png: cattails, reeds, a dead snag, sedge - C3_MarshIslands) */   /* (C3C_VINE0 / 1, C3C_FLW0 + 0 .. 5: Napa Valley's field sprites - hd\fields\VINE0 / 1, FLW0 .. 5.png, C3_NapaFields) */   /* (C3C_SNOWMAN: a snowman, drawn - the Sierra's snowy roadside, C3G_Snowman) */   /* (C3C_RLOG: a pile of logs - the game's own LOGS picture, hd\t4\LOGS2.png; the Sierra's road obstacles, C3_RoadObstacles) */   /* (C3C_CLOUD: a cut-out bank of cloud - C3_DropFill) */   /* (C3C_SGN0 + C3_SG_*: the road signs' faces - C3_RoadSigns) */
+enum { C3C_LOGS, C3C_BOARD, C3C_SHINGLE, C3C_METAL, C3C_STONE, C3C_WINDOW, C3C_DOOR, C3C_FERN, C3C_CLAP, C3C_TILE, C3C_BRICK, C3C_GARAGE, C3C_HWIN, C3C_HDOOR, C3C_PICKET, C3C_SGN0, C3C_SGNEND = C3C_SGN0 + 13, C3C_CLOUD = C3C_SGNEND, C3C_RLOG, C3C_SNOWMAN, C3C_VINE0, C3C_VINE1, C3C_FLW0, C3C_MRS0 = C3C_FLW0 + 6, C3C_TRE0 = C3C_MRS0 + 4, C3C_SWWALL = C3C_TRE0 + 3, C3C_SWGRASS = C3C_SWWALL + 1, C3C_PROP0 = C3C_SWGRASS + 1, C3C_NTEX = C3C_PROP0 + 4 };   /* (C3C_TRE0 + 0 .. 2: the marsh's swamp trees, 512 square - hd\fields\SWTREE0 .. 2.png: a bald cypress, a dead one, a tupelo) */   /* (C3C_MRS0 + 0 .. 3: the Peninsula marsh's sprites - hd\fields\MARSH0 .. 3.png: cattails, reeds, a dead snag, sedge - C3_MarshIslands) */   /* (C3C_VINE0 / 1, C3C_FLW0 + 0 .. 5: Napa Valley's field sprites - hd\fields\VINE0 / 1, FLW0 .. 5.png, C3_NapaFields) */   /* (C3C_SNOWMAN: a snowman, drawn - the Sierra's snowy roadside, C3G_Snowman) */   /* (C3C_RLOG: a pile of logs - the game's own LOGS picture, hd\t4\LOGS2.png; the Sierra's road obstacles, C3_RoadObstacles) */   /* (C3C_CLOUD: a cut-out bank of cloud - C3_DropFill) */   /* (C3C_SGN0 + C3_SG_*: the road signs' faces - C3_RoadSigns) */
 enum { C3_SG_CURVEL, C3_SG_CURVER, C3_SG_SHARPL, C3_SG_SHARPR, C3_SG_SLR, C3_SG_SRL, C3_SG_FORK, C3_SG_HILL, C3_SG_DIP, C3_SG_CREST, C3_SG_CHEVL, C3_SG_CHEVR, C3_SG_SLOW };   /* (CHEVL / CHEVR: the chevron boards through a turn; SLOW: SLOW DOWN, red - C3_RoadSigns) */   /* (C3C_CLAP painted weatherboard, C3C_TILE roof tiles, C3C_BRICK, C3C_GARAGE a roller door: the beach / suburb houses) */   /* (C3C_FERN: the forest floor's ferns - C3_DuffFloor) */
 enum { C3_CAB_LOG, C3_CAB_AFRAME, C3_CAB_LODGE, C3_CAB_RANGER, C3_CAB_SHED, C3_CAB_MIX, C3_CAB_LOGPILE, C3_CAB_SAWMILL, C3_CAB_CAMP, C3_CAB_BEACH, C3_CAB_SHACK, C3_CAB_BEACHMIX, C3_CAB_HOUSE, C3_CAB_HOUSE2, C3_CAB_SUBURB, C3_NCABCODE };   /* (BEACH a beach house on stilts, SHACK a surf shack, BEACHMIX the BEACH HOUSES mix; HOUSE a bungalow, HOUSE2 two storeys, SUBURB the SUBURB mix - user, 2026-11-28) */   /* (codes as saved: C3_CABGEN + code - only ever added to;
    C3_CAB_MIX the CABINS mix, C3_CAB_CAMP the LOGGING CAMP mix - user, 2026-11-26 "a logging camp ... logs tied up in piles") */
@@ -2283,7 +2284,7 @@ static void C3_Fence(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int s
 /* a lake's railing (user, 2026-11-26: "any lake really should have a railing"): wherever WATER painted on a side's cells (C3_GWATER, P0 .. beyond) starts beside land, a
    wooden post-and-rail fence along the land's edge, 30 in from the water; posts every third of a piece, solid.  The game only */
 static void C3_LakeRail(C3Course *c, int k, int h, const RoadSection *s0, const C3Row *r0, const C3Row *r1, int side, const RxAssets *ra)
-{   int m = C3_SideCells(ra, s0, k, h, side, C3_GWATER), cell, j, q; double sg = side ? 1 : -1; const unsigned post = 0xff2e4a66u, rail = 0xff3a5a7au;
+{   int m = C3_Marsh(k) && !getenv("RR_OLDMARSHRAIL") ? 0 : C3_SideCells(ra, s0, k, h, side, C3_GWATER), cell, j, q;   /* (none in the marsh: its safety rail only - user 2026-12-15 "dont have both fence and safety rail") */ double sg = side ? 1 : -1; const unsigned post = 0xff2e4a66u, rail = 0xff3a5a7au;
     for (cell = 1; cell <= 4 && !((m >> cell & 1) && !(m >> (cell - 1) & 1)); cell++) ;
     if (cell >= 4) return;   /* (none, or the sea past P2: the ground runs down into it, no fence - user note 2026-12-07 Pacific Highway "no need to put a fence between the water and the terrain") */
     if ((C3_SideCells(ra, s0, k, h, side, C3_GSURF) | C3_SideCells(ra, s0, k, h, side, C3_GBEACH)) >> (cell - 1) & 1) return;   /* (a beach's shore: no fence - user note 2026-11-29
@@ -2988,6 +2989,8 @@ static void C3_CellOverride(RxAssets *ra, const RoadSection *s, int k, int h, in
         if ((sk = C3_SideKind(ra, s, k, h, side)) != SEC_OPEN && sk != SEC_PROFILE) continue;
         for (c = sk == SEC_OPEN ? 1 : 0; c < (sk == SEC_OPEN ? 5 : 6); c++) if ((t = C3_CellTex(ra, k, h, side, c)) >= 0) {
             int i = c == 5 ? (side ? 8 : 5) : c == 4 ? (side ? 13 : 0) : c == 0 ? (side ? 9 : 4) : (side ? 9 + c : 4 - c);   /* (the strip's segment: C3_ProfileTex) */
+            if (!g_c3Editor && ra->ncab && C3_Marsh(k) && ra->nground > C3_GLAWN && t == ra->ground0 + C3_GLAWN && !getenv("RR_OLDMARSHGRASS")) t = ra->cab0 + C3C_SWGRASS;   /* (the marsh's grass: fields\SWGRASS.png, dry brown and
+                                                                     sage green - note 2026-12-15 at 2755 "maybe just do some grass that is both abit brown and abit swamp green colour") */
             tex[i] = t; }
     }
 }
@@ -4485,12 +4488,15 @@ static void C3_Water(C3Course *c, int k, const C3Row *R0, const C3Row *R1, const
         else { memcpy(a0, P[0][1], 12); memcpy(b0, P[0][0], 12); memcpy(b1, P[1][0], 12); memcpy(a1, P[1][1], 12); }
         if (C3_Marsh(k)) {   /* (the marsh: dark, and its islands over the first stretch out) */
             double ua = r0->u[side ? 14 : 0], ub = r1->u[side ? 14 : 0], ww = C3_MarshReach(c, ra, k, side), fw = side ? (ww < 20000 ? ww : 20000) : -(ww < 20000 ? ww : 20000);
-            if (ww >= C3_SEA) C3_QuadTint(c, a0, b0, b1, a1, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, uv, C3_MARSHT);
-            else { C3_WaterBand(c, k, r0, r1, side, 0, ww, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, C3_MARSHT); C3_WaterBand(c, k, r0, r1, side, ww, C3_SEA, 0xff5ab04au, ra && ra->nground > C3_GLAWN ? ra->ground0 + C3_C3MARSHLAND(ra) : -1, 0xff4a9a3cu); }
+            if (!getenv("RR_OLDMARSHWALL") && !getenv("RR_OLDMARSHBAND")) C3_WaterBand(c, k, r0, r1, side, 0, C3_MARSHWALLD + 400, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, C3_MARSHT);   /* (the wall on: the water out to
+                                                                     just behind it, no more - out to C3_SEA and the far band past it folded over on a bend's inside, a sheet over the sky: note 2026-12-15 at 3283) */
+            else if (ww >= C3_SEA) C3_QuadTint(c, a0, b0, b1, a1, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, uv, C3_MARSHT);
+            else { C3_WaterBand(c, k, r0, r1, side, 0, ww, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, C3_MARSHT); C3_WaterBand(c, k, r0, r1, side, ww, C3_SEA, 0xff5ab04au, ra && ra->nground > C3_GLAWN ? (ra->ncab && !getenv("RR_OLDMARSHGRASS") ? ra->cab0 + C3C_SWGRASS : ra->ground0 + C3_C3MARSHLAND(ra)) : -1, 0xff4a9a3cu); }
             if (!getenv("RR_OLDMARSHWALL") && ww > C3_MARSHWALLD - 200) { ww = C3_MARSHWALLD - 200; fw = side ? ww : -ww; }   /* (inside the wall) */
             C3_MarshIslands(c, k, side ? ua : ua + fw, side ? ua + fw : ua, r0->wl[side], side ? ub : ub + fw, side ? ub + fw : ub, r1->wl[side], ra);
             C3_MarshTrees(c, k, ua, ub, r0->wl[side], r1->wl[side], side ? 1 : -1, ww, ra);
-            C3_MarshWall(c, k, r0, r1, side, r0->wl[side], r1->wl[side], ra); }   /* (and the swamp trees out there) */
+            C3_MarshWall(c, k, r0, r1, side, r0->wl[side], r1->wl[side], ra);
+            C3_MarshProps(c, k, r0, side, ra); }   /* (and the swamp trees out there) */
         else
         C3_QuadTint(c, a0, b0, b1, a1, 0xfd8a5a2au, ra ? ra->ground0 + C3_GWATER : -1, uv, 0xfdffffffu);
         if (g_c3GroundTrack == 3 && !g_c3Editor && !getenv("RR_OLDSEAFAR")) {   /* (the Peninsula: the sea on out to the horizon, darker - past C3_SEA the skirt was flat teal ground, user note
@@ -4500,10 +4506,11 @@ static void C3_Water(C3Course *c, int k, const C3Row *R0, const C3Row *R1, const
             uv[2] = uv[4] = 16;
             if (side) { memcpy(a0, P[0][0], 12); memcpy(b0, P[0][1], 12); memcpy(b1, P[1][1], 12); memcpy(a1, P[1][0], 12); }
             else { memcpy(a0, P[0][1], 12); memcpy(b0, P[0][0], 12); memcpy(b1, P[1][0], 12); memcpy(a1, P[1][1], 12); }
-            if (C3_Marsh(k)) { double ww = C3_MarshReach(c, ra, k, side);   /* (the marsh on out: still and dark too - near its ends grass past its reach) */
+            if (C3_Marsh(k) && !getenv("RR_OLDMARSHWALL") && !getenv("RR_OLDMARSHBAND")) ;   /* (behind the wall: nothing) */
+            else if (C3_Marsh(k)) { double ww = C3_MarshReach(c, ra, k, side);   /* (the marsh on out: still and dark too - near its ends grass past its reach) */
                 if (ww >= 3 * C3_SEA) C3_QuadTint(c, a0, b0, b1, a1, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, uv, C3_MARSHT);
                 else { if (ww > C3_SEA) C3_WaterBand(c, k, r0, r1, side, C3_SEA, ww, C3_MARSHW, ra ? ra->ground0 + C3_GWATER : -1, C3_MARSHT);
-                    C3_WaterBand(c, k, r0, r1, side, ww > C3_SEA ? ww : C3_SEA, 3 * C3_SEA, 0xff5ab04au, ra && ra->nground > C3_GLAWN ? ra->ground0 + C3_C3MARSHLAND(ra) : -1, 0xff4a9a3cu); } }
+                    C3_WaterBand(c, k, r0, r1, side, ww > C3_SEA ? ww : C3_SEA, 3 * C3_SEA, 0xff5ab04au, ra && ra->nground > C3_GLAWN ? (ra->ncab && !getenv("RR_OLDMARSHGRASS") ? ra->cab0 + C3C_SWGRASS : ra->ground0 + C3_C3MARSHLAND(ra)) : -1, 0xff4a9a3cu); } }
             else C3_QuadTint(c, a0, b0, b1, a1, 0xfd5a3a1cu, ra ? ra->ground0 + C3_GWATER : -1, uv, 0xfd9aa0a8u); } }
 }
 
@@ -5302,6 +5309,11 @@ static void C3_RoadObstacles(C3Course *c, int k, int h, const RoadSection *s0, c
         C3_Obst(c, pp + 200 / c->L, x, 40); }
     else {   /* a snow drift: a low white heap by the edge, a lump (smaller: was 70 .. 100 round) */
         C3_Rock(c, pp, x, -24, 44 + (r >> 15) % 16, r, 0xfff4f2f0u, -1); C3_Rock(c, pp + 50 / c->L, x + (sd ? 36 : -36), -16, 24, r >> 3, 0xfff8f6f4u, -1); C3_Obst(c, pp, x, 42); } }
+static int C3_SignByBld(const C3Course *c, const RxAssets *ra, int k, int h, int side)   /* buildings on that verge within 3 pieces: no sign there - in town they stood in front of the
+                                                                                     shops (note 2026-12-15 Peninsula 305 "maybe just remove the signs in this section please they are clearly in the way of the buildings") */
+{   int j; if (g_c3Editor || !ra || getenv("RR_OLDSIGNBLD")) return 0;
+    for (j = k - 3; j <= k + 3; j++) if (j >= 0 && j < c->n && C3_SideBld(ra, h && c->piece[j].layout == 2 ? &c->piece[j].halfB : &c->piece[j].halfA, j, h, side)) return 1;
+    return 0; }
 static int C3_SignShown(const C3Course *c, int k, int h)   /* the warning sign that stands at piece k (C3_RoadSigns below), else -1: one a feature, no two within 12 pieces
                                                     (user, 2026-12-01 "theres too many signs and they seem to overlap eachother. please space them away from eachother" - was 6) */
 {   int kind, d; if (k < 0 || k >= c->n || (kind = C3_SignAt(c, k, h)) < 0) return -1;
@@ -5373,13 +5385,13 @@ static void C3_RoadSigns(C3Course *c, int k, int h, const RoadSection *s0, const
         for (a = k - 6; a <= k + 6; a++) { double e = C3_SgTurn(c, F, a); if ((e > 0) == (d > 0)) sum += e; }
         if (fabs(d) >= 1.4 * 0.01745 && fabs(sum) >= 20 * 0.01745) { side = d > 0 ? 0 : 1;   /* (turning right: the outside the left) */
             int nsg = 0; for (a = k - 6; a <= k + 6 && !nsg; a++) nsg = C3_SignShown(c, a, h) >= 0;   /* (no chevron within 6 pieces of a warning sign, either verge) */
-            if (C3_InnerSide(c, k, h) != side && !nsg) {
+            if (C3_InnerSide(c, k, h) != side && !nsg && !C3_SignByBld(c, ra, k, h, side)) {
                 double hw = 85; u = C3_SignU(ra, s0, k, h, side, &hw); g = C3_GroundAt(c, k, h, u);
                 if (getenv("RR_SIGNLOG")) LOG("chevron %d at piece %d half %d (u %.0f hw %.0f)", side, k, h, u, hw);   /* (test switch RR_SIGNLOG=1) */
                 C3_SignBoard(c, kp, u, g, d > 0 ? C3_SG_CHEVR : C3_SG_CHEVL, ra, hw, 170, 400); } } }
     if ((kind = C3_SignAt(c, k, h)) < 0) { if ((kind = C3_SignEarly(c, k, h)) < 0) return; }   /* (an extreme turn: warned twice - C3_SignEarly) */
     else if (C3_SignShown(c, k, h) < 0) return;   /* (one sign a feature, none within 12 pieces of another: C3_SignShown) */
-    if (C3_InnerSide(c, k, h) == 1) return;   /* (the right verge; not on a split's inner side) */
+    if (C3_InnerSide(c, k, h) == 1 || C3_SignByBld(c, ra, k, h, 1)) return;   /* (the right verge; not on a split's inner side, nor before buildings) */
     {   double hw = 120; u = C3_SignU(ra, s0, k, h, 1, &hw);
         if (getenv("RR_SIGNLOG")) LOG("sign %d at piece %d half %d (lane edge %.0f, outer %.0f, side kind %d; u %.0f hw %.0f)", kind, k, h, (double)s0->laneEdgeR, (double)s0->outerR, C3_SideKind(ra, s0, k, h, 1), u, hw);   /* (test switch RR_SIGNLOG=1) */
         g = C3_GroundAt(c, k, h, u);
@@ -5726,13 +5738,14 @@ static int C3_FieldPic(const RxAssets *ra, int t)   /* 1: field sprite texture t
 /* a marsh sprite (hd\fields\MARSH0 .. 3.png, Fooocus: user 2026-12-15 "tuffs and other sprites of your choosing you might need ot make some"): kind 0 cattails, 1 reeds, 2 a dead
    snag, 3 sedge - standing at (pp, x) on y, its size and side by the dice h; none without the picture */
 static void C3_MarshSprite(C3Course *c, double pp, double x, double y, int kind, unsigned h, const RxAssets *ra)
-{   static const double ht[7] = { 150, 170, 420, 85, 1750, 1450, 1500 }; int tt; float un;   /* (4 .. 6: the swamp trees - C3_MarshTrees) */
+{   static const double ht[11] = { 150, 170, 420, 85, 1750, 1450, 1500, 230, 105, 230, 170 }; int tt; float un;   /* (4 .. 6: the swamp trees - C3_MarshTrees; 7 .. 10: an alligator, a heron,
+                                                                     an old rowboat, a mossy log - C3_MarshProps) */
     {   static int off = -1; if (off < 0) off = getenv("RR_NOMARSHSPR") != NULL; if (off) return; }
-    if (!ra || g_c3Editor || kind < 0 || kind > 6) return;
-    tt = ra->cab0 + (kind < 4 ? C3C_MRS0 + kind : C3C_TRE0 + kind - 4);
+    if (!ra || g_c3Editor || kind < 0 || kind > 10) return;
+    tt = ra->cab0 + (kind < 4 ? C3C_MRS0 + kind : kind < 7 ? C3C_TRE0 + kind - 4 : C3C_PROP0 + kind - 7);
     {   static int said; if (!said) { said = 1; LOG("world3d: marsh sprite kind %d tex %d of %d, ncab %d, gen %p, pic %d", kind, tt, ra->ntex, ra->ncab, tt < ra->ntex ? (const void *)ra->tex[tt].gen : NULL, C3_FieldPic(ra, tt)); } }
     if (!C3_FieldPic(ra, tt)) return;
-    un = (float)(ht[kind] * (0.75 + ((h >> 20) % 50) / 100.0) / 256.0);
+    un = (float)(ht[kind] * (0.75 + ((h >> 20) % 50) / 100.0) / 256.0); if (kind >= 7 && getenv("RR_MARSHPROPLOG")) { static int q; if (q++ < 4) LOG("marshsprite: kind %d tt %d at %.2f x %.0f y %.0f unit %.3f tex %dx%d", kind, tt, pp, x, y, un, ra->tex[tt].w, ra->tex[tt].h); }
     C3_Billboard(c, pp, x, y, tt, ra->tex[tt].w / 2, ra->tex[tt].h - 1, un, (int)((h >> 3) & 1), ra); }
 /* the marsh's swamp trees (user, 2026-12-15 "can we put trees on the surrounding edges p3 etc? like swamp trees?"): beyond the side's outer edge (u, the row's last point; sg the
    side), standing in the water at wl - a few scattered near, a treeline further out; cypress mostly, some dead, some tupelo.  RR_NOMARSHSPR=1 none */
@@ -5748,6 +5761,22 @@ static void C3_MarshTrees(C3Course *c, int k, double ua, double ub, double wa, d
         x = ua + (ub - ua) * (pp - k) + sg * d; y = wa + (wb - wa) * (pp - k) - 20;
         kind = (h >> 5) % 10; kind = kind < 6 ? 4 : kind < 8 ? 6 : 5;
         C3_MarshSprite(c, pp, x, y, kind, h, ra); } }
+/* the marsh's props (user, 2026-12-15 at 3056 "can you make some crocodile sprites and put them on the sides of the road please just rarely in the marsh. put more props on the
+   sides of the roads too please. make up some suitable props"): fields\SWPROP0 .. 3.png - on the grass strip outside the rail (P0: row points 3 .. 4 left, 10 .. 11 right) an
+   alligator now and then (1 piece side in 40) and a mossy log (1 in 14); out in the water (P1 .. P3) a heron (1 in 9) and an old rowboat (1 in 45).  RR_NOMARSHPROPS=1 none */
+static void C3_MarshProps(C3Course *c, int k, const C3Row *r0, int side, const RxAssets *ra)
+{   unsigned s = (unsigned)k * 2654435761u ^ (side ? 0x9e3779b9u : 0x85ebca6bu); int a = side ? 10 : 4, b = side ? 11 : 3, e = side ? 14 : 0; double sg = side ? 1 : -1;
+    {   static int off = -1; if (off < 0) off = getenv("RR_NOMARSHPROPS") != NULL; if (off) return; }
+    if (getenv("RR_MARSHPROPLOG")) { static int n; if (n++ < 3) { int t = ra ? ra->cab0 + C3C_PROP0 : -1; LOG("marshprops: k %d side %d tex %d of %d, ncab %d, pic %d, strip %.0f", k, side, t, ra ? ra->ntex : 0, ra ? ra->ncab : 0, ra ? C3_FieldPic(ra, t) : -1, fabs(r0->u[side ? 11 : 3] - r0->u[side ? 10 : 4])); } }
+    s ^= s >> 15; s *= 2246822519u; s ^= s >> 13;
+    {   static int all = -1; if (all < 0) all = getenv("RR_MARSHPROPALL") != NULL; if (all) s = (k & 1) ? 0 : 7u << 7;   /* (test switch: a croc / a log on every strip, a heron in the water) */ }
+    if (fabs(r0->u[b] - r0->u[a]) > 200) {   /* (the strip: a croc, a log - lying across it, its middle) */
+        double x = r0->u[a] + (r0->u[b] - r0->u[a]) * (0.35 + 0.3 * ((s >> 4) % 100) / 100.0), y = (r0->h[a] + r0->h[b]) * 0.5;
+        if (s % 40 == 0) C3_MarshSprite(c, k + 0.3 + 0.4 * ((s >> 12) % 100) / 100.0, x, y - 4, 7, s * 2654435761u, ra);
+        else if ((s >> 7) % 14 == 0) C3_MarshSprite(c, k + 0.3 + 0.4 * ((s >> 12) % 100) / 100.0, x, y - 6, 10, s * 2246822519u, ra); }
+    if ((s >> 17) % 9 == 0 || (s >> 21) % 45 == 0 || getenv("RR_MARSHPROPALL")) { int boat = (s >> 21) % 45 == 0, i0 = side ? 11 : 3, i1 = side ? 13 : 1; double x = r0->u[i0] + (r0->u[i1] - r0->u[i0]) * (0.1 + 0.8 * ((s >> 3) % 100) / 100.0), y = r0->wl[side];   /* (out in the
+                                                                     water: P1 .. P2, near enough to be seen) */
+        if (fabs(x) > 1200 && (r0->wm[side] & 0x0e)) C3_MarshSprite(c, k + 0.2 + 0.6 * ((s >> 9) % 100) / 100.0, x, y - (boat ? 30 : 6), boat ? 9 : 8, s * 374761393u, ra); } }
 /* the swamp's wall of trees (user, 2026-12-15 "can you surround the swamp with a wall of trees please p3 on both sides to give it more depth"; at 3520 "put the swamp wall there please
    and obscure the space with trees and swamp trees on both sides"): an upright strip of fields\SWWALL.png (bald cypress with moss, its top ragged against the sky) C3_MARSHWALLD out from
    the row's outer edge (P3), from b0 / b1 (the water's level, or the land's) C3_MARSHWALLH up, both faces.  RR_OLDMARSHWALL=1: none */
@@ -5783,7 +5812,8 @@ static void C3_MarshLandTrees(C3Course *c, int k, const C3Row *r0, int side, con
     if (w < 300) return;
     s ^= s >> 15; s *= 2654435761u;
     n = (s >> 8) % 8 == 0 ? 1 : 0;   /* (one in eight pieces: the pieces are short - 0.43 a piece stood as an avenue along the road) */
-    if (k >= C3_MARSHEND && !getenv("RR_OLDMARSHEND")) n = 2 + (int)((s >> 12) % 2);   /* (past the water, to the level's end: the space filled - user, 3520 "it looks too bare naked") */
+    if (k >= C3_MARSHEND && !getenv("RR_OLDMARSHEND")) n = 2 + (int)((s >> 12) % 2);
+    if (k >= C3_MARSH1 - 30 && !getenv("RR_OLDMARSHEND")) n = (int)((s >> 12) % 100) < (C3_MARSH1 - k) * 3 ? 1 : 0;   /* (thinning out over the last 30 pieces: a break before the beach - note 3623 "its a really harsh transition") */   /* (past the water, to the level's end: the space filled - user, 3520 "it looks too bare naked") */
     for (j = 0; j < n; j++) { double f, x, y, t; unsigned h; int i, kind;
         s = s * 1664525u + 1013904223u; f = (k >= C3_MARSHEND ? 0.2 : 0.6) + (k >= C3_MARSHEND ? 0.78 : 0.38) * ((s >> 8) / 16777216.0); h = s * 2246822519u;   /* (towards P3, back from the road) */
         x = r0->u[lo] + (r0->u[hi] - r0->u[lo]) * f; y = r0->h[lo];
@@ -5948,7 +5978,7 @@ static void C3_NapaFields(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
                     if (C3_SideKind(ra, s0, k, h, sd) == SEC_PROFILE && !(C3_SideEd(ra, s0, k, h, sd) & 16) && !(ra->ext && k < ra->next && (ra->ext[k].gutter[h & 1][sd] & 3) == 1)) sf |= 4 << sd; }
                 C3_Blend(c, k, &r0, &r1, tex, sp && !(sp->kind == SEC_OPEN && (sp->kindFlags & 0x20)) ? pv : NULL, ra, sf);
                 if (r0.wm[0] | r0.wm[1] | r1.wm[0] | r1.wm[1]) C3_Water(c, k, &r0, &r1, ra, C3_InnerSide(c, k, h));   /* (not out across the other carriageway of a split road - user note 2026-11-27 "its bleeding from the fork A") */
-                if (C3_Marsh(k)) for (sd = 0; sd < 2; sd++) if (!((r0.wm[sd] | r1.wm[sd]) & 0x0f) && sd != C3_InnerSide(c, k, h)) { C3_MarshLandTrees(c, k, &r0, sd, ra); if (k >= C3_MARSHEND) C3_MarshWall(c, k, &r0, &r1, sd, r0.h[sd ? 14 : 0], r1.h[sd ? 14 : 0], ra); }   /* (the marsh's land sides: trees; past the water the wall too) */
+                if (C3_Marsh(k)) for (sd = 0; sd < 2; sd++) if (!((r0.wm[sd] | r1.wm[sd]) & 0x0f) && sd != C3_InnerSide(c, k, h)) { C3_MarshLandTrees(c, k, &r0, sd, ra); if (k >= C3_MARSHEND && (k < C3_MARSH1 - 25 || getenv("RR_OLDMARSHEND"))) C3_MarshWall(c, k, &r0, &r1, sd, r0.h[sd ? 14 : 0], r1.h[sd ? 14 : 0], ra); }   /* (the marsh's land sides: trees; past the water the wall too) */
                 for (sd = 0; sd < 2; sd++) if (C3_SideCells(ra, s0, k, h, sd, C3_GBRIDGE) & 1) C3_Railing(c, k, &r0, &r1, sd);
                 if (h == 0 && p0->layout != 2) C3_SuspBridge(c, k, &r0, &r1, ra);   /* (a long bridge over the water: towers, cables, lamps) */
                 if (getenv("RR_W3LOGPOST") && k >= 60 && k <= 80) { static int m; if (m++ < 60) LOG("w3post piece %d h %d cells L %x/%x/%x R %x/%x/%x verge %x %x nground %d", k, h, C3_SideCells(ra, s0, k, h, 0, C3_GTLIGHTS), C3_SideCells(ra, s0, k, h, 0, C3_GSTOP), C3_SideCells(ra, s0, k, h, 0, C3_GSIDEST),

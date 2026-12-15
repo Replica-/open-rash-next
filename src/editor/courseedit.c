@@ -5465,6 +5465,41 @@ static void SamplePenBends(const char *path)
     g_noRedraw = 0; Redraw(); g_dirty = 1;
     LOG("penbends: %d S-bends", nb);
     if (path) LOG("penbends: saved as %s: %d", path, SaveRrcTo(path)); }
+/* the Peninsula's notes of 2026-12-15 night (CE_PENNOTES3=<path>): (1) 1500 .. 2720 the red hedges green - SHRUB cells GREEN SHRUB (1846 "change the hedge to green please");
+   (2) 1820 .. 2140 the original's light plain ground on P0 .. P2 LAWN, as the stretch on (1846 "make it match the neighbour", 2056 "looks very plain"); (3) 2540 .. 2640 the
+   right side's P1 / P2 in, 150 / 550 apart, eased over 12 pieces at each end (2587 "bring the right wall closer"); (4) 3561 .. 3625 the left side flat like the right, P1 .. P2
+   level with the verge, eased over 15 pieces (3553 "close up this trangle ... or reduce the hill"); (5) 3640 .. 3668 the left's beach on P0 .. P2 SANDGRASS - a break between
+   the swamp and the beach (3623 "take up some of the beach") */
+static void SamplePenNotes3(const char *path)
+{   int k, sd, c, n1 = 0, n2 = 0, n3 = 0, n4 = 0, n5 = 0, h0 = g_half; unsigned short gS = (unsigned short)(RRC_BAND | RRC_GEN | C3_GSHRUB), gG = (unsigned short)(RRC_BAND | RRC_GEN | C3_GSHRUBG),
+        gL = (unsigned short)(RRC_BAND | RRC_GEN | C3_GLAWN), gB = (unsigned short)(RRC_BAND | RRC_GEN | C3_GBEACH), gSG = (unsigned short)(RRC_BAND | RRC_GEN | C3_GSANDGRASS);
+    if (!g_ra.ext || g_c.n < 4600 || g_ra.next < 4600) { LOG("pennotes3: no course"); return; }
+    g_noRedraw = 1; TerrBegin(); g_half = 0;
+    for (k = 1500; k <= 2720; k++) { int ch = 0;
+        if (g_c.piece[k].layout == 2) continue;
+        for (sd = 0; sd < 2; sd++) for (c = 0; c <= 4; c++) { unsigned short *set = NULL, *pv = CellVal(&g_ra.ext[k], 0, sd, c, &set);
+            if (pv && *pv == gS) { *pv = gG; if (set) *set = 0; ch = 1; n1++; }
+            else if (pv && k >= 1820 && k <= 2140 && c >= 1 && c <= 3 && *pv == 0 && !C3_SideBld(&g_ra, &g_c.piece[k].halfA, k, 0, sd)) { *pv = gL; if (set) *set = 0; ch = 1; n2++; } }
+        if (ch) BlockSync(k); }
+    for (k = 2528; k <= 2652; k++) { double w = k < 2540 ? (k - 2527) / 13.0 : k > 2640 ? (2653 - k) / 13.0 : 1.0, o2, o3, o4, n3v, n4v;
+        if (g_c.piece[k].layout == 2 || !VtxOk(k, 1, 4)) continue;
+        o2 = VtxOut(k, 1, 2); o3 = VtxOut(k, 1, 3); o4 = VtxOut(k, 1, 4);
+        if (o3 < o2 + 400) continue;
+        n3v = o3 + (o2 + 150 - o3) * w; n4v = o4 + (n3v + 550 - o4) * w;
+        TerrRec(k); VtxOutSet(k, 1, 3, n3v); VtxOutSet(k, 1, 4, n4v); BlockSync(k); n3++; }
+    for (k = 3546; k <= 3640; k++) { double w = k < 3561 ? (k - 3545) / 16.0 : k > 3625 ? (3641 - k) / 16.0 : 1.0; int v, moved = 0;
+        if (g_c.piece[k].layout == 2 || !VtxOk(k, 0, 4) || (k <= 3560)) continue;   /* (the water's pieces as they are) */
+        for (v = 2; v <= 4; v++) { double cur = VtxGet(k, 0, v) - VtxGet(k, 0, 1), want = cur * (1 - w);
+            if (fabs(cur - want) > 2) { if (!moved) { TerrRec(k); moved = 1; } VtxAdd(k, 0, v, (int)floor(want - cur + 0.5)); } }
+        if (moved) { BlockSync(k); n4++; } }
+    for (k = 3640; k <= 3668 && k < g_ra.next; k++) { int ch = 0;
+        if (g_c.piece[k].layout == 2 || C3_SideBld(&g_ra, &g_c.piece[k].halfA, k, 0, 0)) continue;
+        for (c = 1; c <= 3; c++) { unsigned short *set = NULL, *pv = CellVal(&g_ra.ext[k], 0, 0, c, &set);
+            if (pv && *pv == gB) { *pv = gSG; if (set) *set = 0; ch = 1; n5++; } }
+        if (ch) BlockSync(k); }
+    TerrEnd(); g_noRedraw = 0; g_half = h0; Redraw(); g_dirty = 1;
+    LOG("pennotes3: hedges green %d cells, plain ground lawn %d, right side in %d pieces, left flat %d pieces, beach to sandgrass %d cells", n1, n2, n3, n4, n5);
+    if (path) LOG("pennotes3: saved as %s: %d", path, SaveRrcTo(path)); }
 /* the marsh's verges grass (user, 2026-12-15 "can you put swampy grass texture near the edges near the sides of the road please for the marash"; CE_PENVERGE=<path>): 2717 .. 3639
    both sides, P0 (cell 1, outside the rail; the verge, cell 0, gravel as it was) LAWN - the game gives the marsh's LAWN its sage and brown tufts (world3d.inc); a house lot's verge as it is */
 static void SamplePenVerge(const char *path)
@@ -6899,6 +6934,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PENNOTES2") && g_open) SamplePenNotes2(getenv("CE_PENNOTES2"));   /* (the Peninsula: 2 lanes a side, hedges nearer, junctions - 2026-12-15 evening) */
     if (getenv("CE_PENBENDS") && g_open) SamplePenBends(getenv("CE_PENBENDS"));   /* (the Peninsula: S-bends through the marsh - 2026-12-15) */
     if (getenv("CE_PENVERGE") && g_open) SamplePenVerge(getenv("CE_PENVERGE"));   /* (the Peninsula: the marsh's verges grass - 2026-12-15) */
+    if (getenv("CE_PENNOTES3") && g_open) SamplePenNotes3(getenv("CE_PENNOTES3"));   /* (the Peninsula: notes of 2026-12-15 night) */
     if (getenv("CE_PENMARSH") && g_open) SamplePenMarsh(getenv("CE_PENMARSH"));   /* (the Peninsula: level 3 a marsh, 2026-12-15) */
     if (getenv("CE_PCHNOTES21") && g_open) SamplePchNotes21(getenv("CE_PCHNOTES21"));   /* (Pacific Highway: notes of 2026-12-13 13:04 .. 13:05) */   /* (a stretch's plain sand on the right made beach) */
     if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
