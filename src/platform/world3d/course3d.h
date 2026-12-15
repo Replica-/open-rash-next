@@ -1399,9 +1399,12 @@ static int C3_SeaSideNear(const C3Course *c, const RxAssets *ra, int k, int side
     for (j = k - C3_SEANEAR; j <= k + C3_SEANEAR; j++) if (j >= 0 && j < c->n && (C3_ExtSideHas(ra, j, c->obH, side, C3_GWATER) || C3_ExtSideHas(ra, j, c->obH, side, C3_GSURF) || C3_ExtSideHas(ra, j, c->obH, side, C3_GSEACLIFF))) return 1;
     return 0; }
 static void C3_BeachFloor(C3Course *c, int k, int cell, double u0, double u1, double h0, double h1, double v0, double v1, double g0, double g1)
-{   double w = fabs(u1 - u0); unsigned s = (unsigned)k * 2654435761u ^ (unsigned)(int)(u0 * 3.0) * 2246822519u ^ 0x68e31da4u; int i, n;
+{   double w = fabs(u1 - u0); unsigned s = (unsigned)k * 2654435761u ^ (unsigned)(int)(u0 * 3.0) * 2246822519u ^ 0x68e31da4u; int i, n, bare;
     static const unsigned tw[6] = { 0xff3a3ae0u, 0xffe0a040u, 0xff40c8f0u, 0xfff0f0f0u, 0xff6ad86au, 0xffc060e8u };
     {   static int off = -1; if (off < 0) off = getenv("RR_NOBEACHP") != NULL; if (off) return; }   /* (test switch RR_NOBEACHP=1: no beach things) */
+    {   static int old = -1; if (old < 0) old = getenv("RR_OLDPENBEACH") != NULL; bare = g_c3GroundTrack == 3 && !old; }   /* (the Peninsula: no umbrellas, no people on the sand - user
+                                                                     2026-12-16 "remove the beach goers and umbrellas please in this map only peninsula"; towels, cool boxes, sandcastles
+                                                                     kept.  RR_OLDPENBEACH=1 as before) */
     if (c->noGround || w < 300) return;
     s = (s ^ (s >> 15)) * 2246822519u; n = 1 + (int)(w / 700.0); if (n > 5) n = 5;
     if (cell == 2 && k % 14 == 7) {   /* a lifeguard tower: four legs, a deck, a hut with a roof, a ladder */
@@ -1420,7 +1423,7 @@ static void C3_BeachFloor(C3Course *c, int k, int cell, double u0, double u1, do
                 ia = inA ? a0 : a1, oa = inA ? a1 : a0, yi = inA ? y0 : y1, yo = inA ? y1 : y0, dw = fabs(oa - ia), x = ia + (oa > ia ? 1 : -1) * (dw * 0.17 > 330 ? (dw * 0.17 < dw - 300 ? dw * 0.17 : dw - 300) : 330), fr = (x - ia) / (oa - ia);   /* (out towards the water - user "a little bit closer to the water") */
             {   unsigned bw, bd, bt; int pt; C3_BoxLook((unsigned)(k / 8), (k % 8) * nb + j, &bw, &bd, &bt, &pt); C3_BathBox(c, k + t, x, yi + (yo - yi) * fr, bw, bd, bt, pt, fs); } }
         return; }
-    if (w > 900 && (s >> 5) % 3 == 0) {   /* people playing: a pair with a ball, or (one in four) a volleyball net with two each side */
+    if (w > 900 && (s >> 5) % 3 == 0 && !bare) {   /* people playing: a pair with a ball, or (one in four) a volleyball net with two each side */
         double t = 0.5, a0 = u0 + (v0 - u0) * t, a1 = u1 + (v1 - u1) * t, y0 = h0 + (g0 - h0) * t, y1 = h1 + (g1 - h1) * t, xm = (a0 + a1) * 0.5, ym = (y0 + y1) * 0.5, pp = k + 0.3 + 0.4 * ((s >> 11) % 100) / 100.0;
         unsigned r = s * 2246822519u;
         if ((s >> 9) % 4 == 0 && w > 1300) { int j; double sp = 260;   /* the net: two posts, a band; two players each side */
@@ -1434,6 +1437,7 @@ static void C3_BeachFloor(C3Course *c, int k, int cell, double u0, double u1, do
         s = s * 1664525u + 1013904223u; f = 0.10 + 0.80 * ((s >> 8) / 16777216.0); s = s * 1664525u + 1013904223u; pp = k + 0.08 + 0.84 * ((s >> 8) / 16777216.0);
         t = pp - k; a0 = u0 + (v0 - u0) * t; a1 = u1 + (v1 - u1) * t; y0 = h0 + (g0 - h0) * t; y1 = h1 + (g1 - h1) * t; x = a0 + (a1 - a0) * f; y = y0 + (y1 - y0) * f;
         s = s * 1664525u + 1013904223u; kind = (int)((s >> 24) % 100);
+        if (kind < 55 && bare) kind = 100;   /* (no umbrella here, nothing in its place) */
         if (kind < 55) { C3_Umbrella(c, pp, x, y, s); kind = (s >> 3) % 3 ? 90 : 100; }   /* (an umbrella - most with a towel under it) */
         if (kind >= 55 && kind < 92) {   /* a towel, flat on the sand (two colours: stripes) */
             int sb = (s >> 27) % 5 < 3; double ang = sb ? 1.5707963 : ((s >> 6) % 628) / 100.0, ca = cos(ang), sa = sin(ang), hl = 85, hw = 38; unsigned t0 = tw[(s >> 11) % 6], t1 = tw[(s >> 14) % 6]; int st;
@@ -1441,7 +1445,7 @@ static void C3_BeachFloor(C3Course *c, int k, int cell, double u0, double u1, do
                 double cx[4] = { l0, l1, l1, l0 }, cz[4] = { -hw, -hw, hw, hw };
                 for (m = 0; m < 4; m++) C3_Point(c, pp + (cx[m] * ca - cz[m] * sa) / c->L + 0.0, x + 60 + cx[m] * sa + cz[m] * ca, y + 2, q[m]);
                 C3_Quad(c, q[0], q[1], q[2], q[3], st == 1 ? t1 : t0); C3_Quad(c, q[3], q[2], q[1], q[0], st == 1 ? t1 : t0); }
-            if (sb) C3_Sunbather(c, pp, x + 60, y, s * 2654435761u); }   /* (someone lying on it - user, 2026-11-29) */
+            if (sb && !bare) C3_Sunbather(c, pp, x + 60, y, s * 2654435761u); }   /* (someone lying on it - user, 2026-11-29) */
         else if (kind < 96) { C3_PBox(c, pp, x, y - 2, 18, 28, 30, 0xff2a6ae8u); C3_PBox(c, pp, x, y + 28, 19, 29, 5, 0xfff0f0f0u); C3_Obst(c, pp, x, 28); }   /* a cool box */
         else if (kind < 100 && c->skRa && c->skRa->castleTex && !g_c3Editor) { const RxTex *ct = &c->skRa->tex[c->skRa->castleTex - 1];   /* a sandcastle: its picture, about 110 high */
             C3_Billboard(c, pp, x, y - 6, c->skRa->castleTex - 1, ct->w / 2, ct->h, (float)(110.0 / ct->h), (s >> 29) & 1, c->skRa); C3_Obst(c, pp, x, 40); }

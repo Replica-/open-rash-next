@@ -183,7 +183,7 @@ static int GpuPedAnimated(const RrGpuQuad *q)   /* 1: this pedestrian (its recor
         if (!t[i].used) { t[i].used = 1; t[i].id = q->objId; memcpy(t[i].nm, q->name, 8); t[i].anim = 0; return 0; }
         if (t[i].id == q->objId) { if (!t[i].anim && memcmp(t[i].nm, q->name, 8)) t[i].anim = 1; return t[i].anim; } }
     return 1; }   /* (the table full there: as it is - safe) */
-static int GpuPedJogger(const RrGpuQuad *q) { return !memcmp(q->name, "MJOG", 4); }   /* (the original's jogger: MJOG100 .. 113) */
+static int GpuPedJogger(const RrGpuQuad *q) { return !memcmp(q->name, "MJOG", 4) || !memcmp(q->name, "JGW", 3); }   /* (the original's joggers: MJOG100 .. 113, a man; JGW1.., a woman) */
 static int GpuPedSuit(const RrGpuQuad *q) { return !memcmp(q->name, "AVGMSM", 6) || !memcmp(q->name, "BUSM", 4) || !memcmp(q->name, "BUSW", 4); }   /* (the people in suits) */
 static int GpuPedVar(const RrGpuQuad *q, int w, int h)
 {   unsigned r; static int force = -2;
@@ -221,7 +221,8 @@ static int GpuNewPed(const RrGpuQuad *q, int w, int h)   /* 0, or which new pede
 {   unsigned r; static int force = -2;
     if (q->objDepth < 0 || q->objKind != RRO_NONE || (q->flags & RRG_SNAP) || w < 8) return 0;
     if (getenv("RR_PEDNAMELOG")) { static char seen[64][9]; static int ns; int i; for (i = 0; i < ns && memcmp(seen[i], q->name, 8); i++) ;   /* (test switch: each pedestrian picture's name, once) */
-        if (i == ns && ns < 64) { memcpy(seen[ns], q->name, 8); seen[ns][8] = 0; LOG("pedname: %.8s %dx%d anim %d", seen[ns], w, h, GpuPedAnimated(q)); ns++; } }
+        if (i == ns && ns < 64) { memcpy(seen[ns], q->name, 8); seen[ns][8] = 0; LOG("pedname: %.8s %dx%d anim %d", seen[ns], w, h, GpuPedAnimated(q)); ns++; }
+        { static unsigned ids[256]; static int ni; int j; unsigned key = q->objId * 31u + (unsigned)q->name[0] * 7u + (unsigned)q->name[1] + (unsigned)q->name[3] * 131u; for (j = 0; j < ni && ids[j] != key; j++) ; if (j == ni && ni < 256) { ids[ni++] = key; LOG("pedobj: %x %.8s", q->objId, q->name); } } }
     if (GpuPedAnimated(q) || h < w * 1.4) return 0;
     if (g_gpNewN < 0) GpuNewPedLoad();
     if (force == -2) { const char *e = getenv("RR_NEWPED"); force = e && *e ? atoi(e) : -1; }
