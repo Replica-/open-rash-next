@@ -221,7 +221,7 @@ static const char r3_hlsl[] =
                                                                      under a dark sky, warm at dusk - user note 2026-12-15 Sierra 1458 "the water should ideally match the sky colour as much as possible,
                                                                      so when its dark the water is dark etc.") */
     "      body += float3(0.02, 0.10, 0.09) * saturate(h * 1.4 - 0.4) * saturate(1 - V.y);\n"                                                                                     /* light through the crests */
-    "      if (mh) { body = float3(0.15, 0.16, 0.09) * dot(body, float3(0.30, 0.59, 0.11)); sk *= 0.45; fr *= 0.55; }\n"   /* the Peninsula's marsh (vertex colour green over red and blue, course3d.h C3_MARSHT -
+    "      if (mh) { body = float3(0.27, 0.29, 0.17) * dot(body, float3(0.30, 0.59, 0.11)); sk *= 0.55; fr *= 0.6; }\n"   /* the Peninsula's marsh (vertex colour green over red and blue, course3d.h C3_MARSHT -
                                                                      user, 2026-12-15 "make the swamp water much darker than normal water"): dark olive-brown, the sea's light / weather in it, a dull mirror */
     "      c.rgb = lerp(body, sk, min(fr * 0.9, 0.4)); }\n"                                                                                                                        /* Fresnel, capped: never a mirror (user: "a little bit less shiny") */
     "    L = normalize(float3(-V.x, 0.22, -V.z)); sp = min(pow(saturate(dot(Rv, L)), 500) * 0.6, 0.4);\n"                                                                           /* the sun's glints off the bumps, softer */
