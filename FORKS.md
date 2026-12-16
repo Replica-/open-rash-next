@@ -1,0 +1,86 @@
+# Fork problems: the checklist
+
+Every fork bug seen so far, so that a fork change or a fork note is checked against all of
+them, not only the symptom the note describes. **Run through the whole list after any change
+that touches forks** (course3d.h fork code, world3d.inc split pieces, road/course_edit.c,
+courseedit.c fork hooks, AI / traffic / spawns) **and before marking a fork note done.**
+Add a row whenever a new fork bug turns up.
+
+Words: road **A** = the left / main carriageway, road **B** = the one that turns off.
+**Split** = where B leaves A, **join** = where B comes back, **gore** = the wedge at the
+split's nose, **inner side** = each road's side facing the other road.
+
+## How to look at a fork
+
+- Shots on both roads, level 5 (both forks; see memory "level 5 for forks"):
+  `analysis\pch_fork_shots.ps1 -Track <t> -Level 5 -Segs <split>,<middle>,<join> -Tag <tag> -Roads @('A','B') -Env @{RR_WIDE_DIR='<repo>\data\mod\widescreen'; RR_W3MESH='0'}`
+  Pictures go to `analysis\headless\<tag>\<road>\gpu\`, logs to `analysis\headless\<tag>_runs\`.
+  Take shots at the split, a few pieces into it, the middle, the last pieces before the join,
+  and just past the join, **on both A and B**.
+- Fork extents: Course Editor `CE_FORKDUMP` (pieces, fit flag); `RR_ROWLOG=1` (cross-sections).
+- Logs: `RR_AIFORKLOG=1` (AI road choice), `RR_SPAWNLOG=1` (traffic / riders placed),
+  `RR_POSLOG=1` / `RR_POSLOGALL=1` (positions), `RR_BIKELOG=1` (player every frame),
+  `RR_PLAYERHITS=1` (what knocked the player off), `RR_CLAMPAT` / `RR_CLAMPLOG` (fork rows).
+- Known forks: Sierra (t2) fork 1 ~482..1011 and fork 2 2594..2874; City (t1) 2986..3264;
+  Napa (t4) fork 1 around piece 697; Pacific Highway (t5) ~1350 and ~1400 (ways swapped) and
+  fork 2 ~1678..1691; Peninsula (t3) track's own splits 1044..1443, 3028..3380, 4080..4925
+  (made one road by CE_PENUNFORK). Check with CE_FORKDUMP: edits move them.
+
+## The checklist
+
+Each row: what it looks like / what caused it before / where to look.
+
+### Road surface and shape
+1. **Hole or gap beside the road at the split** (sky / far land showing). Before: A's inner side
+   cut at the half-way line while B wasn't built; skirt holes. Look: C3_InnerClamp, skNo, C3_FarLand.
+2. **Seam between the roads where they touch** (a strip, a raised kerb, a dark band). Before:
+   median mound raised along the seam (6d984da), no road strip under the shared edge. Look:
+   fitted forks (bfit), median code, JOINFILL.
+3. **Join at a sharp angle instead of easing in**, or lane markings still there past the join
+   (yellow lines). Before: Pacific Highway 1350 / 1691 notes. Look: C3_JoinEase, C3_SmoothB,
+   CE_FORKSMOOTH, CE_FORKOUT pieces.
+4. **Half a road on a single-road split** (missing right lanes, riders on the verge). Before:
+   Peninsula's track splits with only A's half (2b1f6e6). Look: CE_PENUNFORK, g_optNoTrackForks.
+5. **B jittering / phantom sideways push on the bike while riding B.** Before: B's path not
+   smoothed (039029b, 154d41c). Look: C3_SmoothB, CE_FORKSMOOTH. Check RR_BIKELOG lateral.
+6. **Camera thrown back / swinging to A's lanes inside the fork.** Before: course block changes
+   inside a fork; W3Refind near B's end (0d2b0ed, 2f29a57).
+7. **Lanes uneven between A and B**, wrong lane counts after the join. Look: PlanForkLanes, CE_FORK4.
+8. **B running too close to A / overlapping it mid-fork.** Look: C3_PushB, C3_MIDREACH.
+
+### Scenery
+9. **Scenery on the other road or in the lanes** (buildings sticking out over B, props, trees,
+   houses, trunks registered across the lanes). Before: City 3236 building on B, Sierra trunks,
+   PCH props in the fork's lanes. Look: C3_ForkBAcross, C3_ForkBlocks, C3_Obst's road-edge refusal,
+   CE_FORKPROPS.
+10. **Invisible obstacle** (player knocked off with nothing visible). Before: gore rails and nose
+    barrels solid (a0801f4). Check: RR_PLAYERHITS=1 says what hit. Look: C3_ForkGore, C3_RailCrash.
+11. **Rails doubled or segmented at the gore**, or swinging across the lanes at the join. Before:
+    PCH 1350, Peninsula 3381. Look: C3_ForkGore, C3_GuardRail.
+12. **Grass tufts missing on B** (or on one side). Before: tuft density and the >9000 cut-off
+    measured from A only (a0801f4). Look: W3GrLatMin, T->fork in world3d.inc.
+13. **Inner side wrong** (lawn instead of pavement on a street fork, snow bank on the inner side,
+    footpath / kerb on a merging side). Look: CE_FORKCITY, C3_InnerClamp.
+14. **Sky / far land wrong on B** (sky follows A's heading). Before: PCH fork 2 (9ef8c72).
+
+### Traffic, riders, objects
+15. **Cars or riders jumping across the road** ("zoom from left to right") or driving on the wrong
+    road. Objects must stay on their own road through the whole fork. **Open: Napa fork 1 B
+    (note 021838_638).** Look: rr_World3DObjHalf (world3d_feed.c, the section's half at +0x36),
+    world3d.inc RRQ_ONB keep logic (`s->lat > halfA.edgeR`). Check: RR_SPAWNLOG / RR_POSLOGALL,
+    watch one car's lateral across the split.
+16. **Cars / bikes on the other road not drawn** while riding B. Before: City (8c6feca,
+    RR_OtherHalfShown).
+17. **AI crashes or picks no road** at a fork. Before: AI picks its road 40 pieces early
+    (2f29a57). Check: RR_AIFORKLOG.
+18. **Things from one road colliding with the other road's riders.** Both halves keep the game's
+    half bits (A 13, B 2).
+19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
+    A, painted hazards checked on the player's own road; inner-side pedestrians left out.
+
+### Editor and data
+20. **A fork lost on reload / not raced.** Before: City fork saved without its mark (99222e8);
+    the track's own splits race as A only. Check CE_FORKDUMP after saving.
+21. **B's edits applied to A** (or the other way round). Before: e67d6fe loader fix.
+22. **Crashes near forks**: stale sprite slots after a rebind, division by zero on a collapsed
+    side, shift-table indices (154d41c, 4a08c56).
