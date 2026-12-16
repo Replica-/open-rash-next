@@ -358,6 +358,12 @@ void __fastcall rr_RiderFindHitBox(int o)
     iVar5 = I32(o, 0x174) + I32(o, 0x28);
     iVar8 = I32(o, 0x20) - I32(o, 0x17c);
     iVar6 = I32(o, 0x17c) + I32(o, 0x20);
+    {   static int old = -1; if (old < 0) { char e[4]; old = GetEnvironmentVariableA("RR_OLDSPRITEHIT", e, sizeof e) > 0; }   /* (the 'a' table - the section's roadside
+            sprites' and rows' boxes at the original's places - left out: the True 3D course moves pictures (80 off the road, posts 50 off - course3d.h C3_OffRoad), drops some
+            (C3_StaleForkSign) and fits every solid one's own hitbox (C3_Obst, world3d.inc RR_ObstacleAt / RR_ObstacleAtRider - the Hitboxes view), so the original's boxes
+            knocked riders off where nothing stands: user note 2026-12-17 Napa 67 "the player fell off the bike at nothiing while on terrain ... there was no hitbox near it?" -
+            SPEEDBK2's box at 68 where the picture had moved off, a picnic table's at 52; RR_OLDSPRITEHIT=1 as before) */
+        if (!old) goto btable; }
     if (*(char *)(iVar1 + 0x60) != '\0') {
         local_28 = 0;
         L(0x14) = iVar1 + 0x6c;
@@ -394,6 +400,7 @@ void __fastcall rr_RiderFindHitBox(int o)
             local_28 = local_28 + 1;
         } while (local_28 < (int)(unsigned)*(unsigned char *)(iVar1 + 0x60));
     }
+btable:
     if (*(char *)(iVar1 + 0x3d) != '\0') {
         local_28 = 0;
         pbVar4 = (unsigned char *)(iVar1 + 0x43);

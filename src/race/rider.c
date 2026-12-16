@@ -306,6 +306,10 @@ L_2d:
     else if ((I8(p, 0x19c) & 0x40) == 0) iVar9 = 3;
     else if (I32(iVar4, 0x17c) < 0x2800 && (U32(iVar4, 0xc4) & 0x10) == 0) iVar9 = 1;
     else iVar9 = 2;
+    if (iVar9 && p == g_playerRider && getenv("RR_OBSTLOG")) { char m[200]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll");   /* (test switch RR_OBSTLOG: the original's bump that knocks the player off - what it hit) */
+        wsprintfA(m, "bump: player at %d.%03d x %d hit obj %x kind %x at %d.%03d x %d (weight %d, class %d, speed %d)", I32(p, 0x1c) >> 8, (I32(p, 0x1c) & 255) * 1000 / 256, I32(p, 0x28) >> 8, iVar4, I32(iVar4, 0xc4),
+                  I32(iVar4, 0x1c) >> 8, (I32(iVar4, 0x1c) & 255) * 1000 / 256, I32(iVar4, 0x28) >> 8, I32(iVar4, 0x17c), iVar9, I32(p, 0xec));
+        dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
     iVar3 = I32(p, 0x188) * local_18[0];
     I32(p, 0x188) = (iVar3 + ((iVar3 >> 31) & 0xff)) >> 8;
     iVar3 = I32(p, 0x18c) * local_18[0];
