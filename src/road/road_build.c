@@ -704,6 +704,11 @@ void __fastcall rr_RoadSectionFill(int *p, int src, char flag)
         p[0x55] = -p[0x30];
     if (p[0x58] < 1)
         p[0x58] = -p[0x30];
+    {   /* the City's sidewalks 20 % lower (user, 2026-12-17 "can you reduce the side walks height by 20% please"): the shoulders' (curbs') heights +0x140 / +0x144 - the game's
+           ground off the road (race\physics.c) and the True 3D footpath, kerb and pits (course3d.h) both take them; an edited course's own values still win below
+           (rr_CourseEditApply).  RR_OLDWALKH=1 as before */
+        static int old = -1; char e[4]; if (old < 0) old = GetEnvironmentVariableA("RR_OLDWALKH", e, sizeof e) > 0;
+        if (!old && (*(int *)&rec_demoPage.g_raceTrack) == 1) { if (p[0x50] > 0) p[0x50] = p[0x50] * 4 / 5; if (p[0x51] > 0) p[0x51] = p[0x51] * 4 / 5; } }
     MarkersLayout(src + 0x84, (int)p);
     iVar5 = 0;
     ScriptRowEmit(src + 0x1b8, (int)p);

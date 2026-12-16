@@ -2029,10 +2029,13 @@ __declspec(dllexport) int __stdcall RR_CliffLimits(unsigned pos, int lat, int *l
 static struct { double q, u, r; } g_w3bo[96 * 4]; static int g_w3nbo;   /* (this frame's fallen boulders, solid - W3Boulders below, RR_ObstacleAt) */
 static volatile int g_w3snowPuff;   /* (the player rode into snow: W3Splash throws it up at the bike, next frame) */
 static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's tables: the whole course's - the fences, posts - or the live stretch's - the trees, boulders) */
-{   int k = (int)(pos >> 8), q, i; double kp = pos / 256.0;
+{   int k = (int)(pos >> 8), q, i; double kp = pos / 256.0; static int old = -1;
+    if (old < 0) old = getenv("RR_OLDBIKEREACH") != NULL;   /* (the bike's reach: 45 along the road, 25 across - it was 45 every way, so a lamp post (6) knocked the bike off
+                                                               passing 50 units beside it, clear of it on the screen: user note 2026-12-17 City 59 "its clearly hit into this tree but like 5
+                                                               segments before it hit" - the street lamp at 55.5, the bike 42 beside its pole; RR_OLDBIKEREACH=1 as before) */
     if (!c->nob || c->obN < c->n) return 0;
-    for (q = k - 1; q <= k + 1; q++) if (q >= 0 && q < c->n) for (i = 0; i < c->nob[q]; i++) { const float *e = c->ob[q][i]; int snow = e[2] >= C3_OBSNOW; double da = (e[0] - kp) * c->L, dl = e[1] - lat, r = e[2] - (snow ? C3_OBSNOW : 0) + 45;
-        if (da * da + dl * dl < r * r) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL; if (lg) LOG("obstacle: the bike at %.2f x %d hit piece %.2f x %.0f r %.0f%s", kp, lat, e[0], e[1], r - 45, snow ? " (snow)" : "");
+    for (q = k - 1; q <= k + 1; q++) if (q >= 0 && q < c->n) for (i = 0; i < c->nob[q]; i++) { const float *e = c->ob[q][i]; int snow = e[2] >= C3_OBSNOW; double da = (e[0] - kp) * c->L, dl = e[1] - lat, r0 = e[2] - (snow ? C3_OBSNOW : 0), r = r0 + 45, ra = r0 + (old ? 45 : 25);
+        if ((da * da) / (r * r) + (dl * dl) / (ra * ra) < 1) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL; if (lg) LOG("obstacle: the bike at %.2f x %d hit piece %.2f x %.0f r %.0f%s", kp, lat, e[0], e[1], r - 45, snow ? " (snow)" : "");
             if (snow) g_w3snowPuff = 1;   /* (a snowman, a drift: a burst of snow - W3Splash; user note 2026-12-15 Sierra 3577 "if someone rides into a snowman or a mound snow mist occurs") */
             return 1; } }   /* (test switch RR_OBSTLOG=1) */
     return 0; }
