@@ -65,10 +65,13 @@ Each row: what it looks like / what caused it before / where to look.
 
 ### Traffic, riders, objects
 15. **Cars or riders jumping across the road** ("zoom from left to right") or driving on the wrong
-    road. Objects must stay on their own road through the whole fork. **Open: Napa fork 1 B
-    (note 021838_638).** Look: rr_World3DObjHalf (world3d_feed.c, the section's half at +0x36),
-    world3d.inc RRQ_ONB keep logic (`s->lat > halfA.edgeR`). Check: RR_SPAWNLOG / RR_POSLOGALL,
-    watch one car's lateral across the split.
+    road. Objects must stay on their own road through the whole fork. Napa fork 1 B (note 021838_638,
+    2026-12-16): logged with RR_W3OBJLOG and RR_TRAFFIC=3 - nothing changed road or lateral at the split, in the
+    middle or at the join; on B all traffic runs one way (A keeps the oncoming lanes). Look: rr_World3DObjHalf (world3d_feed.c, the section's half at +0x36),
+    world3d.inc RRQ_ONB keep logic (`s->lat > halfA.edgeR`). Check: shots run with
+    `RR_W3OBJLOG='<from> <to>'`, `RR_W3FLIPLOG=1`, `RR_TRAFFIC=3` (enough cars), then
+    `python analysis\fork_objjumps.py <calls.log>` lists every car / rider that jumps sideways or changes road
+    (local script, not in git). `RR_TESTLANE=1` forces the player onto A but rides the oncoming lane: hits there are head-on cars.
 16. **Cars / bikes on the other road not drawn** while riding B. Before: City (8c6feca,
     RR_OtherHalfShown).
 17. **AI crashes or picks no road** at a fork. Before: AI picks its road 40 pieces early

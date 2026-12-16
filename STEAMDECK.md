@@ -238,8 +238,13 @@ works:
 - **Races:** set each action (accelerate, brake, turn, lean, nitro, swing, kick, backhand, dismount) to a button under
   **Game Options > Configure Input**: each action has two columns, "1st" and "2nd" (a second key and a second pad input). By
   default the D-pad steers (left / right), brakes (down) and boosts (up); **Start** pauses. The bindings are saved in `controller.ini`.
-- **Display:** on a Deck the default is borderless fullscreen (Video Options), set when there is no `video.ini` yet. A `video.ini`
-  written earlier keeps its own mode (the Deck's own had `mode=2`, exclusive fullscreen, on 2026-12-16).
+- **Display:** on a Deck the default is borderless fullscreen, and for fullscreen (exclusive) 1280×800 at 60 Hz, set when there is
+  no `video.ini` yet (and by Video Options > Defaults). A `video.ini` written earlier keeps its own settings: the Deck's own had
+  `mode=2`, 1152×720 at 90 Hz, on 2026-12-16. Delete it (or press Defaults) to get the new ones.
+- **Refresh rate:** races run 60 frames a second, so set the Deck's screen to 60 Hz too (quick menu > Performance > Refresh rate,
+  with a per-game profile). On the 90 Hz OLED panel, 60 frames judder. The game cannot set the panel's rate itself.
+- **Menus:** under Proton every menu frame is also drawn into the window with GDI, so changing a menu option no longer flashes
+  white (the game's menu buttons are child windows, so Proton composites the window and showed its blank GDI pixels). `RR_GDIMIRROR=0` turns it off.
 - The game only reads the controller while its window has focus. In Gaming Mode it always has focus.
 
 ## 6. Frame rate
@@ -266,4 +271,6 @@ shows less than 60:
 | The controller does nothing, the touchscreen / trackpad does | Check that Steam Input is on for the game (controller icon in its properties) and uses a Gamepad layout. With `RR_LOG=rr_log.txt` the log has a line about the controller every 5 seconds. |
 | A course looks like an older version (no edited forks, old bends) | `mods\courses\t<n>.rrc` is missing or old on the Deck: copy `data\mods\courses\t1.rrc` .. `t5.rrc`. |
 | Napa / scenery changes from the PC missing | An old `rrddraw.dll`: run `scripts\build_ddraw.ps1` before sending (`build.ps1` builds only the exe). |
+| Menus flash white when an option changes | An old `rrddraw.dll` (before the menu GDI copy, 2026-12-16). Copy the new one. |
+| Wrong resolution / 90 Hz on the Deck | The Deck's `video.ini` keeps what was set before. Delete it or press Video Options > Defaults. |
 | Settings from the PC show up on the Deck | A PC `video.ini` was copied. Delete it, or ignore it: the Deck uses its own preset (see section 4). |

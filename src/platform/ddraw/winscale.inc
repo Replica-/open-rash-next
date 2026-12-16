@@ -71,11 +71,15 @@ static int VidOnDeck(void)
     if(deck<0){ const char *e=getenv("SteamDeck"); FILE *f; char nm[64]; deck=e && *e=='1';
         if(!deck && (f=fopen("Z:\\sys\\devices\\virtual\\dmi\\id\\product_name","r"))!=NULL){ if(fgets(nm,sizeof nm,f) && (strstr(nm,"Jupiter") || strstr(nm,"Galileo"))) deck=1; fclose(f); } }
     return deck; }
+/* the Steam Deck's display defaults (user 2026-12-16 "change it to 1280x800 resolution please as the default for steam deck", "60 hz cap for steam deck"): borderless
+   fullscreen, and for the fullscreen kind / Alt+Enter its own panel mode 1280x800 at 60 Hz.  The race runs 60 game frames a second (system\mainloop.c, freq / 60) and presents
+   one per frame, so 60 Hz lines each frame up with a refresh (on the 90 Hz OLED panel 60 frames judder) */
+static void VidDeckDisplay(void){ g_vid.mode=VM_BORDERLESS; g_vid.fsW=1280; g_vid.fsH=800; g_vid.fsHz=60; }
 static void VidLoad(void)
 {   FILE *f; char line[160];
     int iniDeck=-1;   /* (video.ini's gfx_device: the machine its True 3D detail settings were made on - 0 a PC, 1 a Steam Deck) */
     VidGfxPreset(VidOnDeck());   /* (the detail defaults; video.ini overrides them) */
-    if(VidOnDeck()) g_vid.mode=VM_BORDERLESS;   /* (the Steam Deck: borderless fullscreen at its own screen mode - 1280x800 at its own refresh - not a 640x480 window, 4:3, so no widescreen
+    if(VidOnDeck()) VidDeckDisplay();   /* (the Steam Deck: borderless fullscreen at its own screen mode - 1280x800 - not a 640x480 window, 4:3, so no widescreen
                                                    races: user 2026-12-16 "on the steam deck its not full wide screen by default?"; video.ini overrides it) */
     g_vidPersist = !(getenv("RR_HEADLESS") || getenv("RR_SCRIPT"));
     if(getenv("RR_VIDEOINI")) { g_vidPersist=0; if(!(f=fopen(getenv("RR_VIDEOINI"),"r"))) return; }   /* (test switch RR_VIDEOINI: read, never written) */

@@ -186,6 +186,29 @@ static int ReadPixelsArgb(DWORD *px,int w,int h)
     cw=c->w<w?c->w:w; ch=c->h<h?c->h:h; memset(px,0,(size_t)w*h*4);
     for(y=0;y<ch;y++) memcpy(px+(size_t)y*w,(BYTE*)c->pixels+(size_t)y*c->pitch,(size_t)cw*4);
     SDL_DestroySurface(c); return 0; }
+/* menus under Wine / Proton (the Steam Deck): every menu frame also drawn into the window with GDI (user 2026-12-16, the Deck: "in the main menu it flashes white every
+   time i change a menu option or push a button ... fix the menu rendering once and for all? even if it does regular buffered drawing").  The game's menu buttons are child
+   windows of the game window, so Wine composites its GPU picture (a window with children cannot present directly), and each page / focus change moves them
+   (MoveWindow, ui\menu_screen.c) - Wine then shows the window's own GDI pixels there, never drawn: white until the next present (and the picture one push behind).  The GDI
+   pixels now hold the frame just drawn, so whatever Wine shows is the menu.  Not on Windows (DWM shows the swap chain).  Test switch RR_GDIMIRROR=1 / 0: always / never */
+static int GdiMirrorOn(void)
+{   static int on = -1;
+    if (on < 0) { const char *e = getenv("RR_GDIMIRROR"); HMODULE nt = GetModuleHandleA("ntdll.dll");
+        on = (e && *e) ? *e != '0' : (nt && GetProcAddress(nt, "wine_get_version") != NULL); LOG("menu GDI mirror: %s", on ? "on" : "off"); }
+    return on; }
+static int ReadPixelsArgb(DWORD *px,int w,int h);
+static void GdiMirror(void)   /* (before SDL_RenderPresent: the back buffer read while it still holds the frame) */
+{   int w = 0, h = 0; DWORD *px; HDC dc; BITMAPINFO bi;
+    if (!g_hwnd || !g_ren) return;
+    SDL_SetRenderLogicalPresentation(g_ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);   /* (the whole window, the bars and widescreen strips too) */
+    SDL_GetCurrentRenderOutputSize(g_ren, &w, &h);
+    if (w > 0 && h > 0 && (px = (DWORD *)malloc((size_t)w * h * 4)) != NULL) {
+        if (ReadPixelsArgb(px, w, h) == 0 && (dc = GetDC(g_hwnd)) != NULL) {
+            memset(&bi, 0, sizeof bi); bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h; bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+            SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, px, &bi, DIB_RGB_COLORS); ReleaseDC(g_hwnd, dc); }
+        free(px); }
+    WsApplyRenderer(); }
 static void DumpGpu(unsigned long label)   /* RR_DUMP_GPU: read back the SDL renderer output (the real GPU path) into a BMP */
 {   int w=g_w,h=g_h; DWORD *px; char path[MAX_PATH+16]; BITMAPFILEHEADER fh; BITMAPINFOHEADER ih; FILE *f; int full=g_mwDrawn || getenv("RR_DUMP_BARS");   /* RR_DUMP_BARS=1 (tests): always the whole window, bars included */
     if(full) SDL_SetRenderLogicalPresentation(g_ren,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);   /* widescreen menu strips (menuwide.inc): read the bars too */
@@ -364,6 +387,7 @@ static void Present(Surf *s)
         static int mark=-1; if(mark<0){ char *e=getenv("RR_SYNC_MARK"); mark=(e && *e=='1'); }
         if(mark){ FILETIME ft; unsigned long long ms; GetSystemTimePreciseAsFileTime(&ft); ms=((((unsigned long long)ft.dwHighDateTime<<32)|ft.dwLowDateTime)/10000ULL)%2000ULL;
             if(ms<100){ SDL_SetRenderDrawColor(g_ren,255,255,255,255); SDL_RenderFillRect(g_ren,NULL); } } }
+    if (plain && !hold && !g_sceneThis && !g_inRace && GdiMirrorOn()) GdiMirror();   /* (a menu under Wine: its GDI pixels the same picture - no white flash) */
     { PF_T0(pfF); if(!hold) SDL_RenderPresent(g_ren); PF_ADD(PF_FLIP, pfF); } PF_ADD(PF_PRESENT, pfT); PfEnd();
     /* a menu frame presented a second time (user 2026-12-16, the Steam Deck: "when not in exclusive fullscreen, the menu options doesnt render properly or seems to always be behind
        by one button push"): the game's menus present only when something changes, and composited (borderless / window under Proton) the last present can stay unshown until the
