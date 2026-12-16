@@ -1737,6 +1737,7 @@ __declspec(dllexport) int __stdcall RR_OtherHalfShown(int rel)
     return !C3_HideHalf(&g_w3l, k, 0); }
 /* an object's polygons (RrGpuQuad.objDepth): every vertex from the game's projection at the object's depth (lateral U, height H over the road there)
    to the same point of the true-3D course, so riders and cars stand on the 3D road, hidden by a crest or a building like the world */
+static double g_w3plQ = -1, g_w3plU; static unsigned long g_w3plFr;   /* (where the player's bike was drawn: its piece and lateral, and the frame - the hitboxes' bike column, W3ObstShow) */
 static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, float *ox, float *oy, double *dist)
 {   double cx, ry, sc, q = vp + s->objDepth - 1.0, dmin = 1e30, U[4], H[4], lift = 0; int k; unsigned of = s->oflags;   /* (of: its road - kept on its fork road below) */
     if (!W3OrigAt(s->objDepth, &cx, &ry, &sc)) return 0;
@@ -1829,6 +1830,7 @@ static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, flo
         if (W < 1) return 0;   /* behind the eye: leave it to the game's placement */
         ox[k] = (float)((X / W + 1.0) * 0.5 * w); oy[k] = (float)((1.0 - Y / W) * 0.5 * h);
         if (W < dmin) dmin = W; }
+    if (s->kind == RRO_PLAYER) { g_w3plQ = q; g_w3plU = s->lat; g_w3plFr = g_frame; }
     if (logb) { double mx = (s->x[0] + s->x[1] + s->x[2] + s->x[3]) / 4, fu2 = (U[0] + U[1] + U[2] + U[3]) / 4; lastVp = vp;
         LOG("w3bike vp %.3f D %.3f U %.1f lat %.1f diff %.1f mx %.1f cx %.1f sc %.4f camX %d sx %.1f H %.1f %.1f %.1f %.1f lift %.1f fl %x '%.8s'", vp, s->objDepth, fu2, s->lat, fu2 - s->lat, mx, cx, sc, g_w3cam.camX, (ox[0] + ox[1] + ox[2] + ox[3]) / 4, H[0], H[1], H[2], H[3], lift, s->oflags, s->name); } }   /* (H: the corners' heights over the road, in the game's units) */
     *dist = dmin;
@@ -2046,17 +2048,18 @@ static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's
 #define W3_OBSTSHOW 60
 #define W3_OBSTVX (72 * 2400)
 static int W3ObstShowOn(void) { static int on = -1; if (on < 0) { const char *e = getenv("RR_SHOWOBST"); on = e && *e == '1'; } return on; }
-static int W3ObstColumn(R3Vert *v, int cap, double q, double u, double r, double ht, unsigned col, unsigned top)   /* an 8-sided column at piece position q, lateral u: 72 vertices */
+static int W3ObstColumnE(R3Vert *v, int cap, double q, double u, double r, double ra, double ht, unsigned col, unsigned top)   /* an 8-sided column at piece position q, lateral u, r across, ra along: 72 vertices */
 {   float b[8][3], t[8][3], c[3]; int i, nv = 0; double g = 0; int k = (int)floor(q);
     if (cap < 72 || k < 0 || k >= g_w3c.n) return 0;
     g = C3_GroundAt(&g_w3c, k, 0, u) - 4;
-    for (i = 0; i < 8; i++) { double a = i * 3.14159265 / 4, du = cos(a) * r, dq = sin(a) * r / g_w3c.L;
+    for (i = 0; i < 8; i++) { double a = i * 3.14159265 / 4, du = cos(a) * r, dq = sin(a) * ra / g_w3c.L;
         C3_PointF(&g_w3c, W3Fr(), q + dq, u + du, g, b[i]); C3_PointF(&g_w3c, W3Fr(), q + dq, u + du, g + ht, t[i]); }
     C3_PointF(&g_w3c, W3Fr(), q, u, g + ht, c);
     for (i = 0; i < 8; i++) { int j = (i + 1) & 7, m; const float *P[6] = { b[i], b[j], t[j], b[i], t[j], t[i] };
         for (m = 0; m < 6; m++) { R3Vert *o = &v[nv++]; o->x = P[m][0]; o->y = P[m][1]; o->z = P[m][2]; o->u = o->v = 0.5f; o->rgba = col; o->tex = 0; o->ox = o->oy = 0; }
         { const float *Q[3] = { t[i], t[j], c }; for (m = 0; m < 3; m++) { R3Vert *o = &v[nv++]; o->x = Q[m][0]; o->y = Q[m][1]; o->z = Q[m][2]; o->u = o->v = 0.5f; o->rgba = top; o->tex = 0; o->ox = o->oy = 0; } } }
     return nv; }
+static int W3ObstColumn(R3Vert *v, int cap, double q, double u, double r, double ht, unsigned col, unsigned top) { return W3ObstColumnE(v, cap, q, u, r, r, ht, col, top); }
 static int W3ObstShow(R3Vert *v, int cap, double vp)   /* this frame's solid things' columns into v (W3SolidTex, batch alpha 6); returns the vertices */
 {   int nv = 0, k, i, pass; unsigned red = W3Rgba(1.0f, 0.12f, 0.08f, 0.18f), redT = W3Rgba(1.0f, 0.3f, 0.2f, 0.4f), snow = W3Rgba(0.45f, 0.75f, 1.0f, 0.18f), snowT = W3Rgba(0.6f, 0.85f, 1.0f, 0.4f);
     int k0 = (int)vp - 2, k1 = (int)vp + W3_OBSTSHOW;
@@ -2067,6 +2070,10 @@ static int W3ObstShow(R3Vert *v, int cap, double vp)   /* this frame's solid thi
             nv += W3ObstColumn(v + nv, cap - nv, e[0], e[1], r < 4 ? 4 : r, e[3] > 0 ? e[3] : r > 150 ? 300 : 220, sn ? snow : red, sn ? snowT : redT); } }   /* (a picture's: its own height) */
     for (i = 0; i < g_w3nbo; i++) { double q = g_w3bo[i].q;   /* (fallen boulders) */
         if (q >= k0 && q <= k1) nv += W3ObstColumn(v + nv, cap - nv, q, g_w3bo[i].u, g_w3bo[i].r, 260, W3Rgba(1.0f, 0.6f, 0.1f, 0.18f), W3Rgba(1.0f, 0.7f, 0.2f, 0.4f)); }
+    if (g_w3plQ >= 0 && g_frame - g_w3plFr < 3) {   /* the player's bike (user 2026-12-17 "can you also show the hitbox on the player too"): its reach in W3ObstIn - 45 along the road, 25 across
+                                                       (RR_OLDBIKEREACH: 45) - green, where the bike is drawn; a red column's edge inside it is a crash */
+        static int old = -1; if (old < 0) old = getenv("RR_OLDBIKEREACH") != NULL;
+        nv += W3ObstColumnE(v + nv, cap - nv, g_w3plQ, g_w3plU, old ? 45 : 25, 45, 110, W3Rgba(0.15f, 1.0f, 0.25f, 0.18f), W3Rgba(0.3f, 1.0f, 0.4f, 0.4f)); }
     return nv; }
 static void W3ObstDumpLive(void)   /* (test switch RR_OBSTDUMP=<k0>[,<k1>]: the live stretch's solid things on those pieces, each piece once) */
 {   static int k0 = -2, k1, done; const char *e; int k, i;
@@ -2585,12 +2592,12 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
         fw[0] = -wf->right[2]; fw[1] = 0; fw[2] = wf->right[0];
         sd[0] = -(fw[0] * cosf(bear) + wf->right[0] * sinf(bear)); sd[2] = -(fw[2] * cosf(bear) + wf->right[2] * sinf(bear));   /* (away from the sun) */
         for (i = 0; i < g_w3ns && op > 0.01f; i++) {
-            const W3Spr *s = &g_w3s[i]; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; int tex, j; double d; float foot = 1e30f, top = -1e30f, wp[4][3], fx = 0, fz = 0;
+            const W3Spr *s = &g_w3s[i]; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; int tex, j; double d; float foot = 1e30f, wp[4][3], fx = 0, fz = 0;
             if (!(s->kind == RRO_RIDER || s->kind == RRO_PLAYER || s->kind == RRO_COP) || !s->t || !s->tx || W3IsGameShadow(s)) continue;   /* (!tx: weapons.inc's stop sign over him - no picture of the game's, id 0) */
             d = s->dObj > 30 ? s->dObj : 30;
             int air = 0, pass, npass;
             for (j = 0; j < g_w3ns; j++) if (g_w3s[j].id == s->id && !W3IsGameShadow(&g_w3s[j])) for (k = 0; k < 4; k++) {   /* the foot: the object's lowest point */
-                float q[3]; W3Unproj(wf, P[8 * j + k], P[8 * j + 4 + k], d, q); if (q[1] > top) top = q[1]; if (q[1] < foot) foot = q[1]; if (q[1] <= foot) { fx = q[0]; fz = q[2]; } }
+                float q[3]; W3Unproj(wf, P[8 * j + k], P[8 * j + 4 + k], d, q); if (q[1] < foot) foot = q[1]; if (q[1] <= foot) { fx = q[0]; fz = q[2]; } }
             {   /* the ground under the foot: a bike in the air (a jump off a crest) casts its shadow on the road below, not at its wheels' height (user, 2026-12-01 "when
                    the bike is in the air the shadow follows it") - its height over the ground also stretches the shadow away from the sun */
                 float gy; int kc = (int)((g_w3cam.viewPos - g_w3Piece0) >> 8) + (int)(d / g_w3c.L);
@@ -2603,26 +2610,16 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
             /* the player's bike: a second, short shadow laid almost flat under it towards the eye (as under a high sun) - a leaning bike's sun shadow is its tyre's alone (the
                leaning body's is thrown far off), the road under the body stayed bright and the bike looked to float, more the more it leaned (user, 2026-12-03 "the more it
                leans the more it floats off the ground", frames 716..735 checked).  The batches darken a pixel once (the stencil), so where both lie it is not darker.
-               Test switch RR_W3SHCONTACT=<hundredths of the height> (default 30; 0 = none).
+               Test switch RR_W3SHCONTACT=<hundredths of the height> (default 0 = none since 2026-12-17: one shadow, the sun's alone - the copies showed as 7 silhouettes,
+               an arm each, user "can you fix the shadow to just be one shadow please"; 30 as before).
                The two are one shadow (user, 2026-12-04 "why does the bike have two shadows now?" ... "can you combine the contact shadow with the existing shadow?"): between
                the sun's (pass 0) and the contact one (the last) W3_SHBRIDGE copies part way from one to the other fill the gap - one smear from under the tyre out to
                the body's, darkened once (the stencil) */
-            {   static int ct = -1; if (ct < 0) { const char *e = getenv("RR_W3SHCONTACT"); ct = e && *e ? atoi(e) : 30; }
+            {   static int ct = -1; if (ct < 0) { const char *e = getenv("RR_W3SHCONTACT"); ct = e && *e ? atoi(e) : 0; }
                 npass = (s->kind == RRO_PLAYER && !air && ct > 0) ? 2 + W3_SHBRIDGE : 1;
             for (pass = 0; pass < npass; pass++) {
-            float hmax = 1, hk[4], su[4], sv[4], tb = npass > 1 ? (float)pass / (npass - 1) : 0;   /* (tb: 0 the sun's, 1 the contact one) */
-            for (k = 0; k < 4; k++) { W3Unproj(wf, P[8 * i + k], P[8 * i + 4 + k], d, wp[k]); hk[k] = wp[k][1] - foot; if (hk[k] < 0) hk[k] = 0; if (hk[k] > hmax) hmax = hk[k]; su[k] = s->u[k]; sv[k] = s->v[k]; }
-            if (pass > 0) {   /* the copies towards the contact shadow take the picture's lower part only: with all of it a raised arm or leg was repeated in every
-                                 copy - at a low sun a comb of 6..7 arms (user, 2026-12-17 "when the player bike starts to punch you can see 6-7 shadows punching").  The sun's
-                                 shadow (pass 0) keeps the whole picture.  Test switch RR_W3SHCUT=<hundredths of the height> (default 50; 100 = all, as before) */
-                static int sc = -1; float w0[4][3], h0[4], u0[4], v0[4], cut; int gone = 0;
-                if (sc < 0) { const char *e = getenv("RR_W3SHCUT"); sc = e && *e ? atoi(e) : 50; }
-                cut = (top - foot) * sc * 0.01f; memcpy(w0, wp, sizeof w0); memcpy(h0, hk, sizeof h0); memcpy(u0, su, sizeof u0); memcpy(v0, sv, sizeof v0);
-                for (k = 0; k < 4; k++) if (h0[k] > cut) { int a = (k + 1) & 3, c2 = (k + 3) & 3, n2 = h0[a] < h0[c2] ? a : c2, ax; float fr;
-                    if (h0[n2] >= cut) { gone = 1; break; }   /* (a polygon wholly above the cut) */
-                    fr = (cut - h0[n2]) / (h0[k] - h0[n2]); for (ax = 0; ax < 3; ax++) wp[k][ax] = w0[n2][ax] + (w0[k][ax] - w0[n2][ax]) * fr;
-                    su[k] = u0[n2] + (u0[k] - u0[n2]) * fr; sv[k] = v0[n2] + (v0[k] - v0[n2]) * fr; hk[k] = cut; }
-                if (gone) continue; }
+            float hmax = 1, hk[4], tb = npass > 1 ? (float)pass / (npass - 1) : 0;   /* (tb: 0 the sun's, 1 the contact one) */
+            for (k = 0; k < 4; k++) { W3Unproj(wf, P[8 * i + k], P[8 * i + 4 + k], d, wp[k]); hk[k] = wp[k][1] - foot; if (hk[k] < 0) hk[k] = 0; if (hk[k] > hmax) hmax = hk[k]; }
             for (k = 0; k < 4; k++) { float hh = hk[k], r = ct * 0.01f * hmax * 0.5f * (1 - 2 * hh / hmax);   /* (r: the bottom edge as far beyond the tyre as the top comes
                                                        before it: the contact shadow's middle - the darkest - right at the tyre, its width the picture's: under the leaning body too) */
                 wp[k][0] += (sd[0] * hh * len) * (1 - tb) + fw[0] * r * tb; wp[k][2] += (sd[2] * hh * len) * (1 - tb) + fw[2] * r * tb;
@@ -2633,7 +2630,7 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
             for (k = 0; k < 6; k++) { R3Vert *o = &v[nv]; int c = o6[k]; const float *q = wp[c];
                 double X = q[0] * m[0] + q[1] * m[4] + q[2] * m[8] + m[12], Y = q[0] * m[1] + q[1] * m[5] + q[2] * m[9] + m[13], Z = q[0] * m[2] + q[1] * m[6] + q[2] * m[10] + m[14], W = q[0] * m[3] + q[1] * m[7] + q[2] * m[11] + m[15];
                 if (W < 1) break;
-                o->x = (float)(X / W); o->y = (float)(Y / W); o->z = (float)(Z / W); o->u = su[c]; o->v = sv[c];
+                o->x = (float)(X / W); o->y = (float)(Y / W); o->z = (float)(Z / W); o->u = s->u[c]; o->v = s->v[c];
                 {   static int dbg = -1; if (dbg < 0) dbg = getenv("RR_W3SHDBG") != NULL;   /* (test switch: the player's shadow at full strength - where it lies) */
                     static int cs = -1; if (cs < 0) { const char *e = getenv("RR_W3SHCONTACTOP"); cs = e && *e ? atoi(e) : 50; }   /* (the contact shadow's darkness: at least cs %) */
                     o->rgba = W3Rgba(dbg && s->kind == RRO_PLAYER ? 1.0f : op < cs * 0.01f ? op + (cs * 0.01f - op) * tb : op, 0, 0, 251.5f / 255.0f); }   /* (the bridge: from the sun's darkness to the contact one's) */ o->tex = q[0]; o->ox = q[1]; o->oy = q[2]; nv++; }

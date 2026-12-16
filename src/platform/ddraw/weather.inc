@@ -183,10 +183,10 @@ static float WxWrapPi(float b) { b = (float)fmod(b + 3.14159265f, 6.2831853f); i
 static float WxSunBear(float tt, int P)   /* the sun's bearing from the view's forward (radians, + = right) */
 {   if (g_w3On && g_wxHdOn) return WxWrapPi(WX_SUNAZ + (tt - 0.5f) * 2.4f - (float)g_wxHd);
     return WxWrapPi((g_hsLeft + (0.22f + 0.56f * tt) * P + g_hsX - (float)g_w3cam.centreX) / P * 6.2831853f); }   /* (where the panorama has it) */
-#define WX_SHMAXLEN 2.0f   /* the shadows' longest, per unit of height (low sun: was 5, then 2.5 - still too far stretched at sunset / dawn, user 2026-11-15: "cap it by another 20%") */
+#define WX_SHMAXLEN 1.2f   /* the shadows' longest, per unit of height (low sun: was 5, then 2.5, then 2 - still too far stretched at sunset / dawn, user 2026-12-17: "reduce the shadow by 40%"; RR_OLDSHLEN=1: 2 as before) */
 static float WxSunShadowRaw(float *bear, float *len);
 static float WxSunShadow(float *bear, float *len)
-{   float op = WxSunShadowRaw(bear, len); if (*len > WX_SHMAXLEN) *len = WX_SHMAXLEN; return op; }
+{   static float mx; float op = WxSunShadowRaw(bear, len); if (!mx) mx = getenv("RR_OLDSHLEN") ? 2.0f : WX_SHMAXLEN; if (*len > mx) *len = mx; return op; }
 static float WxSunShadowRaw(float *bear, float *len)   /* (the sun's real elevation as a shadow length, up to 5: WxSunDir lights the walls with it) */
 {   const WxState *w = &g_wx; int P = g_hsPeriod; float up = WxS(-0.04f, 0.10f, w->e);
     *bear = 3.14159265f; *len = 0.35f;
