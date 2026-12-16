@@ -523,7 +523,8 @@ static void W3Live(void)
         {   int kc = vwk >= 0 ? vwk : (g_w3cam.viewPos - g_w3Piece0) >> 8; if (kc < 0) kc = 0; if (kc > g_w3c.n - 1) kc = g_w3c.n - 1;   /* the skirts: the whole stretch (they stopped RRW_LIVE pieces on -
                                                                      beyond, the hills' cut edges with the sky through them: Napa 4900 .. 5120; the editor's viewer had none round the piece it looks at) -
                                                                      past RRW_LIVE only those below the camera's road + 2500 (one higher is a sheet across the sky) */
-            g_w3l.skirtCapFrom = vwk >= 0 ? 1 : lo + RRW_LIVE + q; g_w3l.skirtTop = vwk >= 0 ? 1e30 : (g_w3l.frame ? g_w3l.frame[kc].y : 0) + 2500; W3SkirtCam(kc);
+            {   static int top = -1; if (top < 0) { const char *e = getenv("RR_SKIRTTOP"); top = e ? atoi(e) : 2500; }   /* (test switch RR_SKIRTTOP=<units>: the cap's height over the camera's road) */
+                g_w3l.skirtCapFrom = vwk >= 0 ? 1 : lo + RRW_LIVE + q; g_w3l.skirtTop = vwk >= 0 ? 1e30 : (g_w3l.frame ? g_w3l.frame[kc].y : 0) + top; } W3SkirtCam(kc);
             if (vwk >= 0 && g_w3l.camOn) { g_w3l.camX = g_w3vwEye[0]; g_w3l.camY = g_w3vwEye[1]; g_w3l.camZ = g_w3vwEye[2]; } }   /* (the editor: its own eye, no height cap) */
         {   LARGE_INTEGER s0, s1, s2, s3, s4, s5; static int pr = -1; int nbu = 0, k2;
             if (pr < 0) pr = getenv("RR_LIVEPROF") != NULL;   /* (test switch RR_LIVEPROF=1: each step's parts in ms) */
@@ -550,7 +551,8 @@ static void W3Live(void)
    (COPCAR*), found once among the built billboards.  Each frame the nearest ones light the world (render3d.h point lights) and every one in sight gets a halo
    (a billboard added to the picture, batch alpha 3); the bike's headlight and a chasing police rider (RRO_COP) light it too ---- */
 static float WxDark(void); static double WxSeconds(void); static void WxWorld(R3Frame *f); static float WxSunShadow(float *bear, float *len); static void WxView(double hd); static int WxEnv(const char *n, int v, int lo, int hi); static float WxSunDir(const float *fwd, const float *right, float *dir);   /* weather.inc */
-typedef struct W3Lamp { float x, y, z, gox, goy, w; int piece, cop, glow; } W3Lamp;   /* (glow: a railing light - a small halo, no light) */
+typedef struct W3Lamp { float x, y, z, gox, goy, w; int piece, cop, glow, refl; } W3Lamp;   /* (glow: a railing light - a small halo, no light; refl: a reflector post's
+                                                                     circle - it shines back at the headlight, W3Lights) */
 static W3Lamp *g_w3lamp; static int g_w3nlamp;
 #define W3_SMKMAX 512
 typedef struct W3Smk { float p[3], acc; int piece; } W3Smk;   /* a smoking chimney's mouth (course3d.h C3_Smoke), W3Smoke */
@@ -565,7 +567,24 @@ static void W3SmokeAdd(const C3Course *c, const float *w)   /* (g_c3SmokeCb: a c
     g_w3smk[i].p[0] = w[0]; g_w3smk[i].p[1] = w[1]; g_w3smk[i].p[2] = w[2]; g_w3smk[i].acc = 0; g_w3smk[i].piece = 0; }
 static int W3LampKind(const char *nm)   /* street lamps (LAMPPST, LMPPST3 / LMPPSTC, STRTLTE), parking-lot lamps (PRKGLMP); parked police cars (COPCAR) */
 {   if (!strncmp(nm, "LAMPPST", 7) || !strncmp(nm, "LMPPST", 6) || !strncmp(nm, "STRTLTE", 7) || !strncmp(nm, "PRKGLMP", 7)) return 1;
-    if (!strncmp(nm, "COPCAR", 6)) return 2; return 0; }
+    if (!strncmp(nm, "COPCAR", 6)) return 2;
+    if (!strncmp(nm, "MARKER", 6) && !getenv("RR_NOREFLECT")) return 3;   /* (a reflector post: its orange circles - W3Refl; test switch RR_NOREFLECT=1 none) */
+    return 0; }
+static int W3Refl(int t, float *ru, float *rv, float *rr)   /* a reflector post's picture: its orange circles (up to 2, top and bottom) - their middles and radii as texture
+                                                              fractions; returns how many (0: none found) */
+{   RxTex *x = &g_w3a.tex[t]; unsigned *p = RX_Rgba(&g_w3a, x); int X, Y, n = 0, m, k; double sy = 0, cx[2] = { 0, 0 }, cy[2] = { 0, 0 }, cn[2] = { 0, 0 };
+    if (!p) return 0;
+#define W3_ORANGE(c) (((c) >> 24) >= 128 && ((c) & 255) > 170 && (((c) >> 8) & 255) > 50 && (((c) >> 8) & 255) < 200 && (((c) >> 16) & 255) < 110 && ((c) & 255) > (((c) >> 8) & 255) + 40)
+    for (Y = 0; Y < x->h; Y++) for (X = 0; X < x->w; X++) if (W3_ORANGE(p[Y * x->w + X])) { sy += Y; n++; }
+    if (n < 4) {   /* (none: its colours in the log, to tune W3_ORANGE) */
+        int hist = 0; for (Y = 0; Y < x->h && hist < 6; Y += x->h / 8 + 1) for (X = 0; X < x->w && hist < 6; X += x->w / 4 + 1) { unsigned c = p[Y * x->w + X]; if ((c >> 24) >= 128) { LOG("world3d: reflector %.8s texel %d,%d = %u %u %u", x->name, X, Y, c & 255, (c >> 8) & 255, (c >> 16) & 255); hist++; } }
+        free(p); return 0; }
+    sy /= n;   /* (split at the orange pixels' mean height: the top circle and the bottom one) */
+    for (Y = 0; Y < x->h; Y++) for (X = 0; X < x->w; X++) if (W3_ORANGE(p[Y * x->w + X])) { k = Y >= sy; cx[k] += X; cy[k] += Y; cn[k]++; }
+#undef W3_ORANGE
+    free(p);
+    for (k = 0, m = 0; k < 2; k++) if (cn[k] >= 2) { ru[m] = (float)((cx[k] / cn[k] + 0.5) / x->w); rv[m] = (float)((cy[k] / cn[k] + 0.5) / x->h); rr[m] = (float)(sqrt(cn[k] / 3.14159) / x->w); m++; }
+    return m; }
 static int W3LampCmp(const void *a, const void *b) { return ((const W3Lamp *)a)->piece - ((const W3Lamp *)b)->piece; }
 static void W3Bulb(int t, float *bu, float *bv)   /* the lamp's lens in its picture: the brightest pixels of the top 45 % (texture fractions) */
 {   RxTex *x = &g_w3a.tex[t]; unsigned *p = RX_Rgba(&g_w3a, x); int X, Y, hy = x->h * 45 / 100, best = 0; double sx = 0, sy = 0, n = 0;
@@ -586,10 +605,22 @@ static void W3Lamps(void)
         for (j = i; j < g_w3c.nv && j < i + 6 && g_w3c.v[j].x == v->x && g_w3c.v[j].y == v->y && g_w3c.v[j].z == v->z && (int)g_w3c.v[j].tex == t; j++) {   /* one billboard (C3_Billboard) */
             const C3Vert *q = &g_w3c.v[j];
             if (q->ox < oxa) { oxa = q->ox; uL = q->u; } if (q->ox > oxb) oxb = q->ox; if (q->oy < oya) oya = q->oy; if (q->oy > oyb) oyb = q->oy; }
+        if (kind == 3) {   /* a reflector post: one entry per orange circle, where it is on the picture */
+            static float *rf; static int *rfn, rfCap; int c2;
+            if (rfCap < g_w3a.ntex + 1) { free(rf); free(rfn); rfCap = g_w3a.ntex + 1; rf = (float *)calloc(rfCap, sizeof(float) * 6); rfn = (int *)calloc(rfCap, sizeof(int)); }
+            if (!rf || !rfn) { i = j; continue; }
+            if (!have[t]) { have[t] = 1; rfn[t] = W3Refl(t, &rf[6 * t], &rf[6 * t + 2], &rf[6 * t + 4]);
+                LOG("world3d: reflector picture %.8s: %d circle(s)%s", g_w3a.tex[t].name, rfn[t], rfn[t] ? "" : " (no orange found)"); }
+            for (c2 = 0; c2 < rfn[t]; c2++) { W3Lamp *R;
+                if (g_w3nlamp == cap) { W3Lamp *nl = (W3Lamp *)realloc(g_w3lamp, sizeof(W3Lamp) * (cap = cap ? cap * 2 : 256)); if (!nl) break; g_w3lamp = nl; }
+                R = &g_w3lamp[g_w3nlamp++]; R->x = v->x; R->y = v->y; R->z = v->z; R->cop = 0; R->glow = 0; R->refl = 1; R->piece = g_w3c.vpiece ? g_w3c.vpiece[i] : 0;
+                R->gox = oxa + (oxb - oxa) * (uL < 0.5f ? rf[6 * t + c2] : 1 - rf[6 * t + c2]); R->goy = oyb - (oyb - oya) * rf[6 * t + 2 + c2];
+                R->w = (oxb - oxa) * rf[6 * t + 4 + c2]; }   /* (w: the circle's radius) */
+            i = j; continue; }
         if (!have[t]) { have[t] = 1; if (kind == 1) W3Bulb(t, &bu[2 * t], &bu[2 * t + 1]); else { bu[2 * t] = 0.5f; bu[2 * t + 1] = 0.12f; } }
         if (g_w3nlamp == cap) { W3Lamp *nl = (W3Lamp *)realloc(g_w3lamp, sizeof(W3Lamp) * (cap = cap ? cap * 2 : 256)); if (!nl) break; g_w3lamp = nl; }
         L = &g_w3lamp[g_w3nlamp++];
-        L->x = v->x; L->y = v->y; L->z = v->z; L->w = oxb - oxa; L->cop = kind == 2; L->glow = 0; L->piece = g_w3c.vpiece ? g_w3c.vpiece[i] : 0;
+        L->x = v->x; L->y = v->y; L->z = v->z; L->w = oxb - oxa; L->cop = kind == 2; L->glow = 0; L->refl = 0; L->piece = g_w3c.vpiece ? g_w3c.vpiece[i] : 0;
         L->gox = oxa + (oxb - oxa) * (uL < 0.5f ? bu[2 * t] : 1 - bu[2 * t]); L->goy = oyb - (oyb - oya) * bu[2 * t + 1];
         i = j;
     }
@@ -621,7 +652,7 @@ static void W3Lamps(void)
     free(bu); free(have);
     if (g_w3c.lw && g_w3c.obN >= g_w3c.n) for (j = 0; j < g_w3c.n; j++) for (kind = 0; kind < 8; kind++) if (g_w3c.lw[j][kind][3] != 0) {   /* the lamps the course builds itself (course3d.h C3_Lamp: the bridge's) */
         W3Lamp *L; if (g_w3nlamp == cap) { W3Lamp *nl = (W3Lamp *)realloc(g_w3lamp, sizeof(W3Lamp) * (cap = cap ? cap * 2 : 256)); if (!nl) break; g_w3lamp = nl; }
-        L = &g_w3lamp[g_w3nlamp++]; L->x = g_w3c.lw[j][kind][0]; L->y = g_w3c.lw[j][kind][1]; L->z = g_w3c.lw[j][kind][2]; L->gox = 0; L->cop = 0; L->piece = j;
+        L = &g_w3lamp[g_w3nlamp++]; L->x = g_w3c.lw[j][kind][0]; L->y = g_w3c.lw[j][kind][1]; L->z = g_w3c.lw[j][kind][2]; L->gox = 0; L->cop = 0; L->refl = 0; L->piece = j;
         L->glow = g_w3c.lw[j][kind][3] < 0; L->goy = L->glow ? -g_w3c.lw[j][kind][3] : g_w3c.lw[j][kind][3]; L->w = L->glow ? 150 : 640; }
     if (g_w3nlamp) qsort(g_w3lamp, g_w3nlamp, sizeof(W3Lamp), W3LampCmp);
     {   int j, lo = -1, hi = -1, nw = 0; for (j = 0; j < g_w3c.nv; j++) if ((g_w3c.v[j].rgba >> 24) == 0xfd) { int pc = g_w3c.vpiece ? g_w3c.vpiece[j] : 0; if (lo < 0 || pc < lo) lo = pc; if (pc > hi) hi = pc; nw++; }
@@ -713,7 +744,8 @@ static int W3GrSplit(const W3GrTri *T, W3GrTri *out)
     return 1; }
 /* the grass's tunables - the F10 panel in a True 3D race changes them live (user, 2026-11-15: "give me options to manipulate the tuffs please distance,
    density etc, if i push f10"; W3GrPanel) */
-static float g_grShare = 0.10f, g_grStrip = 0.3f, g_grStripW = 2250, g_grFull = 0, g_grFall = 600, g_grReach = 0.35f, g_grSize = 3.0f, g_grMinPx = 1.0f, g_grMip = 0.6f, g_grCap = 8000;
+static float g_grShare = 0.08f, g_grStrip = 0.3f, g_grStripW = 2250, g_grFull = 0, g_grFall = 600, g_grReach = 0.42f,   /* (share 0.10 -> 0.08, reach 0.35 -> 0.42: user note 2026-12-16 Napa 5357
+                                                                     "with the tuff popin can you increase the distance abit maybe by 20% and just reduce the density by 20% please") */ g_grSize = 3.0f, g_grMinPx = 1.0f, g_grMip = 0.6f, g_grCap = 8000;
 /* (the defaults: the user's own from the F10 panel, 2026-11-15 "These are the settings i want, can you default the game to these settings please. can you
    cap 15k please"; then shot_20261115_025517_197 - reach 0.35, size 3, cap 8000 - "make it default for the High mode") */
 static int g_grLast; static float g_grLastMs;   /* (the last frame's tufts and CPU time: the panel's figures) */
@@ -1330,9 +1362,9 @@ static const char *W3MeshTag(void)   /* the end of the segment tracker line in a
    row back; the race goes on underneath (those keys are not the game's).  Closing it logs the values (RR_LOG) to bake in ---- */
 typedef struct GrRow { const char *name; float *v; float step, lo, hi, def; const char *fmt; } GrRow;
 static GrRow g_grRows[] = {
-    { "Density (share of spots)", &g_grShare, 0.01f, 0, 1, 0.10f, "%.2f" }, { "Strip density (a cell)", &g_grStrip, 0.1f, 0, 5, 0.3f, "%.1f" },
+    { "Density (share of spots)", &g_grShare, 0.01f, 0, 1, 0.08f, "%.2f" }, { "Strip density (a cell)", &g_grStrip, 0.1f, 0, 5, 0.3f, "%.1f" },
     { "Strip width", &g_grStripW, 50, 0, 3000, 2250, "%.0f" }, { "Thick out to (from centre)", &g_grFull, 100, 0, 8000, 0, "%.0f" },
-    { "Fall-off beyond it", &g_grFall, 50, 50, 4000, 600, "%.0f" }, { "Reach (x effects distance)", &g_grReach, 0.05f, 0.05f, 1.8f, 0.35f, "%.2f" },
+    { "Fall-off beyond it", &g_grFall, 50, 50, 4000, 600, "%.0f" }, { "Reach (x effects distance)", &g_grReach, 0.05f, 0.05f, 1.8f, 0.42f, "%.2f" },
     { "Tuft size", &g_grSize, 0.1f, 0.2f, 4, 3.0f, "%.1f" }, { "Smallest (pixels)", &g_grMinPx, 0.25f, 0, 4, 1.0f, "%.2f" },
     { "Far alpha boost", &g_grMip, 0.1f, 0, 3, 0.6f, "%.1f" }, { "Cap (tufts)", &g_grCap, 1000, 0, W3_GRMAX, 8000, "%.0f" } };
 #define GR_NROW ((int)(sizeof g_grRows / sizeof g_grRows[0]))
@@ -2691,6 +2723,17 @@ static int W3Lights(R3Frame *f, R3Vert *v, int cap, double p, const float *eye, 
     for (i = lo; i < g_w3nlamp && g_w3lamp[i].piece <= kEnd; i++) {
         const W3Lamp *L = &g_w3lamp[i]; float lx = L->x + f->right[0] * L->gox, ly = L->y + L->goy, lz = L->z + f->right[2] * L->gox, d2, a;
         if (!L->cop && dark < 0.02f) continue;
+        if (L->refl) {   /* a reflector post's circle (user 2026-12-16 "at night can you make the reflector .. reflect the headlights from a distance please they should just shine
+                            abit where the circles are"): it shines back when it is in the bike's headlight - ahead, within ~20 degrees of the view's heading - brighter near the beam's
+                            middle and nearer, out to ~45 pieces; a small orange glint, a point far off; no light of its own */
+            float fx = -f->right[2], fz = f->right[0], dx = lx - eye[0], dz = lz - eye[2], dh = sqrtf(dx * dx + dz * dz), cs, beam, fall, hs;
+            if (dh < 150 || nv + 12 > cap) continue;
+            cs = (dx * fx + dz * fz) / dh; if (cs < 0.94f) continue;
+            beam = (cs - 0.94f) / 0.045f; if (beam > 1) beam = 1; beam = beam * beam * (3 - 2 * beam);
+            fall = dh < 6000 ? 1.0f : dh > 30000 ? 0.0f : 1.0f - (dh - 6000) / 24000.0f; if (fall <= 0 || !W3InView(lx, ly, lz, 60)) continue;
+            hs = L->w * 1.6f; if (hs < dh * 0.0022f) hs = dh * 0.0022f;
+            nv = (int)(W3Halo(v + nv, L, 0, hs * 2.2f, W3Rgba(1.0f, 0.55f, 0.12f, 0.35f * dark * beam * fall)) - v);
+            nv = (int)(W3Halo(v + nv, L, 0, hs, W3Rgba(1.0f, 0.80f, 0.45f, 0.9f * dark * beam * fall)) - v); continue; }
         if (L->glow) {   /* a railing light: a small warm halo, no light of its own */
             if (nv + 12 > cap || !W3InView(lx, ly, lz, 120)) continue;
             nv = (int)(W3Halo(v + nv, L, 0, 46, W3Rgba(1.0f, 0.72f, 0.38f, 0.45f * dark)) - v);

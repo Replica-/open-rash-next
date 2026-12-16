@@ -1706,6 +1706,7 @@ static int C3_LampSprite(const C3Course *c, RxAssets *ra, int *t, int *ax, int *
 static int C3_BeachSignKind(const C3Course *c, int k, int left); static int C3_PathSignKind(const C3Course *c, int k);   /* (below C3_RoadSigns) */
 static int C3_LevelOf(const C3Course *c, int k);   /* (below) */
 static int C3_CabAt(const C3Course *c, const RxAssets *ra, int k, int h, int side);   /* (below) */
+static double C3_GroundAt(C3Course *c, int k, int h, double x);   /* (below) */
 static void C3_VergeProps(C3Course *c, int k, int left, double u0, double u1, double h0, double h1, double v0, double v1, double g0, double g1, int path, int snowy, int beach, const RxAssets *ra)
 {   unsigned s = (unsigned)k * 2246822519u ^ (unsigned)(left ? 0x51ed27u : 0x2c1b3cu); int kind; double pp, t, x, y, sg = left ? -1 : 1, ue;
     int spr = g_c3GroundTrack == 2 && !g_c3Editor && C3_LevelOf(c, k) >= 5;   /* (Sierra past level 4's finish: the course's own pictures, not boxes - user, 2026-12-03 "can you replace the props past L4 on the
@@ -1749,8 +1750,13 @@ static void C3_VergeProps(C3Course *c, int k, int left, double u0, double u1, do
             else { C3_PBox(c, ppb, xb, yb - 20, 5, 5, 190, 0xffe8e8e8u); C3_Perch(c, ppb, xb, yb + 170); C3_PBox(c, ppb - 6 / c->L, xb, yb + 110, 2, 34, 8, 0xff1c64f0u); C3_PBox(c, ppb - 6 / c->L, xb, yb + 162, 2, 34, 8, 0xff1c64f0u);
                 C3_PBox(c, ppb - 6 / c->L, xb - sg * 26, yb + 110, 2, 8, 60, 0xff1c64f0u); C3_PBox(c, ppb - 6 / c->L, xb + sg * 26, yb + 110, 2, 8, 60, 0xff1c64f0u); C3_Obst(c, ppb, xb, 10); } }   /* a lifebuoy on its post */
         return; }
-    if (!(k & 1) && !(spr && C3_PropSprite(c, k + 0.5, u1 - sg * 25, h1, "MARKERA", !left) && (C3_Obst(c, k + 0.5, u1 - sg * 25, 6), 1))) {   /* the reflector post (past L4: MARKERA) */
-        double xr = u1 - sg * 25, yr = h1; C3_PBox(c, k + 0.5, xr, yr - 20, 3, 3, 120, 0xffeeeeeeu);
+    double pu = u1, ph = h1;   /* (the reflector post's: below) */
+    {   static int old = -1; if (old < 0) old = getenv("RR_OLDPOSTS") != NULL;   /* (a narrow strip: the post 50 out from its road side at least, on the ground there - user note
+                                                                     2026-12-16 Napa 4600 "can you check the posts here and move them on the side of the road": 25 in from a 31-wide strip's
+                                                                     outer edge stood them on the road's edge line; RR_OLDPOSTS=1 as before) */
+        if (!old && !(k & 1) && sg * (u1 - sg * 25 - u0) < 50 && fabs(u1 - u0) < 400) { pu = u0 + sg * 75; ph = C3_GroundAt(c, k, c->obH, pu - sg * 25); } }
+    if (!(k & 1) && !(spr && C3_PropSprite(c, k + 0.5, pu - sg * 25, ph, "MARKERA", !left) && (C3_Obst(c, k + 0.5, pu - sg * 25, 6), 1))) {   /* the reflector post (past L4: MARKERA) */
+        double xr = pu - sg * 25, yr = ph; C3_PBox(c, k + 0.5, xr, yr - 20, 3, 3, 120, 0xffeeeeeeu);
         if (path && ra && (C3_ExtSideHas(ra, k, c->obH, left ? 0 : 1, C3_GBEACH) || C3_ExtSideHas(ra, k, c->obH, left ? 0 : 1, C3_GSURF))) C3_Perch(c, k + 0.5, xr, yr + 102);   /* (by the beach: a gull on it) */ C3_PBox(c, k + 0.5, xr, yr + 72, 3.2, 3.2, 14, 0xff202020u);
         C3_PBox(c, k + 0.5 - 3.4 / c->L, xr, yr + 88, 0.4, 2.2, 10, 0xff10a0f8u); C3_Obst(c, k + 0.5, xr, 6); }   /* (every prop solid: user, 2026-11-30 "all new props when hit should cause the accident like the original game props") */
     s ^= s >> 15; s *= 2654435761u; s ^= s >> 13;
@@ -4223,7 +4229,32 @@ static int C3_FallSite(C3Course *c, int k, RxAssets *ra);   /* (below) */
 static int C3_IsTree(const RxAssets *ra, int t);
 static int C3_HighTree(const RxAssets *ra, int t, double ground, double orig)   /* a tree / bush whose original height is far over the ground here (the original's hill, not True 3D's): it stands on the ground instead -
                                                                               it floated in the sky (user 2026-12-13, Pacific Highway 2831 "a bush up in the sky"); RR_OLDFACE=1 as before */
-{   static int old = -1; if (old < 0) old = getenv("RR_OLDFACE") != NULL; return !old && orig - ground > 250 && t >= 0 && t < ra->ntex && (C3_IsTree(ra, t) || !_strnicmp(ra->tex[t].name, "BUSH", 4) || !_strnicmp(ra->tex[t].name, "BSH", 3)); }
+{   static int old = -1, oldp = -1; const char *n; if (old < 0) old = getenv("RR_OLDFACE") != NULL; if (oldp < 0) oldp = getenv("RR_OLDPOSTH") != NULL;
+    if (old || orig - ground <= 250 || t < 0 || t >= ra->ntex) return 0; n = ra->tex[t].name;
+    return C3_IsTree(ra, t) || !_strnicmp(n, "BUSH", 4) || !_strnicmp(n, "BSH", 3)
+        || (!oldp && (!_strnicmp(n, "POST", 4) || !_strnicmp(n, "FENC", 4) || !_strnicmp(n, "ROCK", 4))); }   /* (a fence post, a fence, a rock too - user note 2026-12-16 Napa 893 "Why is this
+                                                                              post floating"; RR_OLDPOSTH=1 as before) */
+static int C3_OffRoadOld(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDOFFROAD") != NULL; return old; }
+static double C3_OffRoad(const RoadSection *s, double o, double gx, const RxTex *tx, int ax, int ay, float unit, int mirror)   /* a big picture (a barn, a tower, a house: its foot over 160
+                                                                              wide) whose foot reaches within 80 of the road's edge: moved out to 80 off it (user note 2026-12-16 Napa 2917 "the fork was
+                                                                              removed but the game has still got obstacles and props put in the wrong places" - the barn standing on the verge by a road
+                                                                              left wide where the fork was); RR_OLDOFFROAD=1 as before */
+{   int f0, f1; double a, b, eL = s->edgeL + o, eR = s->edgeR + o, m;
+    if (C3_OffRoadOld() || g_c3Editor || s->edgeR <= s->edgeL || !C3_PicFoot(tx, ay, &f0, &f1)) return gx;
+    a = unit * (mirror ? ax - (f1 + 1) : f0 - ax); b = unit * (mirror ? ax - f0 : f1 + 1 - ax);   /* (the foot's left and right, from gx) */
+    if (b - a >= 160) m = 80;
+    else if (!_strnicmp(tx->name, "MARKER", 6) || !_strnicmp(tx->name, "POST", 4)) m = 50;   /* (a reflector / marker post on the road's edge line: 50 off it - user note 2026-12-16
+                                                                              Napa 4600 "can you check the posts here and move them on the side of the road", the original's MARKERA at 6 off the edge) */
+    else return gx;
+    if (gx > eR && gx + a < eR + m) gx += eR + m - (gx + a);
+    else if (gx < eL && gx + b > eL - m) gx -= gx + b - (eL - m);
+    return gx; }
+static int C3_StaleForkSign(const C3Course *c, const RxAssets *ra, int k, int t)   /* a junction sign (HWYJN*) with no fork within 150 pieces: not shown - the fork it stood
+                                                                              for was taken out of the course (the same note); RR_OLDOFFROAD=1 as before */
+{   int q;
+    if (C3_OffRoadOld() || g_c3Editor || t < 0 || t >= ra->ntex || _strnicmp(ra->tex[t].name, "HWYJN", 5)) return 0;
+    for (q = k - 150; q <= k + 150; q++) if (q >= 0 && q < c->n && c->piece[q].layout == 2) return 0;
+    return 1; }
 static double C3_OffFace(C3Course *c, int k, int h, double gx, double *gh)   /* a course sprite whose spot is up a steep face (a cutting's wall): stepped back towards the road to its foot -
                                                                              it floated in the sky at the face's height (user 2026-12-13, Pacific Highway 2831 "a bush up in the sky"); RR_OLDFACE=1 as before */
 {   int n; double sg = gx > 0 ? 1 : -1; static int old = -1; if (old < 0) old = getenv("RR_OLDFACE") != NULL; if (old) return gx;
@@ -4248,7 +4279,12 @@ static void C3_SolidSprite(C3Course *c, double pp, double gx, int t, float unit,
     if (old || g_c3Editor || t < 0 || t >= ra->ntex) return;
     n = ra->tex[t].name; hw = ra->tex[t].w * unit * 0.5;
     if (!strncmp(n, "TREE", 4) || !strncmp(n, "TREO", 4)) C3_Obst(c, pp, gx, hw * 0.14 < 25 ? 25 : hw * 0.14 > 70 ? 70 : hw * 0.14);
-    else if (!strncmp(n, "ROCK", 4)) C3_Obst(c, pp, gx, hw * 0.8 < 20 ? 20 : hw * 0.8 > 200 ? 200 : hw * 0.8); }
+    else if (!strncmp(n, "ROCK", 4)) C3_Obst(c, pp, gx, hw * 0.8 < 20 ? 20 : hw * 0.8 > 200 ? 200 : hw * 0.8);
+    else {   /* (a building's picture - a barn, a tower, a house: anything standing on a foot over 160 wide and 120 tall, not a tree, a bush, grass or a road sign - solid over its
+                foot (C3_Obst takes the foot from g_c3Pic); user 2026-12-16 "The blue building hitbox looks abit off" - Napa 2914's tower had none; RR_OLDBLDGSOLID=1 as before) */
+        static int oldb = -1; if (oldb < 0) oldb = getenv("RR_OLDBLDGSOLID") != NULL;
+        if (!oldb && g_c3Pic.on && g_c3Pic.p == pp && g_c3Pic.x == gx && g_c3Pic.hw >= 80 && g_c3Pic.ht >= 120 && !C3_IsTree(ra, t) && _strnicmp(n, "BUSH", 4) && _strnicmp(n, "BSH", 3)
+            && _strnicmp(n, "TRE", 3) && _strnicmp(n, "GRAS", 4) && _strnicmp(n, "HWY", 3) && _strnicmp(n, "SIGN", 4) && _strnicmp(n, "WTR", 3)) C3_Obst(c, pp, gx, g_c3Pic.hw); } }
 static int C3_PoleOffBeach(C3Course *c, RxAssets *ra, int k, int h, const RoadSection *s, double o, int t, double *gx)   /* a power pole on a beach side (sand or surf): to the
                                                                             other side of the road, as far out (user 2026-12-16 "if there are any power lines over beaches can you move them to the
                                                                             opposite side of the road"): 1 moved (mirror its picture), else 0 - not where both sides are beach; RR_OLDBEACHPOLES=1 as before */
@@ -4315,8 +4351,9 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
 #define C3_BEACHTREE(gx, t) ((C3_IsTree(ra, t) || !strncmp(ra->tex[t].name, "TRE", 3) || (ra->tex[t].name[0] == 'T' && ra->tex[t].name[1] == 'R' && ra->tex[t].name[2] >= '0' && ra->tex[t].name[2] <= '9')) && (s->kind == SEC_WALL_SPLIT || (bt[0] && (gx) < s->edgeL + o) || (bt[1] && (gx) > s->edgeR + o)))   /* (and no tree in a tunnel - Pacific Highway's made longer, 2026-12-06) */
 #define C3_INBLDG(gx) ((fb[0] && (gx) < fx[0]) || (fb[1] && (gx) > fx[1]) || (hw[0] && (gx) < s->edgeL + o) || (hw[1] && (gx) > s->edgeR + o) || (fi == 1 && (gx) > fm) || (fi == 0 && (gx) < fm))
     for (i = 0; i < s->spriteN && i < 2; i++)   /* the section's own sprites (rr_MixChannelRefresh, kind 1): texel = 8 / 4 units */
-        if ((t = RX_NarrTex(ra, k, h, s->sprite[i].code, 4, 1, &ax, &ay)) >= 0 && !C3_INBLDG(C3_SpriteX(s, s->sprite[i].x) + o) && !C3_BEACHTREE(C3_SpriteX(s, s->sprite[i].x) + o, t))
+        if ((t = RX_NarrTex(ra, k, h, s->sprite[i].code, 4, 1, &ax, &ay)) >= 0 && !C3_INBLDG(C3_SpriteX(s, s->sprite[i].x) + o) && !C3_BEACHTREE(C3_SpriteX(s, s->sprite[i].x) + o, t) && !C3_StaleForkSign(c, ra, k, t))
             { double gx = C3_SpriteX(s, s->sprite[i].x) + o, gh, px, hp; int mv = C3_PoleOffBeach(c, ra, k, h, s, o, t, &gx);   /* (a power pole off a beach) */
+              gx = C3_OffRoad(s, o, gx, &ra->tex[t], ax, ay, 2.0f, (s->sprite[i].flags & 1) ^ mv);   /* (a big one off the road's edge) */
               gh = C3_GroundAt(c, k, h, gx); gx = C3_OffFace(c, k, h, gx, &gh); if (!mv && gh < s->sprite[i].h && !C3_HighTree(ra, t, gh, s->sprite[i].h)) gh = s->sprite[i].h;
               { const char *e = getenv("RR_SPRLOG"); if (e && t < ra->ntex && (*e == '*' || !_strnicmp(ra->tex[t].name, e, strlen(e)))) LOG("world3d: sprite %s piece %d%c x %d code %02x", ra->tex[t].name, k, h ? 'B' : 'A', s->sprite[i].x, s->sprite[i].code); }   /* (test switch RR_SPRLOG=<name prefix>) */
               double cx; int pit = C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, s->sprite[i].x, &px, &hp, &gh, &cx); if (pit) { gx = px + o; C3_TreePit(c, k + 0.5, gx, hp, gh); C3_Leaves(c, k + 0.5, gx, hp, gh, cx + o, C3_LeafColour(ra, t)); }
@@ -4331,6 +4368,8 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
             !(C3_IsCross(c, k, h) && (strstr(ra->tex[t].name, "LMP") || strstr(ra->tex[t].name, "LAMP"))))   /* no lamp posts standing in a cross street (City piece 84: PRKGLMP2) */
         for (i = 0; i < s->rowN && i < 8; i++)
             { double gx = C3_SpriteX(s, s->rowX[i]) + o, gh, g0 = s->rowH[i] > 0x3e6 ? 0 : s->rowH[i], px, hp; int mv = C3_PoleOffBeach(c, ra, k, h, s, o, t, &gx);   /* (a power pole off a beach) */
+              if (C3_StaleForkSign(c, ra, k, t)) continue;
+              gx = C3_OffRoad(s, o, gx, &ra->tex[t], ax, ay, s->rowScale * 0.25f, (s->rowFlags & 1) ^ mv);   /* (a big one off the road's edge) */
               gh = C3_GroundAt(c, k, h, gx); gx = C3_OffFace(c, k, h, gx, &gh); if (!mv && gh < g0 && !C3_HighTree(ra, t, gh, g0)) gh = g0;
               double pp = k + 0.5, cx; int pit = 0;
               if (C3_INBLDG(gx) || C3_BEACHTREE(gx, t)) continue;

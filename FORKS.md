@@ -62,6 +62,10 @@ Each row: what it looks like / what caused it before / where to look.
 13. **Inner side wrong** (lawn instead of pavement on a street fork, snow bank on the inner side,
     footpath / kerb on a merging side). Look: CE_FORKCITY, C3_InnerClamp.
 14. **Sky / far land wrong on B** (sky follows A's heading). Before: PCH fork 2 (9ef8c72).
+23. **A removed fork's scenery left behind** (junction signs with no fork, a barn / tower on the verge of
+    the road left wide where B split off). Before: Napa 2917 note (2026-12-16, fork 2 dropped by
+    CE_TFDROP). Look: course3d.h C3_StaleForkSign (HWYJN* with no layout-2 piece within 150),
+    C3_OffRoad (big pictures 80 off the road's edge). RR_OLDOFFROAD=1 shows the old placing.
 
 ### Traffic, riders, objects
 15. **Cars or riders jumping across the road** ("zoom from left to right") or driving on the wrong

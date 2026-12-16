@@ -98,9 +98,28 @@ static int AiEdgeScale(void)
     return sc; }
 static const int flat[5] = { 3, 6, 9, 12, 15 }, catchup[5] = { 10, 16, 22, 28, 35 };
 int rr_LevelEdgePct(int lv) { return flat[lv < 0 ? 0 : lv > 4 ? 4 : lv]; }   /* (the flat part, level 0..4: the track page's level panel - ui\menu_screen.c LevelModsDraw) */
+/* the police at levels 4 and 5 (user, 2026-12-16 "at level 4 and 5 can you make the cops faster to keep up with the player"): the police rider's engine force and
+   target speed up by level 4 / 5: flat +15 / +25 %, and behind the player a catch-up growing from 0 at 4 pieces to +20 / +30 % at 64 pieces back; levels 1..3 as
+   the original.  RR_COPEDGE=0 off, RR_COPEDGE=<n> n % of it (100 = as listed) */
+static int CopEdgePct(int r)
+{   static int sc = -1; int lv, gap, pct; static const int cflat[5] = { 0, 0, 0, 15, 25 }, ccatch[5] = { 0, 0, 0, 20, 30 };
+    if (sc < 0) { char e[8]; int i; sc = 100; if (GetEnvironmentVariableA("RR_COPEDGE", e, sizeof e) > 0) { sc = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) sc = sc * 10 + (e[i] - '0'); } }
+    if (r == 0 || g_playerRider == 0) return 0;
+    lv = rec_playerRecord.g_playerLevel; lv = lv < 0 ? 0 : lv > 4 ? 4 : lv;
+    pct = cflat[lv];
+    gap = (I32(g_playerRider, 0x1c) - I32(r, 0x1c)) >> 8;            /* pieces behind the player */
+    if (pct && gap > 4) pct += ccatch[lv] * (gap >= 64 ? 60 : gap - 4) / 60;
+    {   static int lg = -1; static unsigned last; unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime);   /* (test switch RR_COPLOG=1: every 3 s the police rider's speed against the player's) */
+        if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_COPLOG", e, sizeof e) > 0; }
+        if (lg && t / 90 != last) { char b[128]; static void (__stdcall *dl)(const char *); last = t / 90;
+            if (!dl) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; }
+            wsprintfA(b, "copedge t=%u lv=%d police speed %d player %d, %d pieces behind, edge %d%%", t, lv + 1, I32(r, 0xec), I32(g_playerRider, 0xec), gap, pct * sc / 100); if (dl) dl(b); } }
+    return pct * sc / 100;
+}
 int rr_AiEdgePct(int r)
 {
     int i, lv, gap, pct, sc = AiEdgeScale();
+    if (r != 0 && r != g_playerRider && is_chaser(r)) return CopEdgePct(r);   /* (the police: above) */
     if (sc == 0 || r == 0 || g_playerRider == 0 || r == g_playerRider || is_chaser(r)) return 0;
     for (i = 1; i < rr_slots - 1; i++) if (RrRiders()[i] == r) break;
     if (i >= rr_slots - 1) return 0;                                   /* not a computer rider (traffic, the police) */
