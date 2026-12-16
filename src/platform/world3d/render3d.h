@@ -680,7 +680,13 @@ static void R3_DrawWorld(R3 *r, const R3Frame *f, const D3D11_VIEWPORT *vpt, int
 {
     int k; static const int order[3] = { 0, 2, 1 };
     for (k = 0; k < 3; k++) { int pass = order[k];
-        if (pass == 2) { D3D11_VIEWPORT bv = *vpt; bv.MinDepth = 0.0f; bv.MaxDepth = 1e-6f; ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &bv); }   /* (reversed depth: the far end; behind all the world) */
+        if (pass == 2) {   /* (reversed depth: a skirt drawn as if twice as far as it is - behind the world round it, so a skirt's flat sheet does not cut through other parts of a
+                              winding course, yet a near hill still hides the course far behind it: it was squeezed to the far end, behind everything, and the road 100
+                              pieces on showed through the hill 40 pieces off - user note 2026-12-16 Napa 5149 "why can i see road behind it?".  RR_OLDSKIRTDEPTH=1 as
+                              before; test switch RR_SKIRTPUSH=<0..1>: the depth scale, 0.5 = twice as far) */
+            static float sc = -1; D3D11_VIEWPORT bv = *vpt;
+            if (sc < 0) { const char *e = getenv("RR_SKIRTPUSH"); sc = getenv("RR_OLDSKIRTDEPTH") ? 1e-6f : e ? (float)atof(e) : 0.5f; if (sc < 1e-6f) sc = 1e-6f; if (sc > 1) sc = 1; }
+            bv.MinDepth = 0.0f; bv.MaxDepth = sc; ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &bv); }
         if (r->vbStatic && f->nStatic) R3_DrawPass(r, r->vbStatic, f->staticBatches, f->nStatic, pass);
         if (r->vbLive && f->nLive) R3_DrawPass(r, r->vbLive, f->liveBatches, f->nLive, pass);
         if (pass == 2) ID3D11DeviceContext_RSSetViewports(r->ctx, 1, vpt);
