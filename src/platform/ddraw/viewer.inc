@@ -66,10 +66,40 @@ static void ViewerEdits(void)
         any++; }
     if (refr) { C3_Frames(&g_w3c); C3_FramesB(&g_w3c); }
     if (any) { g_w3lo = -1; LOG("viewer: %d piece(s) changed by the editor%s", any, refr ? " (frames again)" : ""); } }
-/* over the 3D picture: a frame round each chosen piece (its start and end lines, both sides; the focus orange) and the piece numbers along the road */
+/* the editor's overlay memory (viewer_api.h RrvOverlay): its grid, vertices, labels ... as 2D primitives in its panel's pixels */
+static RrvOverlay *ViewerOv(void)
+{   static RrvOverlay *ov; static DWORD tried;
+    if (!ov && GetTickCount() - tried > 1000) { char nm[80]; HANDLE m; tried = GetTickCount();
+        _snprintf(nm, sizeof nm - 1, "%sO", getenv("RR_VIEWER")); nm[sizeof nm - 1] = 0;
+        if ((m = OpenFileMappingA(FILE_MAP_READ, FALSE, nm)) != NULL) ov = (RrvOverlay *)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0); }
+    return ov; }
+static void ViewerOvDraw(const RrvOverlay *ov)   /* its last list, scaled from the panel's pixels into the rect the picture is drawn in */
+{   static RrvPrim p[RRV_OVMAX]; int b = ov->cur & 1, n = ov->buf[b].n, w = ov->buf[b].w, h = ov->buf[b].h, i; float sx, sy, ox, oy;
+    if (n <= 0 || w <= 0 || h <= 0) return; if (n > RRV_OVMAX) n = RRV_OVMAX;
+    memcpy(p, ov->buf[b].p, sizeof(RrvPrim) * n);   /* (a copy: the editor writes the other buffer meanwhile) */
+    if (ov->buf[b].pw > 1 && ov->buf[b].ph > 1) { sx = g_vwRect.w / ov->buf[b].pw; sy = g_vwRect.h / ov->buf[b].ph; ox = g_vwRect.x - ov->buf[b].px * sx; oy = g_vwRect.y - ov->buf[b].py * sy; }   /* (its picture rect onto ours) */
+    else { sx = g_vwRect.w / w; sy = g_vwRect.h / h; ox = g_vwRect.x; oy = g_vwRect.y; }
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    for (i = 0; i < n; i++) { const RrvPrim *q = &p[i]; const unsigned char *c = (const unsigned char *)&q->col[0];
+        float x0 = ox + q->x[0] * sx, y0 = oy + q->y[0] * sy;
+        if (q->type != RRVP_TRI) SDL_SetRenderDrawColor(g_ren, c[0], c[1], c[2], c[3]);
+        if (q->type == RRVP_LINE) SDL_RenderLine(g_ren, x0, y0, ox + q->x[1] * sx, oy + q->y[1] * sy);
+        else if (q->type == RRVP_FILL || q->type == RRVP_RECT) { SDL_FRect r; r.x = x0; r.y = y0; r.w = q->x[1] * sx; r.h = q->y[1] * sy; if (q->type == RRVP_FILL) SDL_RenderFillRect(g_ren, &r); else SDL_RenderRect(g_ren, &r); }
+        else if (q->type == RRVP_TEXT) { char t[sizeof q->text + 1]; memcpy(t, q->text, sizeof q->text); t[sizeof q->text] = 0; SDL_RenderDebugText(g_ren, x0, y0, t); }
+        else if (q->type == RRVP_TRI) { SDL_Vertex v[3]; int j; for (j = 0; j < 3; j++) { const unsigned char *cj = (const unsigned char *)&q->col[j];
+                v[j].position.x = ox + q->x[j] * sx; v[j].position.y = oy + q->y[j] * sy; v[j].color.r = cj[0] / 255.0f; v[j].color.g = cj[1] / 255.0f; v[j].color.b = cj[2] / 255.0f; v[j].color.a = cj[3] / 255.0f;
+                v[j].tex_coord.x = v[j].tex_coord.y = 0; }
+            SDL_RenderGeometry(g_ren, NULL, v, 3, NULL, 0); } } }
+/* over the 3D picture: a frame round each chosen piece (its start and end lines, both sides; the focus orange) and the piece numbers along the road -
+   or, once the editor sends its overlay (RrvOverlay), the frames and the editor's list (its numbers, grid, fields ...) */
 static void ViewerOverlay(void)
-{   static SDL_FRect used[600]; int nu = 0, d, lo, hi, k0;
+{   static SDL_FRect used[600]; int nu = 0, d, lo, hi, k0; const RrvOverlay *ov;
     if (!g_vwHaveVp || g_w3c.n < 2) return;
+    {   float x0, y0, x1, y1; int ww = 0, wh = 0;   /* where the picture is in this window (= the editor's panel), for the editor's camera / picking / overlay */
+        if (g_win && SDL_GetWindowSize(g_win, &ww, &wh) && ww > 0 && wh > 0 && SDL_RenderCoordinatesToWindow(g_ren, g_vwRect.x, g_vwRect.y, &x0, &y0)
+            && SDL_RenderCoordinatesToWindow(g_ren, g_vwRect.x + g_vwRect.w, g_vwRect.y + g_vwRect.h, &x1, &y1)) {
+            g_vw->picX = x0 / ww; g_vw->picY = y0 / wh; g_vw->picW = (x1 - x0) / ww; g_vw->picH = (y1 - y0) / wh; } }
+    if ((ov = ViewerOv()) != NULL && !ov->seq) ov = NULL;
     lo = g_vw->selLo; hi = g_vw->selHi; k0 = (int)ViewerPiece();
     SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
     if (lo >= 0) { int k; for (k = lo < k0 - 300 ? k0 - 300 : lo; k <= hi && k <= k0 + 600 && k + 1 < g_w3c.n; k++) {
@@ -85,6 +115,7 @@ static void ViewerOverlay(void)
             x[4] = x[0]; y[4] = y[0];
             if (k == g_vw->focus) SDL_SetRenderDrawColor(g_ren, 255, 110, 30, 255); else SDL_SetRenderDrawColor(g_ren, 255, 220, 40, 255);
             for (j = 0; j < 4; j++) { SDL_RenderLine(g_ren, x[j], y[j], x[j + 1], y[j + 1]); SDL_RenderLine(g_ren, x[j], y[j] + 1, x[j + 1], y[j + 1] + 1); } } } }
+    if (ov) { ViewerOvDraw(ov); return; }   /* (the editor draws the rest) */
     {   const C3Frame *F = g_vw->half && g_w3c.frameB ? g_w3c.frameB : g_w3c.frame;
         if (g_vw->paint) CM_Grid(g_ren, &g_w3c, F, k0 - 60, k0 + 160, ViewerProject, ViewerEdSec, g_vw->paintOff, g_vw->paintSize, g_vw->paintStep, g_vw->paintValue);
         if (g_vw->marks && g_vw->focus >= 0 && g_vw->focus + 1 < g_w3c.n) CM_Marks(g_ren, &g_w3c, F, ViewerSec(g_vw->focus), g_vw->focus, ViewerProject); }

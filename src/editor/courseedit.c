@@ -6,17 +6,18 @@
  * shown; user, 2026-11-16: "revert the behaviour back to the original design. just do one road per track").  It opens the track's level 5 extract
  * (world3d\t<track>_l5.rrx: the whole road with its forks, as a race has it; made with the game's own extractor, the original
  * course, when it is not there yet), lays an edited course over it (mods\courses\t<track>.rrc, road\course_edit.h) and saves edits there: the
- * game puts them into the road as it generates it (road\course_edit.c), so riders, traffic, Pseudo 3D and True 3D all race the edited course.
+ * game puts them into the road as it generates it (road\course_edit.c), so riders and traffic race the edited course.
  * The course keeps the original's length and its split roads where they are; every field of every piece is editable.
  *
  * Window: the pieces (left; several can be chosen), their fields (right: value, original, what it shows), the plan and the height profile (bottom:
  * click to choose a piece), the course in 3D as True 3D draws it (middle: drag to look round, wheel = distance, click = choose).  A field: double-click
  * it for a picker (thumbnails, the kinds, the flag bits, a slider), Enter to type a value, "+=n" to add n, or "a..b" to ramp from a to b over the chosen
- * pieces.  "Game renderer" (F6 = again with the edits as they are now): the game itself draws the course in the 3D panel - the race started with the
- * edits, saved or not (RR_COURSEEDITFILE), held still, with the editor's camera (src\platform\viewer_api.h).  Ctrl+Z / Ctrl+Y undo / redo, Ctrl+S save, Ctrl+C / Ctrl+V a piece's
+ * pieces.  The 3D panel is True 3D only (the editor's own flat view is gone - user, 2026-12-17): the game itself draws the course there - the race
+ * started with the edits, saved or not (RR_COURSEEDITFILE), held still, with the editor's camera, the editor's grid / labels / vertices drawn over it
+ * (src\platform\viewer_api.h); Reload game (F6) starts it again with the edits as they are now.  Ctrl+Z / Ctrl+Y undo / redo, Ctrl+S save, Ctrl+C / Ctrl+V a piece's
  * sections onto the chosen pieces, F5 test drive (the game straight into a race on the saved course).
  *
- *   CourseEdit.exe [-data <the game's data folder>] [-game <OpenRash.exe>] [-track 1..5] [-level 1..5] [-piece <n>]   (tests: [-pick <field>] [-gamerenderer 1] [-testclick x y])
+ *   CourseEdit.exe [-data <the game's data folder>] [-game <OpenRash.exe>] [-track 1..5] [-level 1..5] [-piece <n>]   (tests: [-pick <field>] [-gamerenderer 0: no game - the automation hooks' default] [-testclick x y])
  */
 #define WIN32_LEAN_AND_MEAN
 #define CINTERFACE
@@ -33,12 +34,35 @@
 static FILE *g_log;
 #define LOG(...) do { if (g_log) { fprintf(g_log, __VA_ARGS__); fputc(10, g_log); fflush(g_log); } } while (0)
 static int g_pfOn = -1; static double g_pfGpu[3]; static int g_pfGpuN;   /* (render3d.h's GPU timer: off) */
+#include "../platform/viewer_api.h"
+/* the overlay over the game's picture (viewer_api.h RrvOverlay): while g_ovRec is on, the 3D view's drawing calls below (and course_marks.h's) are kept
+   as 2D primitives in g_ovP instead of drawn - the game draws them over its True 3D picture.  Off: SDL as usual (the panel before the game is up) */
+static RrvPrim *g_ovP; static int g_ovN, g_ovRec; static unsigned g_ovCol = 0xffffffffu;
+static RrvPrim *OvAdd(int type) { RrvPrim *p; if (!g_ovP || g_ovN >= RRV_OVMAX) return NULL; p = &g_ovP[g_ovN++]; memset(p, 0, sizeof *p); p->type = type; p->col[0] = g_ovCol; return p; }
+static bool OvColor(SDL_Renderer *r, Uint8 R, Uint8 G, Uint8 B, Uint8 A) { g_ovCol = (unsigned)R | (unsigned)G << 8 | (unsigned)B << 16 | (unsigned)A << 24; return (SDL_SetRenderDrawColor)(r, R, G, B, A); }
+static bool OvLine(SDL_Renderer *r, float x0, float y0, float x1, float y1)
+{   RrvPrim *p; if (!g_ovRec) return (SDL_RenderLine)(r, x0, y0, x1, y1); if ((p = OvAdd(RRVP_LINE)) != NULL) { p->x[0] = x0; p->y[0] = y0; p->x[1] = x1; p->y[1] = y1; } return true; }
+static bool OvBox(SDL_Renderer *r, const SDL_FRect *q, int fill)
+{   RrvPrim *p; if (!g_ovRec) return fill ? (SDL_RenderFillRect)(r, q) : (SDL_RenderRect)(r, q); if (q && (p = OvAdd(fill ? RRVP_FILL : RRVP_RECT)) != NULL) { p->x[0] = q->x; p->y[0] = q->y; p->x[1] = q->w; p->y[1] = q->h; } return true; }
+static bool OvText(SDL_Renderer *r, float x, float y, const char *s)
+{   RrvPrim *p; if (!g_ovRec) return (SDL_RenderDebugText)(r, x, y, s); if ((p = OvAdd(RRVP_TEXT)) != NULL) { p->x[0] = x; p->y[0] = y; strncpy(p->text, s, sizeof p->text); } return true; }
+static bool OvGeom(SDL_Renderer *r, SDL_Texture *t, const SDL_Vertex *v, int nv, const int *idx, int ni)
+{   int i, j; if (!g_ovRec) return (SDL_RenderGeometry)(r, t, v, nv, idx, ni);
+    for (i = 0; i + 2 < (idx ? ni : nv); i += 3) { RrvPrim *p = OvAdd(RRVP_TRI); if (!p) break;
+        for (j = 0; j < 3; j++) { const SDL_Vertex *q = &v[idx ? idx[i + j] : i + j]; p->x[j] = q->position.x; p->y[j] = q->position.y;
+            p->col[j] = (unsigned)(q->color.r * 255.0f + 0.5f) | (unsigned)(q->color.g * 255.0f + 0.5f) << 8 | (unsigned)(q->color.b * 255.0f + 0.5f) << 16 | (unsigned)(q->color.a * 255.0f + 0.5f) << 24; } }
+    return true; }
+#define SDL_SetRenderDrawColor(r, R, G, B, A) OvColor(r, R, G, B, A)
+#define SDL_RenderLine(r, x0, y0, x1, y1) OvLine(r, x0, y0, x1, y1)
+#define SDL_RenderFillRect(r, q) OvBox(r, q, 1)
+#define SDL_RenderRect(r, q) OvBox(r, q, 0)
+#define SDL_RenderDebugText(r, x, y, s) OvText(r, x, y, s)
+#define SDL_RenderGeometry(r, t, v, nv, idx, ni) OvGeom(r, t, v, nv, idx, ni)
 #include "../platform/world3d/course3d.h"
 #include "../platform/world3d/ground_art.h"
 #include "../platform/world3d/render3d.h"
 #include "../platform/world3d/course_marks.h"
 #include "../road/course_edit.h"
-#include "../platform/viewer_api.h"
 
 #define CE_MAXCURVE 51   /* the plan's sharpest turn a piece (RoadSection.curve): the original tracks' sharpest (Pacific Highway 51 = 4.4 degrees; the game takes +-90 - user, 2026-11-19
                             "the corners are too tight" ... "cap it at 4.4 please") */
@@ -65,7 +89,7 @@ static int g_half;                    /* the carriageway edited: 0 = A, 1 = B (s
 static int g_pvSel = -1, g_pvSelH;    /* the plan's chosen point (its piece; -1 none), on A / B (g_pvSelH) */
 typedef struct PlanMove { int k, half, kp, kn; double tx, tz; } PlanMove;   /* a point dragged, not applied yet: point k (on A / B) to tx, tz, between the points kp, kn */
 static PlanMove *g_mv; static int g_nmv, g_mvN;   /* the moves waiting (Enter applies them all), made on a course of g_mvN pieces */
-static C3Course g_gc; static RxAssets g_gra; static int g_haveGame, g_gameView;   /* the course the game built from the edits (the game's renderer shows it; G marks) */
+static C3Course g_gc; static RxAssets g_gra; static int g_haveGame;   /* the course the game built from the edits (the game's renderer shows it; G marks) */
 static unsigned char *g_gameDiff;   /* per piece: 1 = the game generated it differently from the editor's values (marked "G" in the list) */
 static C3Course *g_vc = &g_c; static RxAssets *g_vra = &g_ra; static int g_vslot;  /* the course the 3D view shows: 0 = the edited pieces, 1 = the game's */
 static void TexReset(int slot);   /* (below) */
@@ -337,13 +361,12 @@ static int OpenCourse(int track, int level)
     return 1; }
 
 /* ---------------------------------------------------------------- windows */
-enum { ID_TRACK = 100, ID_LEVEL, ID_OPEN, ID_SAVE, ID_UNDO, ID_REDO, ID_REVSEL, ID_REVALL, ID_COPY, ID_PASTE, ID_DRIVE, ID_HALF, ID_LIST, ID_PROPS, ID_EDIT, ID_STATUS, ID_GAMEVIEW, ID_P3D, ID_REGEN, ID_TPL, ID_TSAVE, ID_TPASTE, ID_TDEL, ID_PART, ID_PAINT, ID_BRUSH, ID_BVAL, ID_BPICK, ID_MARKS, ID_BIGPLAN, ID_TPICS, ID_TERRAIN, ID_EDITPART, ID_BLOCKS, ID_GRID, ID_STOPPAINT, ID_BFILTER, ID_HRAISE, ID_HLOWER, ID_HLEVEL, ID_HNOTE, ID_HBAR, ID_HSTEP, ID_HFLAT, ID_CLEAR, ID_VTXCHK, ID_TEXTCHK, ID_FPRAISE, ID_WDRAG, ID_NEWTRACK, ID_AIDRIVE, ID_HITBOX, ID_PLANSTART, ID_MAPSET, ID_WSIDE, ID_WAPPLY, ID_WF0 };
+enum { ID_TRACK = 100, ID_LEVEL, ID_OPEN, ID_SAVE, ID_UNDO, ID_REDO, ID_REVSEL, ID_REVALL, ID_COPY, ID_PASTE, ID_DRIVE, ID_HALF, ID_LIST, ID_PROPS, ID_EDIT, ID_STATUS, ID_REGEN, ID_TPL, ID_TSAVE, ID_TPASTE, ID_TDEL, ID_PART, ID_PAINT, ID_BRUSH, ID_BVAL, ID_BPICK, ID_MARKS, ID_BIGPLAN, ID_TPICS, ID_TERRAIN, ID_EDITPART, ID_BLOCKS, ID_GRID, ID_STOPPAINT, ID_BFILTER, ID_HRAISE, ID_HLOWER, ID_HLEVEL, ID_HNOTE, ID_HBAR, ID_HSTEP, ID_HFLAT, ID_CLEAR, ID_VTXCHK, ID_TEXTCHK, ID_FPRAISE, ID_WDRAG, ID_NEWTRACK, ID_AIDRIVE, ID_HITBOX, ID_PLANSTART, ID_MAPSET, ID_WSIDE, ID_WAPPLY, ID_WF0 };
 static HWND g_partWin, g_blocks, g_blkHint, g_partBtn, g_gridChk, g_stopBtn; static int g_grid = 1, g_hx = -1, g_hy = -1;   /* g_grid: the blocks' grid shown (Show grid); g_hx, g_hy: the mouse over the 3D view (window points, -1 away) */   /* the Edit Part window (the fields list), the blocks (right panel) */
 enum { ID_SEGGO = 4001 };
 enum { ID_ERRORS = 4000 };   /* (the Errors box: CourseErrors) */
-static HWND g_main, g_list, g_props, g_plan, g_prof, g_view, g_statusw, g_edit, g_cbTrack, g_cbLevel, g_half2, g_gameChk, g_p3dBtn, g_hitChk; static HFONT g_font; static int g_editRow = -1;
-static void ModeSwitch(int t3d) { SendMessageA(g_p3dBtn, BM_SETCHECK, t3d ? BST_UNCHECKED : BST_CHECKED, 0); SendMessageA(g_gameChk, BM_SETCHECK, t3d ? BST_CHECKED : BST_UNCHECKED, 0); }   /* (the P3D / T3D switch) */
-static SDL_Window *g_sw; static SDL_Renderer *g_ren; static SDL_Texture *g_rt; static int g_rtw, g_rth; static R3 g_r; static int g_r3ok;
+static HWND g_main, g_list, g_props, g_plan, g_prof, g_view, g_statusw, g_edit, g_cbTrack, g_cbLevel, g_half2, g_hitChk; static HFONT g_font; static int g_editRow = -1;
+static SDL_Window *g_sw; static SDL_Renderer *g_ren; static R3 g_r; static int g_r3ok;
 static int *g_gtexs[2]; static RoadPiece g_clip; static int g_haveClip;
 static float g_yaw, g_pitch = 0.18f, g_dist = 2600; static int g_drag, g_dx, g_dy, g_rx, g_ry;
 static double g_camS = -1, g_camU;   /* the point the 3D camera orbits: road position in pieces (fractions too), lateral offset from the road's middle - WASD
@@ -355,7 +378,7 @@ static int g_testBend[3] = { -1, 0, 0 };   /* -testbend <piece> <dx> <dz>: the p
 static int g_testTerr[2] = { -1, 0 };   /* -testterrain <piece> <n>: the Terrain toolbar on n pieces from there - a forest (the first tree, both sides, P0..P2), then band P1 the first picture (tests) */
 static int g_testSel[2] = { -1, -1 };   /* -select <a> <b>: pieces a..b chosen at the start (tests) */
 static int g_startPiece = -1, g_testPaint[4] = { -1, 0, 0, 0 };   /* -testpaint <piece> <side 1|2> <value> <brush 0: side texture>: the brush painted there once the game's renderer shows (tests) */   /* -piece <n>: start on that piece */
-static const char *g_pickArg; static int g_startViewer, g_testClick[2] = { -1, -1 };   /* -testclick x y: a click in the 3D panel once the game's renderer shows (tests) */   /* -gamerenderer 1: start with the game's renderer */   /* -pick "<field name>": open that field's picker at the start */
+static const char *g_pickArg; static int g_startViewer = -1, g_testClick[2] = { -1, -1 };   /* -testclick x y: a click in the 3D panel once the game's renderer shows (tests) */   /* -gamerenderer 0: no game in the 3D panel (default on, off with CE_NOFOCUS) */   /* -pick "<field name>": open that field's picker at the start */
 /* ---------------------------------------------------------------- parts of a piece
    What Paste and the templates carry: the whole piece (everything from the lanes on), or a roadside - the left side, the right side, both sides -
    without the road itself (lanes, curve, hill, kind).  A side: its verge (width, outer edge, kerb height, the banked-verge flag), its roadside textures
@@ -496,11 +519,11 @@ static int CeInTri(double px, double pz, const float *a, const float *b, const f
 {   double d1 = (px - b[0]) * (a[2] - b[2]) - (a[0] - b[0]) * (pz - b[2]), d2 = (px - c[0]) * (b[2] - c[2]) - (b[0] - c[0]) * (pz - c[2]), d3 = (px - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (pz - a[2]);
     return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)); }
 static void CeSkyRoofs(void)
-{   int j, k, side, ed = g_c3Editor, *from; double *over; C3Row *row; unsigned char *rside;
+{   int j, k, side, *from; double *over; C3Row *row; unsigned char *rside;
     if (!g_c.frame || g_c.n < 2) return;
     row = (C3Row *)malloc(sizeof(C3Row) * g_c.n); from = (int *)malloc(sizeof(int) * g_c.n); over = (double *)calloc(g_c.n, sizeof(double)); rside = (unsigned char *)calloc(g_c.n, 1);
     if (!row || !from || !over || !rside) { free(row); free(from); free(over); free(rside); return; }
-    g_c.fr = g_c.frame; g_c3Editor = 0;   /* (the game's shapes, not the editor's flat ones) */
+    g_c.fr = g_c.frame;
     for (j = 0; j < g_c.n; j++) C3_SectionAt(&g_ra, &g_c.piece[j].halfA, j, 0, 0, &row[j]);
     for (j = 0; j + 1 < g_c.n; j++) for (side = 0; side < 2; side++) {
         const RoadSection *s = &g_c.piece[j].halfA; int i = side ? C3_NP - 1 : 0, a = j - C3_SKIRTSEE, b = j + C3_SKIRTSEE; float e0[3], e1[3], f0[3], f1[3]; double u0 = row[j].u[i], sg = side ? 1 : -1, y0, x0, x1, z0, z1, lv, cs, sn;
@@ -526,7 +549,6 @@ static void CeSkyRoofs(void)
             d = fabs((F->x - g_c.frame[j].x) * cs - (F->z - g_c.frame[j].z) * sn - u0); if (d > C3_SKIRTEASE) d = C3_SKIRTEASE;
             y = y0 + (lv - y0) * d / C3_SKIRTEASE - (F->y + CE_EYE);
             if (y >= CE_ROOF && y > over[k]) { over[k] = y; from[k] = j; rside[k] = (unsigned char)side; } } }
-    g_c3Editor = ed;
     for (k = 0; k < g_c.n; ) { int k1, worst;
         if (over[k] <= 0) { k++; continue; }
         for (worst = k1 = k, j = k + 1; j < g_c.n && j - k1 <= 6; j++) if (over[j] > 0) { k1 = j; if (over[j] > over[worst]) worst = j; }
@@ -534,9 +556,8 @@ static void CeSkyRoofs(void)
         k = k1 + 1; }
     free(row); free(from); free(over); free(rside); }
 static void CeSeaWalls(void)
-{   int k, sd, ed = g_c3Editor, first[2] = { -1, -1 }, last[2] = { -1, -1 }, n[2] = { 0, 0 }; double top[2] = { 0, 0 };
+{   int k, sd, first[2] = { -1, -1 }, last[2] = { -1, -1 }, n[2] = { 0, 0 }; double top[2] = { 0, 0 };
     if (!g_c.frame || g_ra.nground <= C3_GCLIFF) return;
-    g_c3Editor = 0;
     for (k = 0; k + 1 < g_c.n; k++) for (sd = 0; sd < 2; sd++) {
         const RoadPiece *p0 = &g_c.piece[k], *p1 = &g_c.piece[k + 1]; int t[C3_NP - 1], tn[C3_NP - 1], o = sd ? C3_NP - 2 : 0, j = sd ? C3_NP - 1 : 0; C3Row a, b; double hh;
         if (p0->layout == 2 && p1->layout != 2 && C3_FitInner(&g_c, k, 0) == sd) continue;
@@ -548,7 +569,7 @@ static void CeSeaWalls(void)
         if (first[sd] >= 0 && k - last[sd] > 6) { CeErrAdd(first[sd], 0, "%5d  wall to the horizon, %s side, %d..%d: %d rock face%s over the water, up to %.0f high", first[sd], sd ? "right" : "left", first[sd], last[sd], n[sd], n[sd] > 1 ? "s" : "", top[sd]); first[sd] = -1; n[sd] = 0; top[sd] = 0; }
         if (first[sd] < 0) first[sd] = k; last[sd] = k; n[sd]++; if (hh > top[sd]) top[sd] = hh; }
     for (sd = 0; sd < 2; sd++) if (first[sd] >= 0) CeErrAdd(first[sd], 0, "%5d  wall to the horizon, %s side, %d..%d: %d rock face%s over the water, up to %.0f high", first[sd], sd ? "right" : "left", first[sd], last[sd], n[sd], n[sd] > 1 ? "s" : "", top[sd]);
-    g_c3Editor = ed; }
+    }
 static void CourseErrors(void)
 {   int ks, ke, f = 0, i; unsigned sig = 2166136261u; char t[64];
     g_nErr = 0;
@@ -748,18 +769,15 @@ static void PaintEnd(void)   /* the stroke: one undo step */
     UndoEnd(u); PropsFill(); Status("Painted %s on %d piece%s (Ctrl+Z: undo the stroke)", g_brush[g_brushI].name, g_stN, g_stN == 1 ? "" : "s"); g_stN = 0; }
 /* ---------------------------------------------------------------- the game's renderer (src\platform\viewer_api.h; the game: the ddraw shim's viewer.inc)
    "Game renderer": the game itself draws the course in the 3D panel - the race started off-screen with the edits, held still, its window put in the
-   panel.  This side writes the camera (the focus piece, the orbit) and the choice; a click is passed on and the game answers with the piece.  The
-   editor's own 3D view is drawn again when it is off.  F6 starts it again with the edits as they are now. */
-static RrViewer *g_vw; static HANDLE g_vwMap, g_vwProc; static int g_vwShown, g_vwPickDone; static DWORD g_vwT0;
+   panel.  This side writes the camera (the focus piece, the orbit) and the choice, and draws over the picture (the overlay memory: Render3D); it
+   works out the same camera (ViewCamera), so a click is picked here - the piece, its cell, the vertex.  The only 3D view (the editor's own flat one is
+   gone: user, 2026-12-17).  F6 starts it again with the edits as they are now. */
+static RrViewer *g_vw; static HANDLE g_vwMap, g_vwOvMap, g_vwProc; static int g_vwShown; static DWORD g_vwT0; static RrvOverlay *g_ov;   /* (g_ov: the overlay memory) */
 static void Pick3D(int x, int y, int extend);
 static int g_lastW;   /* (the last 3D frame's width: below) */
 static int busy3D;   /* Render3D drew something that moves (the game renderer's progress bar): the main loop draws again at once */
-static int g_vwAsked;   /* the click sent to the game not answered yet (its number) */
 static void ViewPick(int x, int y, int extend)   /* a choice by the mouse in the 3D view (window points) */
-{   int ww = 0, wh = 0; SDL_GetWindowSize(g_sw, &ww, &wh);
-    if (g_vwShown && g_vw) { if (g_vwAsked && (extend || g_paint || g_tpaint)) return;   /* (the game still finding the last one: a range waits for its start) */
-        g_vw->clickX = x; g_vw->clickY = y; g_vw->clickW = ww; g_vw->clickH = wh; g_vw->clickShift = extend; g_vwAsked = ++g_vw->clickSeq; }
-    else { float sc = ww > 0 && g_lastW > 0 ? (float)g_lastW / ww : 1.0f; Pick3D((int)(x * sc), (int)(y * sc), extend); } }
+{   int ww = 0, wh = 0; float sc; SDL_GetWindowSize(g_sw, &ww, &wh); sc = ww > 0 && g_lastW > 0 ? (float)g_lastW / ww : 1.0f; Pick3D((int)(x * sc), (int)(y * sc), extend); }
 static void ViewerStop(void)
 {   if (g_vwProc) { if (g_vw) g_vw->quit = 1; if (WaitForSingleObject(g_vwProc, 1500) != WAIT_OBJECT_0) TerminateProcess(g_vwProc, 0); CloseHandle(g_vwProc); g_vwProc = NULL; }
     g_vwShown = 0; if (g_vw) { g_vw->state = 0; g_vw->quit = 0; } }
@@ -791,7 +809,10 @@ static void ViewerStart(void)
     if (!g_vwMap) { sprintf(name, "OpenRashViewer%lu", GetCurrentProcessId()); g_vwMap = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(RrViewer), name);
         if (g_vwMap) g_vw = (RrViewer *)MapViewOfFile(g_vwMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(RrViewer)); }
     if (!g_vw) { Status("Game renderer: no shared memory"); return; }
-    memset(g_vw, 0, sizeof *g_vw); g_vwAsked = 0; g_vw->magic = RRV_MAGIC; g_vw->parent = (unsigned)(UINT_PTR)g_view; g_vw->pickSeq = g_vwPickDone = 0; ViewerSync();
+    memset(g_vw, 0, sizeof *g_vw); g_vw->magic = RRV_MAGIC; g_vw->parent = (unsigned)(UINT_PTR)g_view; ViewerSync();
+    if (!g_vwOvMap) { sprintf(name, "OpenRashViewer%luO", GetCurrentProcessId()); g_vwOvMap = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(RrvOverlay), name);   /* (the overlay memory: */
+        if (g_vwOvMap) g_ov = (RrvOverlay *)MapViewOfFile(g_vwOvMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(RrvOverlay)); }                                                                      /*  Render3D writes it) */
+    if (g_ov) { g_ov->seq = 0; g_ov->cur = 0; g_ov->buf[0].n = g_ov->buf[1].n = 0; }
     for (i = 0; i < g_c.n && !edited; i++) { static const RrcExtra zx; edited = memcmp((unsigned char *)&g_c.piece[i].halfA + RRC_FROM, (unsigned char *)&g_orig[i].halfA + RRC_FROM, RRC_SECSIZE - RRC_FROM) || memcmp((unsigned char *)&g_c.piece[i].halfB + RRC_FROM, (unsigned char *)&g_orig[i].halfB + RRC_FROM, RRC_SECSIZE - RRC_FROM)
         || (g_ra.ext && i < g_ra.next && memcmp(&g_ra.ext[i], &zx, sizeof zx)); }   /* (painted bands only: an edit too) */
     _snprintf(rrc, sizeof rrc - 1, "%s\\world3d\\editor_preview.rrc", g_dataDir); rrc[sizeof rrc - 1] = 0;
@@ -824,25 +845,21 @@ static void ViewerStart(void)
 static void ViewerPoll(void)   /* (the main loop) */
 {   if (!g_vwProc || !g_vw) return;
     ViewerSync();
-    if (WaitForSingleObject(g_vwProc, 0) == WAIT_OBJECT_0) { ViewerStop(); g_meshDirty = 1; Status("Game renderer: the game stopped (see data\\rr_log if RR_LOG is set) - the editor's own 3D view"); ModeSwitch(0); return; }
-    if (g_vw->state == 2) { ViewerStop(); g_meshDirty = 1; Status("Game renderer: the game drew no True 3D world (Direct3D 11 needed)"); ModeSwitch(0); return; }
+    if (WaitForSingleObject(g_vwProc, 0) == WAIT_OBJECT_0) { ViewerStop(); g_meshDirty = 1; Status("True 3D: the game stopped (see data\\rr_log if RR_LOG is set) - Reload game (F6) starts it again"); return; }
+    if (g_vw->state == 2) { ViewerStop(); g_meshDirty = 1; Status("True 3D: the game drew no 3D world (Direct3D 11 needed)"); return; }
     if (g_vw->state == 1 && !g_vwShown) { char rrx[MAX_PATH]; g_vwShown = 1;
         _snprintf(rrx, sizeof rrx - 1, "%s\\%s", g_dataDir, g_vw->course); rrx[sizeof rrx - 1] = 0;
         LOG("game renderer up after %lu ms: %s", GetTickCount() - g_vwT0, rrx);
         GameCourseLoad(g_vw->course[0] && g_vw->course[1] == ':' ? g_vw->course : rrx); }
-    if (g_vwShown && g_testClick[0] >= 0 && GetTickCount() - g_vwT0 > 9000) { RECT r; GetClientRect(g_view, &r);
-        g_vw->clickX = g_testClick[0]; g_vw->clickY = g_testClick[1]; g_vw->clickW = r.right; g_vw->clickH = r.bottom; g_vw->clickShift = 0; g_vw->clickSeq++; g_testClick[0] = -1; LOG("test click sent"); }
+    if (g_vwShown && g_testClick[0] >= 0 && GetTickCount() - g_vwT0 > 9000) { ViewPick(g_testClick[0], g_testClick[1], 0); g_testClick[0] = -1;   /* (picked here, as a click) */
+        LOG("test click: piece %d (%s)", g_focus, g_partName[g_part & 3]); }
     if (g_vwShown && g_testPaint[0] >= 0 && GetTickCount() - g_vwT0 > 9000) { char t[16]; int k;
         g_brushI = g_testPaint[3] & 7; if (g_brushI >= NBRUSH) g_brushI = 0;
         sprintf(t, "%d", g_testPaint[2]); SetWindowTextA(g_brushVal, t); PaintBegin(); for (k = g_testPaint[0]; k < g_testPaint[0] + 6; k++) PaintAt(k, g_testPaint[1]); PaintEnd();
         if (!IsWindowVisible(g_paintBar)) PaintBarToggle();   /* (paint mode on: the grid seen) */
         LOG("test paint: pieces %d..%d side %d = %d", g_testPaint[0], g_testPaint[0] + 5, g_testPaint[1], g_testPaint[2]); g_testPaint[0] = -1; }
     if (g_vwShown) ViewerEditsSend();
-    if (g_vw->pickSeq != g_vwPickDone && g_vw->pickSeq == g_vwAsked) g_vwAsked = 0;
-    if (g_vw->pickSeq != g_vwPickDone) { LOG("game renderer: piece %d picked (%s)", g_vw->pickPiece, g_partName[g_vw->pickPart & 3]); g_vwPickDone = g_vw->pickSeq;
-        if (g_vw->pickPiece >= 0) { if (g_tpaint) { int own = !g_tsOn; if (own) TerrBegin(); TerrPaintAt(g_vw->pickPiece, g_vw->pickPart, -1); if (own) TerrEnd(); } else if (g_paint) PaintAt(g_vw->pickPiece, g_vw->pickPart);   /* (the game's
-                                                                                                    view tells the side, not the band: the band chosen on the toolbar) */
-            else { if (!g_vw->pickShift) PartSet(g_vw->pickPart); g_keepCam = 1; SelectPiece(g_vw->pickPiece, g_vw->pickShift); g_keepCam = 0; } } } }
+}
 /* ---------------------------------------------------------------- templates
    A run of pieces kept under a name (<data>\mods\templates\<name>.rrt) and laid onto a course again: Save chosen as template (the chosen pieces in
    order, the name typed in the Templates box), Paste template (Ctrl+T) - from the first chosen piece on, for the template's length, or repeated over
@@ -907,7 +924,6 @@ static void TplPaste(void)
 #define TPL_SW 448   /* (a template's strip as saved) */
 #define TPL_SH 112
 static HWND g_tplBar, g_tplList; static HIMAGELIST g_tplImg; static int g_tplSync;
-static void BuildMesh(int k);
 static void TplShot(const char *name)   /* the copied pieces alone, as a strip (<name>.bmp, TPL_SW x TPL_SH): the road across the middle, the left side above, the right side below (unfolded) */
 {   int k0, k1, lo, hi, i, nb, nr = 0, W = TPL_SW, H = TPL_SH; static C3Batch cb[4096]; static R3Batch rb[4096]; SDL_Texture *tt; ID3D11Texture2D *t; R3Frame f;
     float view[16], proj[16], eye[3], fwd[3] = { 0, -1, 0 }, up[3], at[3]; double hd, mid, len, vcov, fy; char path[MAX_PATH]; SDL_Surface *sf; const C3Frame *F;
@@ -2178,11 +2194,10 @@ static int GpuTex(int t)   /* the renderer's texture of the view course's textur
     return c[t]; }
 static void TexReset(int slot)   /* (a course opened / generated again: its textures made again; the renderer's old ones stay - few) */
 {   int i; if (g_gtexs[slot]) for (i = 0; i < 8192; i++) g_gtexs[slot][i] = -2; }
-static R3Batch g_rb[4096]; static int g_nrb;
-static float g_lastVp[16]; static int g_lastW, g_lastH, g_lastOk;   /* the last 3D frame's view-projection (picking, labels) */
+static float g_lastVp[16], g_picX, g_picY, g_picW = 1, g_picH = 1; static int g_lastW, g_lastH, g_lastOk;   /* (g_pic*: the game's picture in the panel, its pixels - Render3D) */   /* the last 3D frame's view-projection (picking, labels) */
 static int Project(const float *pt, float *sx, float *sy)   /* world -> 3D view pixels; 0 = behind the eye */
 {   const float *m = g_lastVp; float X = pt[0] * m[0] + pt[1] * m[4] + pt[2] * m[8] + m[12], Y = pt[0] * m[1] + pt[1] * m[5] + pt[2] * m[9] + m[13], W = pt[0] * m[3] + pt[1] * m[7] + pt[2] * m[11] + m[15];
-    if (W < 1) return 0; *sx = (X / W + 1) * 0.5f * g_lastW; *sy = (1 - Y / W) * 0.5f * g_lastH; return 1; }
+    if (W < 1) return 0; *sx = g_picX + (X / W + 1) * 0.5f * g_picW; *sy = g_picY + (1 - Y / W) * 0.5f * g_picH; return 1; }
 static const RoadSection *ViewSec(int k) { const RoadPiece *p = &g_vc->piece[k]; return g_half && p->layout == 2 ? &p->halfB : &p->halfA; }   /* (the view course's section of the half being edited) */
 static int IsSelK(int k) { int i; for (i = 0; i < g_nsel; i++) if (g_sel[i] == k) return 1; return 0; }
 static int IsSel(int k) { int a = 0, b = g_nsel - 1; while (a <= b) { int m = (a + b) / 2; if (g_sel[m] == k) return 1; if (g_sel[m] < k) a = m + 1; else b = m - 1; } return 0; }
@@ -2343,21 +2358,6 @@ static void GridCell(const C3Frame *F, int k, const double *u, const double *h, 
     if (hot) for (j = 0; j < 4; j++) SDL_RenderLine(g_ren, x[j] + 1, y[j] + 1, x[(j + 1) & 3] + 1, y[(j + 1) & 3] + 1); }   /* (bold) */
 static int g_gridHk = -1, g_gridHp, g_gridHc;   /* the cell under the mouse (CellPickAt), found once per frame */
 static int LanePickAt(int k, int x, int y);   /* (below) */
-static void FpMarks(const C3Frame *F, int kc)   /* P3D (flat): each footpath's height on every piece near the view - a step (raised, amber) or a flat bar (flush, cyan) on the
-                                                  footpath, as the Footpaths list's thumbnails (ThumbFp) */
-{   static SDL_FRect used[600]; int nu = 0, j, sd;
-    for (j = kc - 30 > g_meshLo ? kc - 30 : g_meshLo; j < kc + 100 && j <= g_meshHi && j + 1 < g_vc->n && j < g_ra.next; j++) { const RoadSection *sc = ViewSec(j); int hh = g_half && g_c.piece[j].layout == 2;
-        for (sd = 0; sd < 2; sd++) { float pt[3], sx, sy; int st, u, raised; SDL_FRect r;
-            if (C3_SideKind(&g_ra, sc, j, hh, sd) != SEC_OPEN && !C3_SideWalk(&g_ra, sc, j, hh, sd)) continue;
-            C3_PointF(g_vc, F, j + 0.5, sd ? sc->edgeR + 110 : sc->edgeL - 110, 20, pt); if (!Project(pt, &sx, &sy) || sx < 0 || sy < 24 || sx > g_lastW || sy > g_lastH) continue;
-            r.x = sx - 8; r.y = sy - 6; r.w = 16; r.h = 12;
-            for (u = 0; u < nu; u++) if (r.x < used[u].x + used[u].w + 2 && used[u].x < r.x + r.w + 2 && r.y < used[u].y + used[u].h + 2 && used[u].y < r.y + r.h + 2) break;
-            if (u < nu || nu >= 600) continue; used[nu++] = r;
-            st = (g_ra.ext[j].gutter[hh][sd] >> 2) & 7; raised = st != 4 && st != 5;   /* (5: ASPHALT EDGE - flush too) */
-            SDL_SetRenderDrawColor(g_ren, 20, 20, 20, 200); SDL_RenderFillRect(g_ren, &r);
-            if (raised) { SDL_SetRenderDrawColor(g_ren, 255, 176, 32, 255);
-                for (u = 0; u < 2; u++) { SDL_RenderLine(g_ren, r.x + 2, r.y + 8 + u, r.x + 8, r.y + 8 + u); SDL_RenderLine(g_ren, r.x + 8 + u, r.y + 3, r.x + 8 + u, r.y + 9); SDL_RenderLine(g_ren, r.x + 8, r.y + 3 + u, r.x + 14, r.y + 3 + u); } }
-            else { SDL_SetRenderDrawColor(g_ren, 64, 224, 255, 255); for (u = 0; u < 2; u++) SDL_RenderLine(g_ren, r.x + 2, r.y + 5 + u, r.x + 14, r.y + 5 + u); } } } }
 static void BlockGrid(const C3Frame *F, int kc)
 {   static const unsigned char bc[7][3] = { { 60, 235, 235 }, { 255, 230, 60 }, { 255, 150, 40 }, { 255, 70, 70 }, { 190, 120, 255 }, { 255, 110, 200 }, { 215, 215, 215 } };
     int j, side, c, lo, hi, nl = 0; static struct { float x, y; int d; char t[12]; } lab[400];   /* (the ground cells' texture names, drawn over the grid) */
@@ -2442,72 +2442,48 @@ static void Pick3D(int x, int y, int extend)   /* a click in the 3D view: choose
     if (best < 0) return;
     if (g_paint) { PaintAt(best, part); return; }
     if (!extend) PartSet(part); g_keepCam = 1; SelectPiece(best, extend); g_keepCam = 0; }
-/* the chosen pieces on the road: a frame round each (its start and end lines and both sides; the focus orange, the others yellow), as per-frame geometry */
-static R3Vert *g_band; static R3Batch g_bandB; static int g_nband;
-static void BandBuild(void)
-{   int i, n = 0, cap = 48 * 1200;
-    if (!g_band) g_band = (R3Vert *)malloc(sizeof(R3Vert) * cap);
-    g_nband = 0; if (!g_band) return;
-    return;   /* (not drawn: user, 2026-11-19 "can you get rid of the orange highlight im not sure what this does" - the pieces are still chosen) */
-    for (i = 0; i < g_nsel && n + 24 <= cap; i++) { int k = g_sel[i], j, e; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; double l0, l1, r0, r1;
-        unsigned col = k == g_focus ? 0xff1e6effu : 0xff28dcffu;   /* (R, G, B, A in memory) */
-        if (k < g_meshLo || k > g_meshHi || k + 1 >= g_vc->n) continue;
-      { int rg; for (rg = 0; rg < 2 && n + 24 <= cap; rg++) {   /* the part's frame(s): the whole piece over the road; a side from the road's edge 900 out; both sides two */
-        const RoadSection *sa = &g_vc->piece[k].halfA, *sb = &g_vc->piece[k + 1].halfA;
-        if (g_part == 0) { if (rg) break; l0 = sa->edgeL - 30; r0 = sa->edgeR + 30; l1 = sb->edgeL - 30; r1 = sb->edgeR + 30; }
-        else if (g_part == 1 || (g_part == 3 && rg == 0)) { if (g_part == 1 && rg) break; l0 = sa->edgeL - 900; r0 = sa->edgeL; l1 = sb->edgeL - 900; r1 = sb->edgeL; }
-        else { if (g_part == 2 && rg) break; l0 = sa->edgeR; r0 = sa->edgeR + 900; l1 = sb->edgeR; r1 = sb->edgeR + 900; }
-        for (e = 0; e < 4; e++) { float q[4][3]; double t0 = k, t1 = k + 1;   /* 0 = the start line, 1 = the end line, 2 = the left side, 3 = the right side */
-            if (e == 0) { t1 = k + 0.08; C3_PointF(g_vc, g_vc->frame, t0, l0, 6, q[0]); C3_PointF(g_vc, g_vc->frame, t0, r0, 6, q[1]); C3_PointF(g_vc, g_vc->frame, t1, r0, 6, q[2]); C3_PointF(g_vc, g_vc->frame, t1, l0, 6, q[3]); }
-            else if (e == 1) { t0 = k + 0.92; C3_PointF(g_vc, g_vc->frame, t0, l1, 6, q[0]); C3_PointF(g_vc, g_vc->frame, t0, r1, 6, q[1]); C3_PointF(g_vc, g_vc->frame, t1, r1, 6, q[2]); C3_PointF(g_vc, g_vc->frame, t1, l1, 6, q[3]); }
-            else { double u0 = e == 2 ? l0 : r0 - 50, u1 = e == 2 ? l1 : r1 - 50;
-                C3_PointF(g_vc, g_vc->frame, t0, u0, 6, q[0]); C3_PointF(g_vc, g_vc->frame, t0, u0 + 50, 6, q[1]); C3_PointF(g_vc, g_vc->frame, t1, u1 + 50, 6, q[2]); C3_PointF(g_vc, g_vc->frame, t1, u1, 6, q[3]); }
-            for (j = 0; j < 6; j++) { R3Vert *v = &g_band[n++]; const float *pp = q[o6[j]]; memset(v, 0, sizeof *v); v->x = pp[0]; v->y = pp[1]; v->z = pp[2]; v->rgba = col; v->tex = -1; } } } } }
-    g_nband = n; g_bandB.first = 0; g_bandB.count = n; g_bandB.tex = -1; g_bandB.alpha = 0; }
-static void BuildMesh(int k)
-{   static C3Batch cb[4096]; int nb, i, lo = k - 40, hi = k + CE_RANGE;
-    if (lo < 0) lo = 0; if (hi > g_vc->n - 1) hi = g_vc->n - 1;
-    g_vc->nv = 0; g_vc->skirts = 1; g_vc->skirtEnd = 0; g_vc->fr = g_vc->frame;
-    C3_BuildRange(g_vc, lo, hi, g_vra);
-    nb = C3_Batches(g_vc, cb, 4096); g_nrb = 0;
-    for (i = 0; i < nb; i++) { int t = cb[i].tex, bg = t >= C3_BG - 1; if (bg) t -= C3_BG;
-        g_rb[g_nrb].first = cb[i].first; g_rb[g_nrb].count = cb[i].count; g_rb[g_nrb].tex = GpuTex(t);
-        g_rb[g_nrb].alpha = bg ? 2 : ((t >= 0 && t < g_vra->ntex && g_vra->tex[t].alpha) ? 1 : 0); g_nrb++; }
-    R3_SetLive(&g_r, (const R3Vert *)g_vc->v, g_vc->nv);
-    g_meshLo = lo; g_meshHi = hi; g_meshDirty = 0; }
+/* the 3D view's camera: the game's viewer's own (viewer.inc ViewerCamera) worked out here too, nothing drawn - the picking (PickAt, CellPickAt, VtxPickAt ...)
+   and the overlay (g_ovRec) are in the game's picture's pixels (user, 2026-12-17: the editor's own flat view gone - "i only care about true 3d") */
+static double ViewMidB(double q) { int k = (int)floor(q); const RoadPiece *p; if (k < 0) k = 0; if (k >= g_vc->n) k = g_vc->n - 1; p = &g_vc->piece[k];
+    return p->layout == 2 ? (p->halfB.edgeL + p->halfB.edgeR) * 0.5 : (p->halfA.edgeL + p->halfA.edgeR) * 0.5; }   /* (viewer.inc W3MidB) */
+static void ViewCamera(int w, int h)   /* (w x h: the panel; the picture in it at g_pic*) */
+{   float view[16], proj[16], eye[3], at[3], fwd[3], up[3] = { 0, 1, 0 }, len; double hd, s = g_camS; int k = (int)g_camS; const C3Frame *F = g_half && g_vc->frameB ? g_vc->frameB : g_vc->frame;
+    if (k < 0) k = 0; if (k > g_vc->n - 2) k = g_vc->n - 2; if (s < k) s = k; if (s > k + 1) s = k + 1;
+    C3_PointF(g_vc, F, s, (g_half ? ViewMidB(s) : C3_RoadMid(g_vc, s)) + g_camU, 0, at); at[1] += 150;
+    hd = F[k].heading + (F[k + 1].heading - F[k].heading) * (s - k) + g_yaw;
+    eye[0] = at[0] - (float)(sin(hd) * cos(g_pitch) * g_dist); eye[2] = at[2] - (float)(cos(hd) * cos(g_pitch) * g_dist); eye[1] = at[1] + (float)(sin(g_pitch) * g_dist);
+    fwd[0] = at[0] - eye[0]; fwd[1] = at[1] - eye[1]; fwd[2] = at[2] - eye[2]; len = sqrtf(fwd[0] * fwd[0] + fwd[1] * fwd[1] + fwd[2] * fwd[2]); if (len > 0) { fwd[0] /= len; fwd[1] /= len; fwd[2] /= len; }
+    R3_LookTo(view, eye, fwd, up);
+    R3_Persp(proj, g_picW * 0.5f / 0.62f, g_picW * 0.5f / 0.62f, g_picW * 0.5f, g_picH * 0.5f, (int)g_picW, (int)g_picH, 20.0f, 160000.0f);   /* (viewer.inc ViewerCamera: the picture's shape) */
+    R3_Mul(g_lastVp, view, proj); g_lastW = w; g_lastH = h; g_lastOk = 1;
+    g_meshLo = k - 40 < 0 ? 0 : k - 40; g_meshHi = k + CE_RANGE > g_vc->n - 1 ? g_vc->n - 1 : k + CE_RANGE; }   /* (the pieces picked from / labelled round the camera) */
 static void Render3D(void)
-{   int w = 0, h = 0, k, kc; R3Frame f; float view[16], proj[16], eye[3], at[3], fwd[3], up[3] = { 0, 1, 0 }, len; ID3D11Texture2D *t; double hd;
+{   int w = 0, h = 0, k, kc;
     if (!g_ren) return;
     SDL_GetCurrentRenderOutputSize(g_ren, &w, &h);
-    SDL_SetRenderDrawColor(g_ren, 30, 32, 40, 255); SDL_RenderClear(g_ren);
-    if (!g_open || !g_r3ok || w < 16 || h < 16) { SDL_RenderPresent(g_ren); return; }
-    if (!g_rt || g_rtw != w || g_rth != h) { if (g_rt) SDL_DestroyTexture(g_rt); g_rt = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h); g_rtw = w; g_rth = h; }
-    if (!g_rt) return;
-    {   int want = g_gameView && g_haveGame; if (want != g_vslot) { g_vslot = want; g_vc = want ? &g_gc : &g_c; g_vra = want ? &g_gra : &g_ra; g_meshDirty = 1; } }
+    if (!g_open || w < 16 || h < 16) { SDL_SetRenderDrawColor(g_ren, 30, 32, 40, 255); SDL_RenderClear(g_ren); SDL_RenderPresent(g_ren); return; }
     k = g_focus < g_vc->n ? g_focus : g_vc->n - 1;
     if (g_camS < 0) g_camS = k + 0.5; if (g_camS > g_vc->n - 2) g_camS = g_vc->n - 2; kc = (int)g_camS;   /* (kc: the piece the camera is at) */
-    if (g_meshDirty || kc < g_meshLo + 20 || kc > g_meshHi - 120) BuildMesh(kc);
-    C3_PointF(g_vc, g_vc->frame, g_camS, C3_RoadMid(g_vc, g_camS) + g_camU, 0, at); at[1] += 150;
-    hd = g_vc->frame[kc].heading + (g_vc->frame[kc + 1].heading - g_vc->frame[kc].heading) * (g_camS - kc) + g_yaw;
-    eye[0] = at[0] - (float)(sin(hd) * cos(g_pitch) * g_dist); eye[2] = at[2] - (float)(cos(hd) * cos(g_pitch) * g_dist); eye[1] = at[1] + (float)(sin(g_pitch) * g_dist);
-    fwd[0] = at[0] - eye[0]; fwd[1] = at[1] - eye[1]; fwd[2] = at[2] - eye[2]; len = sqrtf(fwd[0] * fwd[0] + fwd[1] * fwd[1] + fwd[2] * fwd[2]); fwd[0] /= len; fwd[1] /= len; fwd[2] /= len;
-    R3_LookTo(view, eye, fwd, up);
-    R3_Persp(proj, w * 0.5f / 0.62f, w * 0.5f / 0.62f, w * 0.5f, h * 0.5f, w, h, 20.0f, 160000.0f);
-    t = (ID3D11Texture2D *)SDL_GetPointerProperty(SDL_GetTextureProperties(g_rt), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, NULL);
-    if (!t) return;
-    memset(&f, 0, sizeof f);
-    f.target = t; f.w = w; f.h = h; R3_Mul(f.vp, view, proj);
-    f.clear[0] = 0.55f; f.clear[1] = 0.70f; f.clear[2] = 0.92f; f.clear[3] = 1; f.doClear = 1;
-    f.fogColour[0] = 0.62f; f.fogColour[1] = 0.74f; f.fogColour[2] = 0.90f; f.fogColour[3] = 1; f.fogStart = 60000; f.fogScale = 1.0f / 90000; f.fogMax = 0.8f;
-    f.right[0] = fwd[2]; f.right[2] = -fwd[0]; { float l2 = sqrtf(f.right[0] * f.right[0] + f.right[2] * f.right[2]); if (l2 > 0) { f.right[0] /= l2; f.right[2] /= l2; } }
-    f.eye[0] = eye[0]; f.eye[1] = eye[1]; f.eye[2] = eye[2]; f.bias = 400; f.bright = 1; f.useBright = 1; f.crisp = 1;
-    f.sun[0] = -0.4f; f.sun[1] = 0.8f; f.sun[2] = 0.45f; f.sun[3] = 0.6f;
-    f.liveBatches = g_rb; f.nLive = g_nrb;
-    BandBuild(); if (g_nband) { f.dyn = g_band; f.nDyn = g_nband; f.dynBatches = &g_bandB; f.nDynBatches = 1; }
-    memcpy(g_lastVp, f.vp, sizeof g_lastVp); g_lastW = w; g_lastH = h; g_lastOk = 1;
-    SDL_FlushRenderer(g_ren);
-    R3_Render(&g_r, &f);
-    SDL_SetTextureBlendMode(g_rt, SDL_BLENDMODE_NONE); SDL_RenderTexture(g_ren, g_rt, NULL, NULL);
+    if (g_vwShown && g_vw && g_vw->picW > 0.05f && g_vw->picH > 0.05f) { g_picX = g_vw->picX * w; g_picY = g_vw->picY * h; g_picW = g_vw->picW * w; g_picH = g_vw->picH * h; }   /* (the game's picture: bars beside it) */
+    else { g_picX = g_picY = 0; g_picW = (float)w; g_picH = (float)h; }
+    ViewCamera(w, h);
+    if (!g_vwShown || !g_ov) {   /* no picture yet: the game starting (a progress bar - its own loading stages), or not running */
+        SDL_SetRenderDrawColor(g_ren, 30, 32, 40, 255); SDL_RenderClear(g_ren); SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+        if (g_vwProc && g_vw) { float bw = w * 0.6f, bx = (w - bw) * 0.5f, by = h * 0.5f - 10, pc = g_vw->progress / 1000.0f; DWORD el = (GetTickCount() - g_vwT0) / 1000; char t1[200], t2[64];
+            SDL_FRect panel = { bx - 20, by - 46, bw + 40, 98 }, track = { bx, by, bw, 20 }, fill = { bx, by, bw * pc, 20 };
+            if (pc <= 0) { float ph = (float)((GetTickCount() / 8) % (unsigned)(bw > 60 ? bw - 60 : 1)); fill.x = bx + ph; fill.w = 60; }   /* (no stage yet - the game starting: a moving block, so it is seen working) */
+            SDL_SetRenderDrawColor(g_ren, 10, 12, 18, 215); SDL_RenderFillRect(g_ren, &panel);
+            SDL_SetRenderDrawColor(g_ren, 60, 64, 76, 255); SDL_RenderFillRect(g_ren, &track);
+            SDL_SetRenderDrawColor(g_ren, 120, 255, 140, 255); SDL_RenderFillRect(g_ren, &fill);
+            SDL_SetRenderDrawColor(g_ren, 200, 205, 215, 255); SDL_RenderRect(g_ren, &track);
+            _snprintf(t1, sizeof t1 - 1, "TRUE 3D  -  %s", g_vw->stage[0] ? g_vw->stage : "starting the game"); t1[sizeof t1 - 1] = 0;
+            if (pc > 0) sprintf(t2, "%d %%   %lu s", (int)(pc * 100), el); else sprintf(t2, "%lu s", el);
+            SDL_SetRenderDrawColor(g_ren, 255, 255, 255, 255); SDL_RenderDebugText(g_ren, bx, by - 26, t1);
+            SDL_RenderDebugText(g_ren, bx, by + 32, t2); busy3D = 1; }
+        else { SDL_SetRenderDrawColor(g_ren, 255, 255, 255, 255); SDL_RenderDebugText(g_ren, 20, h * 0.5f, "TRUE 3D: the game is not running - Reload game (F6) starts it"); }
+        SDL_RenderPresent(g_ren); return; }
+    {   static DWORD last; DWORD t = GetTickCount(); if (t - last < 12) return; last = t; }   /* (the game draws about 60 a second: no more lists than that - the main loop spins while busy) */
+    g_ovRec = 1; g_ovN = 0; g_ovP = g_ov->buf[(g_ov->cur & 1) ^ 1].p;   /* (from here on everything drawn goes to the game: the overlay over its picture) */
     if (g_showText) {   static SDL_FRect used[1200]; int nu = 0, d; SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);  /* every piece's number on the road (small); out from the focus, a label that would cover a nearer one is left out */
         for (d = 0; d <= g_meshHi - g_meshLo + 1 && nu < 1200; d++) { int s2;
             for (s2 = 0; s2 < (d ? 2 : 1); s2++) { int j = s2 ? kc - d : kc + d, sel, u, hb, split; float pt[3], sx, sy, tw; char lb[24]; SDL_FRect r;
@@ -2536,15 +2512,6 @@ static void Render3D(void)
     {   const C3Frame *F = g_half && g_vc->frameB ? g_vc->frameB : g_vc->frame;   /* the paint grid, the focus piece's fields (course_marks.h - the game renderer draws the same) */
         if (g_paint) { int v = 0, has = BrushValue(&v); const Brush *b = &g_brush[g_brushI]; CM_Grid(g_ren, g_vc, F, kc - 60, kc + 160, Project, ViewSec, has ? b->off : 0, b->size, b->step, v); }
         if (g_showMarks && k + 1 < g_vc->n) CM_Marks(g_ren, g_vc, F, ViewSec(k), k, Project);
-        if (g_showMarks && k + 1 < g_vc->n && g_c3Editor && g_ra.ext && k < g_ra.next) {   /* P3D: its footpath / gutter named on the road edge (flat here, T3D draws them) */
-            int sd, hh = g_half && g_c.piece[k].layout == 2; const RoadSection *sc = ViewSec(k);
-            static const char *const fp[8] = { "raised", "low", "high", "rolled", "flush", "flush, asphalt shoulder", "raised", "raised" }, *const gn[4] = { "standard", "wide", "channel", "standard" };
-            for (sd = 0; sd < 2; sd++) { unsigned char g = g_ra.ext[k].gutter[hh][sd]; int sk = C3_SideKind(&g_ra, sc, k, hh, sd), walk = sk == SEC_OPEN || C3_SideWalk(&g_ra, sc, k, hh, sd); char t[80];
-                if (!walk && (g & 3) != 1 && !(sc->kindArg[0] == 5 && (sc->kindArg[3] >> sd & 1))) continue;
-                sprintf(t, "%s%s%s%s", walk ? "verge " : "", walk ? fp[(g >> 2) & 7] : "", (g & 3) == 2 ? ", no gutter" : (g & 3) == 1 || sk == SEC_OPEN ? "" : ", no gutter", sc->kindArg[0] == 5 && (sc->kindArg[3] >> sd & 1) ? ", guard rail" : "");   /* (the game's guard rail - its side structure: T3D draws it) */
-                if ((g & 3) == 1 || ((g & 3) == 0 && sk == SEC_OPEN)) sprintf(t + strlen(t), ", gutter %s", gn[(g >> 5) & 3]);
-                SDL_SetRenderDrawColor(g_ren, 255, 210, 80, 255); CM_Label(g_ren, g_vc, F, Project, k + 0.85, sd ? sc->edgeR : sc->edgeL, 0, t, -28); } }
-        if (g_showMarks && g_c3Editor && g_ra.ext) FpMarks(F, kc);
         if (g_showMarks) { int q; for (q = 0; q < 2; q++) { int kk = (q ? g_optSnow1 : g_optSnow0) - 1; if (kk >= kc - 60 && kk <= kc + 160 && kk + 1 < g_vc->n) {   /* (the course's snow markers) */
                 SDL_SetRenderDrawColor(g_ren, 235, 245, 255, 255); CM_Label(g_ren, g_vc, F, Project, kk + 0.5, 0, 0, q ? "FULL SNOW" : "SNOW STARTS", -40); } } }
         if (g_grid) BlockGrid(F, kc);
@@ -2565,25 +2532,11 @@ static void Render3D(void)
                     if (j == kc) { char lb[8]; sprintf(lb, "P%d", i); SDL_RenderDebugText(g_ren, x0 + 3, y0 - 10, lb); } } } } }
     if (g_showText) {   char tx[220]; RoadSection *s = Sec(k, g_half);
         sprintf(tx, "%s   piece %d (%s)  curve %d  hill %d  lanes %d+%d   |  click: choose a piece (hold and move / Shift: several)   right-drag: look round   wheel: distance   WASD: move",
-            g_vslot ? "AS THE GAME BUILDS IT" : "EDITOR", k, KindName(s->kind), s->curve, s->hill, s->lanesL, s->lanesR);
-        SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255); SDL_FRect bg = { 0, 0, (float)w, 22 }; SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 150); SDL_RenderFillRect(g_ren, &bg);
-        SDL_SetRenderDrawColor(g_ren, g_vslot ? 120 : 255, 255, g_vslot ? 140 : 255, 255); SDL_RenderDebugText(g_ren, 8, 7, tx); }
-    if (g_vwProc && !g_vwShown && g_vw) {   /* the game's renderer is loading: a progress bar (the game's own loading stages) over the editor's view */
-        float bw = w * 0.6f, bx = (w - bw) * 0.5f, by = h * 0.5f - 10, pc = g_vw->progress / 1000.0f; DWORD el = (GetTickCount() - g_vwT0) / 1000; char t1[200], t2[64];
-        SDL_FRect panel = { bx - 20, by - 46, bw + 40, 98 }, track = { bx, by, bw, 20 }, fill = { bx, by, bw * pc, 20 };
-        if (pc <= 0) { float ph = (float)((GetTickCount() / 8) % (unsigned)(bw > 60 ? bw - 60 : 1)); fill.x = bx + ph; fill.w = 60; }   /* (no stage yet - the game starting: a moving block, so it is seen working) */
-        SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(g_ren, 10, 12, 18, 215); SDL_RenderFillRect(g_ren, &panel);
-        SDL_SetRenderDrawColor(g_ren, 60, 64, 76, 255); SDL_RenderFillRect(g_ren, &track);
-        SDL_SetRenderDrawColor(g_ren, 120, 255, 140, 255); SDL_RenderFillRect(g_ren, &fill);
-        SDL_SetRenderDrawColor(g_ren, 200, 205, 215, 255); SDL_RenderRect(g_ren, &track);
-        _snprintf(t1, sizeof t1 - 1, "GAME RENDERER  -  %s", g_vw->stage[0] ? g_vw->stage : "starting the game"); t1[sizeof t1 - 1] = 0;
-        sprintf(t2, pc > 0 ? "%d %%   %lu s" : "%lu s", pc > 0 ? (int)(pc * 100) : (int)el, el);
-        if (pc <= 0) sprintf(t2, "%lu s", el);
-        SDL_SetRenderDrawColor(g_ren, 255, 255, 255, 255); SDL_RenderDebugText(g_ren, bx, by - 26, t1);
-        SDL_RenderDebugText(g_ren, bx, by + 32, t2); busy3D = 1; }
+            "TRUE 3D", k, KindName(s->kind), s->curve, s->hill, s->lanesL, s->lanesR);
+        SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255); SDL_FRect bg = { g_picX, g_picY, g_picW, 22 }; SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 150); SDL_RenderFillRect(g_ren, &bg);
+        SDL_SetRenderDrawColor(g_ren, 120, 255, 140, 255); SDL_RenderDebugText(g_ren, g_picX + 8, g_picY + 7, tx); }
     if (g_boxOn && (g_boxK1 != g_boxK0 || g_boxQ1 != g_boxQ0)) { SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); BoxEach(0); }   /* (a block's box being dragged: its cells lit) */
-    SDL_RenderPresent(g_ren); }
+    g_ovRec = 0; { int bf = (g_ov->cur & 1) ^ 1; g_ov->buf[bf].w = w; g_ov->buf[bf].h = h; g_ov->buf[bf].px = g_picX; g_ov->buf[bf].py = g_picY; g_ov->buf[bf].pw = g_picW; g_ov->buf[bf].ph = g_picH; g_ov->buf[bf].n = g_ovN; g_ov->cur = bf; g_ov->seq++; } }   /* (the game draws it: viewer.inc ViewerOvDraw) */
 
 /* ---------------------------------------------------------------- main window */
 static void Layout(void)
@@ -4079,7 +4032,7 @@ static void BlocksFill(void)   /* the four lists: Ground (its "original", the co
             if (g_ra.global[5] >= 0) BlockAdd(lv, il[L], &n, "JUNCTION", BLK_JUNCTION, ThumbColl(ThumbRoad(g_ra.global[5]), C3_COLL_JUNCTION));   /* (the Junction collection: a crossing - PicPaintAt) */
         }
         else if (L == 4) { int r;   /* Curbs (user, 2026-11-19: "put curbs into their own category too"): the gutter (none / standard / wide / channel - user, 2026-11-19 "i cant figure out
-                                      how to customise the gutters"; T3D shows them, P3D names them on the chosen piece), the curb + gutter as the course had them, the curb faces */
+                                      how to customise the gutters"; True 3D shows them), the curb + gutter as the course had them, the curb faces */
             BlockAdd(lv, il[L], &n, "no gutter", BLK_GUTOFF, ThumbEdge(1, 3));
             {   static const char *const gn[3] = { "gutter", "wide gutter", "channel" };
                 for (r = 0; r < 3; r++) BlockAdd(lv, il[L], &n, gn[r], BLK_GSTY0 + r, ThumbEdge(1, r)); }
@@ -4113,7 +4066,7 @@ static void BlockSet(int b)   /* the block chosen (0: none - clicks choose piece
         else if (b >= 5) Status("%s: click / drag the grid in the 3D view - curb: its top, verge: its outer edge, P0 / P1 / P2: their points (%s) - Esc or Stop painting to stop", b == 5 ? "Raise" : b == 6 ? "Lower" : "Level",
                            b == 7 ? "press on one, drag to another, let go: they join at the middle height, smoothly" : "the toolbar's step a vertex, Shift 4 x");
         else if (b == 4 && g_bpVal >= BLK_KERB0 && g_bpVal < BLK_KERB0 + 5) Status("Verge %s: click / drag the ground beside a verge (a City street side, or one made with the Verge tool) - "
-                                                                          "that side's verge %s; T3D shows it (P3D: its label on the chosen piece) - Esc to stop", g_bpVal == BLK_KERB0 ? "raised" : "flush", g_bpVal == BLK_KERB0 ? "a step up from the road" : "level with the road");
+                                                                          "that side's verge %s; True 3D shows it - Esc to stop", g_bpVal == BLK_KERB0 ? "raised" : "flush", g_bpVal == BLK_KERB0 ? "a step up from the road" : "level with the road");
         else if (b == 4) Status("%s block: click / drag %s in the 3D view to paint it - Esc or Stop painting to stop", g_bCat == 0 ? "Road" : g_bCat == 1 ? "Curb" : g_bCat == 3 ? "Verge" : "Ground",
                            g_bCat == 0 ? "beside the road (its lanes on that side)" : g_bCat == 1 ? "along a side (its curb)" : g_bCat == 3 ? "the verge beside the road (amber step: raised, cyan bar: flush)" : "the ground cells (verge, P0, P1, P2, P3)");
         else Status("%s: click / drag beside the road in the 3D view (P0 / P1 / P2 of the terrain) to paint it - Esc or Stop painting to stop", b == 1 ? "City Side" : b == 2 ? "Terrain Side" : "Verge"); }
@@ -4149,8 +4102,8 @@ static void PartWinToggle(void)   /* Edit Part: the chosen pieces' every field, 
 static void OpenFromCombos(void)
 {   int t = (int)SendMessageA(g_cbTrack, CB_GETCURSEL, 0, 0) + 1, l = (int)SendMessageA(g_cbLevel, CB_GETCURSEL, 0, 0) + 1;
     if (g_dirty && MessageBoxA(g_main, "The course has unsaved edits. Open another and lose them?", "Course Editor", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
-    g_gameView = 0; ModeSwitch(0); ViewerStop();
-    SetCursor(LoadCursor(NULL, IDC_WAIT)); OpenCourse(t, l); TexReset(0); SetCursor(LoadCursor(NULL, IDC_ARROW)); Redraw(); SelectPiece(g_focus, 0); }
+    ViewerStop();
+    SetCursor(LoadCursor(NULL, IDC_WAIT)); OpenCourse(t, l); TexReset(0); SetCursor(LoadCursor(NULL, IDC_ARROW)); Redraw(); SelectPiece(g_focus, 0); ViewerStart(); }
 static LRESULT CALLBACK MainProc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {   switch (m) {
     case WM_SIZE: if (g_list) Layout(); return 0;
@@ -4168,9 +4121,7 @@ static LRESULT CALLBACK MainProc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         case ID_DRIVE: TestDrive(0); return 0;
         case ID_AIDRIVE: TestDrive(1); return 0;
         case ID_SEGGO: RaceFromSegment(); return 0;
-        case ID_GAMEVIEW: if (!g_vwProc) { ModeSwitch(1); ViewerStart(); } else ModeSwitch(1); return 0;   /* (T3D) */
-        case ID_P3D: if (g_vwProc) { ViewerStop(); g_meshDirty = 1; Status("P3D: the editor's own 3D view (normal editing)"); } ModeSwitch(0); return 0;
-        case ID_REGEN: ModeSwitch(1); ViewerStart(); return 0;
+        case ID_REGEN: ViewerStart(); return 0;
         case ID_ERRORS: if (HIWORD(wp) == CBN_SELCHANGE) { int i = (int)SendMessageA(g_errBox, CB_GETCURSEL, 0, 0);   /* (an error chosen: its piece chosen, the camera there, road B for B's) */
                 if (i >= 0 && i < g_nErr && g_open) { const CeErr *e = &g_err[i]; int b = e->half && g_c.piece[e->k < g_c.n ? e->k : g_c.n - 1].layout == 2;
                     SendMessageA(g_half2, BM_SETCHECK, b ? BST_CHECKED : BST_UNCHECKED, 0); g_half = b; g_keepCam = 0; g_camFor = -1; SelectPiece(e->k, 0); g_camS = e->k + 0.5; g_camU = 0; InvalidateRect(g_view, NULL, FALSE);
@@ -6340,7 +6291,7 @@ static void SampleCourse(const char *path)
 
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 {   WNDCLASSA wc; MSG msg; int i, argc = __argc; char **argv = __argv; LVCOLUMNA col; INITCOMMONCONTROLSEX ic; int x;
-    (void)prev; (void)cmd; g_c3Editor = 1; g_c3GroundSymbols = 1;   /* (holes flat in the editor's own view: course3d.h C3_HoleRow) */
+    (void)prev; (void)cmd; g_c3GroundSymbols = 1;   /* (the junctions' pictures carry their symbol: the blocks' thumbnails - ground_art.h) */
     Defaults();
     for (i = 1; i + 1 < argc; i++) {
         if (!_stricmp(argv[i], "-data")) { GetFullPathNameA(argv[++i], MAX_PATH, g_dataDir, NULL); }
@@ -6356,6 +6307,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         else if (!_stricmp(argv[i], "-testbend") && i + 3 < argc) { g_testBend[0] = atoi(argv[++i]); g_testBend[1] = atoi(argv[++i]); g_testBend[2] = atoi(argv[++i]); }
         else if (!_stricmp(argv[i], "-testpaint") && i + 3 < argc) { g_testPaint[0] = atoi(argv[++i]); g_testPaint[1] = atoi(argv[++i]); g_testPaint[2] = atoi(argv[++i]); if (i + 1 < argc && argv[i + 1][0] != '-') g_testPaint[3] = atoi(argv[++i]); }
         else if (!_stricmp(argv[i], "-testclick") && i + 2 < argc) { g_testClick[0] = atoi(argv[++i]); g_testClick[1] = atoi(argv[++i]); } }
+    if (g_startViewer < 0) g_startViewer = !getenv("CE_NOFOCUS");   /* (True 3D on unless asked not to: the automation hooks start no game) */
     if (g_track < 1 || g_track > 5) g_track = 1; if (g_level < 1 || g_level > 5) g_level = 1;
     SetCurrentDirectoryA(g_dataDir);
     { char lp[MAX_PATH]; sprintf(lp, "%s\\courseedit.log", g_dataDir); g_log = fopen(lp, "w"); }
@@ -6382,10 +6334,6 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     Button("AI drive  Shift+F5", ID_AIDRIVE, x, 136); x += 144;   /* (user, 2026-11-18: "two test drive modes please - player and ai") */
     g_hitChk = CreateWindowA("BUTTON", "Hitboxes", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, x, 7, 84, 24, g_main, (HMENU)ID_HITBOX, inst, NULL); SendMessageA(g_hitChk, WM_SETFONT, (WPARAM)g_font, 0); x += 90;   /* (the drives show the solid
                                                                      things' hitboxes, see-through - TestDriveFrom RR_SHOWOBST; user 2026-12-16) */
-    g_p3dBtn = CreateWindowA("BUTTON", "P3D", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE | BS_RADIOBUTTON, x, 5, 52, 28, g_main, (HMENU)ID_P3D, inst, NULL); SendMessageA(g_p3dBtn, WM_SETFONT, (WPARAM)g_font, 0); x += 52;   /* (user, 2026-11-19: a switch -
-                                                                                                         P3D = Pseudo 3D, normal editing; T3D = True 3D, the game's own rendering) */
-    g_gameChk = CreateWindowA("BUTTON", "T3D", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE | BS_RADIOBUTTON, x, 5, 52, 28, g_main, (HMENU)ID_GAMEVIEW, inst, NULL); SendMessageA(g_gameChk, WM_SETFONT, (WPARAM)g_font, 0); x += 72;
-    ModeSwitch(0);
     Button("Reload game  F6", ID_REGEN, x, 124); x += 132;
     g_errLbl = CreateWindowA("STATIC", "Errors", WS_CHILD | WS_VISIBLE | SS_RIGHT, x, 10, 74, 20, g_main, NULL, inst, NULL); SendMessageA(g_errLbl, WM_SETFONT, (WPARAM)g_font, 0); x += 80;   /* (the Errors box: CourseErrors) */
     g_errBox = CreateWindowA("COMBOBOX", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | CBS_DROPDOWNLIST, x, 6, 360, 420, g_main, (HMENU)ID_ERRORS, inst, NULL); SendMessageA(g_errBox, WM_SETFONT, (WPARAM)g_font, 0);
@@ -6477,7 +6425,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     Status("Data %s   game %s", g_dataDir, g_gameExe);
     OpenCourse(g_track, g_level); Redraw(); SelectPiece(g_startPiece >= 0 ? g_startPiece : g_focus, 0); TplList("");
     if (g_testSel[0] >= 0) { SelectPiece(g_testSel[0], 0); SelectPiece(g_testSel[1], 1); }
-    if (g_startViewer) { ModeSwitch(1); ViewerStart(); }
+    if (g_startViewer) ViewerStart();   /* (True 3D straight away - the only 3D view; -gamerenderer 0 / the automation hooks (CE_NOFOCUS): none) */
     if (g_testBend[0] > 0 && getenv("CE_TESTMOVES")) { RECT rc; PlanXf t; int i, n0 = g_c.n, st, k[2];   /* (tests) two moves waiting - the point and the next one - each by dx, dz, applied */
         PlanBigToggle(); GetClientRect(g_planBig, &rc); g_pZoom = 3; g_pFit = 0; g_pCx = g_c.frame[g_testBend[0]].x; g_pCz = g_c.frame[g_testBend[0]].z; PlanView(rc, &t);
         st = PlanStep(&t); k[0] = g_testBend[0] / st * st; k[1] = k[0] + st; g_mv = (PlanMove *)malloc(sizeof(PlanMove) * 2); g_mvN = g_c.n;
@@ -6589,7 +6537,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_TESTNEW")) { SendMessageA(g_main, WM_COMMAND, ID_NEWTRACK, 0); LOG("test new: %s", g_status); }   /* (tests: New track) */
     if (getenv("CE_SAMPLE")) SampleCourse(getenv("CE_SAMPLE"));   /* (the sample course, saved there) */
     if (getenv("CE_ROWDUMP") && g_open) { int k0 = 0, k1 = 0, k, i, sd; sscanf(getenv("CE_ROWDUMP"), "%d %d", &k0, &k1);   /* (tests: the game's cross-section of pieces k0 .. k1, half A: u / h of its 15 points, each side's gutter / walk / cell 0) */
-        for (k = k0; k <= k1 && k < g_c.n; k++) { C3Row r; char b[700], *w = b; int ed = g_c3Editor; g_c3Editor = 0; C3_SectionAt(&g_ra, &g_c.piece[k].halfA, k, 0, 0, &r); g_c3Editor = ed;
+        for (k = k0; k <= k1 && k < g_c.n; k++) { C3Row r; char b[700], *w = b; C3_SectionAt(&g_ra, &g_c.piece[k].halfA, k, 0, 0, &r);
             w += sprintf(w, "row %d:", k); for (i = 0; i < C3_NP; i++) w += sprintf(w, " %.0f/%.0f", r.u[i], r.h[i]);
             for (sd = 0; sd < 2; sd++) w += sprintf(w, " | %c gut %02x walk %d c0 %x", sd ? 'R' : 'L', g_ra.ext[k].gutter[0][sd], g_ra.ext[k].walk[0][sd], g_ra.ext[k].cell[0][sd][0]);
             LOG("%s", b); } LOG("rowdump done"); }
@@ -7086,7 +7034,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
                 else if (e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) { g_hx = g_hy = -1; busy = 1; }
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) { SetFocus(g_view); g_lsel = 1; g_cx = (int)e.button.x; g_cy = (int)e.button.y;   /* left: choose the piece there (Shift: from the anchor) */
                     if (g_tpaint) TerrBegin(); else if (g_paint) PaintBegin();
-                    if (g_tpaint && g_bpaint == 4 && !g_vwShown) { int ww = 0, wh = 0, pt, cl, kb; float sc; SDL_GetWindowSize(g_sw, &ww, &wh); sc = ww > 0 && g_lastW > 0 ? (float)g_lastW / ww : 1.0f;   /* (a block: a box */
+                    if (g_tpaint && g_bpaint == 4) { int ww = 0, wh = 0, pt, cl, kb; float sc; SDL_GetWindowSize(g_sw, &ww, &wh); sc = ww > 0 && g_lastW > 0 ? (float)g_lastW / ww : 1.0f;   /* (a block: a box */
                         kb = CellPickAny((int)(e.button.x * sc), (int)(e.button.y * sc), &pt, &cl);                                                                                         /*  from the cell pressed) */
                         if (kb >= 0 && pt) { g_boxOn = 1; g_boxK0 = g_boxK1 = kb; g_boxQ0 = g_boxQ1 = BoxCol(pt - 1, cl); } }
                     else ViewPick((int)e.button.x, (int)e.button.y, !g_paint && !g_tpaint && (SDL_GetModState() & SDL_KMOD_SHIFT) != 0); }
@@ -7100,7 +7048,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
                 else if (e.type == SDL_EVENT_MOUSE_MOTION && g_lsel && (g_paint || g_tpaint || abs((int)e.motion.x - g_cx) >= 4 || abs((int)e.motion.y - g_cy) >= 4)) { ViewPick((int)e.motion.x, (int)e.motion.y, !g_paint && !g_tpaint); busy = 1; }   /* held: the range out to here */
                 else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_RIGHT) { g_drag = 1; g_dx = g_rx = (int)e.button.x; g_dy = g_ry = (int)e.button.y; SetFocus(g_view); }   /* right-drag: look round */
                 else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_RIGHT) { g_drag = 0;
-                    if (!g_vwShown && abs((int)e.button.x - g_rx) < 4 && abs((int)e.button.y - g_ry) < 4) {   /* (a right-click, not a look round: a terrain band's pictures) */
+                    if (abs((int)e.button.x - g_rx) < 4 && abs((int)e.button.y - g_ry) < 4) {   /* (a right-click, not a look round: a terrain band's pictures) */
                         int ww = 0, wh = 0; float sc; SDL_GetWindowSize(g_sw, &ww, &wh); sc = ww > 0 && g_lastW > 0 ? (float)g_lastW / ww : 1.0f; BandMenu((int)(e.button.x * sc), (int)(e.button.y * sc)); } }
                 else if (e.type == SDL_EVENT_MOUSE_MOTION && g_drag) { g_yaw += (float)(e.motion.x - g_dx) * 0.006f; g_pitch += (float)(e.motion.y - g_dy) * 0.004f; if (g_pitch < -0.2f) g_pitch = -0.2f; if (g_pitch > 1.5f) g_pitch = 1.5f; g_dx = (int)e.motion.x; g_dy = (int)e.motion.y; busy = 1; }
                 else if (e.type == SDL_EVENT_MOUSE_WHEEL) { g_dist *= e.wheel.y > 0 ? 0.87f : 1.15f; if (g_dist < 300) g_dist = 300; if (g_dist > 60000) g_dist = 60000; busy = 1; } } }
@@ -7115,7 +7063,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         if (g_driveProc && WaitForSingleObject(g_driveProc, 0) == WAIT_OBJECT_0) {   /* (the test drive over: back to the editor) */
             CloseHandle(g_driveProc); g_driveProc = NULL;
             if (IsIconic(g_main)) ShowWindow(g_main, SW_RESTORE); SetForegroundWindow(g_main); Status("Test drive over - back in the editor"); }
-        if (!g_vwShown) Render3D();   /* (the game's window covers the panel while it shows the course) */
+        Render3D();   /* (the overlay for the game's picture - or the panel while the game starts) */
         {   static int vhDone; int vk, vs, vv; float t = 0.4f, ax, ay, bx, by;   /* (tests: "piece side vertex [t]" - the mouse t along that vertex's edge to the next piece) */
             if (!vhDone && g_lastOk && getenv("CE_TESTVHOV") && sscanf(getenv("CE_TESTVHOV"), "%d %d %d %f", &vk, &vs, &vv, &t) >= 3) { const C3Frame *F = g_half && g_vc->frameB ? g_vc->frameB : g_vc->frame; int ww = 0, wh = 0; float sc;
                 vhDone = 1; SDL_GetWindowSize(g_sw, &ww, &wh); sc = ww > 0 && g_lastW > 0 ? (float)g_lastW / ww : 1.0f;

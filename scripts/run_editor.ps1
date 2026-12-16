@@ -1,5 +1,5 @@
 # Run the Course Editor (src\editor\courseedit.c): -Rebuild = build it first (build_editor.ps1); -Track / -Level = the course it opens (1..5);
-# -GameRenderer = "Game renderer" on from the start (the game itself draws the course in the 3D panel).
+# -GameRenderer: kept for old command lines - the game always draws the course in the 3D panel now (True 3D only: the editor's own flat view is gone).
 # The editor is built again by itself whenever its source (src\editor, the True 3D headers it uses, course_edit.h, viewer_api.h) is newer than the exe -
 # so every launch entry runs the latest.  An editor already open keeps its exe: then nothing is started (close it first).
 # The editor starts the game (a course's first extract, Test drive F5, the game renderer), so the latest game build is staged into analysis\build\play
