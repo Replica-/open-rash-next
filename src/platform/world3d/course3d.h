@@ -4224,11 +4224,23 @@ static void C3_PoleTop(const RxAssets *ra, int t, int ax, int ay, int mirror, fl
 {   static const double f[4] = { -0.29, -0.18, 0.14, 0.25 }; const RxTex *tx = &ra->tex[t]; int i; double pole = tx->w * 0.605 - ax;   /* (the pole's line: 60.5 % across the picture) */
     *top = unit * (ay - 0.045 * tx->h);
     for (i = 0; i < 4; i++) off[i] = (mirror ? -1 : 1) * unit * (pole + f[i] * tx->w); }
-static void C3_Wire(C3Course *c, double p0, double u0, double h0, double p1, double u1, double h1)   /* one wire, sagging */
-{   int q; for (q = 0; q < C3_WIRESEG; q++) { double t0 = (double)q / C3_WIRESEG, t1 = (double)(q + 1) / C3_WIRESEG, sag = C3_WIRESAG * (1 + (p1 - p0) / 8);
+static void C3_Wire(C3Course *c, double p0, double u0, double h0, double p1, double u1, double h1, double sag)   /* one wire, sagging `sag` at mid span */
+{   int q; for (q = 0; q < C3_WIRESEG; q++) { double t0 = (double)q / C3_WIRESEG, t1 = (double)(q + 1) / C3_WIRESEG;
         C3_SBBeam(c, p0 + (p1 - p0) * t0, u0 + (u1 - u0) * t0, h0 + (h1 - h0) * t0 - sag * 4 * t0 * (1 - t0), p0 + (p1 - p0) * t1, u0 + (u1 - u0) * t1, h0 + (h1 - h0) * t1 - sag * 4 * t1 * (1 - t1), 1.1, 0xff1c1c20u); } }
+static void C3_WireSpan(C3Course *c, int h, int j, double gx2, double gh2, double top2, const double off2[4], int k, double gx, double gh, double top, const double off[4])
+{   /* the four wires of one span - none where they would hang low (user 2026-12-16 "if they sag more than 30% dont render it seems some almost touch the ground"): the sag more
+       than 30 % of the poles' height, or the middle of the span under 70 % of it above the ground there (a rise between the poles).  The sag itself is a share of the poles'
+       height now, 12 % plus a little more for a long span (22 % at 25 pieces) - it was C3_WIRESAG growing with the span, 40 .. 75 % of the poles' height, which the 30 % rule
+       would have cut nearly every span for; RR_OLDWIRESAG=1 every span with the old sag as before */
+    static int old = -1; int w; double hp = (top + top2) * 0.5, sag;
+    if (old < 0) old = getenv("RR_OLDWIRESAG") != NULL;
+    sag = old || hp <= 0 ? C3_WIRESAG * (1 + (k - j) / 8.0) : hp * 0.12 * (1 + (k - j) / 30.0);
+    if (!old && hp > 0) { double mid = (gh + top + gh2 + top2) * 0.5 - sag, gm = C3_GroundAt(c, (j + k) / 2, h, (gx + gx2) * 0.5);
+        if (getenv("RR_WIRELOG")) LOG("world3d: wire span %d..%d%c pole %.0f sag %.0f (%.0f%%) clear %.0f%s", j, k, h ? 'B' : 'A', hp, sag, 100 * sag / hp, mid - gm, sag > 0.3 * hp || mid - gm < 0.7 * hp ? " cut" : "");   /* (test switch) */
+        if (sag > 0.3 * hp || mid - gm < 0.7 * hp) return; }
+    for (w = 0; w < 4; w++) C3_Wire(c, j + 0.5, gx2 + off2[w], gh2 + top2, k + 0.5, gx + off[w], gh + top, sag); }
 static void C3_PoleWires(C3Course *c, int k, int h, double gx, double gh, int t, int ax, int ay, int mirror, float unit, RxAssets *ra)
-{   int j, i, w; double top, off[4];
+{   int j, i; double top, off[4];
     {   static int off0 = -1; if (off0 < 0) off0 = getenv("RR_NOWIRES") != NULL; if (off0) return; }
     C3_PoleTop(ra, t, ax, ay, mirror, unit, &top, off);
     for (j = k - 1; j >= 0 && j >= k - C3_WIREBACK; j--) {
@@ -4238,14 +4250,14 @@ static void C3_PoleWires(C3Course *c, int k, int h, double gx, double gh, int t,
             gx2 = C3_SpriteX(sj, sj->sprite[i].x); if ((gx2 > 0) != (gx > 0) || fabs(gx2 - gx) > C3_WIREGAP) continue;
             gh2 = C3_GroundAt(c, j, h, gx2); if (gh2 < sj->sprite[i].h) gh2 = sj->sprite[i].h;
             C3_PoleTop(ra, tq, a1, a2, sj->sprite[i].flags & 1, 2.0f, &top2, off2);
-            for (w = 0; w < 4; w++) C3_Wire(c, j + 0.5, gx2 + off2[w], gh2 + top2, k + 0.5, gx + off[w], gh + top);
+            C3_WireSpan(c, h, j, gx2, gh2, top2, off2, k, gx, gh, top, off);
             return; }
         if (sj->rowN && (sj->rowCode & 0x3f) != 0x3f && C3_IsPole(ra, tq = RX_NarrTex(ra, j, h, sj->rowCode, 0, 0, &a1, &a2)))   /* (an object row: its nearest on this side) */
             for (i = 0; i < sj->rowN && i < 8; i++) { double gx2 = C3_SpriteX(sj, sj->rowX[i]), gh2, top2, off2[4], g0 = sj->rowH[i] > 0x3e6 ? 0 : sj->rowH[i];
                 if ((gx2 > 0) != (gx > 0) || fabs(gx2 - gx) > C3_WIREGAP) continue;
                 gh2 = C3_GroundAt(c, j, h, gx2); if (gh2 < g0) gh2 = g0;
                 C3_PoleTop(ra, tq, a1, a2, sj->rowFlags & 1, sj->rowScale * 0.25f, &top2, off2);
-                for (w = 0; w < 4; w++) C3_Wire(c, j + 0.5, gx2 + off2[w], gh2 + top2, k + 0.5, gx + off[w], gh + top);
+                C3_WireSpan(c, h, j, gx2, gh2, top2, off2, k, gx, gh, top, off);
                 return; } } }
 static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o, RxAssets *ra)
 {
