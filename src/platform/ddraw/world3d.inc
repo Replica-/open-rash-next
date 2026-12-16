@@ -2004,6 +2004,35 @@ static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's
             if (snow) g_w3snowPuff = 1;   /* (a snowman, a drift: a burst of snow - W3Splash; user note 2026-12-15 Sierra 3577 "if someone rides into a snowman or a mound snow mist occurs") */
             return 1; } }   /* (test switch RR_OBSTLOG=1) */
     return 0; }
+/* the solid things shown (user 2026-12-16 "a new mode from the editor for player drive that shows the obstacles and their hitbox with a transparency" - the Course Editor's
+   "Hitboxes" tick, RR_SHOWOBST=1): each one RR_ObstacleAt would knock the bike off at, from the eye to W3_OBSTSHOW pieces ahead, as a see-through column standing on
+   the ground - its radius the hit's (the thing's own; the bike's 45 on top is not drawn), red; snow (a snowman, a drift: a burst, not a crash) light blue; a fallen boulder
+   orange.  Carriageway A's only, as the hits */
+#define W3_OBSTSHOW 60
+#define W3_OBSTVX (72 * 2400)
+static int W3ObstShowOn(void) { static int on = -1; if (on < 0) { const char *e = getenv("RR_SHOWOBST"); on = e && *e == '1'; } return on; }
+static int W3ObstColumn(R3Vert *v, int cap, double q, double u, double r, double ht, unsigned col, unsigned top)   /* an 8-sided column at piece position q, lateral u: 72 vertices */
+{   float b[8][3], t[8][3], c[3]; int i, nv = 0; double g = 0; int k = (int)floor(q);
+    if (cap < 72 || k < 0 || k >= g_w3c.n) return 0;
+    g = C3_GroundAt(&g_w3c, k, 0, u) - 4;
+    for (i = 0; i < 8; i++) { double a = i * 3.14159265 / 4, du = cos(a) * r, dq = sin(a) * r / g_w3c.L;
+        C3_PointF(&g_w3c, W3Fr(), q + dq, u + du, g, b[i]); C3_PointF(&g_w3c, W3Fr(), q + dq, u + du, g + ht, t[i]); }
+    C3_PointF(&g_w3c, W3Fr(), q, u, g + ht, c);
+    for (i = 0; i < 8; i++) { int j = (i + 1) & 7, m; const float *P[6] = { b[i], b[j], t[j], b[i], t[j], t[i] };
+        for (m = 0; m < 6; m++) { R3Vert *o = &v[nv++]; o->x = P[m][0]; o->y = P[m][1]; o->z = P[m][2]; o->u = o->v = 0.5f; o->rgba = col; o->tex = 0; o->ox = o->oy = 0; }
+        { const float *Q[3] = { t[i], t[j], c }; for (m = 0; m < 3; m++) { R3Vert *o = &v[nv++]; o->x = Q[m][0]; o->y = Q[m][1]; o->z = Q[m][2]; o->u = o->v = 0.5f; o->rgba = top; o->tex = 0; o->ox = o->oy = 0; } } }
+    return nv; }
+static int W3ObstShow(R3Vert *v, int cap, double vp)   /* this frame's solid things' columns into v (W3SolidTex, batch alpha 6); returns the vertices */
+{   int nv = 0, k, i, pass; unsigned red = W3Rgba(1.0f, 0.12f, 0.08f, 0.18f), redT = W3Rgba(1.0f, 0.3f, 0.2f, 0.4f), snow = W3Rgba(0.45f, 0.75f, 1.0f, 0.18f), snowT = W3Rgba(0.6f, 0.85f, 1.0f, 0.4f);
+    int k0 = (int)vp - 2, k1 = (int)vp + W3_OBSTSHOW;
+    if (!W3ObstShowOn()) return 0;
+    for (pass = 0; pass < 2; pass++) { const C3Course *c = pass ? &g_w3c : &g_w3l;   /* (the live stretch's - the trees, rocks - and the whole course's - the fences, posts) */
+        if (!c->nob || c->obN < c->n || (!pass && g_w3lo < 0)) continue;
+        for (k = k0; k <= k1; k++) if (k >= 0 && k < c->n) for (i = 0; i < c->nob[k]; i++) { const float *e = c->ob[k][i]; int sn = e[2] >= C3_OBSNOW; double r = e[2] - (sn ? C3_OBSNOW : 0);
+            nv += W3ObstColumn(v + nv, cap - nv, e[0], e[1], r < 4 ? 4 : r, r > 150 ? 300 : 220, sn ? snow : red, sn ? snowT : redT); } }
+    for (i = 0; i < g_w3nbo; i++) { double q = g_w3bo[i].q;   /* (fallen boulders) */
+        if (q >= k0 && q <= k1) nv += W3ObstColumn(v + nv, cap - nv, q, g_w3bo[i].u, g_w3bo[i].r, 260, W3Rgba(1.0f, 0.6f, 0.1f, 0.18f), W3Rgba(1.0f, 0.7f, 0.2f, 0.4f)); }
+    return nv; }
 static void W3ObstDumpLive(void)   /* (test switch RR_OBSTDUMP=<k0>[,<k1>]: the live stretch's solid things on those pieces, each piece once) */
 {   static int k0 = -2, k1, done; const char *e; int k, i;
     if (k0 == -2) { e = getenv("RR_OBSTDUMP"); k0 = e ? atoi(e) : -1; k1 = k0 + 120; if (e && strchr(e, ',')) k1 = atoi(strchr(e, ',') + 1); done = k0; }
@@ -3704,7 +3733,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         float a[3]; C3_PointF(&g_w3c, W3Fr(), p + 2.0, g_w3camB ? W3MidB(p + 2.0) : C3_RoadMid(&g_w3c, p + 2.0), 0, a); f.reflect = 1; f.reflectY = a[1]; }
     {   /* per-frame geometry of the world pass: trams, then the light halos (their point lights into f) */
         static R3Vert *cv; static int ccap; static R3Batch cb[68 + 256]; int i, nb = 0, nv = 0, need, nh;
-        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000;   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke) */
+        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000 + (W3ObstShowOn() ? W3_OBSTVX : 0);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke; the hitboxes) */
         W3HydCheck(p);   /* (a rider on a fire hydrant breaks it) */
         if (ccap < need) { ccap = need; cv = (R3Vert *)realloc(cv, sizeof(R3Vert) * ccap); if (!cv) ccap = 0; }
         if (cv) {
@@ -3721,6 +3750,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
             if (g_blN && W3GlowTex() >= 0) { int nk = W3FlareGeo(cv + nv, 6 * 3000, eye, fwd, 0); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3GlowTex(); cb[nb].alpha = 3; nb++; nv += nk; } }   /* (its sparks, glows, fireworks: added) */
             if (W3PuffTex() >= 0) { int nk = W3Smoke(cv + nv, 6 * W3_PUFFN, eye); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3PuffTex(); cb[nb].alpha = 6; nb++; nv += nk; } }   /* (the factories' chimney smoke: render3d.h batch alpha 6 - blended over, depth tested, no colour key) */
             nv += W3CasterShadows(&f, cv, nv, ccap - 18 * 400, p, cb, &nb, 64 + 200);   /* trees, lamps, poles: shadows on the ground (before the halos) */
+            if (W3ObstShowOn() && W3SolidTex() >= 0 && nb < 64 + 250) { int no = W3ObstShow(cv + nv, ccap - nv - 18 * 400 > W3_OBSTVX ? W3_OBSTVX : ccap - nv - 18 * 400, vp); if (no > 0) { cb[nb].first = nv; cb[nb].count = no; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 6; nb++; nv += no; } }   /* (the hitboxes: RR_SHOWOBST, W3ObstShow) */
 
             if ((nh = W3Lights(&f, cv + nv, ccap - nv, p, eye, w, h)) > 0 && g_vid.halos && W3GlowTex() >= 0) { cb[nb].first = nv; cb[nb].count = nh; cb[nb].tex = W3GlowTex(); cb[nb].alpha = 3; nb++; nv += nh; }
             PF_ADD(PF_EXTRAS, pfX);

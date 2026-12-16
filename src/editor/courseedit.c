@@ -337,11 +337,11 @@ static int OpenCourse(int track, int level)
     return 1; }
 
 /* ---------------------------------------------------------------- windows */
-enum { ID_TRACK = 100, ID_LEVEL, ID_OPEN, ID_SAVE, ID_UNDO, ID_REDO, ID_REVSEL, ID_REVALL, ID_COPY, ID_PASTE, ID_DRIVE, ID_HALF, ID_LIST, ID_PROPS, ID_EDIT, ID_STATUS, ID_GAMEVIEW, ID_P3D, ID_REGEN, ID_TPL, ID_TSAVE, ID_TPASTE, ID_TDEL, ID_PART, ID_PAINT, ID_BRUSH, ID_BVAL, ID_BPICK, ID_MARKS, ID_BIGPLAN, ID_TPICS, ID_TERRAIN, ID_EDITPART, ID_BLOCKS, ID_GRID, ID_STOPPAINT, ID_BFILTER, ID_HRAISE, ID_HLOWER, ID_HLEVEL, ID_HNOTE, ID_HBAR, ID_HSTEP, ID_HFLAT, ID_CLEAR, ID_VTXCHK, ID_TEXTCHK, ID_FPRAISE, ID_WDRAG, ID_NEWTRACK, ID_AIDRIVE, ID_PLANSTART, ID_MAPSET, ID_WSIDE, ID_WAPPLY, ID_WF0 };
+enum { ID_TRACK = 100, ID_LEVEL, ID_OPEN, ID_SAVE, ID_UNDO, ID_REDO, ID_REVSEL, ID_REVALL, ID_COPY, ID_PASTE, ID_DRIVE, ID_HALF, ID_LIST, ID_PROPS, ID_EDIT, ID_STATUS, ID_GAMEVIEW, ID_P3D, ID_REGEN, ID_TPL, ID_TSAVE, ID_TPASTE, ID_TDEL, ID_PART, ID_PAINT, ID_BRUSH, ID_BVAL, ID_BPICK, ID_MARKS, ID_BIGPLAN, ID_TPICS, ID_TERRAIN, ID_EDITPART, ID_BLOCKS, ID_GRID, ID_STOPPAINT, ID_BFILTER, ID_HRAISE, ID_HLOWER, ID_HLEVEL, ID_HNOTE, ID_HBAR, ID_HSTEP, ID_HFLAT, ID_CLEAR, ID_VTXCHK, ID_TEXTCHK, ID_FPRAISE, ID_WDRAG, ID_NEWTRACK, ID_AIDRIVE, ID_HITBOX, ID_PLANSTART, ID_MAPSET, ID_WSIDE, ID_WAPPLY, ID_WF0 };
 static HWND g_partWin, g_blocks, g_blkHint, g_partBtn, g_gridChk, g_stopBtn; static int g_grid = 1, g_hx = -1, g_hy = -1;   /* g_grid: the blocks' grid shown (Show grid); g_hx, g_hy: the mouse over the 3D view (window points, -1 away) */   /* the Edit Part window (the fields list), the blocks (right panel) */
 enum { ID_SEGGO = 4001 };
 enum { ID_ERRORS = 4000 };   /* (the Errors box: CourseErrors) */
-static HWND g_main, g_list, g_props, g_plan, g_prof, g_view, g_statusw, g_edit, g_cbTrack, g_cbLevel, g_half2, g_gameChk, g_p3dBtn; static HFONT g_font; static int g_editRow = -1;
+static HWND g_main, g_list, g_props, g_plan, g_prof, g_view, g_statusw, g_edit, g_cbTrack, g_cbLevel, g_half2, g_gameChk, g_p3dBtn, g_hitChk; static HFONT g_font; static int g_editRow = -1;
 static void ModeSwitch(int t3d) { SendMessageA(g_p3dBtn, BM_SETCHECK, t3d ? BST_UNCHECKED : BST_CHECKED, 0); SendMessageA(g_gameChk, BM_SETCHECK, t3d ? BST_CHECKED : BST_UNCHECKED, 0); }   /* (the P3D / T3D switch) */
 static SDL_Window *g_sw; static SDL_Renderer *g_ren; static SDL_Texture *g_rt; static int g_rtw, g_rth; static R3 g_r; static int g_r3ok;
 static int *g_gtexs[2]; static RoadPiece g_clip; static int g_haveClip;
@@ -1010,6 +1010,7 @@ static void TestDriveFrom(int ai, int seg)   /* Test drive (F5: you ride) / AI d
     if (ai) o += sprintf(o, "RR_BIKE=12") + 1;
     else o += sprintf(o, "RR_BIKE=7") + 1;   /* (Test drive: the fastest bike with nitro - user, 2026-12-03; analysis\bike_race.ps1 -Bikes 6,7,8,9, City level 1: 7 finished at frame 10334, 8 at
                                                11143, 6 at 11811, 9 at 13225 - the nitro bikes are 6 .. 9, arsenal.c BikeHasNitro) */
+    if (g_hitChk && SendMessageA(g_hitChk, BM_GETCHECK, 0, 0) == BST_CHECKED) o += sprintf(o, "RR_SHOWOBST=1") + 1;   /* ("Hitboxes" ticked: every solid thing's hitbox shown, see-through - world3d.inc W3ObstShow) */
     if (ai) o += sprintf(o, "RR_TESTGHOST=1") + 1;   /* (the AI drive: the player through everything, immune - shutdown.c rr_PlayerGhost; user, 2026-11-29) */   /* (AI drive on the fastest bike - analysis\bike_race.ps1: 12 finished City level 1 at frame 14252, the default 15348; user, 2026-11-27 "give them a faster bike") */
     *o = 0;
     if (RunAndWait(g_gameExe, env, 3) < 0) Status("Could not start %s", g_gameExe);
@@ -6379,6 +6380,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     g_half2 = CreateWindowA("BUTTON", "Edit split road B", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, x, 7, 136, 24, g_main, (HMENU)ID_HALF, inst, NULL); SendMessageA(g_half2, WM_SETFONT, (WPARAM)g_font, 0); x += 144;
     Button("Test drive  F5", ID_DRIVE, x, 116); x += 120;
     Button("AI drive  Shift+F5", ID_AIDRIVE, x, 136); x += 144;   /* (user, 2026-11-18: "two test drive modes please - player and ai") */
+    g_hitChk = CreateWindowA("BUTTON", "Hitboxes", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, x, 7, 84, 24, g_main, (HMENU)ID_HITBOX, inst, NULL); SendMessageA(g_hitChk, WM_SETFONT, (WPARAM)g_font, 0); x += 90;   /* (the drives show the solid
+                                                                     things' hitboxes, see-through - TestDriveFrom RR_SHOWOBST; user 2026-12-16) */
     g_p3dBtn = CreateWindowA("BUTTON", "P3D", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE | BS_RADIOBUTTON, x, 5, 52, 28, g_main, (HMENU)ID_P3D, inst, NULL); SendMessageA(g_p3dBtn, WM_SETFONT, (WPARAM)g_font, 0); x += 52;   /* (user, 2026-11-19: a switch -
                                                                                                          P3D = Pseudo 3D, normal editing; T3D = True 3D, the game's own rendering) */
     g_gameChk = CreateWindowA("BUTTON", "T3D", WS_CHILD | WS_VISIBLE | BS_PUSHLIKE | BS_RADIOBUTTON, x, 5, 52, 28, g_main, (HMENU)ID_GAMEVIEW, inst, NULL); SendMessageA(g_gameChk, WM_SETFONT, (WPARAM)g_font, 0); x += 72;
