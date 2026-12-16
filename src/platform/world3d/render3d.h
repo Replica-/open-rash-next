@@ -291,6 +291,17 @@ static ID3DBlob *R3_Compile(R3 *r, R3Compile cc, const char *entry, const char *
     return code;
 }
 
+/* mip levels that keep a cut-out picture's coverage (user note 2026-12-15 Peninsula 3442 "the trees have some pop-in or flickering"): each level's alpha the mean of its four
+   texels, scaled so as many of its texels pass the shader's 0.5 cut as the full picture's do - the majority rule (2 of 4 covered) dropped thin strands (the cypress moss,
+   leaves) level by level, the far trees thinning in steps as the GPU went down the chain and shimmering where it switched; RR_OLDMIPS=1 as before */
+static int R3_CoverMips(void) { static int on = -1; if (on < 0) on = getenv("RR_OLDMIPS") == NULL; return on; }
+static void R3_KeepCover(const unsigned *top, int ntop, unsigned *lv, int n)
+{   int i, c0 = 0, it; double lo = 0.25, hi = 16, want;
+    for (i = 0; i < ntop; i++) if ((top[i] >> 24) >= 128) c0++;
+    if (c0 == 0 || c0 == ntop) return;   /* (all clear / all solid: nothing to keep) */
+    want = (double)c0 / ntop;
+    for (it = 0; it < 14; it++) { double s = (lo + hi) * 0.5; int c = 0; for (i = 0; i < n; i++) if ((lv[i] >> 24) * s >= 128) c++; if ((double)c / n < want) lo = s; else hi = s; }
+    {   double s = (lo + hi) * 0.5; for (i = 0; i < n; i++) { unsigned a = (unsigned)((lv[i] >> 24) * s + 0.5); if (a > 255) a = 255; lv[i] = (lv[i] & 0x00ffffffu) | (a << 24); } } }
 static ID3D11ShaderResourceView *R3_MakeTexture(R3 *r, const unsigned *rgba, int w, int h)
 {
     /* full mip chain, box-filtered here (colour-key alpha kept as coverage: a texel is opaque when most of its source texels are) */
@@ -312,9 +323,11 @@ static ID3D11ShaderResourceView *R3_MakeTexture(R3 *r, const unsigned *rgba, int
                     if (a >= 128) { cov++; wsum++; acc[3] += a; acc[0] += s[k] & 0xff; acc[1] += (s[k] >> 8) & 0xff; acc[2] += (s[k] >> 16) & 0xff; }
                 }
                 if (!wsum) { dst[y * nw + x] = s[0] & 0x00ffffff; continue; }
-                acc[3] = cov >= 2 ? acc[3] / wsum : 0;   /* the covered texels' mean opacity (translucent textures stay translucent) */
+                if (R3_CoverMips()) acc[3] = ((s[0] >> 24) + (s[1] >> 24) + (s[2] >> 24) + (s[3] >> 24)) / 4;   /* (the mean, all four: rescaled below) */
+                else acc[3] = cov >= 2 ? acc[3] / wsum : 0;   /* the covered texels' mean opacity (translucent textures stay translucent) */
                 dst[y * nw + x] = (acc[0] / wsum) | ((acc[1] / wsum) << 8) | ((acc[2] / wsum) << 16) | (acc[3] << 24);
             }
+            if (R3_CoverMips()) R3_KeepCover(rgba, w * h, dst, nw * nh);
             cw = nw; ch = nh; lv[n] = dst;
         }
     }

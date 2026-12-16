@@ -1387,7 +1387,7 @@ static void C3_RockFloor(C3Course *c, int k, double u0, double u1, double h0, do
         {   int bt = sea && c->skRa && c->skRa->basaltTex > 0 ? c->skRa->basaltTex - 1 : -1, rt = sea ? bt : tex;   /* (by the sea black basalt: its picture, BASALT.png - else flat black; the rock
                                                                                                                        picture is a pale sandstone) */
             if (bt >= 0) col = (s >> 4) % 3 == 0 ? 0xffd8d8d8u : (s >> 4) % 3 == 1 ? 0xffc4c4c4u : 0xffeaeaeau;   /* (the picture's own dark: a light tint) */
-            C3_Rock(c, pp, x, y - r * 0.15, r, rs, col, rt);
+            C3_Rock(c, pp, x, y - r * 0.15, r, rs, col, rt); { static int old = -1; if (old < 0) old = getenv("RR_OLDSCREESOLID") != NULL; if (!old) C3_Obst(c, pp, x, r * 0.8); }   /* (solid - user 2026-12-16 "the ... rocks arent treated as obstacles?") */
             if (r > 250) C3_Rock(c, pp + r * 0.5 / c->L, x + r * 0.45, y - r * 0.2, r * 0.55, rs * 2654435761u, col, rt); }   /* (a big one: a second lump beside it, a shelf) */
         C3_Obst(c, pp, x, r * 0.7); } }
 static int C3_SeaSideNear(const C3Course *c, const RxAssets *ra, int k, int side)   /* 1: the side has the sea by it - WATER / SURF / a sea cliff painted within C3_SEANEAR pieces (note 2026-12-15
@@ -4220,6 +4220,15 @@ static double C3_OffFace(C3Course *c, int k, int h, double gx, double *gh)   /* 
 #define C3_WIRESEG 6
 #define C3_WIRESAG 70.0
 static int C3_IsPole(const RxAssets *ra, int t) { return t >= 0 && t < ra->ntex && !_strnicmp(ra->tex[t].name, "TELE", 4); }
+static void C3_SolidSprite(C3Course *c, double pp, double gx, int t, float unit, const RxAssets *ra)   /* a course sprite you could ride into, solid (user 2026-12-16 "the palm trees and rocks
+                                                                            arent treated as obstacles?"): a tree's picture (TREE*, palms among them) its trunk, a rock's (ROCK*) most of its width; bushes
+                                                                            not; RR_OLDSPRITESOLID=1 as before */
+{   static int old = -1; const char *n; double hw;
+    if (old < 0) old = getenv("RR_OLDSPRITESOLID") != NULL;
+    if (old || g_c3Editor || t < 0 || t >= ra->ntex) return;
+    n = ra->tex[t].name; hw = ra->tex[t].w * unit * 0.5;
+    if (!strncmp(n, "TREE", 4) || !strncmp(n, "TREO", 4)) C3_Obst(c, pp, gx, hw * 0.14 < 25 ? 25 : hw * 0.14 > 70 ? 70 : hw * 0.14);
+    else if (!strncmp(n, "ROCK", 4)) C3_Obst(c, pp, gx, hw * 0.8 < 20 ? 20 : hw * 0.8 > 200 ? 200 : hw * 0.8); }
 static int C3_PoleOffBeach(C3Course *c, RxAssets *ra, int k, int h, const RoadSection *s, double o, int t, double *gx)   /* a power pole on a beach side (sand or surf): to the
                                                                             other side of the road, as far out (user 2026-12-16 "if there are any power lines over beaches can you move them to the
                                                                             opposite side of the road"): 1 moved (mirror its picture), else 0 - not where both sides are beach; RR_OLDBEACHPOLES=1 as before */
@@ -4293,7 +4302,7 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
               double cx; int pit = C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, s->sprite[i].x, &px, &hp, &gh, &cx); if (pit) { gx = px + o; C3_TreePit(c, k + 0.5, gx, hp, gh); C3_Leaves(c, k + 0.5, gx, hp, gh, cx + o, C3_LeafColour(ra, t)); }
               if (!pit && !C3_IsTree(ra, t) && !C3_PatchKind(ra, t)) gx = C3_OffFacade(c, k, h, s, o, ra, t, ax, 2.0f, gx, &gh, s->sprite[i].h);   /* (off the building front) */
               if (C3_PatchKind(ra, t)) C3_Patch(c, k + 0.5, gx, gh, t, ax, 2.0f, C3_PatchKind(ra, t), ra);   /* (a road patch: flat) */
-              else { C3_BillboardEx(c, k + 0.5, gx, gh, t, ax, ay, 2.0f, (s->sprite[i].flags & 1) ^ mv, ra, pit); if (C3_IsPole(ra, t) && o == 0) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, (s->sprite[i].flags & 1) ^ mv, 2.0f, ra); } }   /* (in a pit: cut at
+              else { C3_BillboardEx(c, k + 0.5, gx, gh, t, ax, ay, 2.0f, (s->sprite[i].flags & 1) ^ mv, ra, pit); C3_SolidSprite(c, k + 0.5, gx, t, 2.0f, ra); if (C3_IsPole(ra, t) && o == 0) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, (s->sprite[i].flags & 1) ^ mv, 2.0f, ra); } }   /* (in a pit: cut at
                                                                      its ground line; a power pole: wired to the one before - C3_PoleWires) */
     { const char *e = getenv("RR_SPRLOG"); int tr; if (e && s->rowN && (s->rowCode & 0x3f) != 0x3f && (tr = RX_NarrTex(ra, k, h, s->rowCode, 0, 0, &ax, &ay)) >= 0 && (*e == '*' || !_strnicmp(ra->tex[tr].name, e, strlen(e))))
         LOG("world3d: row %s piece %d%c n %d code %02x", ra->tex[tr].name, k, h ? 'B' : 'A', s->rowN, s->rowCode); }   /* (test switch RR_SPRLOG) */
@@ -4308,7 +4317,7 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
               if (C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, s->rowX[i], &px, &hp, &gh, &cx)) { pit = 1; gx = px + o; pp = k + 0.5 + (i % 3 - 1) * 0.3; C3_TreePit(c, pp, gx, hp, gh); C3_Leaves(c, pp, gx, hp, gh, cx + o, col ? col : (col = C3_LeafColour(ra, t))); }   /* (several in a row: spread along the kerb, not stacked) */
               if (C3_PatchKind(ra, t)) { C3_Patch(c, k + 0.5, gx, gh, t, ax, s->rowScale * 0.25f, C3_PatchKind(ra, t), ra); continue; }   /* (a road patch: flat) */
               if (!pit && !C3_IsTree(ra, t)) gx = C3_OffFacade(c, k, h, s, o, ra, t, ax, s->rowScale * 0.25f, gx, &gh, g0);   /* (off the building front) */
-              C3_BillboardEx(c, pp, gx, gh, t, ax, ay, s->rowScale * 0.25f, (s->rowFlags & 1) ^ mv, ra, pit);   /* (in a pit: cut at its ground line) */
+              C3_BillboardEx(c, pp, gx, gh, t, ax, ay, s->rowScale * 0.25f, (s->rowFlags & 1) ^ mv, ra, pit); C3_SolidSprite(c, pp, gx, t, s->rowScale * 0.25f, ra);   /* (in a pit: cut at its ground line) */
               if (C3_IsPole(ra, t) && o == 0 && !pit && pp == k + 0.5) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, (s->rowFlags & 1) ^ mv, s->rowScale * 0.25f, ra); }   /* (a power pole: wired) */
 #undef C3_INBLDG
 #undef C3_BEACHTREE
