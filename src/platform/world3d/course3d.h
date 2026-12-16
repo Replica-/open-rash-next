@@ -68,7 +68,7 @@ typedef struct C3Course {
                                    (C3_BeachWall; world3d.inc RR_CliffLimits; user note 2026-12-14 Pacific Highway 3212 "these walls should act like fences or safety barriers and
                                    keep the player out of the beach. that should apply for the entire map") */
     float (*pc)[C3_NPERCH][3]; unsigned char *npc;   /* per piece: where a gull may sit on the beach - piece position, lateral, height (C3_Perch; world3d.inc W3Birds) */
-    float (*ob)[C3_NOB][3]; unsigned char *nob; int obN; float (*lp)[2][4]; unsigned char *ntr;   /* ntr: per piece, its REDWOOD trees (weather.inc WxLeaves: the leaves falling round the camera); lp: per piece / side, a traffic light post: [0] 0 none / +1 facing traffic going up the road / -1 coming down it, piece position, lateral, the head's foot (C3_JunctionPost; world3d.inc W3Signals) */   /* per piece of carriageway A: the solid things the game knocks the player off at (REDWOOD's trunks, boulders, stumps,
+    float (*ob)[C3_NOB][4]; unsigned char *nob; int obN; float (*lp)[2][4]; unsigned char *ntr;   /* ntr: per piece, its REDWOOD trees (weather.inc WxLeaves: the leaves falling round the camera); lp: per piece / side, a traffic light post: [0] 0 none / +1 facing traffic going up the road / -1 coming down it, piece position, lateral, the head's foot (C3_JunctionPost; world3d.inc W3Signals) */   /* per piece of carriageway A: the solid things the game knocks the player off at (REDWOOD's trunks, boulders, stumps,
                                                                  a RAIL FENCE's posts) - piece position, lateral, radius; refilled whenever the piece is built (C3_Obst; world3d.inc RR_ObstacleAt) */
 } C3Course;
 
@@ -1097,15 +1097,32 @@ static void C3_ObstLine(C3Course *c, int k, double x0, double x1, double r)   /*
 {   int q; for (q = 0; q < 6; q++) { double t = (q + 0.5) / 6.0; C3_Obst(c, k + t, x0 + (x1 - x0) * t, r); } }
 #define C3_OBSNOW 5000.0   /* (a radius this much over: snow - a snowman, a drift; ridden into, a burst of snow: world3d.inc RR_ObstacleAt) */
 static void C3_ObstSnow(C3Course *c, double p, double x, double r) { C3_Obst(c, p, x, r + C3_OBSNOW); }
+static struct { double p, x, off, hw, ht; int on; } g_c3Pic;   /* (the picture C3_BillboardEx just stood at (p, x): its foot's middle's offset from x, the foot's half width, the picture's
+                                                                     height above the ground - the hitbox C3_Obst gives the thing there; user notes 2026-12-16 Pacific Highway 52 "the rock hit box
+                                                                     should cover the actual sprite width and height", "can you check all sprites and align their hitboxes"; RR_OLDPICHIT=1 as before) */
+static int C3_PicFoot(const RxTex *tx, int ay, int *c0, int *c1)   /* a picture's foot: the columns c0..c1 with something in them in its bottom band (the lowest 6 % of what stands above
+                                                                     its ground line ay - a tree's trunk, a post, all of a rock or a bin); 0 = see-through there */
+{   int w = tx->w, h = tx->h, gy = ay > 0 && ay < h ? ay : h, band = gy * 6 / 100, y, cc, lo = w, hi = -1;
+    if (w <= 0 || h <= 0) return 0;
+    if (band < 2) band = 2; if (band > gy) band = gy;
+    if (!tx->key || (!tx->bits && !tx->gen)) { *c0 = 0; *c1 = w - 1; return 1; }
+    for (cc = 0; cc < w; cc++) { int n = 0;   /* (a column solid through at least half the band: a trunk, a post, a rock - not leaves or grass strewn at its foot) */
+        for (y = gy - band; y < gy; y++) n += tx->bits ? tx->bits[y * w + cc] != 0 : (tx->gen[y * w + cc] >> 24) >= 128;
+        if (n * 2 >= band) { if (cc < lo) lo = cc; if (cc > hi) hi = cc; } }
+    if (hi < lo) return 0;
+    *c0 = lo; *c1 = hi; return 1; }
 static void C3_Obst(C3Course *c, double p, double x, double r)   /* something solid at piece position p, lateral x, radius r (carriageway A only: c->obH) */
-{   int k = (int)floor(p);
+{   int k = (int)floor(p); double ht = 0;
+    if (g_c3Pic.on && g_c3Pic.p == p && g_c3Pic.x == x) { static int old = -1; if (old < 0) old = getenv("RR_OLDPICHIT") != NULL;   /* (the thing just drawn as a picture there) */
+        g_c3Pic.on = 0;
+        if (!old) { int sn = r >= C3_OBSNOW; ht = g_c3Pic.ht; x += g_c3Pic.off; r = (g_c3Pic.hw < 6 ? 6 : g_c3Pic.hw) + (sn ? C3_OBSNOW : 0); } }   /* (the picture's foot: where it stands; snow stays snow) */
     if (c->obH || k < 0 || k >= c->n) return;
     {   static int old = -1; const RoadSection *a = &c->piece[k].halfA; if (old < 0) old = getenv("RR_OLDOBSTONROAD") != NULL;   /* (never on carriageway A's road: ground drawn over it near
                                                                      a fork - the Sierra's 192..210 - put trunks across the lanes, the riders knocked off in the middle of the road: user
                                                                      2026-12-15 "Yes, AI too") */
         if (!old && a->edgeR > a->edgeL && x > a->edgeL + 10 && x < a->edgeR - 10 && r < 200) return; }
     if (!C3_ObRoom(c)) return;
-    if (c->nob[k] < C3_NOB) { float *e = c->ob[k][c->nob[k]++]; e[0] = (float)p; e[1] = (float)x; e[2] = (float)r; } }
+    if (c->nob[k] < C3_NOB) { float *e = c->ob[k][c->nob[k]++]; e[0] = (float)p; e[1] = (float)x; e[2] = (float)r; e[3] = (float)ht; } }   /* (e[3]: its height, 0 not known - the Hitboxes view) */
 static int C3_ObRoom(C3Course *c)   /* (the per-piece tables: as long as the course) */
 {   if (c->obN < c->n) { void *a = realloc(c->ob, sizeof *c->ob * c->n), *b = realloc(c->nob, c->n), *l = realloc(c->lp, sizeof *c->lp * c->n), *t = realloc(c->ntr, c->n), *pc = realloc(c->pc, sizeof *c->pc * c->n), *np = realloc(c->npc, c->n), *lw = realloc(c->lw, sizeof *c->lw * c->n), *sw = realloc(c->sw, sizeof *c->sw * c->n);
         if (!a || !b || !l || !t || !pc || !np || !lw || !sw) { free(a); free(b); free(l); free(t); free(pc); free(np); free(lw); free(sw); c->ob = NULL; c->nob = NULL; c->lp = NULL; c->ntr = NULL; c->pc = NULL; c->npc = NULL; c->lw = NULL; c->sw = NULL; c->obN = 0; return 0; }
@@ -4001,6 +4018,9 @@ static void C3_BillboardEx(C3Course *c, double p, double x, double ground, int t
     else { x0 = -unit * ax; x1 = unit * (tx->w - ax); u0 = 0; u1 = 1; }
     top = unit * ay; bot = unit * (ay - tx->h);
     if (cut && ay > 0 && ay < tx->h) { bot = 0.01f; vb = (float)ay / tx->h; }
+    {   int f0, f1; g_c3Pic.on = 0;   /* (C3_Obst: the hitbox of the thing at (p, x) where its picture stands) */
+        if (C3_PicFoot(tx, ay, &f0, &f1)) { double m = (f0 + f1 + 1) * 0.5;
+            g_c3Pic.p = p; g_c3Pic.x = x; g_c3Pic.off = unit * (mirror ? ax - m : m - ax); g_c3Pic.hw = unit * (f1 - f0 + 1) * 0.5; g_c3Pic.ht = top > 0 ? top : top - bot; g_c3Pic.on = 1; } }
     for (j = 0; j < 6; j++) {   /* corners 0 = bottom left, 1 = bottom right, 2 = top right, 3 = top left */
         int q = o6[j]; C3Vert *v;
         C3_Push(c, pt, 0xffffffffu);

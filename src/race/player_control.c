@@ -100,13 +100,26 @@ void __fastcall rr_PlayerControlTick(int self)
     {   /* the Course Editor's solid scenery (REDWOOD's trunks, boulders, stumps, a RAIL FENCE - the shim's True 3D course, world3d.inc RR_ObstacleAt): ridden into, the
            player is knocked off the bike as at any obstacle (user, 2026-11-24) - carriageway A only */
         static int (__stdcall *obst)(unsigned, int); static int looked;
+        static int wasOff, back; static unsigned backAt; static int old = -1; unsigned now = (unsigned)rec_featureAccum1.g_raceTime;   /* (back on the bike: 5 s clear of the
+           scenery - user note 2026-12-16 Pacific Highway 376 "when the player gets back on the bike ... not be impacted by further obstacles for 5 seconds"; 30 ticks a second;
+           RR_OLDREMOUNT=1 as before) */
+        if (old < 0) old = getenv("RR_OLDREMOUNT") != NULL;
+        if (back && now < backAt) back = 0;   /* (a new race: its clock from 0 again) */
+        if (I32(ctl, 0x2f4) != 0) wasOff = 1;
+        else if (wasOff) { wasOff = 0; back = 1; backAt = now;
+            if (getenv("RR_OBSTLOG")) { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "remount: back on the bike at tick %u, clear of the scenery till %u", now, now + 150);
+                dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); } }
         if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); obst = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_ObstacleAt") : 0; looked = 1; }
-        if (obst && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) {
+        if (obst && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && (old || !back || now - backAt >= 150) && obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) {
             /* knocked off (the full knock), but only an ordinary crash's damage to the bike meter: the original's, by the speed of the hit (rr_ObstacleDamage; it was an eighth
                of a full meter at any speed) - the full 0x2000000 emptied the meter = a wrecked bike = the race over (user, 2026-12-03: "crashing in the bushes in sierra nevada
                results in a game over? thats not correct") */
             int rr_ObstacleDamage(int rider); int dmg = rr_ObstacleDamage(ctl);   /* (the original's: by the speed of the hit - race\physics.c) */
             RiderCollide(ctl, 0x2000000, dmg, 2); return; }
+        {   static unsigned lastSkip; if (obst && back && now - backAt < 150 && getenv("RR_OBSTLOG") && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) {
+                if (now != lastSkip + 1) { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "remount: rode through a solid thing at tick %u (back on at %u)", now, backAt);
+                    dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+                lastSkip = now; } }   /* (test switch RR_OBSTLOG: the hits the grace let through, one line per run of them) */
     }
     {   /* cobbles (road\course_edit.c rr_CourseEditCobble): their rattle while the player rides on them (rrdsound.dll RR_Cobble, synthesised there; the speed
            +0xec, 0 .. ~16000 at full) */

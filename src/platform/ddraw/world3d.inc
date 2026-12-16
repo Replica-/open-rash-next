@@ -2029,7 +2029,7 @@ static int W3ObstShow(R3Vert *v, int cap, double vp)   /* this frame's solid thi
     for (pass = 0; pass < 2; pass++) { const C3Course *c = pass ? &g_w3c : &g_w3l;   /* (the live stretch's - the trees, rocks - and the whole course's - the fences, posts) */
         if (!c->nob || c->obN < c->n || (!pass && g_w3lo < 0)) continue;
         for (k = k0; k <= k1; k++) if (k >= 0 && k < c->n) for (i = 0; i < c->nob[k]; i++) { const float *e = c->ob[k][i]; int sn = e[2] >= C3_OBSNOW; double r = e[2] - (sn ? C3_OBSNOW : 0);
-            nv += W3ObstColumn(v + nv, cap - nv, e[0], e[1], r < 4 ? 4 : r, r > 150 ? 300 : 220, sn ? snow : red, sn ? snowT : redT); } }
+            nv += W3ObstColumn(v + nv, cap - nv, e[0], e[1], r < 4 ? 4 : r, e[3] > 0 ? e[3] : r > 150 ? 300 : 220, sn ? snow : red, sn ? snowT : redT); } }   /* (a picture's: its own height) */
     for (i = 0; i < g_w3nbo; i++) { double q = g_w3bo[i].q;   /* (fallen boulders) */
         if (q >= k0 && q <= k1) nv += W3ObstColumn(v + nv, cap - nv, q, g_w3bo[i].u, g_w3bo[i].r, 260, W3Rgba(1.0f, 0.6f, 0.1f, 0.18f), W3Rgba(1.0f, 0.7f, 0.2f, 0.4f)); }
     return nv; }
