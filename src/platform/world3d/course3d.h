@@ -4220,6 +4220,15 @@ static double C3_OffFace(C3Course *c, int k, int h, double gx, double *gh)   /* 
 #define C3_WIRESEG 6
 #define C3_WIRESAG 70.0
 static int C3_IsPole(const RxAssets *ra, int t) { return t >= 0 && t < ra->ntex && !_strnicmp(ra->tex[t].name, "TELE", 4); }
+static int C3_PoleOffBeach(C3Course *c, RxAssets *ra, int k, int h, const RoadSection *s, double o, int t, double *gx)   /* a power pole on a beach side (sand or surf): to the
+                                                                            other side of the road, as far out (user 2026-12-16 "if there are any power lines over beaches can you move them to the
+                                                                            opposite side of the road"): 1 moved (mirror its picture), else 0 - not where both sides are beach; RR_OLDBEACHPOLES=1 as before */
+{   static int old = -1; double mid; int sd; (void)c;
+    if (old < 0) old = getenv("RR_OLDBEACHPOLES") != NULL;
+    if (old || g_c3Editor || !C3_IsPole(ra, t)) return 0;
+    mid = o + (s->edgeL + s->edgeR) * 0.5; sd = *gx > mid;
+    if (!(C3_ExtSideHas(ra, k, h, sd, C3_GBEACH) || C3_ExtSideHas(ra, k, h, sd, C3_GSURF)) || C3_ExtSideHas(ra, k, h, !sd, C3_GBEACH) || C3_ExtSideHas(ra, k, h, !sd, C3_GSURF)) return 0;
+    *gx = 2 * mid - *gx; return 1; }
 static void C3_PoleTop(const RxAssets *ra, int t, int ax, int ay, int mirror, float unit, double *top, double off[4])
 {   static const double f[4] = { -0.29, -0.18, 0.14, 0.25 }; const RxTex *tx = &ra->tex[t]; int i; double pole = tx->w * 0.605 - ax;   /* (the pole's line: 60.5 % across the picture) */
     *top = unit * (ay - 0.045 * tx->h);
@@ -4240,23 +4249,25 @@ static void C3_WireSpan(C3Course *c, int h, int j, double gx2, double gh2, doubl
         if (sag > 0.3 * hp || mid - gm < 0.7 * hp) return; }
     for (w = 0; w < 4; w++) C3_Wire(c, j + 0.5, gx2 + off2[w], gh2 + top2, k + 0.5, gx + off[w], gh + top, sag); }
 static void C3_PoleWires(C3Course *c, int k, int h, double gx, double gh, int t, int ax, int ay, int mirror, float unit, RxAssets *ra)
-{   int j, i; double top, off[4];
+{   int j, i, mv2; double top, off[4];
     {   static int off0 = -1; if (off0 < 0) off0 = getenv("RR_NOWIRES") != NULL; if (off0) return; }
     C3_PoleTop(ra, t, ax, ay, mirror, unit, &top, off);
     for (j = k - 1; j >= 0 && j >= k - C3_WIREBACK; j--) {
         const RoadPiece *pj = &c->piece[j]; const RoadSection *sj; int a1, a2, tq; if (h && pj->layout != 2) return; sj = h ? &pj->halfB : &pj->halfA;
         for (i = 0; i < sj->spriteN && i < 2; i++) { double gx2, gh2, top2, off2[4];   /* (a section sprite) */
             tq = RX_NarrTex(ra, j, h, sj->sprite[i].code, 4, 1, &a1, &a2); if (!C3_IsPole(ra, tq)) continue;
-            gx2 = C3_SpriteX(sj, sj->sprite[i].x); if ((gx2 > 0) != (gx > 0) || fabs(gx2 - gx) > C3_WIREGAP) continue;
-            gh2 = C3_GroundAt(c, j, h, gx2); if (gh2 < sj->sprite[i].h) gh2 = sj->sprite[i].h;
-            C3_PoleTop(ra, tq, a1, a2, sj->sprite[i].flags & 1, 2.0f, &top2, off2);
+            gx2 = C3_SpriteX(sj, sj->sprite[i].x); mv2 = C3_PoleOffBeach(c, ra, j, h, sj, 0, tq, &gx2);   /* (where it stands: off a beach as C3_Sprites puts it) */
+            if ((gx2 > 0) != (gx > 0) || fabs(gx2 - gx) > C3_WIREGAP) continue;
+            gh2 = C3_GroundAt(c, j, h, gx2); if (mv2) gx2 = C3_OffFace(c, j, h, gx2, &gh2); else if (gh2 < sj->sprite[i].h) gh2 = sj->sprite[i].h;
+            C3_PoleTop(ra, tq, a1, a2, (sj->sprite[i].flags & 1) ^ mv2, 2.0f, &top2, off2);
             C3_WireSpan(c, h, j, gx2, gh2, top2, off2, k, gx, gh, top, off);
             return; }
         if (sj->rowN && (sj->rowCode & 0x3f) != 0x3f && C3_IsPole(ra, tq = RX_NarrTex(ra, j, h, sj->rowCode, 0, 0, &a1, &a2)))   /* (an object row: its nearest on this side) */
             for (i = 0; i < sj->rowN && i < 8; i++) { double gx2 = C3_SpriteX(sj, sj->rowX[i]), gh2, top2, off2[4], g0 = sj->rowH[i] > 0x3e6 ? 0 : sj->rowH[i];
+                mv2 = C3_PoleOffBeach(c, ra, j, h, sj, 0, tq, &gx2);
                 if ((gx2 > 0) != (gx > 0) || fabs(gx2 - gx) > C3_WIREGAP) continue;
-                gh2 = C3_GroundAt(c, j, h, gx2); if (gh2 < g0) gh2 = g0;
-                C3_PoleTop(ra, tq, a1, a2, sj->rowFlags & 1, sj->rowScale * 0.25f, &top2, off2);
+                gh2 = C3_GroundAt(c, j, h, gx2); if (mv2) gx2 = C3_OffFace(c, j, h, gx2, &gh2); else if (gh2 < g0) gh2 = g0;
+                C3_PoleTop(ra, tq, a1, a2, (sj->rowFlags & 1) ^ mv2, sj->rowScale * 0.25f, &top2, off2);
                 C3_WireSpan(c, h, j, gx2, gh2, top2, off2, k, gx, gh, top, off);
                 return; } } }
 static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o, RxAssets *ra)
@@ -4276,12 +4287,13 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
 #define C3_INBLDG(gx) ((fb[0] && (gx) < fx[0]) || (fb[1] && (gx) > fx[1]) || (hw[0] && (gx) < s->edgeL + o) || (hw[1] && (gx) > s->edgeR + o) || (fi == 1 && (gx) > fm) || (fi == 0 && (gx) < fm))
     for (i = 0; i < s->spriteN && i < 2; i++)   /* the section's own sprites (rr_MixChannelRefresh, kind 1): texel = 8 / 4 units */
         if ((t = RX_NarrTex(ra, k, h, s->sprite[i].code, 4, 1, &ax, &ay)) >= 0 && !C3_INBLDG(C3_SpriteX(s, s->sprite[i].x) + o) && !C3_BEACHTREE(C3_SpriteX(s, s->sprite[i].x) + o, t))
-            { double gx = C3_SpriteX(s, s->sprite[i].x) + o, gh = C3_GroundAt(c, k, h, gx), px, hp; gx = C3_OffFace(c, k, h, gx, &gh); if (gh < s->sprite[i].h && !C3_HighTree(ra, t, gh, s->sprite[i].h)) gh = s->sprite[i].h;
+            { double gx = C3_SpriteX(s, s->sprite[i].x) + o, gh, px, hp; int mv = C3_PoleOffBeach(c, ra, k, h, s, o, t, &gx);   /* (a power pole off a beach) */
+              gh = C3_GroundAt(c, k, h, gx); gx = C3_OffFace(c, k, h, gx, &gh); if (!mv && gh < s->sprite[i].h && !C3_HighTree(ra, t, gh, s->sprite[i].h)) gh = s->sprite[i].h;
               { const char *e = getenv("RR_SPRLOG"); if (e && t < ra->ntex && (*e == '*' || !_strnicmp(ra->tex[t].name, e, strlen(e)))) LOG("world3d: sprite %s piece %d%c x %d code %02x", ra->tex[t].name, k, h ? 'B' : 'A', s->sprite[i].x, s->sprite[i].code); }   /* (test switch RR_SPRLOG=<name prefix>) */
               double cx; int pit = C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, s->sprite[i].x, &px, &hp, &gh, &cx); if (pit) { gx = px + o; C3_TreePit(c, k + 0.5, gx, hp, gh); C3_Leaves(c, k + 0.5, gx, hp, gh, cx + o, C3_LeafColour(ra, t)); }
               if (!pit && !C3_IsTree(ra, t) && !C3_PatchKind(ra, t)) gx = C3_OffFacade(c, k, h, s, o, ra, t, ax, 2.0f, gx, &gh, s->sprite[i].h);   /* (off the building front) */
               if (C3_PatchKind(ra, t)) C3_Patch(c, k + 0.5, gx, gh, t, ax, 2.0f, C3_PatchKind(ra, t), ra);   /* (a road patch: flat) */
-              else { C3_BillboardEx(c, k + 0.5, gx, gh, t, ax, ay, 2.0f, s->sprite[i].flags & 1, ra, pit); if (C3_IsPole(ra, t) && o == 0) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, s->sprite[i].flags & 1, 2.0f, ra); } }   /* (in a pit: cut at
+              else { C3_BillboardEx(c, k + 0.5, gx, gh, t, ax, ay, 2.0f, (s->sprite[i].flags & 1) ^ mv, ra, pit); if (C3_IsPole(ra, t) && o == 0) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, (s->sprite[i].flags & 1) ^ mv, 2.0f, ra); } }   /* (in a pit: cut at
                                                                      its ground line; a power pole: wired to the one before - C3_PoleWires) */
     { const char *e = getenv("RR_SPRLOG"); int tr; if (e && s->rowN && (s->rowCode & 0x3f) != 0x3f && (tr = RX_NarrTex(ra, k, h, s->rowCode, 0, 0, &ax, &ay)) >= 0 && (*e == '*' || !_strnicmp(ra->tex[tr].name, e, strlen(e))))
         LOG("world3d: row %s piece %d%c n %d code %02x", ra->tex[tr].name, k, h ? 'B' : 'A', s->rowN, s->rowCode); }   /* (test switch RR_SPRLOG) */
@@ -4289,14 +4301,15 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
         if (!(g_c3GroundTrack == 4 && k > 640 && k < 760 && !_strnicmp(ra->tex[t].name, "CONTNBY", 7)) &&   /* (Napa Valley's first fork: the original's crash barrels standing on the road - user note 2026-12-10 piece 697 "Remove these barrels please") */
             !(C3_IsCross(c, k, h) && (strstr(ra->tex[t].name, "LMP") || strstr(ra->tex[t].name, "LAMP"))))   /* no lamp posts standing in a cross street (City piece 84: PRKGLMP2) */
         for (i = 0; i < s->rowN && i < 8; i++)
-            { double gx = C3_SpriteX(s, s->rowX[i]) + o, gh = C3_GroundAt(c, k, h, gx), g0 = s->rowH[i] > 0x3e6 ? 0 : s->rowH[i], px, hp; gx = C3_OffFace(c, k, h, gx, &gh); if (gh < g0 && !C3_HighTree(ra, t, gh, g0)) gh = g0;
+            { double gx = C3_SpriteX(s, s->rowX[i]) + o, gh, g0 = s->rowH[i] > 0x3e6 ? 0 : s->rowH[i], px, hp; int mv = C3_PoleOffBeach(c, ra, k, h, s, o, t, &gx);   /* (a power pole off a beach) */
+              gh = C3_GroundAt(c, k, h, gx); gx = C3_OffFace(c, k, h, gx, &gh); if (!mv && gh < g0 && !C3_HighTree(ra, t, gh, g0)) gh = g0;
               double pp = k + 0.5, cx; int pit = 0;
               if (C3_INBLDG(gx) || C3_BEACHTREE(gx, t)) continue;
               if (C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, s->rowX[i], &px, &hp, &gh, &cx)) { pit = 1; gx = px + o; pp = k + 0.5 + (i % 3 - 1) * 0.3; C3_TreePit(c, pp, gx, hp, gh); C3_Leaves(c, pp, gx, hp, gh, cx + o, col ? col : (col = C3_LeafColour(ra, t))); }   /* (several in a row: spread along the kerb, not stacked) */
               if (C3_PatchKind(ra, t)) { C3_Patch(c, k + 0.5, gx, gh, t, ax, s->rowScale * 0.25f, C3_PatchKind(ra, t), ra); continue; }   /* (a road patch: flat) */
               if (!pit && !C3_IsTree(ra, t)) gx = C3_OffFacade(c, k, h, s, o, ra, t, ax, s->rowScale * 0.25f, gx, &gh, g0);   /* (off the building front) */
-              C3_BillboardEx(c, pp, gx, gh, t, ax, ay, s->rowScale * 0.25f, s->rowFlags & 1, ra, pit);   /* (in a pit: cut at its ground line) */
-              if (C3_IsPole(ra, t) && o == 0 && !pit && pp == k + 0.5) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, s->rowFlags & 1, s->rowScale * 0.25f, ra); }   /* (a power pole: wired) */
+              C3_BillboardEx(c, pp, gx, gh, t, ax, ay, s->rowScale * 0.25f, (s->rowFlags & 1) ^ mv, ra, pit);   /* (in a pit: cut at its ground line) */
+              if (C3_IsPole(ra, t) && o == 0 && !pit && pp == k + 0.5) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, (s->rowFlags & 1) ^ mv, s->rowScale * 0.25f, ra); }   /* (a power pole: wired) */
 #undef C3_INBLDG
 #undef C3_BEACHTREE
 }
