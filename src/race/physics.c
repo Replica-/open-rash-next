@@ -801,6 +801,16 @@ int rr_OnTheBeach(int sec, int x);   /* ai.c */
 /* a fall onto the beach below the coast road: an eighth of the bike's meter (as a solid-scenery hit) */
 static int BeachFallDamage(int ctl)
 {   int d = I32(ctl, 0x2ec) / 8; return d < 1 ? 1 : d; }
+/* a solid True 3D scenery hit's damage to the bike meter, as the original's own crashes (race\rider.c, the collision with an object: the rider's speed - its three velocity
+   parts +0x184 / +0x188 / +0x18c added up - over 1024; RiderCollide's class 2 then takes 7/4 of it): a bump costs little, a crash at full speed a lot (user 2026-12-16 "it
+   should use the originals logic" - it was a flat eighth of the meter, ~22 % at any speed).  RR_OLDOBSTDMG=1 the flat eighth as before */
+int rr_ObstacleDamage(int rider)
+{   static int old = -1; int d;
+    if (old < 0) old = getenv("RR_OLDOBSTDMG") != NULL;
+    if (old) d = I32(rider, 0x2ec) / 8;
+    else d = abs(I32(rider, 0xec)) >> 10;   /* (the thing hit stands still: the speed of the hit is the bike's own, +0xec (0 .. ~16000) - the original's +0x184.. are the two
+                                               bodies' velocity difference, only set in a collision between them: read here they were ~0, every hit the least) */
+    return d < 1 ? 1 : d; }
 RR_REPLACE_FAST(RiderPitchSmooth, rr_RiderPitchSmooth, 4);
 void __fastcall rr_RiderPitchSmooth(int r)
 {
@@ -1021,7 +1031,7 @@ void __fastcall rr_RiderOffRoad(int r)
     lo = (I32(r, 0x28) - I32(r, 0x174)) >> 8;
     {   /* the scenery knocks the AI riders off too (user, 2026-12-15 "make sure the entire course for all courses respect obstacles that can impact the bikers ... Yes, AI too"):
            an AI rider - or its bike, carrying it - in a solid thing of the True 3D course (the shim's RR_ObstacleAtRider: trees, rocks, props, fences, houses - carriageway A's
-           ground only, as the player's: race\player_control.c) gets the player's knock (the full knock, an eighth of the bike meter); not again until it is 2 pieces on, so
+           ground only, as the player's: race\player_control.c) gets the player's knock (the full knock, the original's damage by the speed of the hit: rr_ObstacleDamage); not again until it is 2 pieces on, so
            one tree is one crash (by position, not the clock: the races stay repeatable).  RR_NOAIOBST=1 off */
         static int (__stdcall *obst)(unsigned, int); static int looked, off = -1; static int who[16]; static unsigned past[16];
         int rd = I32(r, 0xc4) == 4 ? r : I32(r, 0xc4) == 8 ? I32(r, 0x1c4) : 0;
@@ -1039,10 +1049,10 @@ void __fastcall rr_RiderOffRoad(int r)
             unsigned pos = (unsigned)I32(r, 0x1c); int i, slot = -1;
             for (i = 0; i < 16; i++) if (who[i] == rd) { slot = i; break; }
             if (slot < 0 || pos > past[slot] + 0x200 || pos + 0x200 < past[slot]) {
-                if (obst(pos, I32(r, 0x28) >> 8)) { int dmg = I32(rd, 0x2ec) / 8;
+                if (obst(pos, I32(r, 0x28) >> 8)) { int dmg = rr_ObstacleDamage(rd);
                     if (slot < 0) { for (i = 0; i < 16; i++) if (!who[i]) { slot = i; break; } if (slot < 0) slot = (int)(((unsigned)rd >> 4) & 15); who[slot] = rd; }
                     past[slot] = pos;
-                    { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "obstacle: AI rider %x knocked off at piece %d lat %d (road %d..%d, kind %d)", rd, pos >> 8, I32(r, 0x28) >> 8, I32(sec, 0xe0), I32(sec, 0xe4), *(char *)(sec + 0x3c));
+                    { char m[256]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "obstacle: AI rider %x knocked off at piece %d lat %d (road %d..%d, kind %d) damage %d (x7/4) at speed %d, %d of %d left", rd, pos >> 8, I32(r, 0x28) >> 8, I32(sec, 0xe0), I32(sec, 0xe4), *(char *)(sec + 0x3c), dmg, I32(rd, 0xec), I32(rd, 0x2f0), I32(rd, 0x2ec));
                       dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
                     RiderCollide(rd, 0x2000000, dmg < 1 ? 1 : dmg, 2); } } }
     }

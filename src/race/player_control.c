@@ -102,9 +102,10 @@ void __fastcall rr_PlayerControlTick(int self)
         static int (__stdcall *obst)(unsigned, int); static int looked;
         if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); obst = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_ObstacleAt") : 0; looked = 1; }
         if (obst && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) {
-            /* knocked off (the full knock), but only an ordinary crash's damage to the bike meter: an eighth of a full meter (x 7/4 for a class-2 hit, ~22 %) -
-               the full 0x2000000 emptied the meter = a wrecked bike = the race over (user, 2026-12-03: "crashing in the bushes in sierra nevada results in a game over? thats not correct") */
-            int dmg = I32(ctl, 0x2ec) / 8; if (dmg < 1) dmg = 1;
+            /* knocked off (the full knock), but only an ordinary crash's damage to the bike meter: the original's, by the speed of the hit (rr_ObstacleDamage; it was an eighth
+               of a full meter at any speed) - the full 0x2000000 emptied the meter = a wrecked bike = the race over (user, 2026-12-03: "crashing in the bushes in sierra nevada
+               results in a game over? thats not correct") */
+            int rr_ObstacleDamage(int rider); int dmg = rr_ObstacleDamage(ctl);   /* (the original's: by the speed of the hit - race\physics.c) */
             RiderCollide(ctl, 0x2000000, dmg, 2); return; }
     }
     {   /* cobbles (road\course_edit.c rr_CourseEditCobble): their rattle while the player rides on them (rrdsound.dll RR_Cobble, synthesised there; the speed
