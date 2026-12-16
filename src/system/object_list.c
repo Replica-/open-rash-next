@@ -179,6 +179,11 @@ void __fastcall rr_ObjectMove(int *o, int newPos, char checkRange)
             if (o[0xec / 4] < 0x800) steps += 2;
         }
         if (steps > 8) steps = 8;
+        {   static int old = -1; if (old < 0) { char e[4]; old = GetEnvironmentVariableA("RR_OLDOBJSTEP", e, sizeof e) > 0; }   /* (a rider in sight - within the draw distance, 150 pieces -
+                moved every tick: the original's stepping (1 .. 8 ticks at a time by its distance, and 1 .. 4 more for a slow one in the race's first 300 ticks - its CPU budget) showed in
+                True 3D as the riders round the player shaking, moving in jumps every 2 .. 5 ticks at the start - user, 2026-12-17 "when the level starts the ai controlled bikes tend to
+                vibrate abit ... the first 20 seconds"; RR_OLDOBJSTEP=1 as before) */
+            if (!old && x < 150 && x > -150) steps = 1; }
         o[5] = steps;
     }
 range:
