@@ -4276,13 +4276,20 @@ static void C3_SolidSprite(C3Course *c, double pp, double gx, int t, float unit,
                                                                             not; RR_OLDSPRITESOLID=1 as before */
 {   static int old = -1; const char *n; double hw;
     if (old < 0) old = getenv("RR_OLDSPRITESOLID") != NULL;
-    if (old || g_c3Editor || t < 0 || t >= ra->ntex) return;
+    if (old || t < 0 || t >= ra->ntex) return;
     n = ra->tex[t].name; hw = ra->tex[t].w * unit * 0.5;
     if (!strncmp(n, "TREE", 4) || !strncmp(n, "TREO", 4)) C3_Obst(c, pp, gx, hw * 0.14 < 25 ? 25 : hw * 0.14 > 70 ? 70 : hw * 0.14);
     else if (!strncmp(n, "ROCK", 4)) C3_Obst(c, pp, gx, hw * 0.8 < 20 ? 20 : hw * 0.8 > 200 ? 200 : hw * 0.8);
     else {   /* (a building's picture - a barn, a tower, a house: anything standing on a foot over 160 wide and 120 tall, not a tree, a bush, grass or a road sign - solid over its
                 foot (C3_Obst takes the foot from g_c3Pic); user 2026-12-16 "The blue building hitbox looks abit off" - Napa 2914's tower had none; RR_OLDBLDGSOLID=1 as before) */
-        static int oldb = -1; if (oldb < 0) oldb = getenv("RR_OLDBLDGSOLID") != NULL;
+        static int oldb = -1, olda = -1; if (oldb < 0) oldb = getenv("RR_OLDBLDGSOLID") != NULL; if (olda < 0) olda = getenv("RR_OLDSOLIDSET") != NULL;
+        if (!olda) {   /* (every standing picture solid over its foot - a picnic table, a bench, a sign's post, a hydrant, a mailbox, a bin, a lamp post, a barricade, a cow: the original's own
+                          boxes for them are gone (race\collision.c rr_RiderFindHitBox, RR_OLDSPRITEHIT), so they are hit where they stand - user 2026-12-17 "can you make the true 3d
+                          objects like picnic table solid please and give them all a hitbox".  Soft ones stay passable: bushes, grass, vines, heaps of dirt or gravel; flat ones (puddles,
+                          patches) never come here; nothing on carriageway A's road (C3_Obst); RR_OLDSOLIDSET=1 as before) */
+            if (g_c3Pic.on && g_c3Pic.p == pp && g_c3Pic.x == gx && !C3_IsTree(ra, t) && _strnicmp(n, "BUSH", 4) && _strnicmp(n, "BSH", 3) && _strnicmp(n, "GRAS", 4)
+                && _strnicmp(n, "VINE", 4) && _strnicmp(n, "PILE", 4) && _strnicmp(n, "TUFT", 4)) C3_Obst(c, pp, gx, g_c3Pic.hw);
+            return; }
         if (!oldb && g_c3Pic.on && g_c3Pic.p == pp && g_c3Pic.x == gx && g_c3Pic.hw >= 80 && g_c3Pic.ht >= 120 && !C3_IsTree(ra, t) && _strnicmp(n, "BUSH", 4) && _strnicmp(n, "BSH", 3)
             && _strnicmp(n, "TRE", 3) && _strnicmp(n, "GRAS", 4) && _strnicmp(n, "HWY", 3) && _strnicmp(n, "SIGN", 4) && _strnicmp(n, "WTR", 3)) C3_Obst(c, pp, gx, g_c3Pic.hw); } }
 static int C3_PoleOffBeach(C3Course *c, RxAssets *ra, int k, int h, const RoadSection *s, double o, int t, double *gx)   /* a power pole on a beach side (sand or surf): to the
