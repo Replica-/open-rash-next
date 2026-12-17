@@ -158,7 +158,9 @@ void rr_GpuTextured(const int *node, const int *v, const double *hv, const int *
     { extern int TpJogInfo(unsigned rec); int ji = g.objKind == RRO_NONE ? TpJogInfo(g.objId) : 0;   /* (a town jogger, the Peninsula: facing the way it runs - its pictures run
                                                                      to the left; away from the camera that is toward the road's far end (left of the screen on the road's right, right of it on
                                                                      the left), toward the camera the other way - road\debris.c g_tpFlip, bit 0: toward the camera) */
-      if (ji & 2) mx = (char)(((ji & 1) != 0) ^ (*(int *)(g.objId + 0x50) < 0)); }
+      extern int TpJogOld(void);   /* (crossing the road - road\debris.c PedestrianTick, bit 0 to the right: mirrored to the right; across (bit 2), on away from the camera along its footpath) */
+      if ((ji & 2) && TpJogOld()) mx = (char)(((ji & 1) != 0) ^ (*(int *)(g.objId + 0x50) < 0));
+      else if (ji & 2) mx = (char)((ji & 4) ? (*(int *)(g.objId + 0x50) >= 0) : (ji & 1) != 0); }
     for (i = 0; i < RRG_MAXMIP; i++) g.bits[i] = 0;
     g.riderSprite = -1; g.riderRow = -1;
     g.objFlags = ObjFlags(&g);

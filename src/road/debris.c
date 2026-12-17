@@ -33,9 +33,12 @@ unsigned __stdcall rr_RoadObjectListFirst(void) { return WheelMarksEnable(1); }
    again, RiderPartTablesBuild / StripCellPick crashed) */
 int g_tpTag = -1;   /* (TownPeds: the set id around its DebrisSpawn) */
 #define TP_MAX 64
-static struct { int p, slot, set, mem, flip, run; } s_tp[TP_MAX]; static int s_tpN;
+static struct { int p, slot, set, mem, flip, run, x0; } s_tp[TP_MAX]; static int s_tpN;
+int TpJogOld(void) { static int old = -1; char e[4]; if (old < 0) old = GetEnvironmentVariableA("RR_OLDJOGSIDE", e, sizeof e) > 0; return old; }   /* (PedestrianTick: joggers along their footpath) */
+#define TP_JOGRIGHT 0x400000   /* (a jogger's heading across the road to the right - a quarter turn) */
 int TpJogInfo(unsigned rec) { int i; if (!rec) return 0; for (i = 0; i < TP_MAX; i++) if (s_tp[i].p == (int)rec) return s_tp[i].flip; return 0; }   /* (render\gpu_scene.c: a town jogger's
                                                                      picture faced its way) */
+int g_tpCourse;   /* (1 around a DebrisSpawn of the course data's own jogger - render\anim_cursor.c rr_ScriptRowEmit) */
 int g_tpFlip;   /* (TownPeds: 1 around a DebrisSpawn whose pedestrian runs the other way - render\anim_cursor.c, the Peninsula's joggers) */
 /* the towns' pedestrians' OWN copies of their picture sets (user, 2026-11-30 "Yes, try it" - pedestrians in the Highway's later towns, where the course streams no
    pedestrian set): each set a course pedestrian is spawned from is also loaded once into memory of its own (ResourceCopy into a fresh buffer, as SlotBind loads a slot),
@@ -197,6 +200,7 @@ void __fastcall rr_DebrisSpawn(int kind, int a2, int a3, int a4, int a5)
     if (kind < 0xb) {
         extern int *g_tpPool;   /* (system\core_helpers.c: a town pedestrian's record from its own pool) */
         int *r = (int *)SpawnFromTemplate((int)(g_tpTag >= 0 && g_tpPool ? g_tpPool : g_debrisPool), (int)&tbl_debrisSpec, a3, a4, a5);
+        if (!r && g_tpCourse) r = (int *)SpawnFromTemplate((int)g_debrisPool, (int)&tbl_debrisSpec, a3, a4, a5);   /* (the course data's own jogger: its own pool's record when the towns' are all out) */
         if (g_tpTag >= 0 && !r) TpLog("town ped: no record (pool %x, the course's %x) kind %d", (int)g_tpPool, (int)g_debrisPool, kind);
         TpNote((int)r, a2);
         if (r != NULL) {
@@ -258,12 +262,26 @@ static void PedestrianTickBody(int *t)
     int r, has, st, tmp = 0;
     unsigned char bv = 0;
     if (TpStale((int)t)) return;   /* (a town pedestrian whose pictures are gone - TpStale) */
+    if (t[0x1e8 / 4] != 2) {   /* (in front of the True 3D buildings - world3d.inc RR_PedFront: the course data's first pedestrians are spawned as the race loads, before the 3D course is
+                                  there to ask (render\anim_cursor.c rr_ScriptRowEmit asks too); not one knocked flying) */
+        static int (__stdcall *front)(int, int); static int lk; int x, nx;
+        if (!lk) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); front = sh ? (int (__stdcall *)(int, int))GetProcAddress(sh, "RR_PedFront") : 0; lk = 1; }
+        if (front && (nx = front(t[0x1c / 4], x = t[0x28 / 4] >> 8)) != x) t[0x28 / 4] += (nx - x) << 8; }
     {   int i; for (i = 0; i < TP_MAX && s_tp[i].p != (int)t; i++) ;   /* a town jogger (the Peninsula: g_tpFlip bit 1) - always running along its path, either way (bit 0), its run
                                                                      animation started once; it never stops to wait for the rider as the course's people do (user 2026-12-16 "the joggers should run
                                                                      in both directions please from left to right, and right to left just make it random") */
         if (i < TP_MAX && (s_tp[i].flip & 2) && t[0x1e8 / 4] != 2 && t[0x1e8 / 4] < 3) {
-            if (!s_tp[i].run) { s_tp[i].run = 1; t[0x1e8 / 4] = 1; if (B(0x1e0)) AnimSetMode((int)anim, 5); }
-            t[0x1f0 / 4] = (s_tp[i].flip & 1) ? 0 : -0x800000; t[0x1f4 / 4] = 8;
+            if (!s_tp[i].run) { s_tp[i].run = 1; t[0x1e8 / 4] = 1; if (B(0x1e0)) AnimSetMode((int)anim, 5);
+                if (!TpJogOld()) { s_tp[i].flip = (s_tp[i].flip & ~5) | (t[0x28 / 4] < 0 ? 1 : 0); s_tp[i].x0 = t[0x28 / 4]; }
+                TpLog("town jogger %x starts at lateral %d flip %d", (int)t, t[0x28 / 4] >> 8, s_tp[i].flip); }
+            if (!(s_tp[i].run++ % 30)) { TpLog("town jogger %x at lateral %d flip %d", (int)t, t[0x28 / 4] >> 8, s_tp[i].flip); TpLog("town jogger %x speed %d state %d", (int)t, t[0xec / 4], t[0x1e8 / 4] | (B(0x1e0) << 8)); }   /* (RR_PEDLOG: every 30 of its ticks) */
+            if (TpJogOld()) t[0x1f0 / 4] = (s_tp[i].flip & 1) ? 0 : -0x800000;
+            else {   /* across the road from the side it started on to the other (user 2026-12-17 "all joggers must run left to right side of the road, or vise versa. joggers cant start
+                        on the left side and run left" - they ran along their footpath, their side-on pictures facing away from the road): bit 0 = to the right; once as far out on
+                        the other side as it started (bit 2), on along that footpath, away from the camera.  RR_OLDJOGSIDE=1 along the footpath, either way at random, as before */
+                if (!(s_tp[i].flip & 4) && ((s_tp[i].flip & 1) ? t[0x28 / 4] >= -s_tp[i].x0 : t[0x28 / 4] <= -s_tp[i].x0)) { s_tp[i].flip |= 4; TpLog("town jogger %x across at lateral %d flip %d", (int)t, t[0x28 / 4] >> 8, s_tp[i].flip); }
+                t[0x1f0 / 4] = (s_tp[i].flip & 4) ? 0 : (s_tp[i].flip & 1) ? TP_JOGRIGHT : -TP_JOGRIGHT; }
+            t[0x1f4 / 4] = 8;
             goto apply; } }
     r = (int)AiNearestOvertakeTarget((int)t);
     has = (r != -1);

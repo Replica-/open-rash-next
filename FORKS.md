@@ -47,6 +47,11 @@ Each row: what it looks like / what caused it before / where to look.
    inside a fork; W3Refind near B's end (0d2b0ed, 2f29a57).
 7. **Lanes uneven between A and B**, wrong lane counts after the join. Look: PlanForkLanes, CE_FORK4.
 8. **B running too close to A / overlapping it mid-fork.** Look: C3_PushB, C3_MIDREACH.
+25. **B's turn off A an S** (it swings out, then back, in its first few pieces). Before: City 2984 (note
+    2026-12-17 "smoothen this road turn please"): C3_SmoothB fades out over B's first C3_BSMOOTHEND
+    pieces, and there B's distance from A grew 36, 114, 186, 202, 171, 135 a piece. Look: C3_SplitEase
+    (one Hermite curve over C3_SPLITEASE pieces where the distance bends both ways; RR_JOINLOG logs
+    "splitease"), RR_BHEADLOG=1 (B's turn a piece), RR_OLDSPLITEASE=1 as before.
 
 ### Scenery
 9. **Scenery on the other road or in the lanes** (buildings sticking out over B, props, trees,
@@ -66,6 +71,21 @@ Each row: what it looks like / what caused it before / where to look.
     the road left wide where B split off). Before: Napa 2917 note (2026-12-16, fork 2 dropped by
     CE_TFDROP). Look: course3d.h C3_StaleForkSign (HWYJN* with no layout-2 piece within 150),
     C3_OffRoad (big pictures 80 off the road's edge). RR_OLDOFFROAD=1 shows the old placing.
+    Also signs, lamp posts, a phone, trees standing IN the widened road (2026-12-17 Napa 2895 / 2956 /
+    3056 notes; HWYJUNC2 is not HWYJN*, so it stayed): C3_OutOfRoad moves a standing picture whose foot's
+    middle is on a single road out past the nearer edge (not the City; cones, tyres, roadkill, heaps,
+    barricades kept). RR_ONROADLOG=1 lists every move, RR_OLDONROAD=1 as before.
+
+26. **Gore rails running on past the nose** across the ground between the roads, into a building
+    (drawn in A's frame, they stop matching B's kerb once B is far off). Before: City 3008 B (note
+    2026-12-17). Look: C3_ForkGore - in The City only while C3_Gap < C3_CITYGORE (RR_OLDCITYGORE=1 as before).
+27. **A step in the inner side where the paving between the roads ends** (flat paving, no kerb, then a
+    footpath with a kerb and a building row all at once). Before: City 3009 B (note 2026-12-17): CE_FORKCITY
+    paved wherever the centres were under 5000 apart, B's path since moved - redone over 2984..3030 with
+    CE_FORKCITYD=3000 / CE_FORKCITYR. Check: CE_SIDEDUMP="<k0> <k1> <side> 1" (sk 4 paving, sk 0 street).
+28. **The course's own object rows left on a footpath at the split** (CE_FORKPROPS moved them off the
+    road): City 2986 B chevron barrels CONTNBY2 (note 2026-12-17 "Why is this here?"). Find them with
+    RR_SPRLOG=* (logs "row <name> piece <k><A|B>"); take one out with CE_ROWDROP="<piece> <half> <path>".
 
 ### Traffic, riders, objects
 15. **Cars or riders jumping across the road** ("zoom from left to right") or driving on the wrong
@@ -82,6 +102,11 @@ Each row: what it looks like / what caused it before / where to look.
     (2f29a57). Check: RR_AIFORKLOG.
 18. **Things from one road colliding with the other road's riders.** Both halves keep the game's
     half bits (A 13, B 2).
+24. **Hitboxes view showing A's solid things in B's lanes** while riding B (red columns, no picture).
+    The solid-thing tables are A's only (C3_Obst c->obH) and riders on B are never checked against
+    them (player_control.c PlayerOnB, physics.c), but W3ObstShow drew them at A's laterals in B's
+    frame. Before: Napa 865 note (2026-12-17, A's dirt boulders from C3_DirtRocks ~18000 away).
+    Look: world3d.inc W3ObstShow (g_w3camB && layout 2: skipped), RR_OLDOBSTSHOWB=1 as before.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

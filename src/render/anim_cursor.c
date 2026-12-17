@@ -492,7 +492,7 @@ static int TownPedsCodes(unsigned char *kk, unsigned char *kid, unsigned char *k
 /* the Peninsula's joggers (user note 2026-12-15 at 3747 "put more jogger varieties ... going left and right"): the course data's own jogger (MJOG100 .. 113: picture
    set 244, code 192; JGW1, a woman: set 153, code 128) for every one of its town spots that would have been a person in a suit and half the rest there - each running the way its side's people go (the left side's one way, the right's the other); its clothes a colour
    of its own (platform\ddraw\gpuscene.inc GpuPedVar).  RR_OLDJOGGERS=1 as before */
-static int TownPedsJog(int set, int code) { return (set == 244 && code == 192) || (set == 153 && code == 128); }   /* (MJOG: a man running; JGW1: a woman) */
+static int TownPedsJog(int set, int code) { return (set == 244 && (code & 0x3f) == 0) || (set == 153 && (code & 0x3f) == 0); }   /* (its picture in the set, whichever slot (bits 6..7) holds it) */   /* (MJOG: a man running; JGW1: a woman) */
 static int TownPedsSuit(int set, int code) { return set == 246 || (set == 247 && code == 0); }   /* (BUSM / BUSW, AVGMSM: the people in suits) */
 static int TownPedsOld(void) { static int o = -1; char e[4]; if (o < 0) o = GetEnvironmentVariableA("RR_OLDJOGGERS", e, sizeof e) > 0; return o; }
 static void TownPedsFire(void)   /* the queued spots the rider has come near: spawned now */
@@ -603,9 +603,19 @@ void __fastcall rr_ScriptRowEmit(int *cur, int obj)
                         if (on < 0) on = GetEnvironmentVariableA("RR_PEDLOG", ev, sizeof ev) > 0;
                         if (on && nl < 6000 && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
                             nl++; wsprintfA(t, "course spawn kind %d at road %d", (int)(e[0] & 0xf), I32(I32(obj, 0x28), 8) >> 8); dl(t); } }
-                    DebrisSpawn((int)(e[0] & 0xf), (int)(e[0] >> 8 & 0xff),
-                                 (int)((base + ofs) * 0x100 + spread * (unsigned)-2 + rnd % (spread * 4 + 1)),
-                                 (int)(e[1] >> 24), obj);
+                    {   int x0 = base + (int)ofs, x = x0; static int (__stdcall *front)(int, int); static int lk;   /* (a person: kept in front of the True 3D buildings - world3d.inc RR_PedFront) */
+                        if (!lk) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); front = sh ? (int (__stdcall *)(int, int))GetProcAddress(sh, "RR_PedFront") : 0; lk = 1; }
+                        int cd = (int)(e[0] >> 8 & 0xff), cs = TP_SETS[(cd >> 6) & 3], jog;
+                        static int oldj = -1; char ej[4]; if (oldj < 0) oldj = GetEnvironmentVariableA("RR_OLDCOURSEJOG", ej, sizeof ej) > 0;
+                        jog = !oldj && !TownPedsOld() && (e[0] & 0xf) < 0xb && TownPedsJog(cs, cd);   /* (the course data's own jogger: a town jogger too - across the road from its side,
+                                                                     never waiting at the kerb for a gap (it stood frozen mid-stride there while the riders went by: user note 2026-12-17 Peninsula
+                                                                     153 "what are these joggers, pedestrians doing they seem stuck?"); road\debris.c PedestrianTick; RR_OLDCOURSEJOG=1 as before) */
+                        if (front && (e[0] & 0xf) < 0xb && (e[0] & 0xf) != 10) x = front(I32(I32(obj, 0x28), 8), x0);
+                        if (jog) { extern int g_tpCourse; g_tpTag = cs; g_tpFlip = 2; g_tpCourse = 1; }
+                        DebrisSpawn((int)(e[0] & 0xf), cd,
+                                     (int)((base + ofs) * 0x100 + spread * (unsigned)-2 + rnd % (spread * 4 + 1)) + (x - x0) * 0x100,
+                                     (int)(e[1] >> 24), obj);
+                        if (jog) { extern int g_tpCourse; g_tpTag = -1; g_tpFlip = 0; g_tpCourse = 0; } }
                     e[0] |= 0x3f00;
                 }
             }

@@ -1037,8 +1037,14 @@ void __fastcall rr_RiderOffRoad(int r)
         int rd = I32(r, 0xc4) == 4 ? r : I32(r, 0xc4) == 8 ? I32(r, 0x1c4) : 0;
         if (off < 0) off = getenv("RR_NOAIOBST") != NULL;
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); obst = m ? (int (__stdcall *)(unsigned, int))GetProcAddress(m, "RR_ObstacleAtRider") : 0; looked = 1; }
+        static int oldGate = -1; if (oldGate < 0) oldGate = getenv("RR_OLDAIOBSTGATE") != NULL;
         if (obst && !off && rd && rd != g_playerRider && I32(rd, 0x2f4) == 0 && !((unsigned)sec >= 0x10000u && (U8(sec, 0x36) & 3) == 2)
-            && (unsigned)sec >= 0x10000u && abs(I32(r, 0x28) >> 8) > 200 + (-I32(sec, 0xe0) > I32(sec, 0xe4) ? (-I32(sec, 0xe0) > 500 ? -I32(sec, 0xe0) : 500) : (I32(sec, 0xe4) > 500 ? I32(sec, 0xe4) : 500))) {
+            && (unsigned)sec >= 0x10000u && (!oldGate && (U8(sec, 0x36) & 3) == 0 ? (I32(r, 0x28) >> 8) > I32(sec, 0xe4) + 40 || (I32(r, 0x28) >> 8) < I32(sec, 0xe0) - 40
+                                         : abs(I32(r, 0x28) >> 8) > 200 + (-I32(sec, 0xe0) > I32(sec, 0xe4) ? (-I32(sec, 0xe0) > 500 ? -I32(sec, 0xe0) : 500) : (I32(sec, 0xe4) > 500 ? I32(sec, 0xe4) : 500)))) {
+                                                                     /* (a single road (not split): checked from 40 past its own edges - the 500-each-way floor and the 200 left every rider on
+                                                                     a 250-wide road unchecked up to 700 out, riding through rock fields beside it untouched: user note 2026-12-17 Pacific Highway
+                                                                     3666 "how are the npcs surviving these obstacles?" - its rocks at 300 .. 550; they steer back off the dirt harder now too,
+                                                                     ai.c rr_RiderSteerToRoad.  RR_OLDAIOBSTGATE=1 as before; a split road keeps the old rule:) */
                                                                      /* (only off the original's road and its shoulder (200: they ride it, overtaking - Napa 546..573, a post there knocked a dozen
                                                                      off) - the road at least 500 each way: a piece's section can be its 2-lane half while the riders use the 4 lanes of the
                                                                      other (Napa 576..585: the rail fence at 420 stood in their lanes), both

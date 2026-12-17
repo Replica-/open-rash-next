@@ -976,6 +976,12 @@ void __fastcall rr_RiderSteerToRoad(int self)
         }
     }
     ecx = road[0x198 / 4] - s[0x1c / 4];
+    {   /* off a single road (past its edge, on the dirt - bumped or punched out there): back on it three times as sharply, aiming a third as far ahead - it came back over 4 pieces,
+           riding the rocks beside the road (user 2026-12-17 "shouldnt the ai always try to steer away from the sides of the road", note Pacific Highway 3666); the
+           player's bike (an AI drive) too; RR_OLDAIOFFROAD=1 as before */
+        static int old = -1; char ev[4]; int sec = s[0x2c / 4], x = s[0x28 / 4] >> 8;
+        if (old < 0) old = GetEnvironmentVariableA("RR_OLDAIOFFROAD", ev, sizeof ev) > 0;
+        if (!old && (unsigned)sec >= 0x10000u && (*(unsigned char *)(sec + 0x36) & 3) == 0 && (x > I32(sec, 0xe4) + 20 || x < I32(sec, 0xe0) - 20)) ecx /= 3; }
     a = s[0x18 / 4];
     ebp = -1 - ((a + (a < 0 ? 7 : 0)) >> 3);
     ebp = ebp * (fast ? 4 : 1);
@@ -1203,7 +1209,11 @@ void __fastcall rr_AiBehaviourTick(int p)
                 if (OffTheEdge(a, sx)) { RaceOverWhy("the rider off the edge (a drop)", p); RaceStateSet(5, 0xb4); I32(p, 0x2f0) = 0; return; }
                 b = I32(r, 0x140);
                 sy = I32(r, 0x28) >> 8;
-                if (OffTheEdge(b, sy)) { RaceOverWhy("the bike off the edge (a drop)", r); RaceStateSet(5, 0xb4); I32(p, 0x2f0) = 0; return; }
+                {   static int old = -1; if (old < 0) old = getenv("RR_OLDDROPCHK") != NULL;   /* (the bike tested against its own piece's drop only when that piece has one - kind 1,
+                       the sea side; the edge fields mean other things on other kinds: test_3d Pacific Highway level 5 lost "the bike off the edge (a drop)" at piece 2837, a kind 4
+                       piece, its left edge 84 / "drop" 1218, the bike 562 left of the road on flat grass with the rider one piece back on a kind 1 piece; RR_OLDDROPCHK=1 as before) */
+                    if (!old && I8(b, 0x3c) != 1) b = 0; }
+                if (b && OffTheEdge(b, sy)) { RaceOverWhy("the bike off the edge (a drop)", r); RaceStateSet(5, 0xb4); I32(p, 0x2f0) = 0; return; }
             }
         }
         dx = I32(p, 0x1c) - I32(r, 0x1c);

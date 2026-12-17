@@ -6570,6 +6570,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             if (!lay2) g_c.piece[k].halfB = g_c.piece[k].halfA; }
         g_dirty = 1; Redraw(); LOG("forkprops: %d objects moved onto a footpath, %d dropped (pieces %d..%d)", n, nd, k0, k1);
         if (out[0]) LOG("forkprops: saved as %s: %d", out, SaveRrcTo(out)); }
+    if (getenv("CE_ROWDROP") && g_open) { int k = -1, hh = 0, ax, ay, t; char out[400] = ""; RoadSection *s;   /* "<piece> <half 0 A / 1 B> <path>": that piece's object row taken out, saved there
+                                                       (user note 2026-12-17 City 2986 B, the yellow chevron barrels CONTNBY2 on B's footpath - CE_FORKPROPS had moved them off the road: "Why is this here? remove it please") */
+        sscanf(getenv("CE_ROWDROP"), "%d %d %399s", &k, &hh, out);
+        if (k >= 0 && k < g_c.n && (hh == 0 || g_c.piece[k].layout == 2)) { s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA;
+            t = s->rowN && (s->rowCode & 0x3f) != 0x3f ? RX_NarrTex(&g_ra, k, hh, s->rowCode, 0, 0, &ax, &ay) : -1;
+            LOG("rowdrop: piece %d%c row %s n %d code %02x taken out", k, hh ? 'B' : 'A', t >= 0 && t < g_ra.ntex ? g_ra.tex[t].name : "-", s->rowN, s->rowCode);
+            s->rowN = 0; if (g_c.piece[k].layout != 2) g_c.piece[k].halfB = g_c.piece[k].halfA;
+            g_dirty = 1; Redraw(); if (out[0]) LOG("rowdrop: saved as %s: %d", out, SaveRrcTo(out)); } }
     if (getenv("CE_LANEHOLD") && g_open) {   /* "<k0> <k1> [path]" (user note 2026-12-03 Sierra 2844: "just keep the lane count consistent on this turn plesae it seems to go down and
                                                 then immediately go back up"): pieces k0 .. k1 the lanes of piece k0 - 1 on both sides (LaneSet: the terrain points, walls, sprites and rows moved
                                                 with the edges) - the dip taken out, the road narrowing once, after it */
@@ -6664,14 +6672,18 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_FORKCITY") && g_open && g_ra.ext) {   /* "<piece> <path>": the ground between a street fork's roads city, not grass (user, 2026-12-02 "The fork in the road in the
                                          city should not be grass ... replace all that grass near the fork with city or city like buildings"): the inner sides paved (SLABS), and where the roads
                                          are far enough apart for a row of buildings on each (centre lines 5000 apart) the street's own buildings again (sideKind 0: the piece's kind) */
-        int at = -1, a, b, k, nb = 0, np = 0; char path[MAX_PATH] = ""; sscanf(getenv("CE_FORKCITY"), "%d %259[^\n]", &at, path);
+        int at = -1, a, b, k, nb = 0, np = 0; char path[MAX_PATH] = ""; double dfar = getenv("CE_FORKCITYD") ? atof(getenv("CE_FORKCITYD")) : 5000;   /* (CE_FORKCITYD=<distance>: buildings from
+                                         there - user note 2026-12-17 City 3009 B "Something looks misaligned here": at 5000 the paving ran on to piece 3008, where B's footpath and buildings
+                                         began at once beside it; 3000 brings them in nearer the nose) */
+        sscanf(getenv("CE_FORKCITY"), "%d %259[^\n]", &at, path);
         if (!g_c.frameB) { C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame; }
         LOG("forkcity: piece %d layout %d frameB %d", at, at >= 0 && at < g_c.n ? g_c.piece[at].layout : -1, g_c.frameB != NULL);
         if (at >= 0 && at < g_c.n && g_c.piece[at].layout == 2 && g_c.frameB) {
             for (a = at; a > 0 && g_c.piece[a - 1].layout == 2; a--) ; for (b = at; b + 1 < g_c.n && g_c.piece[b + 1].layout == 2; b++) ;
+            if (getenv("CE_FORKCITYR")) { int r0 = a, r1 = b; sscanf(getenv("CE_FORKCITYR"), "%d %d", &r0, &r1); if (r0 > a) a = r0; if (r1 < b) b = r1; }   /* (CE_FORKCITYR="<k0> <k1>": only those pieces - the rest as they are) */
             SampleCells(2, "CONCRETE", a, b - a + 1, 0, 1, 0, 4); SampleCells(2, "CONCRETE", a, b - a + 1, 1, 0, 0, 4); g_half = 0;
             for (k = a; k <= b && k < g_ra.next; k++) { RrcExtra *x = &g_ra.ext[k]; double dx = g_c.frameB[k].x - g_c.frame[k].x, dz = g_c.frameB[k].z - g_c.frame[k].z;
-                if (sqrt(dx * dx + dz * dz) > 5000) { x->sideKind[0][1] = x->sideKind[1][0] = 0; nb++; } else { x->sideKind[0][1] = x->sideKind[1][0] = 2; np++; }
+                if (sqrt(dx * dx + dz * dz) > dfar) { x->sideKind[0][1] = x->sideKind[1][0] = 0; nb++; } else { x->sideKind[0][1] = x->sideKind[1][0] = 2; np++; }
                 x->bld[0][1] = x->bld[1][0] = 0; BlockSync(k); }
             g_dirty = 1; LOG("forkcity: fork %d..%d - %d pieces buildings between the roads, %d paved: saved as %s: %d", a, b, nb, np, path, path[0] ? SaveRrcTo(path) : -1); }
         else LOG("forkcity: no fork at %d", at); }

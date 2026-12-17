@@ -1127,6 +1127,11 @@ static int W3Grass(R3Vert *o, int cap, const float *eye)
                 /* (every tuft full size: no growing in or out - user, 2026-11-15: "the grow effect is very distracting ... the density should drop off only") */
                 sz = P->sz; if (sz < d / g_w3fpxT * g_grMinPx) sz = d / g_w3fpxT * g_grMinPx;   /* (one size at every distance - user, "just make them stay size" - but never under ~2 pixels across: a smaller cut-out flickers in and out of the pixels) */
                 ht = sz * P->htf;
+                {   static int old = -1; float g; if (old < 0) old = getenv("RR_OLDTUFTPOP") != NULL;   /* a tuft coming in where the density drops off (the reach's last 30 %, past rThin) grows up out of the
+                                                                     ground to its full size as the density there climbs past its own threshold - over the next 30 % of its base density - instead of popping in
+                                                                     whole (user 2026-12-17 "can you fade the tuffs in instead of pop them in ... or grow them up to full size"; each tuft on its own, the near ones
+                                                                     full size always - not the old all-at-once grow; RR_OLDTUFTPOP=1 as before) */
+                    if (!old && dens < P->dens && (g = (dens - P->th) / (0.3f * P->dens)) < 1.0f) { g = g * g * (3 - 2 * g); ht *= g; sz *= 0.5f + 0.5f * g; } }
                 if (sz < 0.5f) continue;
                 if (P->flip & 2) { sz *= 0.65f; ht *= 0.8f; }   /* (dry scrub on the dirt: low, sparse) */
                 for (j = 0; j < 6; j++) { int c4 = o6[j]; R3Vert *v = &o[n++];
@@ -1470,8 +1475,7 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
                                                              mesh, the kerbs, the tree pits, the ground under the objects and the live stretch all agree */
         int h2, s;
         for (h2 = 0; h2 < 2; h2++) { RoadSection *sc = h2 ? &g_w3c.piece[i].halfB : &g_w3c.piece[i].halfA;
-            if (sc->kind == SEC_OPEN) for (s = 0; s < 2; s++) if (sc->shoulderH[s] > 0) sc->shoulderH[s] = (sc->shoulderH[s] * 9 + 5) / 10; } }
-    g_w3compiled = 0;
+            if (sc->kind == SEC_OPEN) for (s = 0; s < 2; s++) if (sc->shoulderH[s] > 0) sc->shoulderH[s] = (sc->shoulderH[s] * 9 + 5) / 10; } }    g_w3compiled = 0;
     if (!g_w3forkWant) {   /* the compiled race when there is one (or it is being compiled: RR_W3COMPILE=1), else built on the fly as ever - not on a course with the Course Editor's forks
                               (their B offsets come from the game at the race start) */
         unsigned long long key = W3MeshKey(path);
@@ -2060,13 +2064,17 @@ static int W3ObstColumnE(R3Vert *v, int cap, double q, double u, double r, doubl
         { const float *Q[3] = { t[i], t[j], c }; for (m = 0; m < 3; m++) { R3Vert *o = &v[nv++]; o->x = Q[m][0]; o->y = Q[m][1]; o->z = Q[m][2]; o->u = o->v = 0.5f; o->rgba = top; o->tex = 0; o->ox = o->oy = 0; } } }
     return nv; }
 static int W3ObstColumn(R3Vert *v, int cap, double q, double u, double r, double ht, unsigned col, unsigned top) { return W3ObstColumnE(v, cap, q, u, r, r, ht, col, top); }
+static int W3ObstShowOldB(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDOBSTSHOWB") != NULL; return old; }   /* (the solid things are carriageway A's only (C3_Obst c->obH)
+                                                and riders on B are never checked against them (race\player_control.c PlayerOnB, physics.c); with the camera on B a split piece's columns
+                                                were drawn at A's laterals in B's lanes - user note 2026-12-17 Napa 865 "seems to be a hitbox on the road with no sprite?" (A's dirt
+                                                boulders, C3_DirtRocks, beside A ~18000 away); RR_OLDOBSTSHOWB=1 as before) */
 static int W3ObstShow(R3Vert *v, int cap, double vp)   /* this frame's solid things' columns into v (W3SolidTex, batch alpha 6); returns the vertices */
 {   int nv = 0, k, i, pass; unsigned red = W3Rgba(1.0f, 0.12f, 0.08f, 0.18f), redT = W3Rgba(1.0f, 0.3f, 0.2f, 0.4f), snow = W3Rgba(0.45f, 0.75f, 1.0f, 0.18f), snowT = W3Rgba(0.6f, 0.85f, 1.0f, 0.4f);
     int k0 = (int)vp - 2, k1 = (int)vp + W3_OBSTSHOW;
     if (!W3ObstShowOn()) return 0;
     for (pass = 0; pass < 2; pass++) { const C3Course *c = pass ? &g_w3c : &g_w3l;   /* (the live stretch's - the trees, rocks - and the whole course's - the fences, posts) */
         if (!c->nob || c->obN < c->n || (!pass && g_w3lo < 0)) continue;
-        for (k = k0; k <= k1; k++) if (k >= 0 && k < c->n) for (i = 0; i < c->nob[k]; i++) { const float *e = c->ob[k][i]; int sn = e[2] >= C3_OBSNOW; double r = e[2] - (sn ? C3_OBSNOW : 0);
+        for (k = k0; k <= k1; k++) if (k >= 0 && k < c->n && !(g_w3camB && c->piece[k].layout == 2 && !W3ObstShowOldB())) for (i = 0; i < c->nob[k]; i++) { const float *e = c->ob[k][i]; int sn = e[2] >= C3_OBSNOW; double r = e[2] - (sn ? C3_OBSNOW : 0);
             nv += W3ObstColumn(v + nv, cap - nv, e[0], e[1], r < 4 ? 4 : r, e[3] > 0 ? e[3] : r > 150 ? 300 : 220, sn ? snow : red, sn ? snowT : redT); } }   /* (a picture's: its own height) */
     for (i = 0; i < g_w3nbo; i++) { double q = g_w3bo[i].q;   /* (fallen boulders) */
         if (q >= k0 && q <= k1) nv += W3ObstColumn(v + nv, cap - nv, q, g_w3bo[i].u, g_w3bo[i].r, 260, W3Rgba(1.0f, 0.6f, 0.1f, 0.18f), W3Rgba(1.0f, 0.7f, 0.2f, 0.4f)); }
@@ -2449,6 +2457,24 @@ __declspec(dllexport) int __stdcall RR_PedSpot(int pos, int sd, int *lat)   /* (
     *lat = (int)u;
     if (lg && nlog++ % 10 == 0 && nlog < 4000) LOG("ped spot piece %d side %d lateral %d (1 in 10)", k, sd & 1, *lat);
     return g_c3GroundTrack > 0 ? g_c3GroundTrack : 1; }   /* (the course's track: which of its pedestrians - anim_cursor.c TownPeds) */
+/* the course data's own pedestrians kept out of the buildings (user note 2026-12-17 Peninsula 57 "dont spawn pedestrians into buildings": the original's laterals, ~650 out, stood
+   in the True 3D shop fronts): RR_PedFront(pos, lat) = lat, or where that side has buildings and lat is within 50 of their front line or past it, 60 in front of it (no nearer the
+   road than the pavement's middle, W3PedLane).  render\anim_cursor.c rr_ScriptRowEmit; RR_OLDPEDFRONT=1 as before */
+__declspec(dllexport) int __stdcall RR_PedFront(int pos, int lat)
+{   static int old = -1; C3Row row; const RoadSection *s0; double sg, uf, mid; int k, sd, fb, pt;
+    if (old < 0) old = getenv("RR_OLDPEDFRONT") != NULL;
+    if (old || !g_w3On || g_w3c.n < 2 || !g_w3a.ext) return lat;
+    k = (int)floor(((double)pos - g_w3Piece0) / 256.0 + 0.01) + g_w3off; sd = lat > 0; sg = sd ? 1 : -1;
+    if (k < 0 || k + 1 >= g_w3c.n || g_w3c.piece[k].layout == 2) return lat;
+    s0 = &g_w3c.piece[k].halfA;
+    if (g_c3GroundTrack == 1) { uf = sd ? s0->outerR : s0->outerL; }   /* (The City: its building fronts at the footpath's outer edge - W3PedLane) */
+    else { fb = C3_SideBld(&g_w3a, s0, k, 0, sd); if (!fb) return lat;
+        C3_SectionAt(&g_w3a, s0, k, 0, 0, &row); pt = fb == 4 ? 2 : 2 + fb; uf = row.u[sd ? 8 + pt : 6 - pt]; }
+    if ((uf - lat) * sg > 50) return lat;
+    mid = W3PedLane(k, sd); if (mid > 1e8) mid = uf - sg * 60;
+    {   double nx = uf - sg * 60; if ((nx - mid) * sg < 0) nx = mid;
+        if (getenv("RR_PEDLOG")) LOG("ped front: piece %d side %d lateral %d -> %.0f (front %.0f)", k, sd, lat, nx, uf);
+        return (int)nx; } }
 /* a speed bump crossed (race\player_control.c, rr_CourseEditBump): RR_Bump(strength 0..1) - the camera jolted up and down, dying away in ~14 game frames */
 static float g_w3bumpS; static unsigned long g_w3bumpF;
 __declspec(dllexport) void __stdcall RR_Bump(float s) { g_w3bumpS = 0.3f + 0.7f * (s < 0 ? 0 : s > 1 ? 1 : s); g_w3bumpF = (unsigned long)g_frame; LOG("world3d: a speed bump crossed (%.2f)", s); }
