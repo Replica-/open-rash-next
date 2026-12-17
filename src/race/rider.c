@@ -1475,6 +1475,7 @@ static int CopRampDue(void)
    Riding: idle / sit / lean / brake poses (2, 3, 4, 8) from the speed, wheelie (5) for the player, look-around poses (0, 1, 2) by distance
    to the camera position for the others. AnimScriptStep then steps the animation. */
 RR_REPLACE_FAST(RiderCameraAnimStep, rr_RiderCameraAnimStep, 4);
+int rr_riderOwnAnim;   /* 1 while rr_RiderCameraAnimStep steps a rider's animation (anim_script.c rr_DownHold) */
 void __fastcall rr_RiderCameraAnimStep(int r)
 {
     int bike, anim, other, spd, d;
@@ -1603,7 +1604,7 @@ queue:
         }
     }
 step:
-    AnimScriptStep(anim);
+    rr_riderOwnAnim = 1; AnimScriptStep(anim); rr_riderOwnAnim = 0;   /* (anim_script.c: a rider's own animation - the get-up's pacing) */
 }
 
 /* widescreen (frame wider than 640, g_projWidth = half the frame width): the panorama continues across the whole frame. The two halves

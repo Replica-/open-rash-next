@@ -10,7 +10,20 @@
 
 /* script step: pick the current entry (selector at +0x10, 0xff = none -> entry 0), run it by type (0 = next, 1 = loop count, else switch) */
 int rr_ArsenalSwingHold(int s, int hold);   /* (race\arsenal.c: the player's weapon swings slower or faster) */
-#define HOLD(e) rr_ArsenalSwingHold(s, (int)*(char *)((e) + 0xc))
+/* a rider getting up after a fall, evenly paced (user 2026-12-17 "the animation of the player getting up ... seems abit uneven in its pacing"): the original holds
+   the 4 get-up poses (mode 0x24 frames 1..4: sit, kneel, crouch, stand) 15 ticks each, a slide show, then the dazed sway after them (mode 0x25: 4 poses, 3 times)
+   4 ticks each, a flicker, then runs to the bike at 6 - now 8 and 6 (104 ticks down instead of 108).  A rider's own animation only (rider.c
+   rr_RiderCameraAnimStep: the bike + 0x70 player); RR_OLDGETUP=1 as before */
+extern int rr_riderOwnAnim;
+static int rr_DownHold(int s, int hold)
+{   static int old = -1; unsigned char mode = *(unsigned char *)(s + 0x10); char fr = *(char *)(s + 0x11);
+    if (!rr_riderOwnAnim) return hold;
+    if (old < 0) { char e[4]; old = GetEnvironmentVariableA("RR_OLDGETUP", e, sizeof e) > 0; }
+    if (old) return hold;
+    if (mode == 0x24 && fr >= 1 && hold == 15) return 8;
+    if (mode == 0x25 && hold == 4) return 6;
+    return hold; }
+#define HOLD(e) rr_DownHold(s, rr_ArsenalSwingHold(s, (int)*(char *)((e) + 0xc)))
 RR_REPLACE_FAST(AnimScriptStep, rr_AnimScriptStep, 4);
 void __fastcall rr_AnimScriptStep(int s)
 {
