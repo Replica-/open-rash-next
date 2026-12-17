@@ -12,7 +12,7 @@
 int rr_ArsenalSwingHold(int s, int hold);   /* (race\arsenal.c: the player's weapon swings slower or faster) */
 /* a rider getting up after a fall, evenly paced (user 2026-12-17 "the animation of the player getting up ... seems abit uneven in its pacing"): the original holds
    the 4 get-up poses (mode 0x24 frames 1..4: sit, kneel, crouch, stand) 15 ticks each, a slide show, then the dazed sway after them (mode 0x25: 4 poses, 3 times)
-   4 ticks each, a flicker, then runs to the bike at 6 - now 8 and 6 (104 ticks down instead of 108).  A rider's own animation only (rider.c
+   4 ticks each, a flicker, then runs to the bike at 6 - now 8 and 6 (104 ticks down instead of 108); the climb back on (mode 0x29) 8 too.  A rider's own animation only (rider.c
    rr_RiderCameraAnimStep: the bike + 0x70 player); RR_OLDGETUP=1 as before */
 extern int rr_riderOwnAnim;
 static int rr_DownHold(int s, int hold)
@@ -22,6 +22,8 @@ static int rr_DownHold(int s, int hold)
     if (old) return hold;
     if (mode == 0x24 && fr >= 1 && hold == 15) return 8;
     if (mode == 0x25 && hold == 4) return 6;
+    if (mode == 0x29 && hold == 16) return 8;   /* (climbing back on: 5 poses 16 ticks each after the run's 6 - user 2026-12-17 "when getting back on the bike the
+                                                   animation frames seem oddly paced"; ai.c holds the rider until it ends, so back racing 40 ticks sooner) */
     return hold; }
 #define HOLD(e) rr_DownHold(s, rr_ArsenalSwingHold(s, (int)*(char *)((e) + 0xc)))
 RR_REPLACE_FAST(AnimScriptStep, rr_AnimScriptStep, 4);
