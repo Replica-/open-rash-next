@@ -1753,6 +1753,9 @@ static void C3_GroundRows(C3Course *c, int k, int h, C3Row *r0, C3Row *r1);   /*
 static void C3_PoleTop(const RxAssets *ra, int t, int ax, int ay, int mirror, float unit, double *top, double off[4]);   /* (below) */
 static void C3_WireSpanP(C3Course *c, int h, double pa, double gx2, double gh2, double top2, const double off2[4], double pb, double gx, double gh, double top, const double off[4]);   /* (below) */
 static int C3_OldSierraPoles(void) { static int o = -1; if (o < 0) o = getenv("RR_OLDSIERRAPOLES") != NULL; return o; }
+/* (user notes 2026-12-18 Sierra 169 "remove the power lines from the redwood segments", 612 "on the fork B left side", 842 / 1022 "pick one side and stick with it":
+   the right side only, none where REDWOOD / DUFF / FENCE is painted either side or a cabin stands on that side within C3_PLEVERY pieces.  RR_OLDPLSIDES=1 both sides as before) */
+static int C3_OldPLSides(void) { static int o = -1; if (o < 0) o = getenv("RR_OLDPLSIDES") != NULL; return o; }
 static int C3_PowerLineAt(C3Course *c, const RxAssets *ra, int k, int left, double *x, double *y)   /* a line's pole on piece k, that side: 1 and where it stands */
 {   int sd = left ? 0 : 1, h = c->obH, o = left ? 4 : 10, n = left ? 5 : 9; unsigned b; C3Row r0, r1; const RoadSection *s; double t = 0.7, sg = left ? -1 : 1;
     if (g_c3GroundTrack != 2 || C3_OldSierraPoles() || !ra || k < 1 || k + 1 >= c->n || ((k + (left ? 2 : 6)) % C3_PLEVERY)) return 0;
@@ -1760,6 +1763,12 @@ static int C3_PowerLineAt(C3Course *c, const RxAssets *ra, int k, int left, doub
     if (b % 5 >= 3 || C3_NearFinish(c, k, 8)) return 0;
     if (c->piece[k].layout == 2 && (k < 30 || k + 30 >= c->n || c->piece[k - 30].layout != 2 || c->piece[k + 30].layout != 2)) return 0;   /* (on a fork: not by its ends, the roads close) */
     if (h && c->piece[k].layout != 2) return 0;
+    if (!C3_OldPLSides()) {   /* (one side, the right, all along; on a fork road B's right - A's right faces B; none in the redwoods or past cabins) */
+        int j, q;
+        if (left || (c->piece[k].layout == 2 && !h)) return 0;
+        for (j = k - C3_PLEVERY; j <= k + C3_PLEVERY; j++) { if (j < 0 || j >= c->n) continue;
+            if (C3_CabAt(c, ra, j, h, sd) >= 0) return 0;
+            for (q = 0; q < 2; q++) if (C3_ExtSideHas(ra, j, h, q, 0) || C3_ExtSideHas(ra, j, h, q, C3_GDUFF) || C3_ExtSideHas(ra, j, h, q, C3_GFENCE)) return 0; } }
     s = h ? &c->piece[k].halfB : &c->piece[k].halfA;
     (void)s; if (C3_ExtSideHas(ra, k, h, sd, C3_GBEACH) || C3_ExtSideHas(ra, k, h, sd, C3_GSURF) || C3_ExtSideHas(ra, k, h, sd, C3_GBRIDGE) || C3_ExtSideHas(ra, k, h, sd, C3_GCONCRETE)) return 0;
     C3_GroundRows(c, k, h, &r0, &r1);
