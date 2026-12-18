@@ -1771,6 +1771,14 @@ static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, flo
             the road of its side of the split at once - it was drawn along the camera's road, then jumped across onto B's (user 2026-12-13 "i saw a car transport from left to right
             at the start of the fork") */
             of |= RRQ_SPLIT | (s->lat > g_w3c.piece[kp].halfA.edgeR ? RRQ_ONB : 0); }
+    if ((of & RRQ_SPLIT) && s->kind == RRO_CAR) {   /* a car flagged for one road but out of its lanes and in the other's (one lateral reference for both, B's edges
+           in A's terms): on the road its lateral is in - one of A's, in its lane at 125, stood in B's wall beside B's road (user note 2026-12-19 City 2998 "i saw this car
+           on fork A but then all of a sudden appeared in Fork B in the wall"); RR_OLDCARROAD=1 as flagged */
+        static int old = -1; int kp = (int)floor(q); if (old < 0) old = getenv("RR_OLDCARROAD") != NULL;
+        if (!old && kp >= 0 && kp < g_w3c.n && g_w3c.piece[kp].layout == 2) { const RoadSection *A = &g_w3c.piece[kp].halfA, *B = &g_w3c.piece[kp].halfB; unsigned o0 = of;
+            if ((of & RRQ_ONB) && (s->lat < B->edgeL - 40 || s->lat > B->edgeR + 40) && s->lat > A->edgeL && s->lat < A->edgeR) of &= ~RRQ_ONB;
+            else if (!(of & RRQ_ONB) && (s->lat < A->edgeL - 40 || s->lat > A->edgeR + 40) && s->lat > B->edgeL && s->lat < B->edgeR) of |= RRQ_ONB;
+            if (of != o0) { static int n; if (n++ < 40) LOG("w3carroad id %08x q %.2f lat %.0f: road %d -> %d (A %d..%d, B %d..%d)", s->id, q, s->lat, (o0 & RRQ_ONB) ? 2 : 1, (of & RRQ_ONB) ? 2 : 1, A->edgeL, A->edgeR, B->edgeL, B->edgeR); } } }
     {   static int ol = -2; static struct { unsigned id; unsigned long fr; } wo[64];   /* (test switch RR_W3OBJLOG="<from> <to>": every car / rider / cop drawn there, every 6th frame - its road, lateral, U) */
         static double o0, o1;
         if (ol == -2) { const char *e = getenv("RR_W3OBJLOG"); ol = e && sscanf(e, "%lf %lf", &o0, &o1) == 2; }
@@ -2048,8 +2056,29 @@ static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's
                                                                passing 50 units beside it, clear of it on the screen: user note 2026-12-17 City 59 "its clearly hit into this tree but like 5
                                                                segments before it hit" - the street lamp at 55.5, the bike 42 beside its pole; RR_OLDBIKEREACH=1 as before) */
     if (!c->nob || c->obN < c->n) return 0;
+    {   /* the other road's solid things where they stand (user note 2026-12-19 City 3240: a rider on B's left paving, between the roads, rode through A's sign post and
+           newspaper boxes standing there - A's, so never his): on a split piece each one of the other road taken to the world and measured along / across the rider's
+           own road there (frames of both roads: course3d.h C3_PointF; the other road's pieces beside his: pairA / pairB).  RR_OLDOBSTX=1 his own road's only */
+        static int oldX = -1; if (oldX < 0) oldX = getenv("RR_OLDOBSTX") != NULL;
+        if (!oldX && !C3_OldObstB() && k >= 0 && k < c->n && c->piece[k].layout == 2 && c->frame && c->frameB) {
+            const C3Frame *Fm = g_w3obRoad ? c->frameB : c->frame, *Fo = g_w3obRoad ? c->frame : c->frameB; float P[3], E[3];
+            int ko = g_w3obRoad ? (c->pairA ? c->pairA[k] : k) : (c->pairB ? c->pairB[k] : k), kk = k + 1 < c->n ? k + 1 : k;
+            double th = Fm[k].heading + (Fm[kk].heading - Fm[k].heading) * (kp - k), cs = cos(th), sn = sin(th);
+            C3_PointF(c, Fm, kp, lat, 0, P);
+            for (q = ko - 2; q <= ko + 2; q++) if (q >= 0 && q < c->n && c->piece[q].layout == 2) for (i = 0; i < c->nob[q]; i++) { const float *e = c->ob[q][i]; int snow = e[2] >= C3_OBSNOW;
+                double dx, dz, da, dl, r0 = e[2] - (snow ? C3_OBSNOW : 0), r = r0 + 45, ra = r0 + (old ? 45 : 25);
+                if ((int)e[4] == g_w3obRoad) continue;   /* (his own road's: below) */
+                C3_PointF(c, Fo, e[0], e[1], 0, E); dx = E[0] - P[0]; dz = E[2] - P[2];
+                dl = dx * cs - dz * sn; da = dx * sn + dz * cs;   /* (across: the road's right (cos, -sin); along: square to it) */
+                {   const RoadSection *so = g_w3obRoad ? &c->piece[k].halfB : &c->piece[k].halfA;   /* (none in his own lanes - where the roads still touch at a split, the
+                                                                     other's verge things stood in them, Sierra 390: C3_Obst keeps every road's own lanes clear the same way) */
+                    if (so->edgeR > so->edgeL && lat + dl > so->edgeL + 10 && lat + dl < so->edgeR - 10) continue; }
+                if ((da * da) / (r * r) + (dl * dl) / (ra * ra) < 1) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL;
+                    if (lg) LOG("obstacle: the bike at %.2f x %d (road %d) hit the other road's at %.2f x %.0f r %.0f", kp, lat, g_w3obRoad, e[0], e[1], r0);
+                    if (snow) g_w3snowPuff = 1;
+                    return 1; } } } }
     for (q = k - 1; q <= k + 1; q++) if (q >= 0 && q < c->n) for (i = 0; i < c->nob[q]; i++) { const float *e = c->ob[q][i]; int snow = e[2] >= C3_OBSNOW; double da = (e[0] - kp) * c->L, dl = e[1] - lat, r0 = e[2] - (snow ? C3_OBSNOW : 0), r = r0 + 45, ra = r0 + (old ? 45 : 25);
-        if (c->piece[q].layout == 2 ? (int)e[4] != g_w3obRoad : g_w3obRoad && e[4] != 0) continue;   /* (a split piece: his own road's only; past the split, the one road's) */
+        if (c->piece[q].layout == 2 ? (int)e[4] != g_w3obRoad : g_w3obRoad && e[4] != 0) continue;   /* (a split piece: his own road's only - the other's above; past the split, the one road's) */
         if ((da * da) / (r * r) + (dl * dl) / (ra * ra) < 1) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL; if (lg) LOG("obstacle: the bike at %.2f x %d hit piece %.2f x %.0f r %.0f%s road %d", kp, lat, e[0], e[1], r - 45, snow ? " (snow)" : "", g_w3obRoad);
             if (snow) g_w3snowPuff = 1;   /* (a snowman, a drift: a burst of snow - W3Splash; user note 2026-12-15 Sierra 3577 "if someone rides into a snowman or a mound snow mist occurs") */
             return 1; } }   /* (test switch RR_OBSTLOG=1) */
@@ -2138,6 +2167,17 @@ static int W3ObstacleAtT(unsigned pos, int lat)
                     if (fb >= 0) { const float *e = c->ob[fb][fj]; g_w3obRoad = 1; onB = W3ObstIn(c, (unsigned)(e[0] * 256), (int)e[1]); g_w3obRoad = 0; onA = W3ObstIn(c, (unsigned)(e[0] * 256), (int)e[1]); g_w3obRoad = sv; }
                     LOG("obstacle: %s - %d of B's, the first on piece %d x %.0f: from B %d, from A %d (layout %d, %d A things there)", pass ? "the live stretch" : "whole course", nb, fb, fb >= 0 ? c->ob[fb][fj][1] : 0.0, onB, onA,
                         fb >= 0 ? c->piece[fb].layout : -1, fb >= 0 ? c->nob[fb] : 0);
+                    if (c->frame && c->frameB) { int inB = 0, inA = 0, tot2 = 0, firstBad = -1;   /* (each road's solid things on a split piece in the OTHER road's lanes - none, or
+                                                                                                  RR_OBSTX's cross check would knock riders off in the open road) */
+                        for (a = 0; a + 1 < c->obN && a + 1 < c->n; a++) if (c->piece[a].layout == 2) for (j = 0; j < c->nob[a]; j++) { const float *e = c->ob[a][j]; int ob = e[4] != 0, t;
+                            const C3Frame *Fs = ob ? c->frameB : c->frame, *Fo = ob ? c->frame : c->frameB; float E[3], P[3]; double best = 1e18, bu = 0;
+                            int kc = ob ? (c->pairA ? c->pairA[a] : a) : (c->pairB ? c->pairB[a] : a); const RoadSection *so;
+                            tot2++; C3_PointF(c, Fs, e[0], e[1], 0, E);
+                            for (t = -16; t <= 16; t++) { double qq = kc + 0.5 + t / 8.0, d2; if (qq < 0 || qq >= c->n - 1) continue; C3_PointF(c, Fo, qq, 0, 0, P);
+                                d2 = (E[0] - P[0]) * (E[0] - P[0]) + (E[2] - P[2]) * (E[2] - P[2]); if (d2 < best) { int kq = (int)qq; double th = Fo[kq].heading; best = d2; bu = (E[0] - P[0]) * cos(th) - (E[2] - P[2]) * sin(th); } }
+                            so = ob ? &c->piece[kc].halfA : &c->piece[kc].halfB;
+                            if (bu > so->edgeL + 10 && bu < so->edgeR - 10) { if (ob) inA++; else inB++; if (firstBad < 0) { firstBad = a; LOG("obstacle:   in the other road: piece %.2f x %.0f road %d -> %.0f across (%d..%d)", e[0], e[1], ob, bu, so->edgeL, so->edgeR); } } }
+                        LOG("obstacle: %s - %d solid things on split pieces: %d of A's in B's lanes, %d of B's in A's lanes", pass ? "the live stretch" : "whole course", tot2, inB, inA); }
                     if (fb >= 0) for (a = fb; a < fb + 3; a++) { for (j = 0; j < c->nob[a]; j++) LOG("obstacle:   piece %d: %.2f x %.0f r %.0f road %.0f (A %d..%d, B %d..%d)", a, c->ob[a][j][0], c->ob[a][j][1], c->ob[a][j][2], c->ob[a][j][4],
                         c->piece[a].halfA.edgeL, c->piece[a].halfA.edgeR, c->piece[a].halfB.edgeL, c->piece[a].halfB.edgeR); } } } } }
     return W3ObstIn(&g_w3c, pos, lat); }

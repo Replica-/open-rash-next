@@ -167,6 +167,17 @@ Each row: what it looks like / what caused it before / where to look.
     the camera's road's. RR_OLDOBSTB=1 as before. Look: RR_OBSTLOG=1 logs "N of B's, ... from B 1,
     from A 0" at the start and "road 1" on each B hit. A and B often each have their own copy of a
     prop at the same lateral (the sides both build) - expected, not a doubled hit.
+36. **A rider on the paving between the roads rides through the other road's props.** Before (note
+    2026-12-19 City 3240): row 35 checked a rider against his own road's only - the gore paving's
+    sign posts, newspaper boxes are A's, a B rider there passed through them. Now on a split piece
+    the other road's are taken to the world and measured along / across the rider's road
+    (world3d.inc W3ObstIn, pairA / pairB), none inside his own lanes (RR_OLDOBSTX=1 own road only).
+    Look: RR_OBSTLOG=1 "hit the other road's", and at the start "N of A's in B's lanes" (all five
+    courses: 3 of ~12600, where the roads still touch at a split - skipped by the lanes rule).
+37. **A car flagged for one fork road drawn in the other's wall.** Note 2026-12-19 City 2998: an A
+    car (lane 125) appeared on B's frame at 125 = B's left pavement. Not reproduced; guard: a car
+    flagged for a road whose lateral is 40 past that road and inside the other's lanes is drawn on
+    the other (world3d.inc W3MapObj, one lateral reference). RR_OLDCARROAD=1; log "w3carroad".
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

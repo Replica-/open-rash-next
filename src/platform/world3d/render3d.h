@@ -72,6 +72,7 @@ static const char r3_hlsl[] =
     "  if (abs(i.c.a - 0.9098) < 0.0015) { float m = 0.5 * max(abs(dx.y), abs(dy.y)) + 0.5 / sz.y; uv.y = clamp(uv.y, m, 1 - m); }\n"   /* a cut-out picture standing up (vertex alpha 232, course3d.h C3_CUTV): v kept a footprint off its top / bottom - the wrap took the other edge's texels in (a thin dark line over far hedges) */
     "  if (abs(i.c.a - 0.9137) < 0.0015) uv.y -= fad.w * 0.55;\n"   /* a waterfall (vertex alpha 233, course3d.h C3_Waterfalls): its streaks run down (and out, across the stream) */
     "  float4 c = T.SampleGrad(S, uv, dx, dy) * i.c;\n"
+    "  float3 c0 = c.rgb;\n"   /* (the texel as painted, before the light: a neon tube's own colour - below) */
     "  if (abs(i.c.a - 0.9137) < 0.0015) { float2 q = i.t; float t = fad.w, a1 = Nu(float2(q.x * 55, q.y * 3.0 - t * 1.6)), a2 = Nu(float2(q.x * 140 + 3.1, q.y * 7.0 - t * 3.9)), a3 = Nu(float2(q.x * 22 + 9.7, q.y * 1.5 - t * 0.8));\n"
     "    float fo = saturate((a1 * 0.55 + a2 * 0.45 + a3 * 0.40 - 0.42) * 1.9); c.rgb = lerp(float3(0.20, 0.40, 0.50), float3(0.96, 0.98, 1.0), fo) * (0.92 + 0.16 * a2) * i.c.rgb; }\n"   /* falling water (user note 2026-12-06 "dynamic water ... instead of a texture"): */
                                                                                                                                                                                       /* foam streaks of three speeds running down over deep water, made here each frame */
@@ -252,7 +253,7 @@ static const char r3_hlsl[] =
     "    c.rgb = lerp(c.rgb, ec * saturate(0.3 + 1.5 * y) * 0.85, trk.w * step(0.25, H(floor(i.w.xz / 900) + 3.1))); }\n"                                        /* three buildings out of four, warm or cool */
     "  if (trk.w > 0 && abs(i.c.a - 0.996) < 0.002 && abs(c.a - 0.65) < 0.03) c.rgb = lerp(c.rgb, c.rgb * 1.6 / max(max(tint.r, tint.g), 0.3) + 0.08, trk.w);\n"                 /* a shop sign (alpha 0.65): glowing in its own colour */
     "  if (trk.w > 0 && facK > 0) c.rgb = lerp(c.rgb, facE, trk.w * facLit);\n"   /* the City set at night: the lit rooms / shops (facLit, above) glow */
-    "  if (abs(i.c.a - 0.996) < 0.002 && abs(c.a - 0.549) < 0.02) { float3 nc = c.rgb / max(max(max(c.r, c.g), c.b), 0.02);\n"   /* a neon tube (0x8C): its own colour, */
+    "  if (abs(i.c.a - 0.996) < 0.002 && abs(c.a - 0.549) < 0.02) { float3 nb = NEONRAW ? c0 : c.rgb, nc = nb / max(max(max(nb.r, nb.g), nb.b), 0.02);\n"   /* a neon tube (0x8C): its own colour, */
     "    nc = pow(saturate(nc), 4); c.rgb = lerp(c.rgb * 1.15, nc * 1.8 + 0.10, saturate(trk.w * 1.2 + 0.2)); }\n"   /* faintly by day, blazing at night */
     "  if (road) { float mx = max(max(c.r, c.g), c.b), mn = min(min(c.r, c.g), c.b), w = 1 - smoothstep(0.05, 0.13, mx - mn);\n"   /* the asphalt grey: the original's palette made it */
     "    c.rgb = lerp(c.rgb, dot(c.rgb, float3(0.3, 0.59, 0.11)) * float3(1.0, 0.99, 0.97), 0.8 * w); }\n"   /* blue-violet (Sierra's PLAIN / WHITE ~ 85 80 93: a lavender road, RESUME open item) - its painted lines (saturated) kept */
@@ -282,7 +283,9 @@ typedef HRESULT (WINAPI *R3Compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MA
 static ID3DBlob *R3_Compile(R3 *r, R3Compile cc, const char *entry, const char *target)
 {
     ID3DBlob *code = NULL, *msg = NULL;
-    HRESULT hr = cc(r3_hlsl, sizeof r3_hlsl - 1, "world3d", NULL, NULL, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &msg);
+    D3D_SHADER_MACRO mac[2] = { { "NEONRAW", getenv("RR_OLDNEON") ? "0" : "1" }, { NULL, NULL } };   /* (a neon tube's colour from its texel as painted - at night the light's blue had
+                                                                       turned every tube blue: user 2026-12-19 "at night make sure the ones that are supposed to be lit up are neon lit up"; RR_OLDNEON=1 as before) */
+    HRESULT hr = cc(r3_hlsl, sizeof r3_hlsl - 1, "world3d", mac, NULL, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &msg);
     if (FAILED(hr)) {
         if (msg) { lstrcpynA(r->err, (const char *)ID3D10Blob_GetBufferPointer(msg), sizeof r->err); ID3D10Blob_Release(msg); }
         return NULL;

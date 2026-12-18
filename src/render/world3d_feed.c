@@ -205,8 +205,11 @@ static void HookLog(const int *obj)   /* test switch RR_HOOKLOG=1: each object d
     if (on < 0) on = GetEnvironmentVariableA("RR_HOOKLOG", e, sizeof e) > 0;
     if (!on || !obj) return;
     h = (unsigned)obj[0xdc / 4]; sec = obj[0x140 / 4];
-    if ((unsigned)sec < 0x10000u || IsBadReadPtr((void *)sec, 0x40) || (unsigned)*(int *)(sec + 0x28) < 0x10000u || IsBadReadPtr((void *)*(int *)(sec + 0x28), 0x20)) half = -2;   /* (+0x140 not a section for this object: -2) */
+    if ((unsigned)sec < 0x10000u || IsBadReadPtr((void *)sec, 0xe8) || (unsigned)*(int *)(sec + 0x28) < 0x10000u || IsBadReadPtr((void *)*(int *)(sec + 0x28), 0x20)) half = -2;   /* (+0x140 not a section for this object: -2) */
     else half = *(char *)(*(int *)(sec + 0x28) + 0x1c) == 2 ? (*(unsigned char *)(sec + 0x36) & 3) : 0;
+    if (half >= 1) { static unsigned char done[2][8192]; int k = obj[0x44 / 4] >> 8;   /* (each split piece's game section once per road: its edges, the lateral range the game gives it) */
+        if (k >= 0 && k < 8192 && !done[half - 1][k]) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); void (__stdcall *dl)(const char *) = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; char m[120];
+            done[half - 1][k] = 1; if (dl) { wsprintfA(m, "seclog piece %d half %d edges %d %d", k, half, *(int *)(sec + 0xe0), *(int *)(sec + 0xe4)); dl(m); } } }
     for (i = 0; i < ns; i++) if (seen[i][0] == h && seen[i][1] == (unsigned)half) return;
     if (ns < 64) { seen[ns][0] = h; seen[ns][1] = (unsigned)half; ns++; }
     {   HMODULE sh = GetModuleHandleA("rrddraw.dll"); void (__stdcall *dl)(const char *) = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; char m[160];

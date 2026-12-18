@@ -3796,10 +3796,25 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
            lettering reads from either way); vertex alpha 254 like the walls (the shader: its neon tubes / lettering glow at night) */
         int sg2 = ra->sign0 + (int)(C3_Hu(k * 5 + 3, side + h * 2 + 9) * ra->nsign) % ra->nsign; double f = 0.3 + 0.4 * C3_Hu(k + 7, side + 3.5), p = pa + (pb - pa) * f;
         double xw = x0 + (x1 - x0) * f, tg = t0 + (t1 - t0) * f, out = -sg, xa = xw + out * 14, xb = xw + out * 134, y0 = tg + (sl > 0 ? sl : fh * (1 - tx->shopV)) + 30, y1 = y0 + 360;
+        float sv1 = 1;   /* (a shaped sign - round, oval, square, a wide board - its size in its texture's last texel, alpha 0xFE: R its width / 2, G its height / 2 (units);
+                             its picture the texture's top 256 x 256 h / w - it hangs from the bracket at the blade's top (user 2026-12-19 "some should be circles, ovals,
+                             rectangles, squares appropiate to the content"; analysis\city_hd\scripts\signs2.py).  RR_OLDSIGNSHAPE=1 every one the tall blade) */
+        {   static int old = -1; const unsigned *gp = ra->tex[sg2].gen; if (old < 0) old = getenv("RR_OLDSIGNSHAPE") != NULL;
+            if (!old && gp && ra->tex[sg2].w == 256 && ra->tex[sg2].h == 768) { unsigned m = gp[767 * 256 + 255]; double w = (m & 0xff) * 2.0, hh = ((m >> 8) & 0xff) * 2.0;
+                if ((m >> 24) == 0xFE && w >= 60 && hh >= 60) { xb = xa + out * w; y0 = y1 - hh; sv1 = (float)(256.0 * hh / w / 768.0); if (sv1 > 1) sv1 = 1; } } }
         if (y1 < tg + fh - 20) {
             float a[3], b[3], cc[3], d[3], uv[8] = { 0, 1, 0, 0, 1, 0, 1, 1 };
+            uv[1] = uv[7] = sv1;
             C3_Point(c, p, xa, y0, a); C3_Point(c, p, xa, y1, b); C3_Point(c, p, xb, y1, cc); C3_Point(c, p, xb, y0, d);
-            C3_QuadTint(c, a, b, cc, d, 0xffffffffu, sg2, uv, 0xfeffffffu); C3_QuadTint(c, d, cc, b, a, 0xffffffffu, sg2, uv, 0xfeffffffu);
+            {   /* (the two faces apart, 1 unit each way along the sign's normal: in one plane the front face won from both sides - its lettering read backwards
+                   from behind (user 2026-12-19 shots: PAWN, POOL, PIZZA, MOTEL); RR_OLDSIGNBACK=1 as before) */
+                static int old = -1; const double sside = 1.0; float n[3], e1[3], e2[3], L2, fa[3], fb[3], fc[3], fd[3], ba[3], bb[3], bc[3], bd[3]; int q;
+                if (old < 0) old = getenv("RR_OLDSIGNBACK") != NULL;
+                for (q = 0; q < 3; q++) { e1[q] = b[q] - a[q]; e2[q] = d[q] - a[q]; }
+                n[0] = e1[1] * e2[2] - e1[2] * e2[1]; n[1] = e1[2] * e2[0] - e1[0] * e2[2]; n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+                L2 = (float)sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); if (L2 < 1e-6f || old) L2 = 1e30f;
+                for (q = 0; q < 3; q++) { float o = (float)sside * n[q] / L2; fa[q] = a[q] + o; fb[q] = b[q] + o; fc[q] = cc[q] + o; fd[q] = d[q] + o; ba[q] = a[q] - o; bb[q] = b[q] - o; bc[q] = cc[q] - o; bd[q] = d[q] - o; }
+                C3_QuadTint(c, fa, fb, fc, fd, 0xffffffffu, sg2, uv, 0xfeffffffu); C3_QuadTint(c, bd, bc, bb, ba, 0xffffffffu, sg2, uv, 0xfeffffffu); }
             {   double dp = 4.0 / c->L; unsigned br = 0xff303234u;   /* the bracket: a bar from the wall over the sign's top, a stay down to its middle */
                 C3_Point(c, p - dp, xw, y1 + 10, a); C3_Point(c, p - dp, xb, y1 + 10, b); C3_Point(c, p + dp, xb, y1 + 10, cc); C3_Point(c, p + dp, xw, y1 + 10, d); C3_Quad(c, a, b, cc, d, br); C3_Quad(c, d, cc, b, a, br);
                 C3_Point(c, p, xw, y1 + 2, a); C3_Point(c, p, xw, y1 + 12, b); C3_Point(c, p, xb, y1 + 12, cc); C3_Point(c, p, xb, y1 + 2, d); C3_Quad(c, a, b, cc, d, br); C3_Quad(c, d, cc, b, a, br); } } }
