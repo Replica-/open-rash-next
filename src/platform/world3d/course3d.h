@@ -1846,10 +1846,16 @@ static void C3_VergeProps(C3Course *c, int k, int left, double u0, double u1, do
             /* (call / phone boxes 2 + 1 + 1 in 75, were 16 in 90 - user note 2026-12-15 at 496 "these phone boxes are appearing too often"; mailboxes only by houses - note at 233 "the
                postboxes should only appear near houses please": one by each forest building's lot on this side; RR_OLDSIERRAPROPS=1 as before) */
             int nv = (int)(sizeof V / sizeof V[0]), tw = 0, i, pick, j; unsigned r = s * 2246822519u ^ 0x165667b1u;
-            if (left && ra && ra->bollardTex && (s >> 4) % 11 == 0) {   /* (now and then a row of concrete bollards on the left - user note 2026-12-15 at 1458 "can you put cemental bollars on the
+            static int oldBol = -1; if (oldBol < 0) oldBol = getenv("RR_OLDBOLLARD") != NULL;
+            if (left && ra && ra->bollardTex && (s >> 4) % (oldBol ? 11 : 33) == 0) {   /* (now and then a row of concrete bollards on the left - user note 2026-12-15 at 1458 "can you put cemental bollars on the
                                                                           left side occassionally for decoration make it a sprite"; ground_art.h C3G_Bollard) */
-                static const double at[4] = { 0.14, 0.32, 0.68, 0.86 }; const RxTex *bt = &ra->tex[ra->bollardTex - 1];
-                for (j = 0; j < 4; j++) { pp = k + at[j]; t = at[j]; ue = u1 + (v1 - u1) * t; y = h1 + (g1 - h1) * t; x = ue - sg * 45;
+                /* (a third as often, 2 or 3 of them unevenly spaced - user note 2026-12-18 Sierra 345 "reduce the amount of concrete poles ... always in patterns of 4 which is randomly odd";
+                   RR_OLDBOLLARD=1 four in one in 11 as before) */
+                static const double at4[4] = { 0.14, 0.32, 0.68, 0.86 }; double at[4]; int nb = 4; const RxTex *bt = &ra->tex[ra->bollardTex - 1];
+                if (oldBol) memcpy(at, at4, sizeof at);
+                else { unsigned q = s * 2654435761u ^ 0x5bd1e995u; double a = 0.1 + (q >> 8 & 63) / 63.0 * 0.25; nb = 2 + (int)(q >> 16 & 1);
+                    for (j = 0; j < nb; j++) { if (a > 0.95) { nb = j; break; } at[j] = a; a += 0.16 + (q >> (20 + 3 * j) & 7) / 7.0 * 0.18; } }
+                for (j = 0; j < nb; j++) { pp = k + at[j]; t = at[j]; ue = u1 + (v1 - u1) * t; y = h1 + (g1 - h1) * t; x = ue - sg * 45;
                     C3_Billboard(c, pp, x, y - 3, ra->bollardTex - 1, bt->w / 2, bt->h, (float)(92.0 / bt->h), 0, ra); C3_Obst(c, pp, x, 16); }
                 return; }
             if (ra && k % 4 == 1 && C3_CabAt(c, ra, k, c->obH, left ? 0 : 1) >= 0) {   /* (one at each house lot's second piece - its lots are C3_CABLOT 4 pieces) */
@@ -3083,6 +3089,8 @@ static void C3_ProfileTex(RxAssets *ra, const RoadSection *s, int k, int h, int 
                                                             picture, not one painted on P0: user, 2026-11-18 "when setting p0 it shouldn't automatically apply to the verge") */
             if (vg < 0 && bd && (bd[0] & RRC_BAND)) { int row = 0; unsigned t = set && code != 0xff ? RX_Lookup(set, 1, code, &row, 1) : 0; vg = t ? RX_TexIn(ra, set, t) : -1;
                 if (vg < 0 && code != 0xff && ra->ext && k >= 0 && k < ra->next && ra->ext[k].sideKind[h & 1][side] == 2) vg = C3_FarGround(ra, k, h, code, 0); }
+            {   static int vl = -2; if (vl == -2) vl = getenv("RR_VERGELOG") ? atoi(getenv("RR_VERGELOG")) : -1;   /* (test switch RR_VERGELOG=<piece>: that piece's verge pictures) */
+                if (vl == k) LOG("vergelog k %d h %d side %d tex %d %.8s %dx%d", k, h, side, vg, vg >= 0 ? ra->tex[vg].name : "-", vg >= 0 ? ra->tex[vg].w : 0, vg >= 0 ? ra->tex[vg].h : 0); }
             int fr = side ? tex[12] : tex[1];   /* (past P2: P2's own picture too, not one painted there) */
             if (bd && (bd[2] & RRC_BAND)) { int row = 2; unsigned t = set && code != 0xff ? RX_Lookup(set, 1, code, &row, 1) : 0; int x = t ? RX_TexIn(ra, set, t) : -1;
                 if (x < 0 && code != 0xff && ra->ext && k >= 0 && k < ra->next && ra->ext[k].sideKind[h & 1][side] == 2) x = C3_FarGround(ra, k, h, code, 2);
@@ -4602,7 +4610,12 @@ static void C3_ForkGore(C3Course *c, int k)
             if (g < C3_GORENOSE) ra = rb = mid;   /* (the nose: both rails meet) */
             else if ((rb - ra) * s < 8) ra = rb = mid;
             x[e][0] = ra; x[e][1] = rb; } }
-    C3_GuardRail(c, k, x[0][0], x[1][0], fi); C3_GuardRail(c, k, x[0][1], x[1][1], !fi);   /* (each beam facing its own road) */
+    {   static int dbg = -2, oldDbl = -1; const RoadSection *sa = &c->piece[k].halfA; int own;
+        if (dbg == -2) dbg = getenv("RR_GORERAILDBG") ? atoi(getenv("RR_GORERAILDBG")) : 0;   /* (test switch: 1 no rail A, 2 no rail B) */
+        if (oldDbl < 0) oldDbl = getenv("RR_OLDGOREDOUBLE") != NULL;
+        own = !oldDbl && sa->kindArg[0] == 5 && (sa->kindArg[3] & (1 << fi));   /* (A's own side rail there already: the gore's beam on A's side doubled it, a smaller one in front - user note 2026-12-18
+                                                                     Napa 981 "two safety barriers overlapping can you get rid of the smaller one"; RR_OLDGOREDOUBLE=1 both as before) */
+        if (dbg != 1 && !own) C3_GuardRail(c, k, x[0][0], x[1][0], fi); if (dbg != 2) C3_GuardRail(c, k, x[0][1], x[1][1], !fi); }   /* (each beam facing its own road) */
     if (C3_RailCrash()) for (q = 0; q < 4; q++) { double t = q / 4.0; C3_Obst(c, k + t, x[0][0] + (x[1][0] - x[0][0]) * t, 12); C3_Obst(c, k + t, x[0][1] + (x[1][1] - x[0][1]) * t, 12); }   /* (the gore's
                                                                      rails: not solid - they are A's lateral, and a rider bound for B is still on the game's A there: posts in its lanes, knocked
                                                                      off by nothing it could see - user note 2026-12-16 Napa Valley 697 "Theres an invisible obstacle here on fork 1 Path b") */

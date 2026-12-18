@@ -5512,6 +5512,27 @@ static int ForkLineEase(int k, int S0, int S, int W)
     t.extL = a->extL; t.extR = a->extR; t.edgeL = a->edgeL; t.edgeR = a->edgeR;   /* (Derive rounds the edges to whole lanes from the line: the tarmac stays as it was) */
     if (abs(t.laneEdgeL - a->laneEdgeL) > 2 || abs(t.laneEdgeR - a->laneEdgeR) > 2) return 0;
     *a = t; g_c.piece[k].halfB = t; BlockSync(k); return 1; }
+/* B's last pieces as its others to the join (user notes 2026-12-18 Sierra 756 "the lanes are all out of whack ... Should be 4 clean lanes and yellow line in the middle", "a smooth
+   transition from 2 lanes to 4 lanes on both sides"): Sierra fork 1's B widened left over A's lanes at 761..769 (offset 250 / 0, an oncoming lane back at 767..769) - the two roads'
+   surfaces on each other.  Pieces k0..k1's B lanes, offset and edges as piece ref's B, its outer points / walls moved with each edge, its lane marks ref's; as Sierra's other fork
+   (2594..2873: B the same to the join).  CE_BJOIN="<k0> <k1> <ref> [path]" */
+static void ForkBJoin(int k0, int k1, int ref, const char *path)
+{   int k, n = 0; const RoadSection *r;
+    if (ref < 0 || ref >= g_c.n || g_c.piece[ref].layout != 2) { LOG("bjoin: piece %d not a fork piece", ref); return; }
+    r = &g_c.piece[ref].halfB;
+    for (k = k0; k <= k1 && k < g_c.n; k++) { RoadPiece *p = &g_c.piece[k]; RoadSection *q = &p->halfB; int dL, dR;
+        if (p->layout != 2) continue;
+        dL = r->edgeL - q->edgeL; dR = r->edgeR - q->edgeR;
+        q->offset = r->offset; q->laneL = r->laneL; q->laneR = r->laneR; q->lanesL = r->lanesL; q->lanesR = r->lanesR;
+        q->edgeL = r->edgeL; q->edgeR = r->edgeR; q->extL = r->extL; q->extR = r->extR; q->laneEdgeL = r->laneEdgeL; q->laneEdgeR = r->laneEdgeR;
+        q->profile[0] += dL; q->profile[4] += dL; q->profile[8] += dL; q->wall[0] += dL; q->wall[1] += dL;
+        q->profile[2] += dR; q->profile[6] += dR; q->profile[10] += dR; q->wall[3] += dR; q->wall[4] += dR;
+        Derive(q, 0x138);
+        if (g_ra.ext && k < g_ra.next && ref < g_ra.next) memcpy(g_ra.ext[k].lane[1], g_ra.ext[ref].lane[1], sizeof g_ra.ext[k].lane[1]);
+        BlockSync(k); n++; }
+    LOG("bjoin: %d pieces (%d..%d) as %d's B: off %d lanes %d/%d edges %d %d", n, k0, k1, ref, r->offset, r->laneL, r->laneR, r->edgeL, r->edgeR);
+    Redraw(); g_dirty = 1;
+    if (path && path[0]) LOG("bjoin: saved as %s: %d", path, SaveRrcTo(path)); }
 static void ForkRuleAt(int at, const char *path)
 {   int a, b, k, S, nb = 0, nf = 0, r, kb, kf, eb = 0, ef = 0;
     if (at < 0 || at >= g_c.n || g_c.piece[at].layout != 2) { LOG("forkrule: no fork at %d", at); return; }
@@ -6993,6 +7014,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
                         sp ? " |" : " | (one road)", b->offset, b->laneL, b->laneR, b->laneEdgeL, b->laneEdgeR); } } }
         LOG("forklanes done"); }
     if (getenv("CE_FORKRULE") && g_open) { int at = -1; char p[MAX_PATH] = ""; sscanf(getenv("CE_FORKRULE"), "%d %259[^\n]", &at, p); ForkRuleAt(at, p); }   /* (a fork by the rule) */
+    if (getenv("CE_BJOIN") && g_open) { int k0 = -1, k1 = -1, rf = -1; char p[MAX_PATH] = ""; sscanf(getenv("CE_BJOIN"), "%d %d %d %259[^\n]", &k0, &k1, &rf, p); ForkBJoin(k0, k1, rf, p); }   /* (B's last pieces as its others) */
     if (getenv("CE_FORKONEWAY") && g_open) { int at = -1; char p[MAX_PATH] = ""; sscanf(getenv("CE_FORKONEWAY"), "%d %259[^\n]", &at, p); ForkOneWayAt(at, p); }   /* (one fork's roads one way each) */
     if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
     if (getenv("CE_PCHNOTES12") && g_open) SamplePchNotes12(getenv("CE_PCHNOTES12"));   /* (Pacific Highway: the hill in at 1274..1399, fork B's right at the sea - editor notes 2026-12-07) */

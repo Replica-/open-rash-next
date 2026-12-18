@@ -128,6 +128,18 @@ Each row: what it looks like / what caused it before / where to look.
     3305..3318) the line eased with the right lane edge, ours kept 2 lanes (ForkLineEase; the
     first try stepped the line 250 sideways in one piece). Derive rounds the road's edges to whole
     lanes from the line - the ease puts the old edges back, or the tarmac widens.
+31. **B widening over A's lanes in its last pieces** - the two roads' surfaces on each other at the
+    join, lane lines crossing, a hole / triangle in the road. Before: Sierra fork 1 (note
+    2026-12-18 756 "the lanes are all out of whack ... 4 clean lanes and yellow line in the middle"):
+    B at 761..765 offset 250 (3 lanes), 766 offset 0 (4 lanes), 767..769 an oncoming lane back, its
+    left edge from 500 to 0 - over A's 0..500. Fixed with CE_BJOIN="761 769 760 <path>"
+    (courseedit.c ForkBJoin: B's lanes, offset and edges as piece 760's to the join), as Sierra's
+    other fork (2594..2873: B the same to the join, A's inner shoulder narrowing to 0). Look:
+    CE_TESTLANEDUMP over the last 20 pieces - B's offset / lanes / edges must not change.
+32. **Two rails on A's inner side at the gore** (a smaller beam in front of a bigger one). Before: Napa
+    fork 699..997 (note 2026-12-18 981): C3_ForkGore's beam facing A plus A's own side-structure rail
+    (kindArg[0] 5, bit for that side) - now the gore's A beam is left out where A has its own
+    (RR_OLDGOREDOUBLE=1 both). Look: RR_GORERAILDBG=1 / 2 (no gore beam A / B), RR_NOGORE.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

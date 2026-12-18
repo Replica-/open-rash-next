@@ -158,7 +158,11 @@ static int GpuCarPaint(DWORD *dst, int dw, int dh, const DWORD *orig, int w, int
         for (y = 0; y < dh; y++) for (x = 0; x < dw; x++) { DWORD p = src[y * dw + x]; int mk = m[(y / sc) * w + x / sc]; if (!mk || (p >> 24) < 128) continue;
             if (mk == 3) continue;   /* (the specks: not counted) */
             nm++; GcHsv(p, &hh, &ss, &vv); if (ss > 0.15f && GcHd(hh, h0) < 0.12f) { vm += vv; sm += ss; nb++; } }
-        if (nb < 8 || nb * 100 < nm * 35) { free(src); free(m); return 0; } }   /* (little of the paint's colour where the original's paint is: a white / black variant of a
+        if (getenv("RR_HDLOG")) LOG("carpaint: %dx%d hue %.2f paint px %d matched %d (%d %%)", dw, dh, h0, nm, nb, nm ? nb * 100 / nm : 0);
+        {   static int oldMin = -1; if (oldMin < 0) oldMin = getenv("RR_OLDCARPAINTMIN") != NULL;   /* (under 60 % of the HD paint matching: left in its own paint - Napa's beige Golf
+                                                                     matched 43 .. 58 % and came out red with white patches, user note 2026-12-18 Napa 260 "looks like a combination of white and red";
+                                                                     the vans 80 .. 87 %; RR_OLDCARPAINTMIN=1 35 % as before) */
+            if (nb < 8 || nb * 100 < nm * (oldMin ? 35 : 60)) { free(src); free(m); return 0; } } }   /* (little of the paint's colour where the original's paint is: a white / black variant of a
                                                                                 coloured car - its white body was taken for the paint's pale reflections, tinted in patches) */
     vm /= nb; sm /= nb;
     { DWORD c = 0xFF000000u | ((DWORD)g_gcCol[col - 1][0] << 16) | ((DWORD)g_gcCol[col - 1][1] << 8) | g_gcCol[col - 1][2]; GcHsv(c, &th, &ts, &tv); }
