@@ -107,6 +107,27 @@ Each row: what it looks like / what caused it before / where to look.
     them (player_control.c PlayerOnB, physics.c), but W3ObstShow drew them at A's laterals in B's
     frame. Before: Napa 865 note (2026-12-17, A's dirt boulders from C3_DirtRocks ~18000 away).
     Look: world3d.inc W3ObstShow (g_w3camB && layout 2: skipped), RR_OLDOBSTSHOWB=1 as before.
+29. **A fork's roads running the wrong way** - a yellow centre line on a road meant to be one way, a
+    car on B's verge (B's oncoming lane where none should be). Before: Pacific Highway fork 1401..1699
+    B (note 2026-12-17 1598): two-way since CE_FORKTWOWAY (2026-12-13); now A (left) all oncoming, B
+    (right) all ours - CE_FORKONEWAY="<piece> <path>" (courseedit.c ForkOneWayAt: the road on the left
+    oncoming, its lane grid at its right lane edge; the edges kept). Check: CE_SIDEDUMP's "lanes" line
+    (lane L/R per road), RR_W3OBJLOG + analysis\fork_objjumps.py (cars on A: q falling, inside A's edges).
+30. **A car stopped for good at a one-way fork's join** - an oncoming car from the two-way road past
+    the join meets roads with no oncoming lane. Before: Sierra fork 1 (386..769, all ours on both
+    roads; 770 on two-way) note 2026-12-17 766: HONDAC06 stood at 769.89 on A (lanes 0/512). The
+    rule (user 2026-12-18): the 4-lane road before a fork is two-way with a yellow centre line, its
+    left lanes become A (all oncoming), its right lanes B (all ours). Sierra 0..385 was 4 lanes all
+    ours and both fork roads ours - fixed with CE_FORKRULE="<piece> <path>" (courseedit.c ForkRuleAt:
+    the centre line where A and B divide on every piece before / after that spans it, then
+    ForkOneWayAt). Check every fork with CE_FORKLANES=1 ("forklanes" lines). Change only the course
+    the note is on (user 2026-12-18) - Pacific Highway 2939 (both roads two-way) breaks the rule
+    too, left as it is. City 2984 (A 512/256: one ours lane on A, the line at 0 before) fixed on
+    the user's yes 2026-12-18: CE_FORKRULE=3100, the line at 250 (3 oncoming + 2 ours), A all
+    oncoming. Where the road widens to the fork / narrows after the join (City 2944..2953,
+    3305..3318) the line eased with the right lane edge, ours kept 2 lanes (ForkLineEase; the
+    first try stepped the line 250 sideways in one piece). Derive rounds the road's edges to whole
+    lanes from the line - the ease puts the old edges back, or the tarmac widens.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

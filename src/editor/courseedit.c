@@ -5470,6 +5470,63 @@ static void SamplePenVerge(const char *path)
     if (path) LOG("penverge: saved as %s: %d", path, SaveRrcTo(path)); }
 /* the course's forks both ways (CE_FORKTWOWAY=<path to save to>; ForkTwoWay): every split piece whose halves are the road's lanes divided (A none our way, B none
    oncoming) - each road's lane grid centred on it */
+/* one fork's roads one way each (user note 2026-12-17 Pacific Highway 1598, fork B: "Left hand side of the path should have traffic coming one way, right hand path should be
+   outgoing traffic" - ForkTwoWay undone there): the road on the left all oncoming (its lane grid's centre at its right lane edge), the right one all ours (at its left lane
+   edge) - no centre line on either.  CE_FORKONEWAY="<piece> <path>": the fork over that piece; the edges as they were, else that piece left */
+static int ForkOneWay(RoadSection *s, int ours)
+{   RoadSection t = *s; int w = s->laneEdgeR - s->laneEdgeL, l = (int)floor(w * 256.0 / 250 + 0.5);
+    if (w < 250) return 0;
+    t.offset = ours ? s->laneEdgeL : s->laneEdgeR; t.laneL = ours ? 0 : l; t.laneR = ours ? l : 0;
+    Derive(&t, 0x2c);
+    if (t.laneEdgeL != s->laneEdgeL || t.laneEdgeR != s->laneEdgeR || t.edgeL != s->edgeL || t.edgeR != s->edgeR || t.outerL != s->outerL || t.outerR != s->outerR) return 0;
+    *s = t; return 1; }
+static void ForkOneWayAt(int at, const char *path)
+{   int a, b, k, na = 0, nb = 0, n = 0, bRight;
+    if (at < 0 || at >= g_c.n || g_c.piece[at].layout != 2) { LOG("forkoneway: no fork at %d", at); return; }
+    for (a = at; a > 0 && g_c.piece[a - 1].layout == 2; a--) ; for (b = at; b + 1 < g_c.n && g_c.piece[b + 1].layout == 2; b++) ;
+    if (!g_c.frameB) { C3_Frames(&g_c); C3_FramesB(&g_c); g_c.fr = g_c.frame; }
+    {   const C3Frame *fa = &g_c.frame[(a + b) / 2], *fb = g_c.frameB ? &g_c.frameB[(a + b) / 2] : fa; double dx = fb->x - fa->x, dz = fb->z - fa->z;
+        bRight = dx * cos(fa->heading) - dz * sin(fa->heading) >= 0; }   /* (B right of A half way along: B ours) */
+    for (k = a; k <= b; k++) { RoadPiece *pc = &g_c.piece[k]; int x = ForkOneWay(&pc->halfA, !bRight), y = ForkOneWay(&pc->halfB, bRight); na += x; nb += y; if (x || y) { BlockSync(k); n++; } }
+    LOG("forkoneway: fork %d..%d, B %s: %d split pieces one way (A %d, B %d)", a, b, bRight ? "right (ours)" : "left (oncoming)", n, na, nb);
+    Redraw(); g_dirty = 1;
+    if (path && path[0]) LOG("forkoneway: saved as %s: %d", path, SaveRrcTo(path)); }
+/* a fork by the rule (user 2026-12-18: "in a fork the left path a has one way traffic, and right path has the opposite way traffic. The 4 lanes start with a yellow lane in the
+   middle that split up into the 2 lanes per side"): the road on before it and on from its join two-way, its centre line where A and B divide (S, A's right lane edge at the
+   split) - every piece back / on that spans S by 200 either side, up to the next fork or a piece already lined there; the edges as they were - then ForkOneWayAt.
+   CE_FORKRULE="<piece> [path]" */
+static int ForkLineAt(int k, int S)
+{   RoadSection *a = &g_c.piece[k].halfA, t = *a;
+    if (g_c.piece[k].layout == 2 || t.laneEdgeL > S - 200 || t.laneEdgeR < S + 200) return -1;
+    if (t.offset == S && t.laneL > 0 && t.laneR > 0) return 0;
+    t.laneL = (int)floor((S - t.laneEdgeL) * 256.0 / 250 + 0.5); t.laneR = (int)floor((t.laneEdgeR - S) * 256.0 / 250 + 0.5); t.offset = S; Derive(&t, 0x2c);
+    if (abs(t.edgeL - a->edgeL) > 2 || abs(t.edgeR - a->edgeR) > 2 || abs(t.outerL - a->outerL) > 2 || abs(t.outerR - a->outerR) > 2 || abs(t.laneEdgeL - a->laneEdgeL) > 2 || abs(t.laneEdgeR - a->laneEdgeR) > 2) return -1;
+    *a = t; g_c.piece[k].halfB = t; BlockSync(k); return 1; }
+/* where the road widens towards the fork (or narrows after its join) the line eases from the road's own line S0 to S with the right lane edge, our side kept W wide
+   (City 2944: the line stepped 250 sideways in one piece where a third lane opened) */
+static int ForkLineEase(int k, int S0, int S, int W)
+{   RoadSection *a = &g_c.piece[k].halfA, t = *a; int o = t.laneEdgeR - W;
+    if (o > S) o = S; if (o < S0) o = S0;
+    if (g_c.piece[k].layout == 2 || o == t.offset || o - t.laneEdgeL < 200 || t.laneEdgeR - o < 200) return 0;
+    t.laneL = (int)floor((o - t.laneEdgeL) * 256.0 / 250 + 0.5); t.laneR = (int)floor((t.laneEdgeR - o) * 256.0 / 250 + 0.5); t.offset = o; Derive(&t, 0x2c);
+    t.extL = a->extL; t.extR = a->extR; t.edgeL = a->edgeL; t.edgeR = a->edgeR;   /* (Derive rounds the edges to whole lanes from the line: the tarmac stays as it was) */
+    if (abs(t.laneEdgeL - a->laneEdgeL) > 2 || abs(t.laneEdgeR - a->laneEdgeR) > 2) return 0;
+    *a = t; g_c.piece[k].halfB = t; BlockSync(k); return 1; }
+static void ForkRuleAt(int at, const char *path)
+{   int a, b, k, S, nb = 0, nf = 0, r, kb, kf, eb = 0, ef = 0;
+    if (at < 0 || at >= g_c.n || g_c.piece[at].layout != 2) { LOG("forkrule: no fork at %d", at); return; }
+    for (a = at; a > 0 && g_c.piece[a - 1].layout == 2; a--) ; for (b = at; b + 1 < g_c.n && g_c.piece[b + 1].layout == 2; b++) ;
+    S = g_c.piece[a].halfA.laneEdgeR;
+    for (k = a - 1; k >= 0 && a - k <= 800 && (r = ForkLineAt(k, S)) >= 0; k--) nb += r;   /* (lined already: on past it) */
+    kb = k;
+    for (k = b + 1; k < g_c.n && k - b <= 800 && (r = ForkLineAt(k, S)) >= 0; k++) nf += r;
+    kf = k;
+    if (kb >= 0 && a > 0 && kb < a - 1) { int W = g_c.piece[a - 1].halfA.laneEdgeR - S, S0 = g_c.piece[kb].halfA.offset;
+        for (k = a - 1; k > kb; k--) eb += ForkLineEase(k, S0, S, W); }
+    if (kf < g_c.n && b + 1 < g_c.n && kf > b + 1) { int W = g_c.piece[b + 1].halfA.laneEdgeR - S, S0 = g_c.piece[kf].halfA.offset;
+        for (k = b + 1; k < kf; k++) ef += ForkLineEase(k, S0, S, W); }
+    LOG("forkrule: fork %d..%d, centre line at %d: %d pieces before (from %d), %d after; eased %d before, %d after", a, b, S, nb, a - nb, nf, eb, ef);
+    ForkOneWayAt(at, path); }
 static void ForkTwoWayAll(const char *path)
 {   int k, na = 0, nb = 0, n = 0;
     for (k = 0; k < g_c.n; k++) { RoadPiece *pc = &g_c.piece[k]; int a, b;
@@ -6541,6 +6598,11 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             w += sprintf(w, "row %d:", k); for (i = 0; i < C3_NP; i++) w += sprintf(w, " %.0f/%.0f", r.u[i], r.h[i]);
             for (sd = 0; sd < 2; sd++) w += sprintf(w, " | %c gut %02x walk %d c0 %x", sd ? 'R' : 'L', g_ra.ext[k].gutter[0][sd], g_ra.ext[k].walk[0][sd], g_ra.ext[k].cell[0][sd][0]);
             LOG("%s", b); } LOG("rowdump done"); }
+    if (getenv("CE_SPRDUMP") && g_open) { int k0 = 0, k1 = 0, k, i, hh, ax, ay, t; sscanf(getenv("CE_SPRDUMP"), "%d %d", &k0, &k1);   /* (tests: pieces k0 .. k1's sprites and object rows by picture name) */
+        for (k = k0; k <= k1 && k < g_c.n; k++) for (hh = 0; hh < (g_c.piece[k].layout == 2 ? 2 : 1); hh++) { const RoadSection *s = hh ? &g_c.piece[k].halfB : &g_c.piece[k].halfA;
+            for (i = 0; i < s->spriteN && i < 2; i++) { t = RX_NarrTex(&g_ra, k, hh, s->sprite[i].code, 4, 1, &ax, &ay); LOG("sprdump %d%c sprite %s code %02x x %d", k, hh ? 'B' : 'A', t >= 0 && t < g_ra.ntex ? g_ra.tex[t].name : "?", s->sprite[i].code, s->sprite[i].x); }
+            if (s->rowN && (s->rowCode & 0x3f) != 0x3f) { char b[200], *w = b; t = RX_NarrTex(&g_ra, k, hh, s->rowCode, 0, 0, &ax, &ay); w += sprintf(w, "sprdump %d%c row %s code %02x n %d x", k, hh ? 'B' : 'A', t >= 0 && t < g_ra.ntex ? g_ra.tex[t].name : "?", s->rowCode, s->rowN); for (i = 0; i < s->rowN && i < 8; i++) w += sprintf(w, " %d", s->rowX[i]); LOG("%s", b); } }
+        LOG("sprdump done"); }
     if (getenv("CE_PENCITY") && g_open && g_ra.ext) { int S = g_c.start, C0 = S + (g_lvFin[0] - S) / 5, k, sd, n = 0;   /* (Peninsula, the user's note 2026-11-29: "bring the shops and buildings
                                                        closer ... for only the start part before it hits the suburbs" - the city's buildings from P0, the verge's edge: the pavement the verge alone; saved there) */
         for (k = S - 40 > 0 ? S - 40 : 0; k < C0 && k < g_ra.next; k++) for (sd = 0; sd < 2; sd++) if (g_ra.ext[k].bld[0][sd] >= 1 && g_ra.ext[k].bld[0][sd] <= 3 && C3_CabCode(&g_ra, k, 0, sd) < 0) { g_ra.ext[k].bld[0][sd] = 4; BlockSync(k); n++; }
@@ -6900,6 +6962,38 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (getenv("CE_PENNOTES3") && g_open) SamplePenNotes3(getenv("CE_PENNOTES3"));   /* (the Peninsula: notes of 2026-12-15 night) */
     if (getenv("CE_PENMARSH") && g_open) SamplePenMarsh(getenv("CE_PENMARSH"));   /* (the Peninsula: level 3 a marsh, 2026-12-15) */
     if (getenv("CE_PCHNOTES21") && g_open) SamplePchNotes21(getenv("CE_PCHNOTES21"));   /* (Pacific Highway: notes of 2026-12-13 13:04 .. 13:05) */   /* (a stretch's plain sand on the right made beach) */
+    if (getenv("CE_PAINT") && g_open && g_ra.ext) { int k0 = 0, k1 = -1, hh = 0, sd = 0, c0 = 0, c1 = 0; char nm[40] = "", p[MAX_PATH] = "";   /* "<k0> <k1> <half> <side 0 L / 1 R> <cell from> <cell to> <GROUND> [path]":
+                                                       those cells painted that ground picture (cell 0 the verge; user note 2026-12-17 Sierra 2704 "can you put the side of the roads dirt on both sides please") */
+        const char *e = getenv("CE_PAINT");   /* (several: "|" between them; the path on the last) */
+        while (e && *e) { int nr = sscanf(e, "%d %d %d %d %d %d %39[^| ] %259[^|\n]", &k0, &k1, &hh, &sd, &c0, &c1, nm, p);
+            if (nr >= 7 && k1 >= k0) { int gi, k, c, cnt = 0; for (gi = 0; gi < C3_NGROUND && strcmp(k_c3Ground[gi], nm); gi++) ;   /* (the ground by its name - TRAIL, GRAVEL, ...: written straight in, the
+                                                                     block lists hold some grounds in other lists) */
+                if (gi < C3_NGROUND) for (k = k0; k <= k1 && k < g_ra.next && k < g_c.n; k++) if (!hh || g_c.piece[k].layout == 2) { for (c = c0; c <= c1 && c <= 4; c++) { unsigned short *ss, *v = CellVal(&g_ra.ext[k], hh, sd, c, &ss); if (v) { *v = (unsigned short)(RRC_BAND | RRC_GEN | (unsigned)gi); if (ss) *ss = 0; cnt++; } } BlockSync(k); }
+                g_dirty = 1; LOG("paint: %d..%d half %d side %d cells %d..%d %s (%d) - %d cells", k0, k1, hh, sd, c0, c1, nm, gi < C3_NGROUND ? gi : -1, cnt); }
+            if (nr < 8) p[0] = 0;
+            e = strchr(e, '|'); if (e) e++; }
+        Redraw(); if (p[0]) LOG("paint: saved as %s: %d", p, SaveRrcTo(p)); }
+    if (getenv("CE_RAISE") && g_open) { int k0 = 0, k1 = -1, sd = 1, p = 4, k, n = 0; double hgt = 0, ei = 12, eo = 12; char path[MAX_PATH] = "";   /* "<k0> <k1> <side 0 L / 1 R> <point> <height>
+                                                       <ease in> <ease out> [path]": that profile point (as CE_SIDEDUMP numbers them) raised by height, eased in / out over so many pieces, rolling a little,
+                                                       the point inside it a quarter as much (the ground out from a flat stretch rising to the hills beyond it - user note 2026-12-17 Sierra 1389
+                                                       "slight gap here can you fix it?": the backdrop under the hills past the flat junction; as SampleHill953).  NOT idempotent */
+        if (sscanf(getenv("CE_RAISE"), "%d %d %d %d %lf %lf %lf %259[^\n]", &k0, &k1, &sd, &p, &hgt, &ei, &eo, path) >= 7 && k1 > k0) {
+            TerrBegin(); for (k = k0; k <= k1 && k < g_c.n; k++) if (g_c.piece[k].layout != 2 && TerrRec(k)) {
+                double a = (k - k0 + 1) / ei, b = (k1 - k + 1) / eo, e = a < 1 ? a : b < 1 ? b : 1; e = e * e * (3 - 2 * e); e *= 0.85 + 0.15 * sin((k - k0) * 0.17);
+                if (p > 1) VtxAdd(k, sd, p - 1, (int)(hgt * 0.28 * e)); VtxAdd(k, sd, p, (int)(hgt * e)); BlockSync(k); n++; }
+            TerrEnd(); g_dirty = 1; Redraw(); LOG("raise: %d pieces %d..%d side %d point %d by %.0f", n, k0, k1, sd, p, hgt);
+            if (path[0]) LOG("raise: saved as %s: %d", path, SaveRrcTo(path)); } }
+    if (getenv("CE_FORKLANES") && g_open) { int k = 0;   /* every fork's lanes against the rule (user 2026-12-18: the 4-lane two-way road, yellow line in the middle, splits into A on
+                                                       the left all oncoming and B on the right all ours): "forklanes <ks>..<ke> <at> A off L/R | B off L/R" at some pieces round it */
+        while (k < g_c.n) { int ks, ke, j; if (g_c.piece[k].layout != 2) { k++; continue; }
+            for (ks = k; k < g_c.n && g_c.piece[k].layout == 2; k++) ; ke = k;
+            {   int at[8] = { ks - 40, ks - 3, ks + 5, (ks + ke) / 2, ke - 5, ke + 3, ke + 40, ke + 120 };
+                for (j = 0; j < 8; j++) if (at[j] >= 0 && at[j] < g_c.n) { const RoadSection *a = &g_c.piece[at[j]].halfA, *b = &g_c.piece[at[j]].halfB; int sp = g_c.piece[at[j]].layout == 2;
+                    LOG("forklanes %d..%d at %d%s A off %d lanes %d/%d edges %d %d%s B off %d lanes %d/%d edges %d %d", ks, ke - 1, at[j], sp ? " split" : "", a->offset, a->laneL, a->laneR, a->laneEdgeL, a->laneEdgeR,
+                        sp ? " |" : " | (one road)", b->offset, b->laneL, b->laneR, b->laneEdgeL, b->laneEdgeR); } } }
+        LOG("forklanes done"); }
+    if (getenv("CE_FORKRULE") && g_open) { int at = -1; char p[MAX_PATH] = ""; sscanf(getenv("CE_FORKRULE"), "%d %259[^\n]", &at, p); ForkRuleAt(at, p); }   /* (a fork by the rule) */
+    if (getenv("CE_FORKONEWAY") && g_open) { int at = -1; char p[MAX_PATH] = ""; sscanf(getenv("CE_FORKONEWAY"), "%d %259[^\n]", &at, p); ForkOneWayAt(at, p); }   /* (one fork's roads one way each) */
     if (getenv("CE_FORKTWOWAY") && g_open) ForkTwoWayAll(getenv("CE_FORKTWOWAY"));   /* (every fork's roads both ways) */   /* (a fork's last pieces: A's right painted as B's) */
     if (getenv("CE_PCHNOTES12") && g_open) SamplePchNotes12(getenv("CE_PCHNOTES12"));   /* (Pacific Highway: the hill in at 1274..1399, fork B's right at the sea - editor notes 2026-12-07) */
     if (getenv("CE_PCHNOTES11") && g_open) SamplePchNotes11(getenv("CE_PCHNOTES11"));   /* (Pacific Highway: the left cliffs 1918..2300 steeper - note 1946) */

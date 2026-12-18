@@ -2452,6 +2452,14 @@ __declspec(dllexport) int __stdcall RR_PedSpot(int pos, int sd, int *lat)   /* (
     k = (int)floor(((double)pos - g_w3Piece0) / 256.0 + 0.01);
     if (lg && g_c3GroundTrack == 1 && k > W3_CITYPED0 && nlog++ % 20 == 0 && nlog < 4000) LOG("ped spot ask piece %d side %d: ext %d bld %d town %d lane %.0f", k, sd & 1, g_w3a.ext != NULL,
         k >= 0 && k < g_w3c.n ? C3_SideBld(&g_w3a, &g_w3c.piece[k].halfA, k, 0, sd & 1) : -1, W3PedTown(k, sd & 1), k >= 0 && k + 1 < g_w3c.n ? W3PedLane(k, sd & 1) : -1.0);
+    {   static int oj = -1; if (oj < 0) oj = getenv("RR_OLDPCHJOG") != NULL;   /* Pacific Highway 1100 .. 1200 (the town and promenade round 1148): a spot on both sides, buildings or not -
+                                                       on the verge's middle (60 .. 250 out from the road's edge) - all joggers, either way (anim_cursor.c TownPeds, kind 6; user note 2026-12-17
+                                                       1148 "can you put some joggers on either side around this section").  Test switch RR_OLDPCHJOG=1: as before */
+        if (!oj && g_c3GroundTrack == 5 && k >= 1100 && k <= 1200 && k + 1 < g_w3c.n && g_w3c.piece[k].layout != 2) { C3Row row; double sg = sd & 1 ? 1 : -1, ue, uo, w;
+            if (W3PedTown(k, sd & 1) && (u = W3PedLane(k, sd & 1)) < 1e8) { *lat = (int)u; return 6; }   /* (a pavement before buildings: on it) */
+            C3_SectionAt(&g_w3a, &g_w3c.piece[k].halfA, k, 0, 0, &row); ue = row.u[sd & 1 ? 8 : 6]; uo = row.u[sd & 1 ? 10 : 4]; w = (uo - ue) * sg;   /* (else the verge and P1) */
+            if (lg && nlog++ % 10 == 0 && nlog < 4000) LOG("ped jog spot piece %d side %d: edge %.0f out %.0f", k, sd & 1, ue, uo);
+            if (w >= 120) { w *= 0.4; if (w < 70) w = 70; if (w > 300) w = 300; *lat = (int)(ue + sg * w); return 6; } } }
     if (!W3PedTown(k, sd & 1)) return 0;
     u = W3PedLane(k, sd & 1); if (u > 1e8) return 0;
     *lat = (int)u;

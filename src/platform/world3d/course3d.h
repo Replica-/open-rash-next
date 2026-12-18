@@ -1142,6 +1142,8 @@ static int C3_PicFoot(const RxTex *tx, int ay, int *c0, int *c1)   /* a picture'
         if (n * 2 >= band) { if (cc < lo) lo = cc; if (cc > hi) hi = cc; } }
     if (hi < lo) return 0;
     *c0 = lo; *c1 = hi; return 1; }
+static int g_c3ObstOnRoad;   /* (1 around C3_RoadObstacles' things: meant to stand in the lanes - solid there.  The "never on A's road" rule below had made the Sierra's log piles, rocks, road
+                                works and drifts pictures you rode through: user note 2026-12-17 Sierra 242 "is this an obstacle? cant see a hitbox"; RR_OLDROADOBSTSOLID=1 as that) */
 static void C3_Obst(C3Course *c, double p, double x, double r)   /* something solid at piece position p, lateral x, radius r (carriageway A only: c->obH) */
 {   int k = (int)floor(p); double ht = 0;
     if (g_c3Pic.on && g_c3Pic.p == p && g_c3Pic.x == x) { static int old = -1; if (old < 0) old = getenv("RR_OLDPICHIT") != NULL;   /* (the thing just drawn as a picture there) */
@@ -1151,7 +1153,8 @@ static void C3_Obst(C3Course *c, double p, double x, double r)   /* something so
     {   static int old = -1; const RoadSection *a = &c->piece[k].halfA; if (old < 0) old = getenv("RR_OLDOBSTONROAD") != NULL;   /* (never on carriageway A's road: ground drawn over it near
                                                                      a fork - the Sierra's 192..210 - put trunks across the lanes, the riders knocked off in the middle of the road: user
                                                                      2026-12-15 "Yes, AI too") */
-        if (!old && a->edgeR > a->edgeL && x > a->edgeL + 10 && x < a->edgeR - 10 && r < 200) return; }
+        static int oldRo = -1; if (oldRo < 0) oldRo = getenv("RR_OLDROADOBSTSOLID") != NULL;
+        if (!old && (!g_c3ObstOnRoad || oldRo) && a->edgeR > a->edgeL && x > a->edgeL + 10 && x < a->edgeR - 10 && r < 200) return; }
     if (!C3_ObRoom(c)) return;
     if (c->nob[k] < C3_NOB) { float *e = c->ob[k][c->nob[k]++]; e[0] = (float)p; e[1] = (float)x; e[2] = (float)r; e[3] = (float)ht; } }   /* (e[3]: its height, 0 not known - the Hitboxes view) */
 static int C3_ObRoom(C3Course *c)   /* (the per-piece tables: as long as the course) */
@@ -1738,12 +1741,45 @@ static int C3_BeachSignKind(const C3Course *c, int k, int left); static int C3_P
 static int C3_LevelOf(const C3Course *c, int k);   /* (below) */
 static int C3_CabAt(const C3Course *c, const RxAssets *ra, int k, int h, int side);   /* (below) */
 static double C3_GroundAt(C3Course *c, int k, int h, double x);   /* (below) */
+/* the Sierra's power lines (user notes 2026-12-17 Sierra 529 "i dont see power lines on these", 565 "both sides"): its verge props dealt a TELE pole now and then, alone -
+   C3_PoleWires strings only the course's own object-row poles, so these stood unwired.  Now the poles come in lines: on each side, a stretch of C3_PLBLOCK pieces has
+   one about three times in five (both sides 480 .. 639, the notes'), a pole every C3_PLEVERY pieces C3_PLIN in from the verge's outer edge, solid as before, wired to the one C3_PLEVERY back where that piece
+   takes a pole too (C3_PowerLineAt: not within 30 pieces of a fork's ends, no finish, bridge, beach or paving on that side - by the cabins too); TELE out of the random props.  RR_OLDSIERRAPOLES=1 as before */
+#define C3_PLBLOCK 160
+#define C3_PLEVERY 8
+#define C3_PLIN 70.0
+static int C3_NearFinish(const C3Course *c, int k, int d);   /* (below) */
+static void C3_GroundRows(C3Course *c, int k, int h, C3Row *r0, C3Row *r1);   /* (below) */
+static void C3_PoleTop(const RxAssets *ra, int t, int ax, int ay, int mirror, float unit, double *top, double off[4]);   /* (below) */
+static void C3_WireSpanP(C3Course *c, int h, double pa, double gx2, double gh2, double top2, const double off2[4], double pb, double gx, double gh, double top, const double off[4]);   /* (below) */
+static int C3_OldSierraPoles(void) { static int o = -1; if (o < 0) o = getenv("RR_OLDSIERRAPOLES") != NULL; return o; }
+static int C3_PowerLineAt(C3Course *c, const RxAssets *ra, int k, int left, double *x, double *y)   /* a line's pole on piece k, that side: 1 and where it stands */
+{   int sd = left ? 0 : 1, h = c->obH, o = left ? 4 : 10, n = left ? 5 : 9; unsigned b; C3Row r0, r1; const RoadSection *s; double t = 0.7, sg = left ? -1 : 1;
+    if (g_c3GroundTrack != 2 || C3_OldSierraPoles() || !ra || k < 1 || k + 1 >= c->n || ((k + (left ? 2 : 6)) % C3_PLEVERY)) return 0;
+    b = (unsigned)(k / C3_PLBLOCK) * 2654435761u ^ (left ? 0x9e3779b9u : 0x7f4a7c15u); b ^= b >> 15; b *= 2246822519u; b ^= b >> 13;
+    if (b % 5 >= 3 || C3_NearFinish(c, k, 8)) return 0;
+    if (c->piece[k].layout == 2 && (k < 30 || k + 30 >= c->n || c->piece[k - 30].layout != 2 || c->piece[k + 30].layout != 2)) return 0;   /* (on a fork: not by its ends, the roads close) */
+    if (h && c->piece[k].layout != 2) return 0;
+    s = h ? &c->piece[k].halfB : &c->piece[k].halfA;
+    (void)s; if (C3_ExtSideHas(ra, k, h, sd, C3_GBEACH) || C3_ExtSideHas(ra, k, h, sd, C3_GSURF) || C3_ExtSideHas(ra, k, h, sd, C3_GBRIDGE) || C3_ExtSideHas(ra, k, h, sd, C3_GCONCRETE)) return 0;
+    C3_GroundRows(c, k, h, &r0, &r1);
+    if (fabs(r0.u[o] - r0.u[n]) < 60) return 0;
+    *x = r0.u[o] + (r1.u[o] - r0.u[o]) * t - sg * C3_PLIN; *y = r0.h[o] + (r1.h[o] - r0.h[o]) * t; return 1; }
+static int C3_PowerLine(C3Course *c, int k, int left, const RxAssets *ra)   /* piece k's pole of a line on that side, and its wires back: 1 = there (no other prop) */
+{   int tt, ax, ay; float un; double x, y, x2, y2, top, off[4], top2, off2[4]; RxAssets *rw = c->skRa;
+    if (!rw || !C3_PowerLineAt(c, ra, k, left, &x, &y) || !C3_SpriteNamed(c, rw, "TELE", &tt, &ax, &ay, &un)) return 0;
+    C3_Billboard(c, k + 0.7, x, y, tt, ax, ay, un, left, rw); C3_Obst(c, k + 0.7, x, 16);
+    if (!getenv("RR_NOWIRES") && C3_PowerLineAt(c, ra, k - C3_PLEVERY, left, &x2, &y2)) {
+        C3_PoleTop(rw, tt, ax, ay, left, un, &top, off); memcpy(off2, off, sizeof off); top2 = top;
+        C3_WireSpanP(c, c->obH, k - C3_PLEVERY + 0.7, x2, y2, top2, off2, k + 0.7, x, y, top, off); }
+    return 1; }
 static void C3_VergeProps(C3Course *c, int k, int left, double u0, double u1, double h0, double h1, double v0, double v1, double g0, double g1, int path, int snowy, int beach, const RxAssets *ra)
 {   unsigned s = (unsigned)k * 2246822519u ^ (unsigned)(left ? 0x51ed27u : 0x2c1b3cu); int kind; double pp, t, x, y, sg = left ? -1 : 1, ue;
     int spr = g_c3GroundTrack == 2 && C3_LevelOf(c, k) >= 5;   /* (Sierra past level 4's finish: the course's own pictures, not boxes - user, 2026-12-03 "can you replace the props past L4 on the
                                                                             side of the road in sierra nevada to sprites please"; C3_PropSprite: none found, the box as before) */
     {   static int off = -1; if (off < 0) off = getenv("RR_NOPATHP") != NULL; if (off) return; }   /* (test switch RR_NOPATHP=1) */
     if (c->noGround || fabs(u1 - u0) < 60) return;
+    if (!beach && C3_PowerLine(c, k, left, ra)) return;   /* (the Sierra's power lines: their pole here) */
     if (beach) {   /* (the wall at the verge's outer edge, not the barrier at the road's) */
         const RoadSection *bs = k < c->n ? (c->obH && c->piece[k].layout == 2 ? &c->piece[k].halfB : &c->piece[k].halfA) : NULL;
         if (!(bs && bs->kindArg[0] == 5 && (bs->kindArg[3] & (1 << (left ? 0 : 1)))))   /* (where the course has its rail - the sand rail, C3_SandRail - no wall too) */
@@ -1818,6 +1854,7 @@ static void C3_VergeProps(C3Course *c, int k, int left, double u0, double u1, do
             if (!(k & 1) && fabs(pp - (k + 0.5)) < 0.25) return;   /* (not on the reflector post) */
             ue = u1 + (v1 - u1) * t; y = h1 + (g1 - h1) * t;
             x = ue - sg * 60;
+            if (!C3_OldSierraPoles() && !strcmp(V[i].nm, "TELE")) return;   /* (poles only in lines now: C3_PowerLine) */
             if (C3_PropSprite(c, pp, x, y, V[i].nm, (int)((r >> 3) & 1))) C3_Obst(c, pp, x, V[i].ob);
             return; } }
     if (s % 100 >= (unsigned)(path ? 55 : 26)) return;
@@ -1849,6 +1886,7 @@ static void C3_VergeProps(C3Course *c, int k, int left, double u0, double u1, do
                 if (ft >= 0) { const RxTex *tt = &ra->tex[ft]; double ht = 380 + (r >> 4) % 260; C3_Upright(c, pp, x - sg * 40, y, ht * (tt->h > 0 ? (double)tt->w / tt->h : 0.4), ht, ((r >> 5) % 314) / 100.0, ft, 0xf0f4f0ecu); C3_Obst(c, pp, x - sg * 40, 40); }
                 return; }
             if (V[i].nm[0] == '~') { C3_Rock(c, pp, x - sg * 30, y - 22, 40 + (r >> 15) % 26, r, 0xfff4f2f0u, -1); C3_Rock(c, pp + 60 / c->L, x - sg * 10, y - 14, 22 + (r >> 11) % 12, r >> 3, 0xfff8f6f4u, -1); C3_ObstSnow(c, pp, x, 40); return; }
+            if (!C3_OldSierraPoles() && !strcmp(V[i].nm, "TELE")) return;   /* (poles only in lines now: C3_PowerLine) */
             if (C3_PropSprite(c, pp, x, y, V[i].nm, !left)) C3_Obst(c, pp, x, V[i].ob);
             return; }
         if (spr) { const char *nm = NULL; double ob = 10;   /* (past L4: snow poles a marker post, the ski rack the red call box, the sled a cone, the CHAINS sign the Caltrans sign; the snowman is one) */
@@ -2783,7 +2821,11 @@ static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1, in
     if (g_c3PbRa && g_c3GroundTrack == 2 && g_c3PbRa->nground > 28) sn = g_c3PbRa->ground0 + 28;
     for (side = 0; side < 2; side++) {
         int ie = side ? 8 : 6, it = side ? 9 : 5;
-        if (side == skip) continue;   /* (the split road's inner side: the road between the carriageways - the bank lay across it, user note 2026-11-30 "holes in the road") */ double s = side ? 1.0 : -1.0; float pa[NP][3], pb[NP][3];
+        if (side == skip) continue;   /* (the split road's inner side: the road between the carriageways - the bank lay across it, user note 2026-11-30 "holes in the road") */
+        {   static int od = -1; if (od < 0) od = getenv("RR_OLDDIRTBANK") != NULL;   /* a verge painted dirt (TRAIL) in the course file: no bank on it - the dirt shows (user note 2026-12-17
+                                                       Sierra 2704 "can you put the side of the roads dirt on both sides please": B's right was a snow bank).  Test switch RR_OLDDIRTBANK=1: as before */
+            if (!od && g_c3PbRa && g_c3PbRa->ext && k < g_c3PbRa->next && g_c3PbRa->ext[k].cell[c->obH & 1][side][0] == (RRC_BAND | RRC_GEN | 23u)) continue; }
+        double s = side ? 1.0 : -1.0; float pa[NP][3], pb[NP][3];
         for (j = 0; j <= NB; j++) {
             double t = (double)j / NB, p = k + t, e = r0->u[ie] + (r1->u[ie] - r0->u[ie]) * t, top = r0->h[it] + (r1->h[it] - r0->h[it]) * t, x = p * 1.7 + side * 31.0, bump, wid;
             static const double fu[NP] = { -60, -18, 22, 70, 110 }, fh[NP] = { 0, 0.55, 1.0, 0.7, 0 };   /* across: gutter, front, crest, back, foot */
@@ -5527,6 +5569,8 @@ static void C3_RoadObstacles(C3Course *c, int k, int h, const RoadSection *s0, c
     else kind = kind < 30 ? 1 : kind < 62 ? 2 : 4;   /* (rock and snow: logs, a rock, drifts) */
     {   const char *e = getenv("RR_OBSTTEST"); if (e) { kind = atoi(e); if (getenv("RR_OBSTPOLE")) C3_PBox(c, pp, x, 0, 20, 20, 3000, 0xff0000ffu); } }
     if (getenv("RR_ROADOBSTLOG")) LOG("road obstacle %d at piece %.2f x %.0f (level %d, lanes %.0f .. %.0f, course %p n %d nv %d)", kind, pp, x, lv, (double)s0->laneEdgeL, (double)s0->laneEdgeR, (void *)c, c->n, c->nv);   /* (test switch RR_ROADOBSTLOG=1) */
+    g_c3ObstOnRoad = 1;   /* (solid in the lanes: C3_Obst) */
+    if (kind == 1 && ra->ncab < C3_NCABCODE) { g_c3ObstOnRoad = 0; return; }
     if (kind == 1) {   /* logs: the game's own log pile picture (C3C_RLOG - the Napa Valley's LOGS, user 2026-12-01 "the logs on the road, can you convert them into sprites please or
                           use sprites existing if they exist"; it was a box of bark - a branch, a log section, a fallen fir), about 190 wide, 70 high */
         const RxTex *tx; double W = 170 + (r >> 15) % 40; float un;
@@ -5545,7 +5589,8 @@ static void C3_RoadObstacles(C3Course *c, int k, int h, const RoadSection *s0, c
         C3_PBox(c, pp + 200 / c->L, x - 32, -2, 3, 3, 70, 0xff4a6a8au); C3_PBox(c, pp + 200 / c->L, x + 32, -2, 3, 3, 70, 0xff4a6a8au); C3_PBox(c, pp + 200 / c->L, x, 58, 4, 42, 14, 0xff1a8cf0u);
         C3_Obst(c, pp + 200 / c->L, x, 40); }
     else {   /* a snow drift: a low white heap by the edge, a lump (smaller: was 70 .. 100 round) */
-        C3_Rock(c, pp, x, -24, 44 + (r >> 15) % 16, r, 0xfff4f2f0u, -1); C3_Rock(c, pp + 50 / c->L, x + (sd ? 36 : -36), -16, 24, r >> 3, 0xfff8f6f4u, -1); C3_Obst(c, pp, x, 42); } }
+        C3_Rock(c, pp, x, -24, 44 + (r >> 15) % 16, r, 0xfff4f2f0u, -1); C3_Rock(c, pp + 50 / c->L, x + (sd ? 36 : -36), -16, 24, r >> 3, 0xfff8f6f4u, -1); C3_Obst(c, pp, x, 42); }
+    g_c3ObstOnRoad = 0; }
 static int C3_SignByBld(const C3Course *c, const RxAssets *ra, int k, int h, int side)   /* buildings on that verge within 3 pieces: no sign there - in town they stood in front of the
                                                                                      shops (note 2026-12-15 Peninsula 305 "maybe just remove the signs in this section please they are clearly in the way of the buildings") */
 {   int j; if (!ra || getenv("RR_OLDSIGNBLD")) return 0;
