@@ -200,7 +200,18 @@ float rr_World3DDepth(const void *rec)
 /* ---- objects (riders, traffic, pedestrians): their draw hooks (rr_VisibleObjectsHooks) queue several polygons each (bike, rider, shadow) that the game
    placed with its own projection.  The records get the object's road position, so the shim can map all of them at the object's exact depth from the
    original projection into the true-3D one (the same map for every polygon of the object: they stay together) ---- */
-void rr_World3DObject(const int *obj) { if (rr_world3d) { StampTo(g_drawPoolNext); g_ocur = obj ? obj[0x44 / 4] : -1; g_orec = obj; g_scur = 0; } }   /* NULL: the hook returned */
+static void HookLog(const int *obj)   /* test switch RR_HOOKLOG=1: each object draw hook seen (once per hook and carriageway kind) - its address, the section's fork half */
+{   static int on = -1; static unsigned seen[64][2]; static int ns; char e[4]; int i, sec, half = -1; unsigned h;
+    if (on < 0) on = GetEnvironmentVariableA("RR_HOOKLOG", e, sizeof e) > 0;
+    if (!on || !obj) return;
+    h = (unsigned)obj[0xdc / 4]; sec = obj[0x140 / 4];
+    if ((unsigned)sec < 0x10000u || IsBadReadPtr((void *)sec, 0x40) || (unsigned)*(int *)(sec + 0x28) < 0x10000u || IsBadReadPtr((void *)*(int *)(sec + 0x28), 0x20)) half = -2;   /* (+0x140 not a section for this object: -2) */
+    else half = *(char *)(*(int *)(sec + 0x28) + 0x1c) == 2 ? (*(unsigned char *)(sec + 0x36) & 3) : 0;
+    for (i = 0; i < ns; i++) if (seen[i][0] == h && seen[i][1] == (unsigned)half) return;
+    if (ns < 64) { seen[ns][0] = h; seen[ns][1] = (unsigned)half; ns++; }
+    {   HMODULE sh = GetModuleHandleA("rrddraw.dll"); void (__stdcall *dl)(const char *) = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; char m[160];
+        if (dl) { wsprintfA(m, "hooklog hook %08x (base %08x) half %d pos %d lat %d", h, (unsigned)GetModuleHandleA(NULL), half, obj[0x44 / 4] >> 8, obj[0x50 / 4] >> 8); dl(m); } } }
+void rr_World3DObject(const int *obj) { if (rr_world3d) { HookLog(obj); StampTo(g_drawPoolNext); g_ocur = obj ? obj[0x44 / 4] : -1; g_orec = obj; g_scur = 0; } }   /* NULL: the hook returned */
 void rr_World3DShadowPass(int on) { if (rr_world3d) { StampTo(g_drawPoolNext); g_scur = on; } }   /* rider_sprites.c rr_PlayerSpriteDraw: around the bike's shadow */
 static const int *g_lastRec; static int g_lastSh;   /* the object of the record rr_World3DObjDepth looked at last (rr_World3DObjInfo), and whether it was its shadow */
 int rr_World3DObjShadow(void) { return g_lastSh; }
@@ -225,11 +236,16 @@ static int RrObjBike(const int *o)
     for (i = 0; i < rr_slots; i++) { const int *r = (const int *)RrRiderAt(i); if (r && (const int *)r[0x2fc / 4] == o) return RrSlotBike(i, lv); }
     return 0; }
 /* the carriageway the object of the last lookup is on (RRQ_SPLIT | RRQ_ONB; 0 = a single road): its section (+0x140), that section's half (+0x36: 1 = A, 2 = B) */
+void __fastcall rr_RankSpriteDraw(int p, int q);   /* (below) */
+static int LyingBikeOn(void) { static int o = -1; if (o < 0) { char e[4]; o = GetEnvironmentVariableA("RR_OLDLYINGBIKE", e, sizeof e) == 0; } return o; }
 unsigned rr_World3DObjHalf(void)
 {
     const int *o = g_lastRec; int sec;
-    if (!o || (o[0xdc / 4] != (int)rr_PlayerSpriteDraw && o[0xdc / 4] != (int)rr_ShadowMarkerDraw && o[0xdc / 4] != (int)rr_RoadsideObjectDraw)) return 0;   /* (bikes, traffic cars,
-                                                                                                     pedestrians: +0x140 is theirs) */
+    if (!o || (o[0xdc / 4] != (int)rr_PlayerSpriteDraw && o[0xdc / 4] != (int)rr_ShadowMarkerDraw && o[0xdc / 4] != (int)rr_RoadsideObjectDraw
+               && !(LyingBikeOn() && o[0xdc / 4] == (int)rr_RankSpriteDraw))) return 0;   /* (bikes, traffic cars, pedestrians: +0x140 is theirs; and a bike left lying on the road -
+                                                                                                     its rider's record, which keeps its own section there too (rider.c): it had no
+                                                                                                     carriageway, so on a fork's B it was placed by A's lateral - in from the right, then
+                                                                                                     across to the left: user note 2026-12-18 Napa 796; RR_OLDLYINGBIKE=1 as before) */
     if ((unsigned)(sec = o[0x140 / 4]) < 0x10000u || (unsigned)*(int *)(sec + 0x28) < 0x10000u || *(char *)(*(int *)(sec + 0x28) + 0x1c) != 2) return 0;
     return RRQ_SPLIT | ((*(unsigned char *)(sec + 0x36) & 3) == 2 ? RRQ_ONB : 0);
 }
@@ -253,6 +269,8 @@ int rr_World3DObjInfo(float *yaw, float *lat, unsigned *id)
         return RRO_RIDER; }
     if (o && o[0xdc / 4] == (int)rr_RoadsideObjectDraw) { *lat = (float)(o[0x50 / 4] / 256.0); return RRO_NONE; }   /* (a pedestrian: its lateral, where its draw hook puts it -
                                                                                                                   the shim leaves out one on a fork's other road / ground, world3d.inc) */
+    if (o && LyingBikeOn() && o[0xdc / 4] == (int)rr_RankSpriteDraw) { *lat = (float)(o[0x50 / 4] / 256.0); return RRO_NONE; }   /* (a bike lying on the road: its lateral - rankings.c
+                                                                                                     rr_RankSpriteDraw draws it there - for its place on a fork's road, world3d.inc) */
     if (!o || o[0xdc / 4] != (int)rr_ShadowMarkerDraw) return RRO_NONE;
     *yaw = (float)((o[0x68 / 4] & 0xffffff) / 16777216.0);   /* 0x1000000 = a turn */
     *lat = (float)(o[0x50 / 4] / 256.0);

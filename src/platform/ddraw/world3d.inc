@@ -1671,7 +1671,14 @@ static double W3RoadDistAt(double ybottom)
     for (j = 0; j < g_w3nrow; j++) if (g_w3rowD[j] > 0 && g_w3rowY[j] <= ybottom) return g_w3rowD[j];
     return 1e30; }
 /* the frames of the carriageway the view follows (RrWorld3DCam.half: B has its own, C3_FramesB) - the game's camera and projection are relative to it */
-static const C3Frame *W3Fr(void) { return g_w3camB && g_w3c.frameB ? g_w3c.frameB : g_w3c.frame; }   /* (on B: the precomputed B path, course3d.h C3_FramesB) */
+static const C3Frame *W3Fr(void) { return g_w3camB && g_w3c.frameB ? g_w3c.frameB : g_w3c.frame; }
+/* the path of the road an object is on (its lateral is that road's): on a split piece its own carriageway's (RrGpuQuad.objFlags RRQ_SPLIT / RRQ_ONB), else the camera's.
+   The lights, tracks, blood, spray of an object on the other road than the camera were placed on the camera's road by the object's lateral - beside it, by the gap between
+   the roads (user 2026-12-18 "can you double check all lateral handling please for all forks"); RR_OLDSPRFR=1 the camera's as before */
+static const C3Frame *W3SprFr(unsigned oflags)
+{   static int old = -1; if (old < 0) old = getenv("RR_OLDSPRFR") != NULL;
+    if (old || !(oflags & RRQ_SPLIT) || !g_w3c.frameB) return W3Fr();
+    return (oflags & RRQ_ONB) ? g_w3c.frameB : g_w3c.frame; }   /* (on B: the precomputed B path, course3d.h C3_FramesB) */
 /* a point of the road as C3_PointF, on a smooth curve through the pieces' ends (Catmull-Rom; *hd its heading there) - C3_PointF's straight pieces kink at every end,
    up to 8 degrees on a sharp bend, and the camera and the player's bike, on the road at two places, kinked at different times: the bike jolted across the picture
    (user, 2026-11-19: "on extreme turns the shakes are pretty bad, why are we shaking at all?").  Off the drawn road by a few units at most */
@@ -1767,7 +1774,7 @@ static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, flo
     {   static int ol = -2; static struct { unsigned id; unsigned long fr; } wo[64];   /* (test switch RR_W3OBJLOG="<from> <to>": every car / rider / cop drawn there, every 6th frame - its road, lateral, U) */
         static double o0, o1;
         if (ol == -2) { const char *e = getenv("RR_W3OBJLOG"); ol = e && sscanf(e, "%lf %lf", &o0, &o1) == 2; }
-        if (ol > 0 && s->id && q >= o0 && q < o1 && !(g_frame % 6) && (s->kind == RRO_CAR || s->kind == RRO_RIDER || s->kind == RRO_COP || s->kind == RRO_PLAYER)) { int i = (int)(s->id % 64);
+        if (ol > 0 && s->id && q >= o0 && q < o1 && !(g_frame % 6) && (s->kind == RRO_CAR || s->kind == RRO_RIDER || s->kind == RRO_COP || s->kind == RRO_PLAYER || (s->kind == RRO_NONE && (s->oflags & RRQ_SPLIT)))) { int i = (int)(s->id % 64);
             if (wo[i].id != s->id || wo[i].fr != g_frame) { wo[i].id = s->id; wo[i].fr = g_frame;
             {   int kp2 = (int)floor(q); double e0 = 0, e1 = 0; if (kp2 >= 0 && kp2 < g_w3c.n) { const RoadSection *sc = (of & RRQ_ONB) && g_w3c.piece[kp2].layout == 2 ? &g_w3c.piece[kp2].halfB : &g_w3c.piece[kp2].halfA; e0 = sc->edgeL; e1 = sc->edgeR; }
                 LOG("w3obj f %lu id %08x kind %d q %.2f lat %.0f U %.0f road %d (game %d) vp %.2f camB %d camX %d edges %.0f %.0f '%.8s'", (unsigned long)g_frame, s->id, s->kind, q, s->lat, (U[0] + U[1] + U[2] + U[3]) / 4,
@@ -2034,6 +2041,7 @@ __declspec(dllexport) int __stdcall RR_CliffLimits(unsigned pos, int lat, int *l
    trunks, boulders and stumps, a RAIL FENCE's posts and rails (course3d.h C3_Obst, carriageway A) - RR_ObstacleAt: 1 = the bike at pos / lat is in one */
 static struct { double q, u, r; } g_w3bo[96 * 4]; static int g_w3nbo;   /* (this frame's fallen boulders, solid - W3Boulders below, RR_ObstacleAt) */
 static volatile int g_w3snowPuff;   /* (the player rode into snow: W3Splash throws it up at the bike, next frame) */
+static int g_w3obRoad;   /* the carriageway of the rider being checked: 0 A (or the one road), 1 a fork's B (RR_ObstacleAtB) - a split piece's solid things of the other road are not his */
 static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's tables: the whole course's - the fences, posts - or the live stretch's - the trees, boulders) */
 {   int k = (int)(pos >> 8), q, i; double kp = pos / 256.0; static int old = -1;
     if (old < 0) old = getenv("RR_OLDBIKEREACH") != NULL;   /* (the bike's reach: 45 along the road, 25 across - it was 45 every way, so a lamp post (6) knocked the bike off
@@ -2041,7 +2049,8 @@ static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's
                                                                segments before it hit" - the street lamp at 55.5, the bike 42 beside its pole; RR_OLDBIKEREACH=1 as before) */
     if (!c->nob || c->obN < c->n) return 0;
     for (q = k - 1; q <= k + 1; q++) if (q >= 0 && q < c->n) for (i = 0; i < c->nob[q]; i++) { const float *e = c->ob[q][i]; int snow = e[2] >= C3_OBSNOW; double da = (e[0] - kp) * c->L, dl = e[1] - lat, r0 = e[2] - (snow ? C3_OBSNOW : 0), r = r0 + 45, ra = r0 + (old ? 45 : 25);
-        if ((da * da) / (r * r) + (dl * dl) / (ra * ra) < 1) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL; if (lg) LOG("obstacle: the bike at %.2f x %d hit piece %.2f x %.0f r %.0f%s", kp, lat, e[0], e[1], r - 45, snow ? " (snow)" : "");
+        if (c->piece[q].layout == 2 ? (int)e[4] != g_w3obRoad : g_w3obRoad && e[4] != 0) continue;   /* (a split piece: his own road's only; past the split, the one road's) */
+        if ((da * da) / (r * r) + (dl * dl) / (ra * ra) < 1) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL; if (lg) LOG("obstacle: the bike at %.2f x %d hit piece %.2f x %.0f r %.0f%s road %d", kp, lat, e[0], e[1], r - 45, snow ? " (snow)" : "", g_w3obRoad);
             if (snow) g_w3snowPuff = 1;   /* (a snowman, a drift: a burst of snow - W3Splash; user note 2026-12-15 Sierra 3577 "if someone rides into a snowman or a mound snow mist occurs") */
             return 1; } }   /* (test switch RR_OBSTLOG=1) */
     return 0; }
@@ -2074,7 +2083,8 @@ static int W3ObstShow(R3Vert *v, int cap, double vp)   /* this frame's solid thi
     if (!W3ObstShowOn()) return 0;
     for (pass = 0; pass < 2; pass++) { const C3Course *c = pass ? &g_w3c : &g_w3l;   /* (the live stretch's - the trees, rocks - and the whole course's - the fences, posts) */
         if (!c->nob || c->obN < c->n || (!pass && g_w3lo < 0)) continue;
-        for (k = k0; k <= k1; k++) if (k >= 0 && k < c->n && !(g_w3camB && c->piece[k].layout == 2 && !W3ObstShowOldB())) for (i = 0; i < c->nob[k]; i++) { const float *e = c->ob[k][i]; int sn = e[2] >= C3_OBSNOW; double r = e[2] - (sn ? C3_OBSNOW : 0);
+        for (k = k0; k <= k1; k++) if (k >= 0 && k < c->n && !(g_w3camB && c->piece[k].layout == 2 && !W3ObstShowOldB() && C3_OldObstB())) for (i = 0; i < c->nob[k]; i++) { const float *e = c->ob[k][i]; int sn = e[2] >= C3_OBSNOW; double r = e[2] - (sn ? C3_OBSNOW : 0);
+            if (c->piece[k].layout == 2 && (int)e[4] != (g_w3camB ? 1 : 0)) continue;   /* (a split piece: the camera's road's - its frames draw them) */
             nv += W3ObstColumn(v + nv, cap - nv, e[0], e[1], r < 4 ? 4 : r, e[3] > 0 ? e[3] : r > 150 ? 300 : 220, sn ? snow : red, sn ? snowT : redT); } }   /* (a picture's: its own height) */
     for (i = 0; i < g_w3nbo; i++) { double q = g_w3bo[i].q;   /* (fallen boulders) */
         if (q >= k0 && q <= k1) nv += W3ObstColumn(v + nv, cap - nv, q, g_w3bo[i].u, g_w3bo[i].r, 260, W3Rgba(1.0f, 0.6f, 0.1f, 0.18f), W3Rgba(1.0f, 0.7f, 0.2f, 0.4f)); }
@@ -2101,7 +2111,8 @@ static int W3ObstacleAtT(unsigned pos, int lat); static int g_w3oldObstPos = -1;
    and fence knocked riders off 2 pieces before they reached it (user 2026-12-17 City 55.5 / 60: "i crashed before the post then i crashed before the
    tree"; found with cdb on RiderApplyHit; RR_OLDOBSTPOS=1 as before) */
 __declspec(dllexport) int __stdcall RR_ObstacleAt(unsigned pos, int lat)
-{   if (g_w3oldObstPos < 0) g_w3oldObstPos = getenv("RR_OLDOBSTPOS") != NULL;
+{   g_w3obRoad = 0;
+    if (g_w3oldObstPos < 0) g_w3oldObstPos = getenv("RR_OLDOBSTPOS") != NULL;
     if (!g_w3oldObstPos) pos = pos - (unsigned)g_w3Piece0 + ((unsigned)g_w3off << 8);
     return W3ObstacleAtT(pos, lat); }
 static int W3ObstacleAtT(unsigned pos, int lat)
@@ -2110,7 +2121,7 @@ static int W3ObstacleAtT(unsigned pos, int lat)
             g_w3lo >= 0 && g_w3l.nob && k < g_w3l.obN ? g_w3l.nob[k] : -1, g_w3c.nob && k < g_w3c.obN ? g_w3c.nob[k] : -1); } }
     if (g_w3lo >= 0 && W3ObstIn(&g_w3l, pos, lat)) return 1;
     {   int i; double kp = g_w3oldObstPos ? ((double)pos - g_w3Piece0) / 256.0 : pos / 256.0;   /* (a fallen boulder: W3Boulders; pos is already the 3D world's piece) */
-        for (i = 0; i < g_w3nbo; i++) { double da = (g_w3bo[i].q - kp) * g_w3c.L, dl = g_w3bo[i].u - lat, r = g_w3bo[i].r + 45; if (da * da + dl * dl < r * r) { LOG("world3d: the player rode into a boulder at %.2f", kp); return 1; } } }
+        if (!g_w3obRoad) for (i = 0; i < g_w3nbo; i++) { double da = (g_w3bo[i].q - kp) * g_w3c.L, dl = g_w3bo[i].u - lat, r = g_w3bo[i].r + 45; if (da * da + dl * dl < r * r) { LOG("world3d: the player rode into a boulder at %.2f", kp); return 1; } } }
     if (!g_w3c.nob || g_w3c.obN < g_w3c.n) return 0;
     {   static int once; if (!once && g_w3lo >= 0 && getenv("RR_OBSTLOG")) { int a, tot = 0, first = -1, fi = 0; once = 1;   /* (test switch RR_OBSTLOG=1: how many, and one found again) */
             for (a = 0; a < g_w3c.n; a++) { tot += g_w3c.nob[a]; if (first < 0 && g_w3c.nob[a]) first = a; }
@@ -2118,12 +2129,31 @@ static int W3ObstacleAtT(unsigned pos, int lat)
             LOG("obstacle: %d in all, the first on piece %d - found again: %d", tot, first, fi);
             {   int lt = 0, lf = -1, lfi = 0; if (g_w3l.nob) for (a = 0; a < g_w3l.obN; a++) { lt += g_w3l.nob[a]; if (lf < 0 && g_w3l.nob[a]) lf = a; }
                 if (lf >= 0) { const float *e = g_w3l.ob[lf][0]; lfi = W3ObstIn(&g_w3l, (unsigned)(e[0] * 256), (int)e[1]); }
-                LOG("obstacle: the live stretch %d..%d: %d, the first on piece %d (radius %.0f) - found again: %d", g_w3lo, g_w3hi, lt, lf, lf >= 0 ? g_w3l.ob[lf][0][2] : 0.0, lfi); } } }
+                LOG("obstacle: the live stretch %d..%d: %d, the first on piece %d (radius %.0f) - found again: %d", g_w3lo, g_w3hi, lt, lf, lf >= 0 ? g_w3l.ob[lf][0][2] : 0.0, lfi); }
+            {   int pass, a, j; for (pass = 0; pass < 2; pass++) { const C3Course *c = pass ? &g_w3l : &g_w3c; int nb = 0, fb = -1, fj = 0, onB = 0, onA = 0, sv = g_w3obRoad;   /* (a fork's B's: how many, the first found from B, not from A) */
+                    if (!c->nob) continue;
+                    for (a = 0; a < c->obN; a++) for (j = 0; j < c->nob[a]; j++) if (c->ob[a][j][4] != 0) { int t, twin = 0; nb++;   /* (the first B has alone - A's own often stand at the same place) */
+                        for (t = 0; t < c->nob[a]; t++) if (c->ob[a][t][4] == 0 && fabs(c->ob[a][t][1] - c->ob[a][j][1]) < 200) twin = 1;
+                        if (fb < 0 && !twin) { fb = a; fj = j; } }
+                    if (fb >= 0) { const float *e = c->ob[fb][fj]; g_w3obRoad = 1; onB = W3ObstIn(c, (unsigned)(e[0] * 256), (int)e[1]); g_w3obRoad = 0; onA = W3ObstIn(c, (unsigned)(e[0] * 256), (int)e[1]); g_w3obRoad = sv; }
+                    LOG("obstacle: %s - %d of B's, the first on piece %d x %.0f: from B %d, from A %d (layout %d, %d A things there)", pass ? "the live stretch" : "whole course", nb, fb, fb >= 0 ? c->ob[fb][fj][1] : 0.0, onB, onA,
+                        fb >= 0 ? c->piece[fb].layout : -1, fb >= 0 ? c->nob[fb] : 0);
+                    if (fb >= 0) for (a = fb; a < fb + 3; a++) { for (j = 0; j < c->nob[a]; j++) LOG("obstacle:   piece %d: %.2f x %.0f r %.0f road %.0f (A %d..%d, B %d..%d)", a, c->ob[a][j][0], c->ob[a][j][1], c->ob[a][j][2], c->ob[a][j][4],
+                        c->piece[a].halfA.edgeL, c->piece[a].halfA.edgeR, c->piece[a].halfB.edgeL, c->piece[a].halfB.edgeR); } } } } }
     return W3ObstIn(&g_w3c, pos, lat); }
 /* the same for another rider (user, 2026-12-15 "Yes, AI too": the scenery knocks the AI riders off as well - race\physics.c): RR_ObstacleAt without the snow burst at the
    player's bike (W3Splash throws it up there) */
 __declspec(dllexport) int __stdcall RR_ObstacleAtRider(unsigned pos, int lat)
 {   int puff = g_w3snowPuff, hit = RR_ObstacleAt(pos, lat); g_w3snowPuff = puff; return hit; }
+/* the same for a rider on a fork's B (lat: B's own, as the game has it): B's solid things (course3d.h C3_Obst tags them; user 2026-12-18 "Props on road A or B should
+   knock the rider off") - rider 0 the player (the snow burst at his bike), 1 another rider */
+__declspec(dllexport) int __stdcall RR_ObstacleAtB(unsigned pos, int lat, int rider)
+{   int puff = g_w3snowPuff, hit;
+    if (g_w3oldObstPos < 0) g_w3oldObstPos = getenv("RR_OLDOBSTPOS") != NULL;
+    if (!g_w3oldObstPos) pos = pos - (unsigned)g_w3Piece0 + ((unsigned)g_w3off << 8);
+    g_w3obRoad = 1; hit = W3ObstacleAtT(pos, lat); g_w3obRoad = 0;
+    if (rider) g_w3snowPuff = puff;
+    return hit; }
 static int W3Trams(R3Vert *v, int cap, double vp)   /* this frame's trams into v (W3TramTex's texture); returns the vertices */
 {   Mesh3DOut o; int r, t, tex; static unsigned char near_[64][16]; double pl = vp + 1.0, L = g_w3c.L, TL = W3_TRAML / L;
     if (g_w3ntr < 0 || g_w3trExt != g_w3a.ext || g_w3trN != g_w3c.n) W3TramScan();
@@ -2821,7 +2851,7 @@ static int W3Lights(R3Frame *f, R3Vert *v, int cap, double p, const float *eye, 
             used[nu++] = (int)g_w3s[best].id;
             if (g_w3s[best].kind == RRO_CAR) {   /* a car: one wide cone from its front along the road, the way it drives (oncoming: towards the camera) */
                 const W3Spr *s = &g_w3s[best]; double q = p + (s->objDepth - W3_EYE), dir = cos(s->yaw * 2 * 3.14159265358979) < 0 ? -1.0 : 1.0; float a[3], b[3], d[3], l, (*sp)[4] = f->spot[f->nSpots++];
-                C3_PointF(&g_w3c, W3Fr(), q + 0.35 * dir, s->lat, 70, a); C3_PointF(&g_w3c, W3Fr(), q + 3.2 * dir, s->lat, 0, b);
+                C3_PointF(&g_w3c, W3SprFr(s->oflags), q + 0.35 * dir, s->lat, 70, a); C3_PointF(&g_w3c, W3SprFr(s->oflags), q + 3.2 * dir, s->lat, 0, b);
                 for (k = 0; k < 3; k++) d[k] = b[k] - a[k]; l = (float)sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); if (l < 1) l = 1;
                 sp[0][0] = a[0]; sp[0][1] = a[1]; sp[0][2] = a[2]; sp[0][3] = 4600;
                 sp[1][0] = d[0] / l; sp[1][1] = d[1] / l; sp[1][2] = d[2] / l; sp[1][3] = 0.9f;   /* cos 26 deg: wider than a bike's */
@@ -2843,13 +2873,14 @@ static int W3Lights(R3Frame *f, R3Vert *v, int cap, double p, const float *eye, 
                     {   /* the lamp just ahead of the tail light where the bike is drawn, aimed along his heading (the road's direction where he is, turned
                            by his steering - not round the bend ahead): straight out and down to the road ~3.4 pieces on */
                         float t0[3], t1[3], hx, hz, hl, g0[3], gr[3], base[3]; double fw = 0.22 * W3_L, qv = q;
+                        const C3Frame *Fs = W3SprFr(s->oflags); double Ul = Fs != W3Fr() ? s->lat : U;   /* (a bike on the other road than the camera: its own road, its own lateral) */
                         if (drawn) qv = p + ((tl[0] - eye[0]) * -f->right[2] + (tl[2] - eye[2]) * f->right[0]) / W3_L;   /* (the piece the drawn bike is at: its distance along the view) */
-                        C3_PointF(&g_w3c, W3Fr(), qv + 0.4, U + du, 0, t0); C3_PointF(&g_w3c, W3Fr(), qv + 0.9, U + du + r * 0.5, 0, t1);   /* (a little into the bend, as a leaning bike's lamp) */
+                        C3_PointF(&g_w3c, Fs, qv + 0.4, Ul + du, 0, t0); C3_PointF(&g_w3c, Fs, qv + 0.9, Ul + du + r * 0.5, 0, t1);   /* (a little into the bend, as a leaning bike's lamp) */
                         hx = t1[0] - t0[0]; hz = t1[2] - t0[2]; hl = (float)sqrt(hx * hx + hz * hz); if (hl < 1) hl = 1; hx /= hl; hz /= hl;
                         if (drawn) { base[0] = tl[0] + (float)(-hz * du); base[1] = tl[1]; base[2] = tl[2] + (float)(hx * du); }   /* (twin lamps: side by side across the heading) */
-                        else C3_PointF(&g_w3c, W3Fr(), q, U + du, H, base);
+                        else C3_PointF(&g_w3c, Fs, q, Ul + du, H, base);
                         a[0] = base[0] + hx * (float)fw; a[1] = base[1]; a[2] = base[2] + hz * (float)fw;
-                        C3_PointF(&g_w3c, W3Fr(), qv, U, 0, g0); C3_PointF(&g_w3c, W3Fr(), qv + 3.4, U + r * 3.4, 0, gr);
+                        C3_PointF(&g_w3c, Fs, qv, Ul, 0, g0); C3_PointF(&g_w3c, Fs, qv + 3.4, Ul + r * 3.4, 0, gr);
                         b[0] = a[0] + hx * (float)(3.4 * W3_L); b[2] = a[2] + hz * (float)(3.4 * W3_L); b[1] = base[1] - (float)H + (gr[1] - g0[1]); }
                     if (getenv("RR_W3LOGL") && s->kind == RRO_PLAYER && lamp == 0) { static int ns; if (++ns % atoi(getenv("RR_W3LOGL")) == 0) { float sa[2], sb[2]; int e;
                         for (e = 0; e < 2; e++) { const float *P = e ? b : a; double X = P[0] * f->vp[0] + P[1] * f->vp[4] + P[2] * f->vp[8] + f->vp[12], Y = P[0] * f->vp[1] + P[1] * f->vp[5] + P[2] * f->vp[9] + f->vp[13], W = P[0] * f->vp[3] + P[1] * f->vp[7] + P[2] * f->vp[11] + f->vp[15];
@@ -2865,7 +2896,8 @@ static int W3Lights(R3Frame *f, R3Vert *v, int cap, double p, const float *eye, 
         double cx, ry, sc, mx = 0; int k; float pt[3]; const W3Spr *s = &g_w3s[i];
         if (!W3OrigAt(s->objDepth, &cx, &ry, &sc)) continue;
         for (k = 0; k < 4; k++) mx += s->x[k]; mx /= 4;
-        C3_PointF(&g_w3c, W3Fr(), p + (s->objDepth - W3_EYE), (mx - cx) / sc, 260, pt);
+        if (W3SprFr(s->oflags) != W3Fr()) C3_PointF(&g_w3c, W3SprFr(s->oflags), p + (s->objDepth - W3_EYE), s->lat, 260, pt);   /* (on the other road: its own lateral there) */
+        else C3_PointF(&g_w3c, W3Fr(), p + (s->objDepth - W3_EYE), (mx - cx) / sc, 260, pt);
         {   float a = (dark > 0.4f ? dark : 0.4f) * 1.8f * 0.8f; W3AddLight(f, pt, 1800, flash ? a : 0.08f * a, 0.05f * a, flash ? 0.05f * a : a * 1.2f); }   /* (police lights 20 % softer: user, 2026-11-15) */
         break; }
     if (getenv("RR_W3LOGL")) { static int nl; if (++nl % atoi(getenv("RR_W3LOGL")) == 0) { int kn[5] = { 0, 0, 0, 0, 0 }, j; for (j = 0; j < g_w3ns; j++) if (g_w3s[j].kind >= 0 && g_w3s[j].kind < 5) kn[g_w3s[j].kind]++;
@@ -2917,7 +2949,7 @@ static void W3HydCheck(double p)   /* the riders where the 3D world puts them: o
     if (getenv("RR_W3HYDTEST")) { static int once; if (!once) { once = 1; for (k = 0; k < g_w3nhyd; k++) if (g_w3hyd[k].broken) { g_w3hyd[k].broken = 0; W3HydBreak(&g_w3hyd[k]); } } }
     for (i = 0; i < g_w3ns; i++) { const W3Spr *s = &g_w3s[i]; float pt[3];
         if ((s->kind != RRO_RIDER && s->kind != RRO_PLAYER && s->kind != RRO_COP) || s->objDepth < 0 || s->objDepth > 6) continue;
-        C3_PointF(&g_w3c, W3Fr(), p + (s->objDepth - W3_EYE), s->lat, 0, pt);
+        C3_PointF(&g_w3c, W3SprFr(s->oflags), p + (s->objDepth - W3_EYE), s->lat, 0, pt);
         for (k = 0; k < g_w3nhyd; k++) { W3Hyd *H = &g_w3hyd[k]; float dx = pt[0] - H->x, dz = pt[2] - H->z;
             if (!H->broken && dx * dx + dz * dz < W3_HYDHIT * W3_HYDHIT && fabsf(pt[1] - H->y) < 120) W3HydBreak(H); } } }
 static int W3HydStumpTex(int tex)   /* the stump picture of hydrant texture tex (-1 = none) */
@@ -3178,14 +3210,14 @@ static void TkUpdate(const R3Frame *wf, double vp, const float *eye, const float
             if (fy > -1e8f) { double d = s->dObj > 30 ? s->dObj : 30, F = W3_F * (g_w3cam.pxPerUnit > 0 ? g_w3cam.pxPerUnit : 1), dy = g_w3cam.horizonY - fy; float g[3];
                 /* (where the line of sight through the tyre's foot meets the road there - at the bike's middle distance it ran on under the ground, the track started a way off the
                    tyre and the bike looked to float over it: user, 2026-12-03 "with the snow trails can you make them closer to the bike tyre, it looks like the bike is floating on top of it") */
-                C3_PointF(&g_w3c, W3Fr(), vp + s->objDepth - 1.0, s->lat, 0, g);
+                C3_PointF(&g_w3c, W3SprFr(s->oflags), vp + s->objDepth - 1.0, s->lat, 0, g);
                 if (dy < -0.5) { double dg = (g[1] - wf->eye[1]) * F / dy; if (dg > d * 0.5 && dg < d * 2) d = dg; }
                 W3Unproj(wf, fx, fy, d, pt);
                 {   static int lg = -1, n; if (lg < 0) lg = getenv("RR_TKLOG") != NULL;   /* (test switch RR_TKLOG=1: the player's track against its road place, every 60 frames) */
                     if (lg && s->kind == RRO_PLAYER && !(n++ % 60)) LOG("tracks: player foot px %.0f,%.0f dObj %.0f -> d %.0f; stamp %.0f,%.0f,%.0f, road at the bike %.0f,%.0f,%.0f", fx, fy, s->dObj, d, pt[0], pt[1], pt[2], g[0], g[1], g[2]); }
                 TkWheel(s->id, 0, pt, now, 0); continue; } }
         {   double U = s->lat, q = vp + s->objDepth - 1.0, half = car ? (x1 - x0) / sc * 0.3 : 0; float pt[3];   /* (the game's own lateral place) a bike: one track; a car: two */
-            for (k = 0; k < (car ? 2 : 1); k++) { C3_PointF(&g_w3c, W3Fr(), q, U + (k ? half : -half), 0, pt); TkWheel(s->id, k, pt, now, car); } } }
+            for (k = 0; k < (car ? 2 : 1); k++) { C3_PointF(&g_w3c, W3SprFr(s->oflags), q, U + (k ? half : -half), 0, pt); TkWheel(s->id, k, pt, now, car); } } }
     if (!g_tkTex && g_w3r.dev) { D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof td);
         td.Width = td.Height = TK_N; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8_UNORM; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_w3r.dev, &td, NULL, &g_tkTex))) ID3D11Device_CreateShaderResourceView(g_w3r.dev, (ID3D11Resource *)g_tkTex, NULL, &g_tkSrv);
@@ -3246,8 +3278,8 @@ static void W3BloodSpawn(double vp, const R3Frame *wf)
 {   static unsigned s = 4711; int h, n = g_blHitN > 8 ? 8 : (int)g_blHitN, i, k;
     for (h = 0; h < n; h++) for (i = 0; i < g_w3ns; i++) if (g_w3s[i].id == g_blHit[h] && g_w3s[i].objDepth >= 0 && !W3IsGameShadow(&g_w3s[i])) {
         float c[3], ah[3], bk[3], sd[3], ex[3] = { 0, 0, 0 }, l, x0, y0, x1, y1, side = 0; double q = vp + g_w3s[i].objDepth - 1.0; int blow = g_blBy[h] != 0, nd = blow ? 180 : 220;   /* (a fine spray: many small drops - user, 2026-12-04 "the blood is too large it should be fine pixels or spray") */
-        C3_PointF(&g_w3c, W3Fr(), q, g_w3s[i].lat, 280, c);   /* about the rider's chest */
-        C3_PointF(&g_w3c, W3Fr(), q + 0.5, g_w3s[i].lat, 280, ah);   /* the way he rides (along the road): the wind blows the blood back, the way he came */
+        C3_PointF(&g_w3c, W3SprFr(g_w3s[i].oflags), q, g_w3s[i].lat, 280, c);   /* about the rider's chest */
+        C3_PointF(&g_w3c, W3SprFr(g_w3s[i].oflags), q + 0.5, g_w3s[i].lat, 280, ah);   /* the way he rides (along the road): the wind blows the blood back, the way he came */
         bk[0] = c[0] - ah[0]; bk[2] = c[2] - ah[2]; l = (float)sqrt(bk[0] * bk[0] + bk[2] * bk[2]); if (l < 1) l = 1; bk[0] /= l; bk[2] /= l;
         sd[0] = -bk[2]; sd[2] = bk[0];   /* (sideways) */
         if (W3SprBox(g_blHit[h], &x0, &y0, &x1, &y1) && g_w3s[i].dObj > 30) { float a0, b0, a1, b1, sx;   /* where he is drawn */
@@ -3390,7 +3422,7 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
             float col[3]; int gk = W3GroundAt(foot[0], foot[2], col);
             if (gk) {
                 q = vp + sp->objDepth - 1.0;
-                C3_PointF(&g_w3c, W3Fr(), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3Fr(), q + 0.5, sp->lat, 0, t1);
+                C3_PointF(&g_w3c, W3SprFr(sp->oflags), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3SprFr(sp->oflags), q + 0.5, sp->lat, 0, t1);
                 bk[0] = t0[0] - t1[0]; bk[1] = t0[2] - t1[2]; l = (float)sqrt(bk[0] * bk[0] + bk[1] * bk[1]); if (l < 1) continue; bk[0] /= l; bk[1] /= l;
                 sd[0] = -bk[1]; sd[1] = bk[0];
                 n = (int)(v * (gk == 2 ? 14 : 11) * dt * 30); if (n < 2) n = 2; if (n > 22) n = 22;
@@ -3408,7 +3440,7 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
                 static float acc5[64]; int sl5 = (int)(sp->id % 64); float rate = (float)((v - 4) * 0.6 + 1.5); if (rate > 10) rate = 10;
                 acc5[sl5] += rate * (float)dt * 30 * 0.5f;
                 q = vp + sp->objDepth - 1.0;
-                C3_PointF(&g_w3c, W3Fr(), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3Fr(), q + 0.5, sp->lat, 0, t1);
+                C3_PointF(&g_w3c, W3SprFr(sp->oflags), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3SprFr(sp->oflags), q + 0.5, sp->lat, 0, t1);
                 bk[0] = t0[0] - t1[0]; bk[1] = t0[2] - t1[2]; l = (float)sqrt(bk[0] * bk[0] + bk[1] * bk[1]);
                 if (l >= 1) { bk[0] /= l; bk[1] /= l; sd[0] = -bk[1]; sd[1] = bk[0];
                     for (; acc5[sl5] >= 1 && g_blN < BL_N - 8; acc5[sl5] -= 1) { W3Drop *d = &g_bl[g_blN++]; float sp2 = (float)(v * 1.6) * (0.4f + 0.6f * GfRnd(&s)), side = (GfRnd(&s) * 2 - 1), sh = 0.9f + 0.2f * GfRnd(&s);
@@ -3420,7 +3452,7 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
                 if (acc5[sl5] > 1) acc5[sl5] = 1; } }
         if (pd < 0.3f || v < 1.5 || !g_vid.spray || g_blN >= BL_N - 8) continue;   /* (Spray and splashes off: the splash sound stays) */
         q = vp + sp->objDepth - 1.0;   /* the way he rides: along the road there */
-        C3_PointF(&g_w3c, W3Fr(), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3Fr(), q + 0.5, sp->lat, 0, t1);
+        C3_PointF(&g_w3c, W3SprFr(sp->oflags), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3SprFr(sp->oflags), q + 0.5, sp->lat, 0, t1);
         bk[0] = t0[0] - t1[0]; bk[1] = t0[2] - t1[2]; l = (float)sqrt(bk[0] * bk[0] + bk[1] * bk[1]); if (l < 1) continue; bk[0] /= l; bk[1] /= l;
         sd[0] = -bk[1]; sd[1] = bk[0];
         n = (int)(v * 10 * dt * 30 * pd); if (n < 2) n = 2; if (n > 16) n = 16;   /* (a fine spray: many small drops) */

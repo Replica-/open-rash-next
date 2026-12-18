@@ -68,7 +68,7 @@ typedef struct C3Course {
                                    (C3_BeachWall; world3d.inc RR_CliffLimits; user note 2026-12-14 Pacific Highway 3212 "these walls should act like fences or safety barriers and
                                    keep the player out of the beach. that should apply for the entire map") */
     float (*pc)[C3_NPERCH][3]; unsigned char *npc;   /* per piece: where a gull may sit on the beach - piece position, lateral, height (C3_Perch; world3d.inc W3Birds) */
-    float (*ob)[C3_NOB][4]; unsigned char *nob; int obN; float (*lp)[2][4]; unsigned char *ntr;   /* ntr: per piece, its REDWOOD trees (weather.inc WxLeaves: the leaves falling round the camera); lp: per piece / side, a traffic light post: [0] 0 none / +1 facing traffic going up the road / -1 coming down it, piece position, lateral, the head's foot (C3_JunctionPost; world3d.inc W3Signals) */   /* per piece of carriageway A: the solid things the game knocks the player off at (REDWOOD's trunks, boulders, stumps,
+    float (*ob)[C3_NOB][5]; unsigned char *nob;   /* (ob [4]: its carriageway - 0 A (or the one road), 1 a fork's B: C3_Obst) */ int obN; float (*lp)[2][4]; unsigned char *ntr;   /* ntr: per piece, its REDWOOD trees (weather.inc WxLeaves: the leaves falling round the camera); lp: per piece / side, a traffic light post: [0] 0 none / +1 facing traffic going up the road / -1 coming down it, piece position, lateral, the head's foot (C3_JunctionPost; world3d.inc W3Signals) */   /* per piece of carriageway A: the solid things the game knocks the player off at (REDWOOD's trunks, boulders, stumps,
                                                                  a RAIL FENCE's posts) - piece position, lateral, radius; refilled whenever the piece is built (C3_Obst; world3d.inc RR_ObstacleAt) */
 } C3Course;
 
@@ -1121,6 +1121,7 @@ static int C3_TexDirt(const RxAssets *ra, int t)
 /* a rock lying on the dirt: a low dome of NS sides, jittered, half sunk (vertex alpha 238: render3d.h shades it by its facets), at piece position p,
    lateral x, ground height y; size r (lateral units), seed s */
 static int C3_ObRoom(C3Course *c);
+static int C3_OldObstB(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDOBSTB") != NULL; return old; }   /* (RR_OLDOBSTB=1: a fork's B has no solid things, as before) */
 static void C3_Obst(C3Course *c, double p, double x, double r);
 static int C3_RailCrash(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDRAILCRASH") != NULL; return old; }   /* (guard / sand rails: a crash line only with RR_OLDRAILCRASH=1) */
 static void C3_ObstLine(C3Course *c, int k, double x0, double x1, double r)   /* a rail, a wall: solid along it, piece k (x0) .. k + 1 (x1), every sixth of a piece (user 2026-12-13
@@ -1149,14 +1150,15 @@ static void C3_Obst(C3Course *c, double p, double x, double r)   /* something so
     if (g_c3Pic.on && g_c3Pic.p == p && g_c3Pic.x == x) { static int old = -1; if (old < 0) old = getenv("RR_OLDPICHIT") != NULL;   /* (the thing just drawn as a picture there) */
         g_c3Pic.on = 0;
         if (!old) { int sn = r >= C3_OBSNOW; ht = g_c3Pic.ht; x += g_c3Pic.off; r = (g_c3Pic.hw < 6 ? 6 : g_c3Pic.hw) + (sn ? C3_OBSNOW : 0); } }   /* (the picture's foot: where it stands; snow stays snow) */
-    if (c->obH || k < 0 || k >= c->n) return;
-    {   static int old = -1; const RoadSection *a = &c->piece[k].halfA; if (old < 0) old = getenv("RR_OLDOBSTONROAD") != NULL;   /* (never on carriageway A's road: ground drawn over it near
+    if ((c->obH && C3_OldObstB()) || k < 0 || k >= c->n) return;   /* (a fork's B too, tagged B - its props knocked nobody off: user 2026-12-18 "Props on road A or B should
+                                                                     knock the rider off"; RR_OLDOBSTB=1 A only as before) */
+    {   static int old = -1; const RoadSection *a = c->obH && c->piece[k].layout == 2 ? &c->piece[k].halfB : &c->piece[k].halfA; if (old < 0) old = getenv("RR_OLDOBSTONROAD") != NULL;   /* (never on carriageway A's road: ground drawn over it near
                                                                      a fork - the Sierra's 192..210 - put trunks across the lanes, the riders knocked off in the middle of the road: user
                                                                      2026-12-15 "Yes, AI too") */
         static int oldRo = -1; if (oldRo < 0) oldRo = getenv("RR_OLDROADOBSTSOLID") != NULL;
         if (!old && (!g_c3ObstOnRoad || oldRo) && a->edgeR > a->edgeL && x > a->edgeL + 10 && x < a->edgeR - 10 && r < 200) return; }
     if (!C3_ObRoom(c)) return;
-    if (c->nob[k] < C3_NOB) { float *e = c->ob[k][c->nob[k]++]; e[0] = (float)p; e[1] = (float)x; e[2] = (float)r; e[3] = (float)ht; } }   /* (e[3]: its height, 0 not known - the Hitboxes view) */
+    if (c->nob[k] < C3_NOB) { float *e = c->ob[k][c->nob[k]++]; e[0] = (float)p; e[1] = (float)x; e[2] = (float)r; e[3] = (float)ht; e[4] = c->obH ? 1.0f : 0.0f; } }   /* (e[3]: its height, 0 not known - the Hitboxes view) */
 static int C3_ObRoom(C3Course *c)   /* (the per-piece tables: as long as the course) */
 {   if (c->obN < c->n) { void *a = realloc(c->ob, sizeof *c->ob * c->n), *b = realloc(c->nob, c->n), *l = realloc(c->lp, sizeof *c->lp * c->n), *t = realloc(c->ntr, c->n), *pc = realloc(c->pc, sizeof *c->pc * c->n), *np = realloc(c->npc, c->n), *lw = realloc(c->lw, sizeof *c->lw * c->n), *sw = realloc(c->sw, sizeof *c->sw * c->n);
         if (!a || !b || !l || !t || !pc || !np || !lw || !sw) { free(a); free(b); free(l); free(t); free(pc); free(np); free(lw); free(sw); c->ob = NULL; c->nob = NULL; c->lp = NULL; c->ntr = NULL; c->pc = NULL; c->npc = NULL; c->lw = NULL; c->sw = NULL; c->obN = 0; return 0; }

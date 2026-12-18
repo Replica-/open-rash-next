@@ -1038,8 +1038,13 @@ void __fastcall rr_RiderOffRoad(int r)
         if (off < 0) off = getenv("RR_NOAIOBST") != NULL;
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); obst = m ? (int (__stdcall *)(unsigned, int))GetProcAddress(m, "RR_ObstacleAtRider") : 0; looked = 1; }
         static int oldGate = -1; if (oldGate < 0) oldGate = getenv("RR_OLDAIOBSTGATE") != NULL;
-        if (obst && !off && rd && rd != g_playerRider && I32(rd, 0x2f4) == 0 && !((unsigned)sec >= 0x10000u && (U8(sec, 0x36) & 3) == 2)
-            && (unsigned)sec >= 0x10000u && (!oldGate && (U8(sec, 0x36) & 3) == 0 ? (I32(r, 0x28) >> 8) > I32(sec, 0xe4) + 40 || (I32(r, 0x28) >> 8) < I32(sec, 0xe0) - 40
+        static int (__stdcall *obstB)(unsigned, int, int); static int lookedB, oldB = -1; int onB = (unsigned)sec >= 0x10000u && (U8(sec, 0x36) & 3) == 2;   /* (a fork's B: its own solid
+                                                                     things, checked as a single road's from 40 past its edges - user 2026-12-18 "Props on road A or B should knock the rider off";
+                                                                     RR_OLDOBSTB=1 none there, as before) */
+        if (oldB < 0) oldB = getenv("RR_OLDOBSTB") != NULL;
+        if (!lookedB) { HMODULE m = GetModuleHandleA("rrddraw.dll"); obstB = m ? (int (__stdcall *)(unsigned, int, int))GetProcAddress(m, "RR_ObstacleAtB") : 0; lookedB = 1; }
+        if (obst && !off && rd && rd != g_playerRider && I32(rd, 0x2f4) == 0 && (!onB || (!oldB && obstB))
+            && (unsigned)sec >= 0x10000u && (!oldGate && ((U8(sec, 0x36) & 3) == 0 || onB) ? (I32(r, 0x28) >> 8) > I32(sec, 0xe4) + 40 || (I32(r, 0x28) >> 8) < I32(sec, 0xe0) - 40
                                          : abs(I32(r, 0x28) >> 8) > 200 + (-I32(sec, 0xe0) > I32(sec, 0xe4) ? (-I32(sec, 0xe0) > 500 ? -I32(sec, 0xe0) : 500) : (I32(sec, 0xe4) > 500 ? I32(sec, 0xe4) : 500)))) {
                                                                      /* (a single road (not split): checked from 40 past its own edges - the 500-each-way floor and the 200 left every rider on
                                                                      a 250-wide road unchecked up to 700 out, riding through rock fields beside it untouched: user note 2026-12-17 Pacific Highway
@@ -1055,7 +1060,7 @@ void __fastcall rr_RiderOffRoad(int r)
             unsigned pos = (unsigned)I32(r, 0x1c); int i, slot = -1;
             for (i = 0; i < 16; i++) if (who[i] == rd) { slot = i; break; }
             if (slot < 0 || pos > past[slot] + 0x200 || pos + 0x200 < past[slot]) {
-                if (obst(pos, I32(r, 0x28) >> 8)) { int dmg = rr_ObstacleDamage(rd);
+                if (onB ? obstB(pos, I32(r, 0x28) >> 8, 1) : obst(pos, I32(r, 0x28) >> 8)) { int dmg = rr_ObstacleDamage(rd);
                     if (slot < 0) { for (i = 0; i < 16; i++) if (!who[i]) { slot = i; break; } if (slot < 0) slot = (int)(((unsigned)rd >> 4) & 15); who[slot] = rd; }
                     past[slot] = pos;
                     { char m[256]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "obstacle: AI rider %x knocked off at piece %d lat %d (road %d..%d, kind %d) damage %d (x7/4) at speed %d, %d of %d left", rd, pos >> 8, I32(r, 0x28) >> 8, I32(sec, 0xe0), I32(sec, 0xe4), *(char *)(sec + 0x3c), dmg, I32(rd, 0xec), I32(rd, 0x2f0), I32(rd, 0x2ec));

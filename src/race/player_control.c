@@ -109,8 +109,13 @@ void __fastcall rr_PlayerControlTick(int self)
         else if (wasOff) { wasOff = 0; back = 1; backAt = now;
             if (getenv("RR_OBSTLOG")) { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "remount: back on the bike at tick %u, clear of the scenery till %u", now, now + 150);
                 dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); } }
-        if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); obst = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_ObstacleAt") : 0; looked = 1; }
-        if (obst && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && !PlayerOnB(ctl) && (old || !back || now - backAt >= 150) && obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8)) {
+        static int (__stdcall *obstB)(unsigned, int, int); static int oldB = -1;   /* (on a fork's B: B's own solid things - user 2026-12-18 "Props on road A or B should knock the
+                                                                                    rider off"; RR_OLDOBSTB=1 none there, as before) */
+        if (oldB < 0) oldB = getenv("RR_OLDOBSTB") != NULL;
+        if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); obst = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_ObstacleAt") : 0;
+            obstB = sh ? (int (__stdcall *)(unsigned, int, int))GetProcAddress(sh, "RR_ObstacleAtB") : 0; looked = 1; }
+        if (obst && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && (!PlayerOnB(ctl) || (!oldB && obstB)) && (old || !back || now - backAt >= 150)
+            && (PlayerOnB(ctl) ? obstB((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, 0) : obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8))) {
             /* knocked off (the full knock), but only an ordinary crash's damage to the bike meter: the original's, by the speed of the hit (rr_ObstacleDamage; it was an eighth
                of a full meter at any speed) - the full 0x2000000 emptied the meter = a wrecked bike = the race over (user, 2026-12-03: "crashing in the bushes in sierra nevada
                results in a game over? thats not correct") */

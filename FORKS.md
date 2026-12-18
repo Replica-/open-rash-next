@@ -140,6 +140,33 @@ Each row: what it looks like / what caused it before / where to look.
     fork 699..997 (note 2026-12-18 981): C3_ForkGore's beam facing A plus A's own side-structure rail
     (kindArg[0] 5, bit for that side) - now the gore's A beam is left out where A has its own
     (RR_OLDGOREDOUBLE=1 both). Look: RR_GORERAILDBG=1 / 2 (no gore beam A / B), RR_NOGORE.
+33. **A bike left lying on B comes in from the right, then slides across to its place.** Before: Napa
+    fork 699..997 (note 2026-12-18 796 "This bike here warped into view", "popped in from the right and
+    moved to the left"): a thrown rider's bike is drawn by his rider record's hook rr_RankSpriteDraw,
+    which world3d_feed.c rr_World3DObjHalf did not give a carriageway (no RRQ_SPLIT) - placed by A's
+    lateral. Now it has one, and its lateral (rr_World3DObjInfo, RRO_NONE), as a riding bike
+    (RR_OLDLYINGBIKE=1 as before). Look: RR_W3OBJLOG logs RRO_NONE objects on a split too. Any new
+    draw hook of an object that can be on a fork belongs in rr_World3DObjHalf.
+34. **An object's lights / tracks / blood / spray on the other road, beside it.** Before (audit
+    2026-12-18, "double check all lateral handling for all forks"): world3d.inc put the headlight
+    cones, cop light, tyre tracks, blood, dirt / water spray and the hydrant hit of every object at
+    its lateral on the CAMERA's road (W3Fr) - one on the other fork road got them on this one, the
+    gap between the roads away. Now W3SprFr(oflags): its own road (RR_OLDSPRFR=1 as before). Look:
+    any C3_PointF(..., W3Fr(), q, s->lat, ...) of an object is this bug - use W3SprFr(s->oflags).
+    Audit result (RR_HOOKLOG=1 logs each draw hook and its section's half): in a race only
+    rr_PlayerSpriteDraw / rr_ShadowMarkerDraw / rr_RankSpriteDraw / rr_RoadsideObjectDraw are on
+    fork pieces, all four now in rr_World3DObjHalf (rr_ShopBikeDraw: static, no section, off the
+    forks); RR_W3OBJLOG over every fork of City, Sierra, Peninsula, Napa on both roads: no lateral
+    jump at any split / join (the lateral keeps one reference across them).
+35. **Props on B don't knock anyone off.** Before: course3d.h C3_Obst recorded nothing while B was
+    built (obH), and the game skipped the check on B (player_control.c PlayerOnB, physics.c half 2)
+    - B's trees, rocks, posts were ghosts (user 2026-12-18 "Props on road A or B should knock the
+    rider off"). Now each solid thing is tagged with its road (ob[4]: 0 A / the one road, 1 B); on a
+    split piece a rider is checked against his own road's only (world3d.inc RR_ObstacleAtB, the
+    player and the AI; B's AI from 40 past B's own edges, as a single road); the Hitboxes view shows
+    the camera's road's. RR_OLDOBSTB=1 as before. Look: RR_OBSTLOG=1 logs "N of B's, ... from B 1,
+    from A 0" at the start and "road 1" on each B hit. A and B often each have their own copy of a
+    prop at the same lateral (the sides both build) - expected, not a doubled hit.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 
