@@ -189,6 +189,14 @@ Each row: what it looks like / what caused it before / where to look.
     road's left paving, a block away from where the car really is. An object on the other fork road than the camera's
     (W3MapObj sets g_w3mapOther) is now placed in true 3D at every depth. RR_OLDOTHERNEAR=1 as before. Seen: level 5 B,
     seed 7, piece 3204 - the old build draws A's car at the far left edge, the new one does not.
+38. **Painted terrain on an inner side past the nose: flat paving over the lane, no kerb.** Note 2026-12-19
+    City 3001 B "the sidewalk here is wrong": t1.rrc RrcExtra.sideKind = 2 (terrain) on A's right and B's left
+    over the whole nose 2984..3001 (an earlier fix had cut it back from 3008). From 2994 B is ~1800+ from A, but
+    its left side stayed terrain: its paved road-side strip lay flat at road level and reached ~50 into B's left
+    lane - the rider (lat 282, camera 335) rode on paving, the kerb only starting at 3002. Data fix: B's left
+    sideKind 0 (street: kerb + footpath) from 2994 (backup t1.rrc.bak_20261219_before3001); A's right kept
+    terrain (a street side there puts buildings between the roads). Look: RR_SECDUMP="<from> <to>" logs both
+    halves' sections and their editor extras (sideKind, walk, gutter, lift, cells) at load.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

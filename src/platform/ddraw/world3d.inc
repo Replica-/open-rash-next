@@ -1508,6 +1508,15 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
     strcpy(g_w3meshTag, g_w3compiled ? "FIXED MESH" : "DYNAMIC MESH");   /* (user, 2026-11-15: on the segment tracker line, "dynamic mesh" vs "fixed mesh"; dynamic = built on the fly: the live stretch round the camera, W3Live) */
     W3GpuBatches(g_w3cb, g_w3nb, g_w3b);   /* (same order as g_w3cb: W3Live cuts them; the renderer draws the opaque ones first) */
     R3_SetStatic(&g_w3r, (const R3Vert *)g_w3c.v, g_w3c.nv);
+    {   const char *e = getenv("RR_SECDUMP"); int a0, a1, k, h;   /* (test switch RR_SECDUMP="<from> <to>": both halves' sections of those pieces) */
+        if (e && sscanf(e, "%d %d", &a0, &a1) == 2) for (k = a0 < 0 ? 0 : a0; k <= a1 && k < g_w3c.n; k++) for (h = 0; h < 2; h++) { const RoadSection *s = h ? &g_w3c.piece[k].halfB : &g_w3c.piece[k].halfA;
+            if (h && g_w3c.piece[k].layout != 2) continue;
+            LOG("secdump %d %c layout %d kind %d half %x edge %d %d lane %d %d outer %d %d lanes %d/%d laneLR %x %x shW %d %d shH %d %d prof %d %d pairB %d fitD %.0f", k, h ? 'B' : 'A', g_w3c.piece[k].layout, s->kind, s->half,
+                s->edgeL, s->edgeR, s->laneEdgeL, s->laneEdgeR, s->outerL, s->outerR, s->lanesL, s->lanesR, s->laneL, s->laneR, s->shoulderW[0], s->shoulderW[1], s->shoulderH[0], s->shoulderH[1],
+                s->profile[1], s->profile[3], g_w3c.pairB ? g_w3c.pairB[k] : -9, g_w3c.frameB ? C3_FitD(&g_w3c, k) : 0.0);
+            if (g_w3a.ext && k < g_w3a.next) { const RrcExtra *x = &g_w3a.ext[k];
+                LOG("secdump %d %c ext sideKind %d %d walk %d %d gutter %d %d lift %d %d / %d %d road %x %x lane0 %x cell %x %x edge %x %x bld %d %d", k, h ? 'B' : 'A', x->sideKind[h][0], x->sideKind[h][1], x->walk[h][0], x->walk[h][1],
+                    x->gutter[h][0], x->gutter[h][1], x->lift[h][0][0], x->lift[h][0][1], x->lift[h][1][0], x->lift[h][1][1], x->road[h][0], x->road[h][1], x->lane[h][0], x->cell[h][0][0], x->cell[h][1][0], x->edge[h][0], x->edge[h][1], x->bld[h][0], x->bld[h][1]); } } }
     memset(&g_w3l, 0, sizeof g_w3l);   /* the live copy: the file's pieces, g_w3c's frames */
     g_w3l.skirts = 1;   /* (the skirts round the camera only: course3d.h C3_Skirt) */
     g_w3l.noGround = g_w3c.noGround;
