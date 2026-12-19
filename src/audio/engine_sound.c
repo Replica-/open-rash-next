@@ -6,7 +6,6 @@
 #include "../road/road_ring.h"
 #include "../legacy_decls.h"
 #include <string.h>
-#include <stdlib.h>
 #include <stdbool.h>
 
 RR_DATA(int,      g_playerRider);
@@ -166,23 +165,6 @@ void __fastcall rr_PlayerEngineVoices(int o)
     pitch = ((I32(o, 0x2e0) * I32(o, 0xcc)) / 0xef10) * g_engineLevel;
     vol = I32(o, 200) * I32(o, 0x2dc);
     vol = (vol + ((vol >> 31) & 0x1ff)) >> 9;
-    {   /* the race lost (state 5: landed in the water / on the beach, off the edge, the bike wrecked - session.c rr_RaceStateSet): the player's engine fades out over
-           ~half a second and stays silent for the race-over countdown (user, 2026-12-19 "after landing i can still hear the engine sound": it idled on through the 0xb4-tick
-           countdown, back up to its riding loudness as the camera came to the bike: Pacific Highway level 5, hard right at piece 343 - a hard landing at 375).  Sound only.  (`pitch` is the loudness here, `vol` the playback rate - names from the original's argument order) */
-        static int fade = 32, old = -1;
-        if (old < 0) old = getenv("RR_OLDENGINEFADE") != NULL;   /* (test switch RR_OLDENGINEFADE=1: the engine on through the countdown, as before) */
-        if (old || rec_sndPlayerEngine.g_raceState != 5) fade = 32;
-        else if (fade > 0) fade -= 2;
-        if (fade < 32) {
-            pitch = pitch * fade / 32;
-            if (fade == 0) {   /* silent: the HD voice fades out by itself once its calls stop (engine_synth.inc); the game's loops are stopped */
-                stopIfPlaying(rec_sndPlayerEngine.g_sndPlayerEngine);
-                stopIfPlaying(rec_sndPlayerEngine.g_sndPlayerEngineLoopFlag);
-                stopIfPlaying(rec_sndPlayerEngine.g_sndPlayerEngineSurface3);
-                return;
-            }
-        }
-    }
     if (hdEngine() && hdVoice(0, o, pitch, 0, (g_startJinglePlayed != 0) | (g_playerOnSurface3 != 0) * 2)) {   /* (nitro: g_startJinglePlayed, the EngNitro loop; a tunnel: surface 3, the EngTunne loop) */
         stopIfPlaying(rec_sndPlayerEngine.g_sndPlayerEngine);
         stopIfPlaying(rec_sndPlayerEngine.g_sndPlayerEngineLoopFlag);
