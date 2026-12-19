@@ -2628,11 +2628,13 @@ static float *g_w3P; static double *g_w3D; static int g_w3Pcap;
 /* the police in pairs (user, 2026-12-02 "can you increase cops to work in pairs please after L4 in the city. put two at the same time or something"): the game has one police
    rider (its chase, bust and rankings are all about that one, and at level 5 every rider slot is taken), so in the City past level 4's finish its partner rides beside it -
    a copy of its polygons one lane over (towards the middle of the road) and a little behind, an object of its own (placed, shaded and casting its shadow as one).
-   Test switch RR_W3COPPAIR=0: none; =1: everywhere */
+   Test switch RR_W3COPPAIR=0: none; =1: everywhere.
+   Off since 2026-12-19 (user notes City 4565 "the two cops should act independently ... they kinda look duplicates of eachother just offset", 4782 "the dual cops should
+   definitely be separate"): the game has a real second police rider now (race\rider_slots.c rr_cop2, levels 4 and 5 on every course); RR_OLDCOPPAIR=1 brings the copy back */
 #define W3_COPPAIR0 4508   /* (the City's level 4 finish) */
 static void W3CopPair(void)
 {   static int sw = -2; int i, n = g_w3ns, kc = (int)((g_w3cam.viewPos - g_w3Piece0) >> 8);
-    if (sw == -2) { const char *e = getenv("RR_W3COPPAIR"); sw = e && *e ? atoi(e) : -1; }
+    if (sw == -2) { const char *e = getenv("RR_W3COPPAIR"); sw = e && *e ? atoi(e) : getenv("RR_OLDCOPPAIR") ? -1 : 0; }
     if (sw == 0 || (sw < 0 && (g_c3GroundTrack != 1 || kc < W3_COPPAIR0))) return;
     for (i = 0; i < n; i++) if (g_w3s[i].kind == RRO_COP && g_w3s[i].objDepth >= 0) {
         W3Spr c = g_w3s[i]; double cx, ry, sc, du = c.lat > 0 ? -320 : 320; int k;

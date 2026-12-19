@@ -29,7 +29,7 @@ int __cdecl sprintf(char *dst, const char *fmt, ...);
 int __cdecl rand(void);
 char * __fastcall rr_CharacterNameOf(unsigned char slot);   /* ui\rider_names.c */
 unsigned __fastcall rr_RiderHudObject(int obj);             /* ui\hud.c: a rider's name */
-int RrRiderAt(int i);                                        /* rider_slots.c */
+int RrRiderAt(int i); int RrFieldN(void);                                      /* rider_slots.c */
 void __stdcall rr_MenuTextRedraw(void);                      /* render\menu_text.c */
 
 RrArsenal g_arsenal;
@@ -431,7 +431,7 @@ static void GuardTick(void)
         if (gt < 0) { char e[4]; gt = GetEnvironmentVariableA("RR_GUARDTEST", e, sizeof e) > 0 && e[0] == '1'; }
         if (gt && g_playerRider && t > 90 && t % 60 == 0) {
             int i, best = 0, bd = 0x7fffffff;
-            for (i = 1; i < g_riderCount; i++) { int o = RrRiderAt(i), d; if (!o || o == g_playerRider) continue;
+            for (i = 1; i < RrFieldN(); i++) { int o = RrRiderAt(i), d; if (!o || o == g_playerRider) continue;
                 d = I32(o, 0x1c) - I32(g_playerRider, 0x1c); if (d < 0) d = -d; if (d < bd) { bd = d; best = o; } }
             if (best) { char m[64]; int k = rr_ArsenalDefend(best, g_playerRider); sprintf(m, "race: RR_GUARDTEST blow -> %d", k); ArsLog(m);
                 if (!k) { void rr_ArsenalBlood(int a, int b); rr_ArsenalBlood(best, g_playerRider); } }   /* (not turned: it bleeds, as a blow that lands) */
@@ -443,7 +443,7 @@ static void GuardTick(void)
         if (wt < 0) { char e[4]; wt = GetEnvironmentVariableA("RR_WEARTEST", e, sizeof e) > 0 && e[0] == '1'; }
         if (wt && BigGame() && g_playerRider && t > 90 && t % 45 == 0) {
             int i, best = 0, bd = 0x7fffffff, own = I32(g_playerRider, 0x2fc);
-            for (i = 1; i < g_riderCount; i++) { int o = RrRiderAt(i), d; if (!o || o == g_playerRider) continue;
+            for (i = 1; i < RrFieldN(); i++) { int o = RrRiderAt(i), d; if (!o || o == g_playerRider) continue;
                 d = I32(o, 0x1c) - I32(g_playerRider, 0x1c); if (d < 0) d = -d; if (d < bd) { bd = d; best = o; } }
             if (own && I32(own, 0x1d4) != 0 && best) { char m[64]; rr_ArsenalHit(g_playerRider, best); sprintf(m, "race: RR_WEARTEST hit, wear %d", g_arsenal.s.wear[g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0]); ArsLog(m); }
             else if (own && tries < 3) { char m[64]; int cls = tries == 0 ? 1 : 2, k = rr_ArsenalSteal(g_playerRider, cls); tries++; sprintf(m, "race: RR_WEARTEST steal class %d -> %d", cls, k); ArsLog(m); }

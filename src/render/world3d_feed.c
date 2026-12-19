@@ -236,7 +236,7 @@ void __fastcall rr_RoadsideObjectDraw(int p, int q);   /* road\debris.c: the ped
 static int RrObjBike(const int *o)
 {   int i, lv = (*(char *)&rec_featureAccum1.g_raceLevel); if (lv > 0) lv--; if (lv > 4) lv = 4;
     if (g_playerRider && o == (const int *)((const int *)g_playerRider)[0x2fc / 4]) return (unsigned char)rec_playerRecord.g_playerBike;
-    for (i = 0; i < rr_slots; i++) { const int *r = (const int *)RrRiderAt(i); if (r && (const int *)r[0x2fc / 4] == o) return RrSlotBike(i, lv); }
+    for (i = 0; i < RrFieldN(); i++) { const int *r = (const int *)RrRiderAt(i); if (r && (const int *)r[0x2fc / 4] == o) return RrSlotBike(i == rr_slots ? RR_COP2KIND : i, lv); }
     return 0; }
 /* the carriageway the object of the last lookup is on (RRQ_SPLIT | RRQ_ONB; 0 = a single road): its section (+0x140), that section's half (+0x36: 1 = A, 2 = B) */
 void __fastcall rr_RankSpriteDraw(int p, int q);   /* (below) */
@@ -267,7 +267,7 @@ int rr_World3DObjInfo(float *yaw, float *lat, unsigned *id)
     if (o && o[0xdc / 4] == (int)rr_PlayerSpriteDraw) {   /* a bike (the draw hook of every rider; a rider record points to its object at +0x2fc): its lateral position for
                                                               the shim's lights (headlight cone, tail / brake light) and snow tracks - nothing here changes */
         *lat = (float)(o[0x50 / 4] / 256.0); *yaw = (float)RrObjBike(o);   /* (bikes: objYaw = the bike model, gpu_api.h) */
-        if (g_copRider && o == (const int *)((const int *)g_copRider)[0x2fc / 4]) return RRO_COP;
+        if (RrCopRec((int)o)) return RRO_COP;   /* (either police rider) */
         if (g_playerRider && o == (const int *)((const int *)g_playerRider)[0x2fc / 4]) return RRO_PLAYER;
         return RRO_RIDER; }
     if (o && o[0xdc / 4] == (int)rr_RoadsideObjectDraw) { *lat = (float)(o[0x50 / 4] / 256.0); return RRO_NONE; }   /* (a pedestrian: its lateral, where its draw hook puts it -

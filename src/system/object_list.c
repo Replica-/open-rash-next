@@ -346,7 +346,7 @@ void __stdcall rr_NearestRiders(void)
     int i;
     int behindObj = 0, aheadObj = 0, behindDist = 0x20000000, aheadDist = 0x20000000;
     rec_riders.g_spawnedRider = g_copRider;
-    for (i = 1; i < g_riderCount; i++) {   /* (slots 1.. with the police last: race\rider_slots.c) */
+    for (i = 1; i < RrFieldN(); i++) {   /* (slots 1.. with the police last, then the second police rider: race\rider_slots.c) */
         int *rider = (int *)RrRiderAt(i), d;
         if (rider == 0) continue;
         rider = (int *)rider[0x2fc / 4];

@@ -4,6 +4,7 @@
 #include "../rr.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
+#include "../race/rider_slots.h"
 
 RR_DATA(int,           g_playerRider);
 RR_DATA(int,           g_copRider);
@@ -84,12 +85,14 @@ static void police_tick(void)
     secs = f ? f() : 0;
     if (secs <= 0 || !g_playerRider) return;
     if (g_playerRider != armed) { armed = g_playerRider; gap = 0; }   /* (a new race) */
-    if (g_copRider != 0) { gap = 0; return; }
+    if (g_copRider != 0 && (rr_cop2 != 0 || !RrCop2Wanted())) { gap = 0; return; }   /* (levels 4 and 5: the second police rider too - race\rider_slots.c) */
     if (++gap < secs * 30) return;   /* (30 game ticks a second) */
     gap = 0;
-    seg = (int)RoadChainStep(*(int *)(g_playerRider + 0x2c), -0x2700);
-    ChaserSpawn(seg, -0x2700);
-    if (g_copRider != 0) *(int *)(g_copRider + 0xec) = *(int *)(g_playerRider + 0xec);
+    { int had = g_copRider, back = had ? -0x3a00 : -0x2700;
+    seg = (int)RoadChainStep(*(int *)(g_playerRider + 0x2c), back);
+    ChaserSpawn(seg, back);
+    if (!had && g_copRider != 0) *(int *)(g_copRider + 0xec) = *(int *)(g_playerRider + 0xec);
+    else if (had && rr_cop2 != 0) *(int *)(rr_cop2 + 0xec) = *(int *)(g_playerRider + 0xec); }
     {   char e[4]; if (GetEnvironmentVariableA("RR_LOGPOLICE", e, sizeof e) > 0) {   /* test switch RR_LOGPOLICE=1: each police rider sent in, in the shim log */
             static void (__stdcall *dl)(const char *); char m[64]; if (!dl) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; }
             wsprintfA(m, "police: a rider sent in at race tick %u (%s)", (*(unsigned *)&rec_featureAccum1.g_raceTime), g_copRider ? "on the road" : "none made"); if (dl) dl(m); } }

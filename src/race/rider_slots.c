@@ -34,20 +34,35 @@ static int Wanted(void)
     char e[8]; int n = -1, i;
     if (GetEnvironmentVariableA("RR_OPPONENTS", e, sizeof e) > 0) { n = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) n = n * 10 + (e[i] - '0'); }
     else n = rr_LevelRiders(rec_playerRecord.g_playerLevel);
-    if (n < 1 || n > RR_SLOTS_MAX - 2) n = 14;
+    if (n < 1 || n > RR_SLOTS_MAX - 3) n = 14;   /* (the player, the police and the second police's slot RR_COP2KIND) */
     return n;
 }
 
 int RrExtended(void) { return rr_slots > 16; }
 int RrCopKind(void) { return rr_slots - 1; }
-/* the character an extra slot borrows (1..14; the police slot: 15) */
-int RrSlotChar(int kind) { if (!RrExtended() || kind < 15) return kind; if (kind == rr_slots - 1) return 15; return 1 + (kind - 15) % 14; }
+/* the second police rider (user notes 2026-12-19 City 4565 "the two cops should act independently and do their own thing, they kinda look duplicates of eachother just
+   offset", 4782 "the dual cops should definitely be separate, increase the bike slots if you need to"; "in levels 4-5 please increase the cop counts across every course"):
+   a police rider of its own - its own slot RR_COP2KIND (kind block and rider record copied from the police's, so its own AI state), its own place and lane, its own
+   target (rr_AiSpeedControl), dropped on its own (rider.c Cop2Drop).  The old drawn copy of the one police rider (world3d.inc W3CopPair) is off with it */
+RR_DATA(int, g_copRider);
+#define I32(p, o) (*(int *)((char *)(p) + (o)))
+int rr_cop2;
+int RrCopBike(int b) { return b != 0 && (b == g_copRider || b == rr_cop2); }
+int RrCopRec(int r) { return r != 0 && ((g_copRider != 0 && I32(g_copRider, 0x2fc) == r) || (rr_cop2 != 0 && I32(rr_cop2, 0x2fc) == r)); }
+int RrFieldN(void) { return rr_slots + 1; }
+int RrCop2Wanted(void)
+{   static int sw = -2; char e[8];
+    if (sw == -2) { sw = -1; if (GetEnvironmentVariableA("RR_COP2", e, sizeof e) > 0) sw = e[0] == '1'; }   /* (RR_COP2=0 never, =1 every level) */
+    if (sw >= 0) return sw;
+    return rec_playerRecord.g_playerLevel >= 3; }
+/* the character an extra slot borrows (1..14; the police slots: 15) */
+int RrSlotChar(int kind) { if (kind == RR_COP2KIND) return 15; if (!RrExtended() || kind < 15) return kind; if (kind == rr_slots - 1) return 15; return 1 + (kind - 15) % 14; }
 int *RrRiders(void) { return RrExtended() ? g_riders : &rec_riders.tbl_riders; }
 int *RrRankRiders(void) { return RrExtended() ? g_rank : &rec_riders.tbl_rankRiders; }
-/* slot i of the whole field, the police included (the original's index 15 is g_spawnedRider / g_copRec) */
-int RrRiderAt(int i) { if (RrExtended() && i == rr_slots - 1) return rec_riders.g_spawnedRider; return RrRiders()[i]; }
-int RrRankAt(int i) { if (RrExtended() && i == rr_slots - 1) return rec_riders.g_copRec; return RrRankRiders()[i]; }
-char *RrKindParams(int kind) { if (!RrExtended() || kind < 15) return &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + kind * 0x40; return g_kind[kind]; }
+/* slot i of the whole field, the police included (the original's index 15 is g_spawnedRider / g_copRec; index rr_slots: the second police rider) */
+int RrRiderAt(int i) { if (i == rr_slots) return rr_cop2; if (RrExtended() && i == rr_slots - 1) return rec_riders.g_spawnedRider; return RrRiders()[i]; }
+int RrRankAt(int i) { if (i == rr_slots) return rr_cop2 ? I32(rr_cop2, 0x2fc) : 0; if (RrExtended() && i == rr_slots - 1) return rec_riders.g_copRec; return RrRankRiders()[i]; }
+char *RrKindParams(int kind) { if (kind == RR_COP2KIND) return g_kind[kind]; if (!RrExtended() || kind < 15) return &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + kind * 0x40; return g_kind[kind]; }
 /* the rider record of a slot (RiderRecordBind) */
 static char *OrigRecord(int slot)
 {
@@ -57,6 +72,7 @@ static char *OrigRecord(int slot)
 }
 char *RrRecord(int slot)
 {
+    if (slot == RR_COP2KIND) return g_rec[slot];
     if (!RrExtended() || slot < 15) {
         if (slot >= 9 && slot < 15) (&(*(char *)&rec_sndPlayerEngine.tbl_riderRecordsSlot))[slot * 0x204] = (char)(slot + 1);   /* (as the original) */
         return OrigRecord(slot); }
@@ -64,7 +80,7 @@ char *RrRecord(int slot)
     return g_rec[slot];
 }
 /* the colour scheme row of a slot (rankings.c: the sprite remap row; the original's row is the slot) */
-int RrSlotColour(int slot) { return (RrExtended() && slot >= 15) ? g_colour[slot] : slot; }
+int RrSlotColour(int slot) { if (slot == RR_COP2KIND) slot = rr_slots - 1; return (RrExtended() && slot >= 15) ? g_colour[slot] : slot; }
 /* the bike of a slot at the current level (tbl_thrashBikes: 5 levels per character) */
 int RrSlotBike(int kind, int level) { return (&(*(unsigned char *)&rec_laneBikeIds.tbl_thrashBikes))[level + RrSlotChar(kind) * 5]; }
 /* the start values of a computer rider: lateral position, road position (extra riders: spread over the original lanes and road, half a segment off) */
@@ -97,6 +113,9 @@ void RrSlotsBegin(void)
     rr_slots = rr_opponents > 14 ? rr_opponents + 2 : 16;
     { char b[80]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
       wsprintfA(b, "riders: level %d, %d opponents, %d slots", rec_playerRecord.g_playerLevel + 1, rr_opponents, rr_slots); if (dl) dl(b); }
+    rr_cop2 = 0;
+    memcpy(g_kind[RR_COP2KIND], &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + 15 * 0x40, 0x40);   /* (the second police rider: the police's blocks, its own copies) */
+    memcpy(g_rec[RR_COP2KIND], OrigRecord(15), 0x204);
     if (!RrExtended()) return;
     memset(g_riders, 0, sizeof g_riders); memset(g_rank, 0, sizeof g_rank);
     r = GetTickCount() * 2654435761u;
@@ -108,4 +127,4 @@ void RrSlotsBegin(void)
 }
 
 /* race end (RidersFree): the extra slots' rider pointers go with the riders */
-void RrSlotsEnd(void) { memset(g_riders, 0, sizeof g_riders); memset(g_rank, 0, sizeof g_rank); }
+void RrSlotsEnd(void) { memset(g_riders, 0, sizeof g_riders); memset(g_rank, 0, sizeof g_rank); rr_cop2 = 0; }

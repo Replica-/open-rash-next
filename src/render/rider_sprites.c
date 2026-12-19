@@ -2,6 +2,7 @@
    regrouped from the hand ports (port_small31.c, legacy_d.c, port_small14.c, port_animsets.c, port_small2.c, port_small3.c, legacy_v.c, port_small45.c, port_getters.c, legacy_u.c, port_small11.c, legacy_z.c).
    Each RR_REPLACE*(FUN_x, rr_FUN_x, n) replaces the original function at link time. */
 #include "../rr.h"
+#include "../race/rider_slots.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
 #include <mmsystem.h>
@@ -188,7 +189,7 @@ void __fastcall rr_PlayerSpriteDraw(int p, int q)
         if (on < 0) on = GetEnvironmentVariableA("RR_BIKELOG", e, sizeof e) > 0;
         if (on && (dl = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog")) != 0) {
             wsprintfA(m, "playerdraw: p %x q %x x %d y %d h %d", p, q, I32(p, 0x4c), I32(p, 0x48) >> 8, I32(p, 0x50) >> 8); dl(m); } }
-    I32(p, 0x90) = (g_copRider != 0 && I32(g_copRider, 0x2fc) == p) ? (*(int *)&rec_riderSpriteObjs.g_rankSlotsB3) : (*(int *)&rec_riderSpriteObjs.tbl_rankTimesB);
+    I32(p, 0x90) = (RrCopRec(p)) ? (*(int *)&rec_riderSpriteObjs.g_rankSlotsB3) : (*(int *)&rec_riderSpriteObjs.tbl_rankTimesB);
     StripCellPick(p, q);
     I32(p, 0xbc) = 0;
     RankSpritePick(p);

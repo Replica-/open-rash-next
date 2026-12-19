@@ -2,6 +2,7 @@
    regrouped from the hand ports (port_small40.c, port_small20.c, port_small7.c, port_small3.c, legacy_o.c, port_small22.c, port_small12.c, port_small52.c, port_small28.c, port_small39.c, port_small9.c, port_small53.c, port_small17.c, port_wallhit.c, legacy_v.c, legacy_a.c, legacy_rider.c).
    Each RR_REPLACE*(FUN_x, rr_FUN_x, n) replaces the original function at link time. */
 #include "../rr.h"
+#include "rider_slots.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
 #include <mmsystem.h>
@@ -455,7 +456,7 @@ void __fastcall rr_RiderFollowRoad(int r)
     /* follow the target exactly: out of the race, or on another team than the player (the team table is compared as unsigned bytes,
        so the 0xff "no team" test of the original never matches here, as in the generated conversion) */
     state = I32(owner, 0x324);
-    if (state == -1 || state == 1 || (g_copRider != 0 && owner == g_copRider)) {
+    if (state == -1 || state == 1 || (RrCopBike(owner))) {
         team = (&(*(unsigned char *)&rec_sndPlayerEngine.tbl_riderLink))[*(char *)(owner + 0x328)];
         if (state == -1 || team != *(char *)(g_playerRider + 0x328)) {
             dist = (unsigned)((I32(target, 0x1dc) - I32(owner, 0x1c)) * 0x100);
@@ -537,7 +538,7 @@ void __fastcall rr_RiderApplyImpulse(int o)
             if (iVar2 == 1) {
                 if ((&(*(unsigned char *)&rec_sndPlayerEngine.tbl_riderLink))[*(char *)(iVar1 + 0x328)] == *(char *)(g_playerRider + 0x328))
                     skip = 1;
-            } else if (g_copRider == 0 || iVar1 != g_copRider) {
+            } else if (!RrCopBike(iVar1)) {
                 skip = 1;
             } else if ((&(*(unsigned char *)&rec_sndPlayerEngine.tbl_riderLink))[*(char *)(iVar1 + 0x328)] == *(char *)(g_playerRider + 0x328)) {
                 skip = 1;
@@ -985,13 +986,13 @@ void __fastcall rr_RiderPhysicsTick(int o)
     RiderFollowRoad(o);
     mode = I32(o, 0x324);
     if (mode == -1) goto final;
-    if (mode == 1 || (g_copRider != 0 && o == g_copRider)) {
+    if (mode == 1 || (RrCopBike(o))) {
         int mapped = (int)(&(*(unsigned char *)&rec_sndPlayerEngine.tbl_riderLink))[*(char *)(o + 0x328)];   /* unsigned byte, as the original declared it */
         if (mapped != (int)*(char *)(g_playerRider + 0x328) && mapped != -1) {
             static int old = -1; if (old < 0) old = getenv("RR_OLDCOPOBST") != NULL;   /* (the police bike skips the road's walls here - but not the scenery: it rode the City's
                                                                      pavement through every prop, user note 2026-12-19 City 1089 "The cop survived like 20 side props in a row ... he should have
                                                                      been knocked off"; the scenery part of rr_RiderOffRoad only; RR_OLDCOPOBST=1 none, as before) */
-            if (!old && g_copRider != 0 && o == g_copRider) { g_obstOnly = 1; rr_RiderOffRoad(o); g_obstOnly = 0; }
+            if (!old && RrCopBike(o)) { g_obstOnly = 1; rr_RiderOffRoad(o); g_obstOnly = 0; }
             goto final; }
     }
     RiderOffRoad(o);

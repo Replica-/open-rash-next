@@ -545,7 +545,7 @@ void __fastcall rr_EngineLoopCrossfade(int param)
     unsigned s;
     int phase;
     if (g_loopMuted != 0) return;
-    SoundPosition(g_copRider, param, (int)&o8, (int)&a, (int)&b);
+    { extern int rr_cop2; SoundPosition(g_copRider ? g_copRider : rr_cop2, param, (int)&o8, (int)&a, (int)&b); }   /* (the first police rider, else the second: race\rider_slots.c) */
     s = g_loopLevel * (unsigned)a / 100u;
     a = (int)s;
     if (a > 0x4000) a = 0x4000;

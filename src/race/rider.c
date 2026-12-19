@@ -120,7 +120,7 @@ void __fastcall rr_RiderApplyHit(int r, int *p2, int *p3, int kind)
     if (s == -1) return;
     { int rr_PlayerGhost(void); if (r == g_playerRider && rr_PlayerGhost()) return; }   /* (the Course Editor's AI drive: never knocked off - system/shutdown.c rr_PlayerGhost) */
     x = (&(*(signed char *)&rec_sndPlayerEngine.tbl_riderLink))[*(signed char *)(r + 0x328)];
-    if (s == 1 || (g_copRider != 0 && g_copRider == r)) {
+    if (s == 1 || (RrCopBike(r))) {
         if ((unsigned char)x != *(unsigned char *)(g_playerRider + 0x328) && (unsigned char)x != 0xff) return;
     }
     if (*(int *)(r + 0x2f4) != 0) return;
@@ -130,7 +130,7 @@ void __fastcall rr_RiderApplyHit(int r, int *p2, int *p3, int kind)
         if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"); init = 1; fx = m ? (void (__stdcall *)(unsigned))GetProcAddress(m, "RR_HitFx") : 0; }
         if (fx) fx((unsigned)f);
     }
-    if (g_copRider != 0 && *(int *)(g_copRider + 0x2fc) == f) SfxEventQueue(0x13, 0, 0);   /* the "player was hit" event (0x403e44) */
+    if (RrCopRec(f)) SfxEventQueue(0x13, 0, 0);   /* the "player was hit" event (0x403e44) */
     memcpy((int *)(f + 0x1c), (int *)(r + 0x1c), 5 * 4);
     memcpy((int *)(f + 0x30), (int *)(r + 0x30), 5 * 4);
     *(int *)(f + 0x58) = *(int *)(r + 0x58); *(int *)(f + 0x5c) = *(int *)(r + 0x5c); *(int *)(f + 0x60) = *(int *)(r + 0x60);
@@ -443,7 +443,7 @@ unsigned __fastcall rr_RiderReactionStep(int o, int dt)
     if (mode == 1) {
         if (mine) goto apply;
     } else {
-        if (g_copRider == 0 || o != g_copRider) goto apply;
+        if (!RrCopBike(o)) goto apply;
         if (mine) goto apply;
     }
     if (mapped != -1) goto result;
@@ -455,7 +455,7 @@ apply:
     I32(I32(owner, 0x1e0), 0x3c) += dt * -0x40;
     if (I32(I32(owner, 0x1e0), 0x3c) < 1) I32(I32(owner, 0x1e0), 0x3c) = 0;
     if (I32(o, 0x324) == 0 ||
-        ((I32(o, 0x324) == 1 || (g_copRider != 0 && o == g_copRider)) &&
+        ((I32(o, 0x324) == 1 || (RrCopBike(o))) &&
          (&tbl_riderLink_as_uchar)[*(char *)(o + 0x328)] == *(char *)(g_playerRider + 0x328)))
 result:
     return I32(I32(owner, 0x1e0), 0x3c);
@@ -475,7 +475,7 @@ unsigned __fastcall rr_RiderPenaltyCountdown(int rider, int dt)
     if (mode == 1) {
         if (mine) goto countdown;
     } else {
-        if (g_copRider == 0 || g_copRider != rider) goto countdown;
+        if (!RrCopBike(rider)) goto countdown;
         if (mine) goto countdown;
     }
     if (mapped != -1) return I32(rider, 0x2f0);
@@ -486,7 +486,7 @@ countdown:
         if (t < 1) I32(rider, 0x2f0) = 0;
     }
     if (mode == 0 ||
-        ((mode == 1 || (g_copRider != 0 && g_copRider == rider)) &&
+        ((mode == 1 || (RrCopBike(rider))) &&
          (&tbl_riderLink_as_uchar)[*(char *)(rider + 0x328)] == *(char *)(g_playerRider + 0x328)))
     return I32(rider, 0x2f0);
 }
@@ -560,10 +560,10 @@ int __fastcall rr_RiderCollide(int a, int p2, int p3, int cls)
 
 /* allocate a fixed-size record through ListPoolAlloc (size 0x32c / 0x208) */
 RR_REPLACE_STD(RiderPoolAlloc, rr_RiderPoolAlloc, 0);
-void __stdcall rr_RiderPoolAlloc(void) { g_riderPool = (int *)ListPoolAlloc(0x32c, g_riderCount, 0); }
+void __stdcall rr_RiderPoolAlloc(void) { g_riderPool = (int *)ListPoolAlloc(0x32c, g_riderCount + 1, 0); }   /* (+1: the second police rider, rider_slots.c rr_cop2) */
 
 RR_REPLACE_STD(RiderRecPoolAlloc, rr_RiderRecPoolAlloc, 0);
-void __stdcall rr_RiderRecPoolAlloc(void) { g_riderRecPool = (int *)ListPoolAlloc(0x208, g_riderCount, 0); }
+void __stdcall rr_RiderRecPoolAlloc(void) { g_riderRecPool = (int *)ListPoolAlloc(0x208, g_riderCount + 1, 0); }
 
 /* ---- teardown ---- */
 /* end of race: free both list heads and clear the player slots / tables */
@@ -577,7 +577,7 @@ void __stdcall rr_RidersFree(void)
     ListPoolFree((int)g_riderPool);
     ListPoolFree((int)g_riderRecPool);
     g_playerRider = 0;
-    g_copRider = 0;
+    g_copRider = 0; rr_cop2 = 0;
     g_riderPool = NULL;
     g_riderRecPool = NULL;
     RiderSpecsFree();
@@ -633,7 +633,7 @@ void __cdecl rr_RaceSpawnRiders(void)
     g_riderCount = rr_slots;
     RiderPoolAlloc();
     RiderRecPoolAlloc();
-    g_copRider = 0;
+    g_copRider = 0; rr_cop2 = 0;
     memset(&rec_riders.tbl_rankRiders, 0, 0x40);
     memset(&rec_riders.tbl_riders, 0, 0x40);
     g_copVariantIndex = 0; g_copNextTime = 0;
@@ -673,7 +673,7 @@ void __cdecl rr_RaceSpawnRiders(void)
         else {
             int checkA = 0;
             if (s == 1) checkA = 1;
-            else if (g_copRider != 0 && g_copRider == r) checkA = 1;
+            else if (RrCopBike(r)) checkA = 1;
             if (!checkA) continue;
             if ((unsigned char)(&(*(signed char *)&rec_sndPlayerEngine.tbl_riderLink))[*(signed char *)(r + 0x328)] == *(unsigned char *)(g_playerRider + 0x328)) continue;
             if ((unsigned char)(&(*(signed char *)&rec_sndPlayerEngine.tbl_riderLink))[*(signed char *)(r + 0x328)] == 0xff) continue;
@@ -869,7 +869,7 @@ static int rr_trackcond(int p)
 {
     int m = I32(p, 0x324);
     if (m == 0) return 1;
-    return (m == 1 || (g_copRider != 0 && p == g_copRider)) &&
+    return (m == 1 || (RrCopBike(p))) &&
            (&tbl_riderLink_as_uchar)[(signed char)I8(p, 0x328)] == (unsigned char)I8(g_playerRider, 0x328);
 }
 
@@ -1055,7 +1055,7 @@ void __fastcall rr_RiderControlTick(int self)
         ctl = I32(self, 0x1c4);
         mode = I32(ctl, 0x324);
         if (mode == 0) run = 1;
-        else if (mode == 1 || (g_copRider != 0 && g_copRider == ctl)) {
+        else if (mode == 1 || (RrCopBike(ctl))) {
             if ((&(*(signed char *)&rec_sndPlayerEngine.tbl_riderLink))[S8(ctl, 0x328)] == (signed char)U8(g_playerRider, 0x328)) run = 1;
         }
         I32(self, 0x1f8) += I32(self, 0x30) - I32(self, 0x1c);
@@ -1067,6 +1067,16 @@ void __fastcall rr_RiderControlTick(int self)
 
 /* rider-vs-rider contact: ECX = rider, EDX = "clamp only" flag */
 RR_REPLACE_FAST(RiderContact, rr_RiderContact, 8);
+/* the second police rider leaves (rider_slots.c rr_cop2): as rr_ChaserDrop does for the first */
+static void Cop2Drop(void)
+{
+    int b = rr_cop2;
+    if (b == 0) return;
+    SfxEventQueue(0x13, 0, 0);
+    ObjectRefresh(I32(b, 0x2fc));
+    ObjectRefresh(b);
+    rr_cop2 = 0;
+}
 void __fastcall rr_RiderContact(int self, unsigned char flag)
 {
     int other = I32(self, 0x2fc);
@@ -1078,7 +1088,8 @@ void __fastcall rr_RiderContact(int self, unsigned char flag)
         return;
     }
     if (I32(self, 0x324) == 0) return;
-    if (g_copRider != 0 && I32(g_copRider, 0x2fc) == other) {
+    if (RrCopRec(other)) {
+        if (rr_cop2 != 0 && I32(rr_cop2, 0x2fc) == other) { Cop2Drop(); return; }   /* (the second police rider leaves on its own) */
         RRF_ChaserDrop(other); return;
     }
     I32(self, 0x318) = 0;
@@ -1150,40 +1161,47 @@ void __fastcall rr_ChaserSpawn(int seg, int param_2)
 {
     int *obj;
     char i;
-    int idx, rec, pen1, pen2, t;
+    int idx, rec, pen1, pen2, t, second = 0, *cop;
     static int noCops = -1;
 
     if (noCops < 0) { char e[4]; noCops = GetEnvironmentVariableA("RR_NOCOPS", e, sizeof e) > 0 && e[0] == '1'; }   /* test switch RR_NOCOPS=1: no police rider ever (the level 5
                                                                                                                        full-race tests: the demo rider must reach the finish, a bust ends the race) */
     if (noCops) return;
-    if (g_copRider_as_intp != 0)
-        return;
+    if (g_copRider_as_intp != 0) {   /* (one out already: the second police rider, levels 4 and 5 - rider_slots.c RrCop2Wanted) */
+        if (rr_cop2 != 0 || !RrCop2Wanted()) return;
+        second = 1; }
     rec_laneBikeIds.g_copVariant = *(int *)(&tbl_copVariants + g_copVariantIndex * 4);
     g_copVariantIndex = g_copVariantIndex + '\x01';
     if ('\a' < g_copVariantIndex)
         g_copVariantIndex = '\0';
     i = '\0';
-    obj = (int *)RiderBikeCreate((int)&tbl_copSpecA, (int)&tbl_copSpecB, seg, 0, 2, (char)RrCopKind(), 0xf);   /* (the police: the last slot, 15 with the original count) */
+    obj = (int *)RiderBikeCreate((int)&tbl_copSpecA, (int)&tbl_copSpecB, seg, 0, 2, (char)(second ? RR_COP2KIND : RrCopKind()), 0xf);   /* (the police: the last slot, 15 with the original count; the second its own) */
     if (obj == 0)
         return;
-    rec_riders.g_copRec = obj[0xbf];
-    g_copRider_as_intp = obj;
-    g_spawnedRider_as_intp = obj;
+    if (second) rr_cop2 = (int)obj;
+    else {
+        rec_riders.g_copRec = obj[0xbf];
+        g_copRider_as_intp = obj;
+        g_spawnedRider_as_intp = obj; }
+    cop = obj;
+    {   char e[4]; if (GetEnvironmentVariableA("RR_LOGPOLICE", e, sizeof e) > 0) {   /* (test switch RR_LOGPOLICE=1: which police slot each one takes) */
+            void (__stdcall *dl)(const char *); char m[96]; HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
+            wsprintfA(m, "police: rider %d out at race tick %u, piece %d (player %d)", second + 1, g_raceTime_as_unsigned, I32(obj, 0x1c) >> 8, I32(g_playerRider, 0x1c) >> 8); if (dl) dl(m); } }
     obj[0x3b] = 0;
     do {
         idx = (int)i;
         i = i + '\x01';
-        I32(I32(g_copRider_as_intp[0xbf], 0x1d8), idx * 0xc + 4) = I32(I32(g_copRider_as_intp[0xbf], 0x1d8), 0x7c + idx * 0xc);
+        I32(I32(cop[0xbf], 0x1d8), idx * 0xc + 4) = I32(I32(cop[0xbf], 0x1d8), 0x7c + idx * 0xc);
     } while (i < '\n');
-    I32(I32(g_copRider_as_intp[0xbf], 0x1d8), 0x1a4) = I32(I32(g_copRider_as_intp[0xbf], 0x1d8), 0x1bc + (unsigned)(*(unsigned char *)&rec_playerRecord.g_playerLevel) * 4);
+    I32(I32(cop[0xbf], 0x1d8), 0x1a4) = I32(I32(cop[0xbf], 0x1d8), 0x1bc + (unsigned)(*(unsigned char *)&rec_playerRecord.g_playerLevel) * 4);
     rec = *(int *)(g_playerRider + 0x2fc);
     pen1 = player_penalty();
     idx = *(char *)(I32(rec, 0x1d8) + 0x165) * 0xc;
-    *(unsigned *)(I32(g_copRider_as_intp[0xbf], 0x1d8) + 0x80 + idx) = (unsigned)(*(unsigned char *)&rec_playerRecord.g_playerLevel) * -6000 + (0x10 - pen1) * 4000;
-    I32(I32(g_copRider_as_intp[0xbf], 0x1d8), idx + 8) = I32(I32(g_copRider_as_intp[0xbf], 0x1d8), 0x80 + idx);
+    *(unsigned *)(I32(cop[0xbf], 0x1d8) + 0x80 + idx) = (unsigned)(*(unsigned char *)&rec_playerRecord.g_playerLevel) * -6000 + (0x10 - pen1) * 4000;
+    I32(I32(cop[0xbf], 0x1d8), idx + 8) = I32(I32(cop[0xbf], 0x1d8), 0x80 + idx);
     pen1 = player_penalty();
     pen2 = player_penalty();
-    idx = *(char *)(I32(g_copRider_as_intp[0xbf], 0x1d8) + 0x165) * 0xc;
+    idx = *(char *)(I32(cop[0xbf], 0x1d8) + 0x165) * 0xc;
     *(unsigned *)(I32(*(int *)(g_playerRider + 0x2fc), 0x1d8) + 0x80 + idx) =
         (0x10 - pen1) * 2000 + (int)((0x10 - pen2) * 2000 + (unsigned)(*(unsigned char *)&rec_playerRecord.g_playerLevel) * -3000) / 2 +
         (unsigned)(*(unsigned char *)&rec_playerRecord.g_playerLevel) * -3000;
@@ -1322,7 +1340,7 @@ int __fastcall rr_RiderFindChaseTarget(int obj)
     for (;;) {
         if (1 < pass) return 0;
         while ((cand = (int *)ObjectNeighbourSearch((int)cand, 8, pass, range)) != NULL) {
-            if (g_copRider != 0 && *(int **)(g_copRider + 0x2fc) == cand && I32(cand[0x71], 0x2f4) == 0) {
+            if (RrCopRec((int)cand) && I32(cand[0x71], 0x2f4) == 0) {
                 if ((*(unsigned char *)(obj + 0xc0) & 0x10) == 0) return cand[0x71];
                 return 0;
             }
@@ -1398,7 +1416,7 @@ void __fastcall rr_RiderStatusUpdate(int self)
     }
     a = I32(self, 0x324);
     if (a == -1) call = 1;
-    else if (a == 1 || (g_copRider != 0 && g_copRider == self)) {
+    else if (a == 1 || (RrCopBike(self))) {
         if ((&(*(signed char *)&rec_sndPlayerEngine.tbl_riderLink))[S8(self, 0x328)] != (signed char)U8(g_playerRider, 0x328))
             if ((unsigned char)(&(*(signed char *)&rec_sndPlayerEngine.tbl_riderLink))[S8(self, 0x328)] != 0xff) call = 1;
     }
@@ -1425,7 +1443,7 @@ void __fastcall rr_RiderCrashTick(int p)
     int owner = I32(p, 0x1c4);
     int st = I32(p, 0x1d8);
     int mode, o2, v;
-    if (g_copRider != 0 && I32(g_copRider, 0x2fc) == p) {
+    if (RrCopRec(p)) {
         if (I32(owner, 0x2f4) == 0) SfxEventQueue(0x13, p + 0x1c, p + 0xec);
         else                        SfxEventQueue(0x13, 0, 0);
     }
@@ -1433,7 +1451,7 @@ void __fastcall rr_RiderCrashTick(int p)
     {
         int call = 0;
         if (mode == -1) call = 1;
-        else if (mode == 1 || (g_copRider != 0 && owner == g_copRider)) {
+        else if (mode == 1 || (RrCopBike(owner))) {
             unsigned char t = (&tbl_riderLink_as_uchar)[(signed char)I8(owner, 0x328)];
             if (t != (unsigned char)I8(g_playerRider, 0x328)) call = (t != 0xff);
         }
@@ -1469,6 +1487,16 @@ static int CopRampDue(void)
 {   int rr_CourseEditRamp(void); int g = rr_CourseEditRamp(); unsigned iv;
     if (g <= 100) return 0;
     iv = 0x1000u * 100u / (unsigned)g; return iv > 0 && (g_raceTime_as_unsigned % iv) == 0; }
+/* a police rider due this tick (once a tick - every rider steps this, and with two police slots a second one must not come up at the same place in the same tick):
+   the original's every 0x1000 frames, the City's ramp, and at levels 4 and 5 on every course (user, 2026-12-19: "in levels 4-5 please increase the cop counts across every
+   course please") also half way between - a police rider out twice as often, the second police rider (rider_slots.c) coming up on its own.  RR_OLDCOPCOUNT=1: not that */
+static int CopDue(void)
+{   static unsigned last = 0xffffffffu; static int old = -1; unsigned t = g_raceTime_as_unsigned; int due;
+    if (old < 0) old = getenv("RR_OLDCOPCOUNT") != NULL;
+    if (t == last) return 0;
+    due = (t & 0xfff) == 0 || CopRampDue() || (!old && rec_playerRecord.g_playerLevel >= 3 && (t & 0xfff) == 0x800);
+    if (due) last = t;
+    return due; }
 /* r = rider, bike = r+0x2fc, anim = the bike's animation player (bike+0x70; current animation = bike byte 0x80). While racing (r+0x324 0 or
    -1, not crashed): a slow rider close to another one (RiderFindChaseTarget) honks (sound 4 for the player) and every 0x1000 frames with no chaser one is spawned behind the player (RoadChainStep / ChaserSpawn).
    Crash state r+0x2f4 == 1: the tumble / slide / get-up sequence ('!' '"' '#' '$' '%' 0x1c..0x20, AnimSlotWithFallback = queue after the current one).
@@ -1506,10 +1534,21 @@ void __fastcall rr_RiderCameraAnimStep(int r)
                 }
             }
         }
-        if (I32(r, 0x324) == 0 && g_copRider == 0 && ((g_raceTime_as_unsigned & 0xfff) == 0 || CopRampDue())) {
-            ChaserSpawn(RoadChainStep(I32(g_playerRider, 0x2c), -0x2700), (int)0xffffd900);
-            if (g_copRider != 0)
-                I32(g_copRider, 0xec) = 0;
+        {   static int born, seen; static unsigned t0;   /* (a second police rider that never came into the game's active stretch - never stepped, never dropped: let it go, so its slot frees) */
+            if (rr_cop2 != born) { born = rr_cop2; seen = 0; t0 = g_raceTime_as_unsigned; }
+            if (rr_cop2 != 0 && U8(rr_cop2, 0x300)) seen = 1;
+            if (rr_cop2 != 0 && !seen && g_raceTime_as_unsigned - t0 > 300) Cop2Drop(); }
+        if (I32(r, 0x324) == 0 && (g_copRider == 0 || (rr_cop2 == 0 && RrCop2Wanted())) && CopDue()) {
+            static int old = -1; int had = g_copRider, back;
+            if (old < 0) old = getenv("RR_OLDCOPCOUNT") != NULL;
+            /* the original's 0x2700 back (39 pieces) is past the game's active stretch around the player: a police rider sent in there at speed leaves it at once and is dropped
+               (rr_RiderContact).  Levels 4 and 5 (the extra police, user 2026-12-19): the first 26 pieces back, the second 18 - in the stretch, at their own places */
+            if (!old && rec_playerRecord.g_playerLevel >= 3) back = had ? -0x1200 : -0x1a00;
+            else back = -0x2700;
+            ChaserSpawn(RoadChainStep(I32(g_playerRider, 0x2c), back), back);
+            {   int v0 = (back == -0x2700) ? 0 : I32(g_playerRider, 0xec);   /* (levels 4 and 5: up to the player's speed, as Game Options > Police sends them in - from a standstill it falls out of the stretch) */
+                if (g_copRider != had && g_copRider != 0) I32(g_copRider, 0xec) = v0;
+                else if (had != 0 && rr_cop2 != 0) I32(rr_cop2, 0xec) = v0; }
         }
     }
 state:

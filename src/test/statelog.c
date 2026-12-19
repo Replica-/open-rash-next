@@ -116,7 +116,7 @@ static void SemLog(int frame)
         if (GetEnvironmentVariableA("RR_SEM_EVERY", e, sizeof e) > 0 && ToInt(e) > 0) g_semEvery = ToInt(e); }
     if (g_semLog == INVALID_HANDLE_VALUE || frame % g_semEvery) return;
     len = wsprintfA(b, "%d seed %08x time %d", frame, (unsigned)_getptd()[5], rec_featureAccum1.g_raceTime);
-    for (i = 0; i < g_riderCount; i++) { const unsigned *r = (const unsigned *)RrRiderAt(i); unsigned h = 2166136261u; int j;   /* (16 slots, more with more opponents: race\rider_slots.c) */
+    for (i = 0; i < RrFieldN(); i++) { const unsigned *r = (const unsigned *)RrRiderAt(i); unsigned h = 2166136261u; int j;   /* (16 slots, more with more opponents: race\rider_slots.c) */
         if (!r) continue;
         for (j = 0; j < 0x32c / 4; j++) h = (h ^ (IsPtr(r[j]) ? 0u : r[j])) * 16777619u;
         len += wsprintfA(b + len, " %08x", h); k++; }

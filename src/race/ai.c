@@ -44,9 +44,10 @@ unsigned __fastcall RRF_AiCatchUpSteer (int self);  __pragma(comment(linker, "/a
 unsigned __fastcall RRF_RiderSteerToRoad (int self);  __pragma(comment(linker, "/alternatename:@RRF_RiderSteerToRoad@4=RiderSteerToRoad"))
 int __cdecl Random_x(void);  __pragma(comment(linker, "/alternatename:_Random_x=Random"))
 
-static int is_chaser(int r)
+#include "rider_slots.h"
+static int is_chaser(int r)   /* (either police rider - rider_slots.c RrCopRec) */
 {
-    return g_copRider != 0 && I32(g_copRider, 0x2fc) == I32(r, 0x2fc);
+    return RrCopRec(I32(r, 0x2fc));
 }
 
 /* how hard the rival 'other' is for rider r: 0 = none, 1 = easy, 2 = even, 3 = hard. Compares r's skill in the rival's attribute
@@ -114,11 +115,11 @@ static int CopEdgePct(int r)
                                                                      should be able to speed up to catch up to their target extremely quickly": up to +AI_COPCATCH5 % from 2 pieces back, all
                                                                      of it at 24; RR_OLDCOPEDGE=1 the 2026-12-16 ramp) */
         else if (pct && gap > 4) pct += ccatch[lv] * (gap >= 64 ? 60 : gap - 4) / 60; }
-    {   static int lg = -1; static unsigned last; unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime);   /* (test switch RR_COPLOG=1: every 3 s the police rider's speed against the player's) */
+    {   static int lg = -1; static unsigned lastk[2]; int ck = r == rr_cop2; unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime);   /* (test switch RR_COPLOG=1: every 3 s each police rider's speed against the player's) */
         if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_COPLOG", e, sizeof e) > 0; }
-        if (lg && t / 90 != last) { char b[128]; static void (__stdcall *dl)(const char *); last = t / 90;
+        if (lg && t / 90 != lastk[ck]) { char b[160]; static void (__stdcall *dl)(const char *); lastk[ck] = t / 90;
             if (!dl) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; }
-            wsprintfA(b, "copedge t=%u lv=%d police speed %d player %d, %d pieces behind, edge %d%%", t, lv + 1, I32(r, 0xec), I32(g_playerRider, 0xec), gap, pct * sc / 100); if (dl) dl(b); } }
+            wsprintfA(b, "copedge t=%u lv=%d police%d speed %d lat %d player %d, %d pieces behind, edge %d%%", t, lv + 1, ck + 1, I32(r, 0xec), I32(I32(r, 0x2fc), 0x50) >> 8, I32(g_playerRider, 0xec), gap, pct * sc / 100); if (dl) dl(b); } }
     return pct * sc / 100;
 }
 int rr_AiEdgePct(int r)
@@ -367,7 +368,7 @@ RR_REPLACE_FAST(AiFindAheadCandidate, rr_AiFindAheadCandidate, 12);
 int __fastcall rr_AiFindAheadCandidate(int obj, char side, int c)
 {
     int *cand = *(int **)(obj + 0x2fc);
-    int same = (g_copRider != 0 && *(int **)(g_copRider + 0x2fc) == cand);
+    int same = (RrCopRec((int)cand));
     do {
         cand = (int *)ObjectNeighbourSearch((int)cand, 8, side, c);
         if (cand == NULL) return 0;
@@ -638,7 +639,7 @@ int __fastcall rr_AiRidersInteract(int a, int b)
                     roll = (int)(r & 0xff);
                     if (thr - (int)(r & 0xff) != 0 && roll <= thr) {
                         char lane;
-                        if (g_copRider == 0 || I32(g_copRider, 0x2fc) != oa) return 1;
+                        if (!RrCopRec(oa)) return 1;
                         if (I32(I32(a, 0x2fc), 0x1d4) != 1) return 0;
                         lane = *(char *)(I32(I32(b, 0x2fc), 0x1d8) + 0x165);
                         if (lane < '\n')
@@ -679,7 +680,7 @@ void __fastcall rr_AiAttackTick(int self)
         unsigned flag;
         int calm = (int)Random() % S8(edi, 0x1d0) != 0; if (AiDriveRider(self)) calm = 0;   /* (the AI drive: always the attack - the roll still made, the game's random sequence kept) */
         { static int all = -1; if (all < 0) { char e[4]; all = GetEnvironmentVariableA("RR_AIATTACK", e, sizeof e) > 0 && e[0] == '1'; } if (all) calm = 0; }   /* (test switch RR_AIATTACK=1: every rider attacks whenever he may - block / parry checks, analysis\shop\guard_race.ps1) */
-        if (calm || (g_copRider != 0 && I32(g_copRider, 0x2fc) == ebx)) {
+        if (calm || (RrCopRec(ebx))) {
             I32(I32(self, 0x2fc), 0x1d4) = I32(I32(self, 0x2fc), 0x1c8);
             flag = ((int)Random() % S8(edi, 0x1d1)) == 0;
         } else {
@@ -906,14 +907,14 @@ void __fastcall rr_AiCatchUpSteer(int p)
     int other, dx, adx, limit, target, cmp;
     int isPlayer;
     if (I32(st, 0x168) == 0) {
-        if (g_copRider != 0 && I32(g_copRider, 0x2fc) == rider) SfxEventQueue(0x13, 0, 0);
+        if (RrCopRec(rider)) SfxEventQueue(0x13, 0, 0);
         rr_AiOvertakeTick(p);
         return;
     }
     other = I32(I32(st, 0x168), 0x2fc);
     dx = I32(other, 0x1c) - I32(p, 0x1c);
     adx = (dx < 0 ? -dx : dx) >> 4;
-    isPlayer = g_copRider != 0 && I32(g_copRider, 0x2fc) == rider;
+    isPlayer = RrCopRec(rider);
     limit = isPlayer ? 500 : 0xa0;
     if (dx > 0 && limit < adx) {
         rr_AiOvertakeTick(p);
@@ -947,7 +948,7 @@ void __fastcall rr_AiCatchUpSteer(int p)
         a = target - I32(p, 0xec);
         if ((a < 0 ? -a : a) < 2000 && I32(p, 0x178) * 4 > cmp && I32(p, 0xec) > 4000) {
             I32(p, 0xec) = I32(st, 0x19c) * 100;
-        } else if (g_copRider != 0 && I32(g_copRider, 0x2fc) == rider && I32(I32(rider, 0x1d8), 0x168) != 0) {
+        } else if (RrCopRec(rider) && I32(I32(rider, 0x1d8), 0x168) != 0) {
             int m = I32(I32(I32(rider, 0x1d8), 0x168), 0x2f4);
             if (m == 1) {
                 I32(st, 0x19c) = 0;
@@ -973,7 +974,7 @@ void __fastcall rr_RiderSteerToRoad(int self)
     int cond;
     if (mode == -1) return;
     { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(self)) return; }   /* (parried: no steering for a moment - arsenal.c) */
-    cond = (mode == 1) || (g_copRider != 0 && self == g_copRider);
+    cond = (mode == 1) || (RrCopBike(self));
     if (cond) {
         unsigned char tab = (&(*(unsigned char *)&rec_sndPlayerEngine.tbl_riderLink))[*(signed char *)(self + 0x328)];
         if (tab != *(unsigned char *)(g_playerRider + 0x328)) {
@@ -1152,7 +1153,7 @@ void __fastcall rr_AiFollowTick(int p)
         AiLookaheadGoal(p);
         t = I32(I32(obj, 0x168), 0x28);
         d = I32(obj, 0x194) - t;
-        if ((d < 0 ? -d : d) >= 0x9000 && (g_copRider == 0 || I32(g_copRider, 0x2fc) != rider)) {
+        if ((d < 0 ? -d : d) >= 0x9000 && (!RrCopRec(rider))) {
             rr_AiOvertakeTick(p);
             return;
         }
@@ -1194,7 +1195,7 @@ void __fastcall rr_AiBehaviourTick(int p)
     }
     if (I32(p, 0x2f4) != 2) return;
 
-    if (I32(st, 0x138 + I8(st, 0x160) * 4) > 0x4b0 && (g_copRider == 0 || I32(g_copRider, 0x2fc) != r)) {
+    if (I32(st, 0x138 + I8(st, 0x160) * 4) > 0x4b0 && (!RrCopRec(r))) {
         {   static int nw = -1; if (nw < 0) { char e[4]; nw = GetEnvironmentVariableA("RR_TESTNOWRECK", e, sizeof e) > 0; }   /* (test switch RR_TESTNOWRECK: up again, meter full) */
             if (nw && g_playerRider == p && I32(p, 0x2f0) == 0) I32(p, 0x2f0) = I32(p, 0x2ec); }
         if (I32(p, 0x2f0) == 0) {

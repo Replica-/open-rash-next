@@ -79,13 +79,13 @@ static void CourseProgress(void)
     p.nRivals = 0;
     p.target = -1; p.targetDone = 0; p.targetName[0] = 0;
     rr_ArsenalHud(&p); p.cop = -1;
-    for (i = 1; i < g_riderCount && p.nRivals < 64; i++) {   /* (every slot, the police last: race\rider_slots.c) */
+    for (i = 1; i < RrFieldN() && p.nRivals < 64; i++) {   /* (every slot, the police last, then the second police rider: race\rider_slots.c) */
         int *o = (int *)RrRiderAt(i), *r, done;
         if (!o) continue;
         r = (int *)o[0x2fc / 4];
         if (!r || r == player) continue;
         if (rr_ArsenalIsTarget((int)o, &done)) { p.target = p.nRivals; p.targetDone = done; lstrcpynA(p.targetName, rr_ArsenalTargetName(), sizeof p.targetName); }
-        if (i == g_riderCount - 1) p.cop = p.nRivals;   /* (the police: the last slot) */
+        if (i >= g_riderCount - 1) { float dn = r[0x1f8 / 4] / 256.0f - p.player, dc = p.cop >= 0 ? p.rival[p.cop] - p.player : 0; if (dn < 0) dn = -dn; if (dc < 0) dc = -dc; if (p.cop < 0 || dn < dc) p.cop = p.nRivals; }   /* (the police: the last slot, the second police rider past it - the nearer one) */
         p.rival[p.nRivals++] = r[0x1f8 / 4] / 256.0f;
     }
     g_gpuProgress(&p);

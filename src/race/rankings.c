@@ -50,7 +50,7 @@ unsigned __fastcall rr_RiderRankLookup(int rider)
     unsigned i;
     int *p;
     if (I32(rider, 0xc4) != 8) return 0xffffffff;
-    if (g_copRider != 0 && I32(g_copRider, 0x2fc) == rider) return 0xde;
+    if (RrCopRec(rider)) return 0xde;
     if (RrRankRiders()[0] == rider) return *(unsigned char *)(I32(I32(g_playerRider, 0x2fc), 0x1e0) + 5);
     i = 1;
     if (1 < g_riderCount - 1) {
@@ -72,7 +72,7 @@ unsigned __fastcall rr_RiderRankSweep(int rider)
     unsigned i;
     int *p;
     if (I32(rider, 0xc4) != 4) return 0xffffffff;
-    if (g_copRider == rider) return 0xde;
+    if (RrCopBike(rider)) return 0xde;
     if (RrRiders()[0] == rider) return *(unsigned char *)(I32(I32(g_playerRider, 0x2fc), 0x1e0) + 5);
     i = 1;
     if (1 < g_riderCount - 1) {
@@ -93,7 +93,7 @@ void __fastcall rr_RankSpriteDraw(int p, int q)
     int saved = I32(p, 0x90);
     int *slot = (int *)(p + 0xa8);
     int h;
-    I32(p, 0x90) = (g_copRider == 0 || I32(g_copRider, 0x2fc) != I32(p, 0x2fc)) ? (*(int *)&rec_riderSpriteObjs.tbl_rankTimesB) : (*(int *)&rec_riderSpriteObjs.g_rankSlotsB3);
+    I32(p, 0x90) = !RrCopRec(I32(p, 0x2fc)) ? (*(int *)&rec_riderSpriteObjs.tbl_rankTimesB) : (*(int *)&rec_riderSpriteObjs.g_rankSlotsB3);
     StripCellPick(p, q);
     I32(p, 0xbc) = 0;
     if (*slot == 0) return;

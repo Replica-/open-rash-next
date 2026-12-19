@@ -7,6 +7,7 @@
  * Test switch RR_RACE_LEN=<hundredths of a mile> from the start of the course (the menus show the course length in tenths of a mile, 85600 units per mile; 3 = 0.03 mile): at the start of a race the segment that contains that distance
  * ahead of the rider gets a finish offset, so the whole race - finish, results and prize screens - can be run in seconds, on every course. */
 #include "../rr.h"
+#include "rider_slots.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
 
@@ -138,7 +139,7 @@ void __fastcall rr_RiderCrossFinish(int rider)
         *(unsigned char *)(*(int *)(rider + 0x1c4) + 0xc0) |= 0x10;
         { char b[120]; wsprintfA(b, "course: rider %08x FINISHED at frame %d (player %08x)%s", (unsigned)rider, frame, g_copRider ? (unsigned)*(int *)(g_copRider + 0x2fc) : 0u,
             g_playerRider && rider == *(int *)(g_playerRider + 0x2fc) ? " - the player's bike" : ""); dbg(b); }
-        if (g_copRider == 0 || *(int *)(g_copRider + 0x2fc) != rider) {
+        if (!RrCopRec(rider)) {
             int off = rec_roadTexStart.g_finishCount * 8;
             *(int *)((char *)&(*(int *)&rec_roadTexStart.tbl_finishOrder) + off) = rider;
             *(int *)((char *)&(*(int *)&rec_roadTexStart.tbl_finishOrder) + off + 4) = frame;

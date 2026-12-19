@@ -109,7 +109,7 @@ static void copy14(int *dst, const int *src)
      Riders            race\rider_slots.c rr_LevelRiders: 14 23 32 40 49
      Aggression        a name for the level, with the computer riders' flat speed edge (race\ai.c rr_LevelEdgePct: +3 .. +15 %); their hits also come quicker and knock
                        the player down more often as the level rises (ai.c: 1 in 6 .. 1 in 2)
-     Police at once    1 - one police rider at a time on every level (race\rider.c rr_ChaserSpawn: none while one is out)
+     Police at once    1, 2 at levels 4 and 5 (race\rider.c rr_ChaserSpawn, race\rider_slots.c RrCop2Wanted; user 2026-12-19)
    Drawn after every picture the track page puts on the background: the page itself (MenuScreenShow) and each track's picture as it takes the focus (ui\window.c) */
 int rr_LevelRiders(int lv); int rr_LevelEdgePct(int lv);
 typedef int (__stdcall *MsGetDCFn)(void *self, HDC *out);
@@ -123,7 +123,7 @@ void rr_LevelModsDraw(void)
     if (!g_surfaceA || ((MsGetDCFn)(*(void ***)g_surfaceA)[0x44 / 4])(g_surfaceA, &dc) != 0 || !dc) return;
     wsprintfA(t[0], "Riders: %d", rr_LevelRiders(lv));
     wsprintfA(t[1], "Aggression: %s (+%d%%)", agg[lv], rr_LevelEdgePct(lv));
-    wsprintfA(t[2], "Police at once: %d", 1);
+    wsprintfA(t[2], "Police at once: %d", lv >= 3 ? 2 : 1);
     if (!s_lmFont) s_lmFont = CreateFontA(-21, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, "Arial");   /* (about the
                                                                      description's size; the shim's sharp text draws it again at the window's scale) */
     SetBkMode(dc, TRANSPARENT); old = SelectObject(dc, s_lmFont); SetTextAlign(dc, TA_RIGHT | TA_TOP);
