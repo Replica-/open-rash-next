@@ -390,7 +390,13 @@ static void W3PieceIdTint(const C3Batch *b, int nb)   /* test switch RR_PIECEID=
     for (t = 0; t < nb; t++) for (i = b[t].first; i < b[t].first + b[t].count && i < g_w3l.nv; i++) { unsigned k = (unsigned)g_w3l.vpiece[i], rt = 0;
         if (g_w3l.frame && (int)k < g_w3l.n) { const C3Frame *F = &g_w3l.frame[k]; rt = ((g_w3l.v[i].x - F->x) * cos(F->heading) - (g_w3l.v[i].z - F->z) * sin(F->heading)) > 0; }   /* (right of the road: + 50 blue) */
         g_w3l.v[i].rgba = (g_w3l.v[i].rgba & 0xff000000u) | (k & 255u) | ((k >> 8) & 255u) << 8 | ((b[t].tex >= C3_BG - 1 ? 200u : 0u) + rt * 50u) << 16; } }
-static int W3LiveCached(void) { return !g_w3l.soft && !g_vwHold && !getenv("RR_W3NOPC"); }
+/* forks on (g_w3l.soft, every course since forks are always on): the pieces kept too, while no split piece is within C3_SEPK + 8 of the stretch (g_w3splitNear, W3Live) -
+   the soft builder differs from the plain one only on split pieces and round a fork / join (C3_NearForkJoin, C3_SEPK); a stretch with a split is built whole
+   (which forgets every kept piece).  Before, forks on = the whole ~200-piece stretch built again every q pieces: 11 ms on a Ryzen 5800X, a hitch every ~second on
+   the Steam Deck (user, 2026-12-19 "frame rate ... tends to dip in some instances").  Test switch RR_W3SOFTNOPC=1: forks on never kept, as before */
+static int g_w3splitNear = 1;
+static int W3LiveCached(void) { static int nopc = -1, softNo; if (nopc < 0) { nopc = getenv("RR_W3NOPC") != NULL; softNo = getenv("RR_W3SOFTNOPC") != NULL; }
+    return (!g_w3l.soft || (!g_w3splitNear && !softNo)) && !g_vwHold && !nopc; }
 static int W3LiveBuild(int lo, int hi, int changed, C3Batch *out, int max)   /* the stretch built into g_w3l and batched (out: its batches); returns how many */
 {   int k, all = changed || !W3LiveCached(), *cnt = NULL, tlo = 0x7fffffff, thi = -1, nt, t, n = 0, total = 0;
     if (W3LiveCached() && g_w3pmN != g_w3c.n) { free(g_w3pm);   /* (made at the first build too - a whole one: W3LiveAhead fills it from then on; made only at the first plain step it was
@@ -451,6 +457,10 @@ static void W3Live(void)
     if (lo < 0) lo = 0;
     if (hi > g_w3c.n - 1) hi = g_w3c.n - 1;
     if (hi <= lo) return;
+    if (g_w3l.soft) { int k0 = lo - (C3_SEPK + 8), k1 = hi + q + C3_SEPK + 8, k;   /* (forks on: a split near the stretch - the pieces are not kept, W3LiveCached) */
+        if (k0 < 0) k0 = 0; if (k1 > g_w3c.n - 1) k1 = g_w3c.n - 1;
+        for (k = k0; k <= k1 && g_w3c.piece[k].layout != 2; k++) {}
+        g_w3splitNear = k <= k1; }
     if (g_w3l.soft) for (i = lo; i <= hi; i++) {   /* (beyond the game's ring: as the file has it) */
         RoadPiece *p = &g_w3l.piece[i]; const RoadPiece *f = &g_w3c.piece[i];
         g_w3ring[i] = 1;

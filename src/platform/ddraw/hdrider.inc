@@ -18,14 +18,17 @@
 #define HR_SPR 326
 #define HR_PARTS 6
 #define HR_MIDS 2048
-#define HR_TEX 384                  /* textures (one per picture and colours; ~0.7 MB each with its mip levels), reused after 120 scenes unused */
+#define HR_TEX 4096                 /* textures (one per picture and colours; ~0.7 MB each with its mip levels), reused after 120 scenes unused (the player's:
+                                       HrKeep) - room for the player's whole set with every weapon (HrPreload, ~2500) and the field's */
+#define HR_PROBE 64                 /* (slots looked at from a key's own) */
+static int g_hrNWork;               /* worker threads (HrWorker): the CPU's threads less one, 2 .. 6 - HrPreload's pictures at ~12 ms each */
 #define HR_LOADED 96                /* pictures held decoded, ~0.6 MB each (a 32-bit process: the least recently used is dropped, read again when needed) */
 #define HR_RIDERS 128
 #define HR_FOOTREF (-26.9)          /* (HrQuad: the upright pose's tyre this many road units from the road line W3OrigAt gives) */
-typedef struct HrPic { int w, h, ox, oy; DWORD *px; BYTE *lab; int bad; unsigned used; int foot; float wpa[8]; } HrPic;   /* (wpa: where the stop sign hangs on the back - weapons.inc WpBackDraw / WpBackSign) */   /* (foot: 1 + the lowest opaque row of px under its middle - the tyre; 0 not known) */   /* w, h, ox, oy in sprite pixels; px / lab: 4w x 4h */
+typedef struct HrPic { int w, h, ox, oy; DWORD *px; BYTE *lab; int bad; unsigned used; int foot; float wpa[8]; int busy; } HrPic;   /* (wpa: where the stop sign hangs on the back - weapons.inc WpBackDraw / WpBackSign) */   /* (foot: 1 + the lowest opaque row of px under its middle - the tyre; 0 not known) */   /* w, h, ox, oy in sprite pixels; px / lab: 4w x 4h */
 static int RcPartPick(int part, unsigned *rgb);   /* ridercol.inc */
 typedef struct HrMid { short a, b, n; HrPic pic[3]; } HrMid;
-typedef struct HrTex { GpuTex t; DWORD key; } HrTex;
+typedef struct HrTex { GpuTex t; DWORD key; unsigned keep; } HrTex;   /* (keep: 1 + the race (g_w3texGen) it is the player's in - HrKeep) */
 typedef struct HrRider { unsigned id; int cur, prev; unsigned start, seen; } HrRider;
 static char g_hrDir[MAX_PATH]; static int g_hrState;   /* 0 = not looked yet, 1 = installed, -1 = not */
 static HrPic g_hrSpr[HR_SPR]; static float g_hrYref[HR_PARTS];
@@ -64,6 +67,7 @@ static int HrOn(void) { return g_w3On && HrWanted(); }
    the game's frame; the game's thread only uploads the finished levels (HrTex).  Jobs: a lock-free ring (state 0 free, 1 queued, 2 working, 3 done,
    4 failed), written by the game's thread before it is queued, by the worker before it is done.  The decoded pictures and their LRU are the worker's only */
 static HrPic *g_hrLoaded[HR_LOADED]; static int g_hrNLoaded; static unsigned g_hrClock;
+static CRITICAL_SECTION g_hrCs;   /* (HR_WORKERS workers: the decoded pictures, their LRU and busy counts - HrLoad - under it; a job claimed with InterlockedCompareExchange) */
 /* (worker, HrLoad) each picture's tyre row - the lowest opaque row under its middle (HrQuad sets the pose on the road by it): worked out here, where the
    picture's pixels are the worker's own; HrQuad read them on the game's thread while the worker could free them (its LRU, HrLoad) - a rare crash, read
    past a freed px (test_3d highway_win, 2026-12-06) */
@@ -84,7 +88,8 @@ static int HrLoad(HrPic *p, const char *pic, const char *lab)   /* (worker) 1 = 
 {   char a[MAX_PATH + 32], b[MAX_PATH + 32]; DWORD *l; int i, n;
     if (p->px) { p->used = ++g_hrClock; return 1; }
     if (p->bad || p->w <= 0 || p->h <= 0) return 0;
-    if (g_hrNLoaded == HR_LOADED) { int o = 0; for (i = 1; i < HR_LOADED; i++) if (g_hrLoaded[i]->used < g_hrLoaded[o]->used) o = i;
+    if (g_hrNLoaded == HR_LOADED) { int o = -1; for (i = 0; i < HR_LOADED; i++) if (!g_hrLoaded[i]->busy && (o < 0 || g_hrLoaded[i]->used < g_hrLoaded[o]->used)) o = i;   /* (busy: another worker paints it) */
+        if (o < 0) return 0;
         free(g_hrLoaded[o]->px); free(g_hrLoaded[o]->lab); g_hrLoaded[o]->px = NULL; g_hrLoaded[o]->lab = NULL; g_hrLoaded[o] = g_hrLoaded[--g_hrNLoaded]; }
     _snprintf(a, sizeof a - 1, "%s\\%s.png", g_hrDir, pic); a[sizeof a - 1] = 0; _snprintf(b, sizeof b - 1, "%s\\%s.png", g_hrDir, lab); b[sizeof b - 1] = 0;
     if (!(p->px = HdLoad(a, p->w, p->h))) { p->bad = 1; return 0; }
@@ -140,12 +145,94 @@ static DWORD *HrPaint(const HrPic *p, const unsigned *c)
         o[y * W + x] = (s & 0xff000000u) | ((DWORD)(r / n + 0.5f) << 16) | ((DWORD)(g / n + 0.5f) << 8) | (DWORD)(b / n + 0.5f); }
     return o; }
 
-#define HR_JOBS 96
+#define HR_JOBS 128
 #define HR_LV (RRG_MAXMIP + 4)
-typedef struct HrJob { volatile LONG state; int prio, spr, wpn, w, h; HrPic *p; DWORD key; unsigned c[HR_PARTS]; char pic[24], lab[24];
+typedef struct HrJob { volatile LONG state; int prio, spr, wpn, w, h; HrPic *p; DWORD key; unsigned c[HR_PARTS]; char pic[24], lab[24], cname[48];
     DWORD *lv[HR_LV]; int lw[HR_LV], lh[HR_LV], nl; float ms; unsigned asked; } HrJob;
 static HrJob g_hrJob[HR_JOBS]; static HANDLE g_hrWake;
 static void HrJobFree(HrJob *j) { int l; for (l = 0; l < j->nl; l++) free(j->lv[l]); j->nl = 0; }
+/* the disk cache of the player's pictures (user, 2026-12-19: "Can you do a cache too because poses dont change between races"): each picture HrPreload
+   asks for, as painted (its full-size level - the smaller ones are halved again), in <cache>\<colours>\<name>.hrc - <cache> = cache\hdrider in the game's
+   folder (test switch RR_HRCACHE_DIR=<dir>; RR_HRCACHE=0: none), <colours> = HrKey of the player's colours (the newest 2 sets kept: HrCacheInit; ~0.5 GB each).  File: 6
+   DWORDs (HRC_MAGIC, the stamp, the key, w, h, n) then n DWORDs, runs: c > 0 = c pixels as they are, c < 0 = the next pixel -c times.  The stamp is this
+   rrddraw.dll's and hdrider.txt's size and time: a new build or new pictures = painted again.  Written in place, its magic last (a .tmp renamed
+   failed here, access denied - something held the new file open); two games writing one file write the same bytes */
+#define HRC_MAGIC 0x31435248u   /* "HRC1" */
+static char g_hrCacheRoot[MAX_PATH], g_hrCacheDir[MAX_PATH]; static DWORD g_hrStamp; static volatile LONG g_hrCacheHits, g_hrCacheWrites, g_hrCacheKb;
+static DWORD *HrCacheRead(const char *name, DWORD key, int w, int h)   /* (worker) the picture, or NULL */
+{   char path[2 * MAX_PATH]; FILE *f; DWORD hd[6], *buf, *px, v; int N = w * h, n, i = 0, o = 0, c;
+    if (!g_hrCacheDir[0] || w <= 0 || h <= 0) return NULL;
+    _snprintf(path, sizeof path - 1, "%s\\%s", g_hrCacheDir, name); path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "rb"))) return NULL;
+    if (fread(hd, 4, 6, f) != 6 || hd[0] != HRC_MAGIC || hd[1] != g_hrStamp || hd[2] != key || hd[3] != (DWORD)w || hd[4] != (DWORD)h || hd[5] > (DWORD)(2 * N + 16)) { fclose(f); return NULL; }
+    n = (int)hd[5]; buf = (DWORD *)malloc((size_t)(n > 0 ? n : 1) * 4); px = (DWORD *)malloc((size_t)N * 4);
+    if (!buf || !px || (int)fread(buf, 4, n, f) != n) { fclose(f); free(buf); free(px); return NULL; }
+    fclose(f);
+    while (i < n && o < N) { c = (int)buf[i++];
+        if (c > 0) { if (i + c > n || o + c > N) break; memcpy(px + o, buf + i, (size_t)c * 4); i += c; o += c; }
+        else if (c < 0) { c = -c; if (i >= n || o + c > N) break; v = buf[i++]; while (c--) px[o++] = v; }
+        else break; }
+    free(buf);
+    if (o != N) { free(px); return NULL; }
+    InterlockedIncrement(&g_hrCacheHits); return px; }
+static void HrCacheWrite(const char *name, DWORD key, const DWORD *px, int w, int h)   /* (worker) */
+{   char path[2 * MAX_PATH]; FILE *f; DWORD hd[6], *out; int N = w * h, i = 0, n = 0, ok;
+    if (!g_hrCacheDir[0] || N <= 0 || !(out = (DWORD *)malloc((size_t)(2 * N + 16) * 4))) return;
+    while (i < N) { int r = 1;
+        while (i + r < N && px[i + r] == px[i]) r++;
+        if (r >= 3) { out[n++] = (DWORD)(-r); out[n++] = px[i]; i += r; }
+        else { int st = i, l = 0; while (i < N && !(i + 2 < N && px[i] == px[i + 1] && px[i] == px[i + 2])) { i++; l++; }
+            out[n++] = (DWORD)l; memcpy(out + n, px + st, (size_t)l * 4); n += l; } }
+    _snprintf(path, sizeof path - 1, "%s\\%s", g_hrCacheDir, name); path[sizeof path - 1] = 0;
+    hd[0] = 0; hd[1] = g_hrStamp; hd[2] = key; hd[3] = (DWORD)w; hd[4] = (DWORD)h; hd[5] = (DWORD)n;   /* (the magic written last: a file cut short is never read) */
+    if ((f = fopen(path, "wb")) != NULL) { DWORD mg = HRC_MAGIC; ok = fwrite(hd, 4, 6, f) == 6 && (int)fwrite(out, 4, n, f) == n && fflush(f) == 0 && fseek(f, 0, SEEK_SET) == 0 && fwrite(&mg, 4, 1, f) == 1;
+        ok = (fclose(f) == 0) && ok;
+        if (ok) { InterlockedIncrement(&g_hrCacheWrites); InterlockedExchangeAdd(&g_hrCacheKb, (n * 4 + 24) / 1024); }
+        else { static volatile LONG told; if (!InterlockedExchange(&told, 1)) LOG("hdrider: cache: cannot write %s", path); DeleteFileA(path); } }
+    free(out); }
+static DWORD HrFileStamp(const char *path)
+{   WIN32_FILE_ATTRIBUTE_DATA a; if (!GetFileAttributesExA(path, GetFileExInfoStandard, &a)) return 0x9e3779b9u;
+    return (a.nFileSizeLow * 2654435761u) ^ a.ftLastWriteTime.dwLowDateTime ^ (a.ftLastWriteTime.dwHighDateTime * 40503u); }
+static int HrCacheRow(int set)   /* the player's colour row as the last race saw it (HrPlayerColour - a scheme of his own uses it): <cache>\player_row.txt; set >= 0: saved */
+{   char path[MAX_PATH + 32]; FILE *f; int r = 0; if (!g_hrCacheRoot[0]) return set >= 0 ? set : 0;
+    _snprintf(path, sizeof path - 1, "%s\\player_row.txt", g_hrCacheRoot); path[sizeof path - 1] = 0;
+    if (set >= 0) { if ((f = fopen(path, "w")) != NULL) { fprintf(f, "%d\n", set); fclose(f); } return set; }
+    if ((f = fopen(path, "r")) != NULL) { if (fscanf(f, "%d", &r) != 1 || r < 0 || r > 14) r = 0; fclose(f); }
+    return r; }
+static void HrCacheRootInit(void)
+{   static int done; const char *e; if (done) return; done = 1;
+    if ((e = getenv("RR_HRCACHE")) != NULL && *e == '0') return;
+    if ((e = getenv("RR_HRCACHE_DIR")) != NULL && *e) lstrcpynA(g_hrCacheRoot, e, MAX_PATH - 16);
+    else { CreateDirectoryA("cache", NULL); strcpy(g_hrCacheRoot, "cache\\hdrider"); }
+    CreateDirectoryA(g_hrCacheRoot, NULL);
+    if (GetFileAttributesA(g_hrCacheRoot) == INVALID_FILE_ATTRIBUTES) { g_hrCacheRoot[0] = 0; return; }
+    {   char dll[MAX_PATH], txt[MAX_PATH + 16]; HMODULE me = NULL;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)HrCacheRootInit, &me);
+        GetModuleFileNameA(me, dll, sizeof dll); _snprintf(txt, sizeof txt - 1, "%s\\hdrider.txt", g_hrDir); txt[sizeof txt - 1] = 0;
+        g_hrStamp = 1u ^ HrFileStamp(dll) ^ (HrFileStamp(txt) * 31u); } }
+static void HrCacheDrop(const char *set)   /* <cache>\<set>: its files this cache wrote, and the folder */
+{   char dir[MAX_PATH + 64], path[MAX_PATH + 80], fp[2 * MAX_PATH + 64]; WIN32_FIND_DATAA fd; HANDLE h;
+    if (!g_hrCacheRoot[0] || strlen(set) != 8) return;
+    _snprintf(dir, sizeof dir - 1, "%s\\%s", g_hrCacheRoot, set); dir[sizeof dir - 1] = 0; _snprintf(path, sizeof path - 1, "%s\\*", dir); path[sizeof path - 1] = 0;
+    if ((h = FindFirstFileA(path, &fd)) != INVALID_HANDLE_VALUE) { do if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { const char *x = strrchr(fd.cFileName, '.');
+            if ((x && (!_stricmp(x, ".hrc") || !_stricmp(x, ".tmp"))) || !_stricmp(fd.cFileName, "used")) { _snprintf(fp, sizeof fp - 1, "%s\\%s", dir, fd.cFileName); fp[sizeof fp - 1] = 0; DeleteFileA(fp); } }
+        while (FindNextFileA(h, &fd)); FindClose(h); }
+    RemoveDirectoryA(dir); LOG("hdrider: cache: removed the colour set %s", set); }
+static void HrCacheInit(DWORD colours)   /* (game thread, before the workers are given the set) the folder of these colours; the older sets past the newest 2 removed */
+{   char path[MAX_PATH + 64]; WIN32_FIND_DATAA fd; HANDLE h; struct { char n[64]; FILETIME t; } d[32]; int nd = 0, i, k; FILE *f;
+    g_hrCacheDir[0] = 0; HrCacheRootInit(); if (!g_hrCacheRoot[0]) return;
+    _snprintf(g_hrCacheDir, MAX_PATH - 1, "%s\\%08lx", g_hrCacheRoot, (unsigned long)colours); g_hrCacheDir[MAX_PATH - 1] = 0;
+    CreateDirectoryA(g_hrCacheDir, NULL);
+    _snprintf(path, sizeof path - 1, "%s\\used", g_hrCacheDir); path[sizeof path - 1] = 0; if ((f = fopen(path, "w")) != NULL) { fprintf(f, "%08lx\n", (unsigned long)g_hrStamp); fclose(f); }   /* (the folder's time: used now) */
+    _snprintf(path, sizeof path - 1, "%s\\*", g_hrCacheRoot); path[sizeof path - 1] = 0;
+    if ((h = FindFirstFileA(path, &fd)) != INVALID_HANDLE_VALUE) { do if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && strlen(fd.cFileName) == 8 && nd < 32) {
+            WIN32_FILE_ATTRIBUTE_DATA u; char up[MAX_PATH + 80]; lstrcpynA(d[nd].n, fd.cFileName, sizeof d[nd].n); d[nd].t = fd.ftLastWriteTime;
+            _snprintf(up, sizeof up - 1, "%s\\%s\\used", g_hrCacheRoot, fd.cFileName); up[sizeof up - 1] = 0; if (GetFileAttributesExA(up, GetFileExInfoStandard, &u)) d[nd].t = u.ftLastWriteTime;   /* (when it was last used) */
+            nd++; } while (FindNextFileA(h, &fd)); FindClose(h); }
+    for (; nd > 2; nd--) {   /* the oldest set (~0.5 GB each): only this one and the one before kept */
+        for (k = 0, i = 1; i < nd; i++) if (CompareFileTime(&d[i].t, &d[k].t) < 0) k = i;
+        if (_stricmp(g_hrCacheDir + strlen(g_hrCacheRoot) + 1, d[k].n)) HrCacheDrop(d[k].n);
+        d[k] = d[nd - 1]; } }
 static DWORD WINAPI HrWorker(void *arg)
 {   (void)arg;
     for (;;) { HrJob *j = NULL; int i, best = -1; LARGE_INTEGER t0, t1, fq; DWORD *px; int w, h;
@@ -153,10 +240,17 @@ static DWORD WINAPI HrWorker(void *arg)
         if (!j) { WaitForSingleObject(g_hrWake, 50); continue; }
         if (InterlockedCompareExchange(&j->state, 2, 1) != 1) continue;
         QueryPerformanceCounter(&t0);
-        if (!HrLoad(j->p, j->pic, j->lab) || !(px = HrPaint(j->p, j->c))) { InterlockedExchange(&j->state, 4); continue; }
         w = 4 * j->p->w; h = 4 * j->p->h;
+        px = j->cname[0] ? HrCacheRead(j->cname, j->key, w, h) : NULL;   /* (the disk cache: painted before) */
+        if (!px) {
+        {   int ok; EnterCriticalSection(&g_hrCs); if ((ok = HrLoad(j->p, j->pic, j->lab)) != 0) j->p->busy++; LeaveCriticalSection(&g_hrCs);
+            if (!ok) { InterlockedExchange(&j->state, 4); continue; } }
+        px = HrPaint(j->p, j->c);
+        if (!px) { EnterCriticalSection(&g_hrCs); j->p->busy--; LeaveCriticalSection(&g_hrCs); InterlockedExchange(&j->state, 4); continue; }
         if (j->wpn & 0xffff) WpClubSwap(px, w, h, j->spr, j->wpn & 0xffff);   /* (the player's weapon on the club, as GpuTexFor does on the tile) */
         if (j->wpn >> 16) WpBackDraw(px, j->p->lab, w, h, j->wpn >> 16, j->p->wpa);   /* (the weapon on the back: weapons.inc) */
+        EnterCriticalSection(&g_hrCs); j->p->busy--; LeaveCriticalSection(&g_hrCs);   /* (its pixels no longer read) */
+        if (j->cname[0]) HrCacheWrite(j->cname, j->key, px, w, h); }
         for (j->nl = 0; j->nl < HR_LV; ) { DWORD *nx; int nw, nh; j->lv[j->nl] = px; j->lw[j->nl] = w; j->lh[j->nl] = h; j->nl++;
             if (w == 1 && h == 1) break; if (!(nx = GpuHalve(px, w, h, &nw, &nh))) break; px = nx; w = nw; h = nh; }
         QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq); j->ms = (float)((t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart);
@@ -164,13 +258,14 @@ static DWORD WINAPI HrWorker(void *arg)
 static int g_hrUploads;   /* this scene's uploads (~1 ms each): prefetched pictures only while there were fewer than 2 */
 static unsigned g_hrUpScene;
 /* the texture of picture p in colours c (key): made by now, or asked of the worker (prio 1: shown now, 0: prefetch) - NULL until it is ready */
+static const char *g_hrAskName;   /* (HrPreload, game thread: the disk cache name of the picture it asks for) */
 static GpuTex *HrTexGet(HrPic *p, const char *pic, const char *lab, int spr, DWORD key, const unsigned *c, int wpn, int prio)
 {   unsigned k = key % HR_TEX, i; HrTex *e, *fr = NULL; HrJob *j, *jf = NULL; int l;
     if (p->bad || p->w <= 0) return NULL;
-    for (i = 0; i < 32; i++) { e = &g_hrTex[(k + i) % HR_TEX];
+    for (i = 0; i < HR_PROBE; i++) { e = &g_hrTex[(k + i) % HR_TEX];
         if (!e->t.nl) { if (!fr) fr = e; break; }
         if (e->key == key && e->t.rspr == spr && e->t.w == p->w && e->t.h == p->h) { e->t.used = g_gpuFrame; return &e->t; }
-        if (!fr && g_gpuFrame - e->t.used > 120) fr = e; }
+        if (!fr && g_gpuFrame - e->t.used > 120 && e->keep != (unsigned)g_w3texGen + 1) fr = e; }
     if (g_hrUpScene != g_gpuFrame) { g_hrUpScene = g_gpuFrame; g_hrUploads = 0; }
     {   int nfree = 0;
         for (i = 0; i < HR_JOBS; i++) { LONG s; j = &g_hrJob[i]; s = j->state;   /* (one read: the worker can take a queued job between two - it was freed while being made,
@@ -183,9 +278,13 @@ static GpuTex *HrTexGet(HrPic *p, const char *pic, const char *lab, int spr, DWO
             if (!j->state) { nfree++; if (!jf) jf = j; } }
         if (i == HR_JOBS && (!jf || (!prio && nfree <= HR_JOBS / 4))) return NULL; }   /* (prefetches leave a quarter of the ring to the pictures shown now) */
     if (i == HR_JOBS) {   /* not asked yet */
-        if (!g_hrWake) { g_hrWake = CreateEventA(NULL, FALSE, FALSE, NULL); CloseHandle(CreateThread(NULL, 0, HrWorker, NULL, 0, NULL)); }
+        if (!g_hrWake) { int t; SYSTEM_INFO si; GetSystemInfo(&si); g_hrNWork = (int)si.dwNumberOfProcessors - 1; if (g_hrNWork < 2) g_hrNWork = 2; if (g_hrNWork > 6) g_hrNWork = 6;
+            InitializeCriticalSection(&g_hrCs); g_hrWake = CreateEventA(NULL, FALSE, FALSE, NULL); for (t = 0; t < g_hrNWork; t++) { HANDLE th = CreateThread(NULL, 0, HrWorker, NULL, 0, NULL);
+                if (th) { SetThreadPriority(th, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(th); } } }   /* (below the game's thread - its own, and other games' in tests: a race's first frames
+                                                                    starved by 5 x 6 painting threads took > 600 ms, the test's "race over" - the old "brown screen at the start") */
         if (wpn > 0) WpList();   /* (the weapon pictures: read here, the worker only looks at them) */
-        jf->p = p; jf->spr = spr; jf->wpn = wpn; jf->key = key; jf->prio = prio; memcpy(jf->c, c, sizeof jf->c); strcpy(jf->pic, pic); strcpy(jf->lab, lab); jf->nl = 0; jf->asked = g_gpuFrame;
+        jf->p = p; jf->spr = spr; jf->wpn = wpn; jf->key = key; jf->prio = prio; memcpy(jf->c, c, sizeof jf->c); strcpy(jf->pic, pic); strcpy(jf->lab, lab);
+        if (g_hrAskName && g_hrCacheDir[0]) lstrcpynA(jf->cname, g_hrAskName, sizeof jf->cname); else jf->cname[0] = 0;   /* (HrPreload's: cached on disk) */ jf->nl = 0; jf->asked = g_gpuFrame;
         InterlockedExchange(&jf->state, 1); SetEvent(g_hrWake); return NULL; }
     j->asked = g_gpuFrame;
     if (j->state == 1 || j->state == 2) { if (prio > j->prio) j->prio = prio; return NULL; }
@@ -202,8 +301,13 @@ static GpuTex *HrTexGet(HrPic *p, const char *pic, const char *lab, int spr, DWO
         (u1.QuadPart - u0.QuadPart) * 1000.0 / fq.QuadPart, prio ? "" : " (prefetch)"); }
     HrJobFree(j); InterlockedExchange(&j->state, 0);
     return fr->t.nl ? &fr->t : NULL; }
+/* the player's picture kept (user, 2026-12-19, the Steam Deck: "tends to dip in some instances"): a texture unused for 120 scenes went to any rider's picture, the
+   player's rarer poses (crashes, hard leans) with it - shown again, made again while the game waited (HrQuad: 10 .. 94 ms, ~100 times a City race on a Ryzen 5800X).
+   Now the player's are kept for the whole race (HrPreload makes them all at its start) */
+static void HrKeep(GpuTex *t)
+{   HrTex *e = (HrTex *)t; if (e >= g_hrTex && e < g_hrTex + HR_TEX) e->keep = (unsigned)g_w3texGen + 1; }
 static GpuTex *HrTexPeek(HrPic *p, int spr, DWORD key)   /* picture p's texture in key if it is made and uploaded (nothing asked) */
-{   unsigned k = key % HR_TEX, i; for (i = 0; i < 32; i++) { HrTex *e = &g_hrTex[(k + i) % HR_TEX]; if (!e->t.nl) break;
+{   unsigned k = key % HR_TEX, i; for (i = 0; i < HR_PROBE; i++) { HrTex *e = &g_hrTex[(k + i) % HR_TEX]; if (!e->t.nl) break;
         if (e->key == key && e->t.rspr == spr && e->t.w == p->w && e->t.h == p->h) { e->t.used = g_gpuFrame; return &e->t; } }
     return NULL; }
 static GpuTex *HrSpriteTex(int spr, DWORD key, const unsigned *c, int wpn, int prio)
@@ -253,6 +357,79 @@ static void HrPrefetch(int cur, const unsigned *c, int bk)   /* (bk: the weapon 
         for (k = 0; k < m->n; k++) HrMidTex(m, k, HrKey(c, 1000 + i * 4 + k, bk), c, 0, bk);
         HrSpriteTex(m->b, HrKey(c, m->b, bb), c, bb, 0); } }
 
+/* the player's whole set made while the race loads (user, 2026-12-19: "Prefetch everything during loading you should easily have enough ram and gpu ram for
+   steamdeck", "Try not to throw away any pose ... everything should be pre fetched and done during loading"): every pose and in-between picture in the player's
+   colours, and with every weapon he can show this race - each club picture on the swings (owned, the shop's / Video Options' choice, and the Billy Club / Bike
+   Chain he can steal: race\arsenal.c rr_ArsenalSteal), each weapon on the back on the riding poses and their in-betweens both ways round (mirrored: HrQuad) -
+   ~2500 pictures, ~1.9 GB of textures.  Painted by the g_hrNWork workers (or read from the disk cache: HrCacheRead) and uploaded here while the game waits,
+   kept for the race (HrKeep).  Called when the game gives the player's colour row (ridercol.inc RR_RiderRow, race\rider.c RaceSpawnRiders - after the course's load:
+   the loading screen's last stage "Rider pictures"); again at the race's first picture of the player if his colours there are not the ones made.  The time is the race clock's pause
+   (g_pausedQpc).  Test switches RR_HRNOPRELOAD=1: off; RR_HRPRELOADMS=<ms>: the longest wait (default 120000) */
+static int g_hrGameRow = -1;   /* the player's colour row as the game gave it at this race's start (ridercol.inc RR_RiderRow, race\rider.c RaceSpawnRiders) */
+static int g_hrPreGen = -1; static DWORD g_hrPreCol; static int g_hrPreFresh;   /* (fresh: that set was all painted now, none read from the disk) */
+typedef struct HrPre { short spr, mid; int wpn; DWORD key; } HrPre;
+static int HrPlayerWeapons(int *pic, int *back)   /* the club pictures (pic[0] = 0, the plain set) and the weapons on the back the player can show this race; returns how many pics (back: -1 ended) */
+{   int cand[RRA_N + 4], nc = 0, np = 1, nb = 0, i, k; pic[0] = 0;
+    WpList(); WpBackLoad();
+    if (WpBigGame()) { for (i = 1; i < RRA_N; i++) if (RraOwns(&g_ars->s, i)) cand[nc++] = i; }
+    cand[nc++] = 1; cand[nc++] = 4;   /* (the rivals' club and chain: stolen in Big Game, carried in a plain race) */
+    for (k = 0; k < nc; k++) { int w = cand[k], pc, dup = 0;
+        if (w <= 0 || w >= RRA_N) continue;
+        for (i = 0; i < nb; i++) dup |= back[i] == w;
+        if (!dup && g_wpBack[w].px) back[nb++] = w;
+        pc = WpBigGame() ? (g_rraWeapons[w].cls == 1 ? g_rraWeapons[w].pic : 0) : 0;
+        if (pc > 0 && (WpIsNun(pc) || WpIsSign(pc))) pc |= (WP_NPH + 1) << 8;   /* (as WpPlayerPic) */
+        for (dup = 0, i = 0; i < np; i++) dup |= pic[i] == pc;
+        if (!dup && pc > 0) pic[np++] = pc; }
+    {   int pc = WpPicture(), dup = 0; if (pc > 0 && (WpIsNun(pc) || WpIsSign(pc))) pc |= (WP_NPH + 1) << 8;   /* (the one he has now, a plain race's Video Options choice too) */
+        for (i = 0; i < np; i++) dup |= pic[i] == pc; if (!dup && pc > 0) pic[np++] = pc; }
+    back[nb] = -1; return np; }
+static void HrPreload(const unsigned *c, int screen)
+{   HrPre *L; char *done; int n = 0, cap, i, k, left, made = 0, lim, pic[RRA_N + 4], back[RRA_N + 4], np, nb, b, mr; LARGE_INTEGER q0, q1, fq; MSG msg; const char *e; char nm[48];
+    g_hrPreGen = g_w3texGen; g_hrPreCol = HrKey(c, 0, 0);
+    if (getenv("RR_HRNOPRELOAD") || !HrWanted()) return;
+    lim = (e = getenv("RR_HRPRELOADMS")) != NULL ? atoi(e) : 120000;
+    np = HrPlayerWeapons(pic, back); for (nb = 0; back[nb] >= 0; nb++) {}
+    cap = (HR_SPR + 4 * g_hrNMid) * (np + 2 * nb + 1);
+    if (!(L = (HrPre *)malloc(sizeof(HrPre) * cap)) || !(done = (char *)calloc(cap, 1))) { free(L); return; }
+    for (i = 0; i < HR_SPR; i++) if (g_hrSpr[i].w > 0 && !g_hrSpr[i].bad) {
+        if (WpClubSprite(i)) { for (k = 0; k < np; k++) { L[n].spr = (short)i; L[n].mid = -1; L[n].wpn = pic[k]; L[n].key = HrKey(c, i, pic[k]); n++; } }
+        else { L[n].spr = (short)i; L[n].mid = -1; L[n].wpn = 0; L[n].key = HrKey(c, i, 0); n++;
+            if (WpRidingPose(i) && !WpChainPose(i)) for (b = 0; b < nb; b++) for (mr = 0; mr < 2; mr++) { int w = (back[b] | (mr ? 0x80 : 0)) << 16;
+                L[n].spr = (short)i; L[n].mid = -1; L[n].wpn = w; L[n].key = HrKey(c, i, w); n++; } } }
+    for (i = 0; i < g_hrNMid; i++) for (k = 0; k < g_hrMid[i].n; k++) if (g_hrMid[i].pic[k].w > 0 && !g_hrMid[i].pic[k].bad) { int bb = g_hrMid[i].b;
+        L[n].spr = (short)i; L[n].mid = (short)k; L[n].wpn = 0; L[n].key = HrKey(c, 1000 + i * 4 + k, 0); n++;
+        if (WpRidingPose(bb) && !WpClubSprite(bb) && !WpChainPose(bb)) for (b = 0; b < nb; b++) for (mr = 0; mr < 2; mr++) { int w = (back[b] | (mr ? 0x80 : 0)) << 16;
+            L[n].spr = (short)i; L[n].mid = (short)k; L[n].wpn = w; L[n].key = HrKey(c, 1000 + i * 4 + k, w); n++; } }
+    HrCacheInit(g_hrPreCol); g_hrCacheHits = g_hrCacheWrites = g_hrCacheKb = 0;
+    QueryPerformanceCounter(&q0); QueryPerformanceFrequency(&fq);
+    if (screen) LsStep(970, "Rider pictures");
+    for (left = n;;) { int got = 0; double ms;
+        for (i = 0; i < n; i++) if (!done[i]) { GpuTex *t; const HrPre *x = &L[i];
+            if (x->mid < 0) _snprintf(nm, sizeof nm - 1, "s%03d_%08lx.hrc", x->spr, (unsigned long)x->key); else _snprintf(nm, sizeof nm - 1, "m%03d_%d_%08lx.hrc", x->spr, x->mid, (unsigned long)x->key);
+            nm[sizeof nm - 1] = 0; g_hrAskName = nm;
+            t = x->mid < 0 ? HrSpriteTex(x->spr, x->key, c, x->wpn, 1) : HrMidTex(&g_hrMid[x->spr], x->mid, x->key, c, 1, x->wpn);
+            g_hrAskName = NULL;
+            if (t) { HrKeep(t); done[i] = 1; left--; made++; got = 1; }
+            else if (x->mid < 0 ? g_hrSpr[x->spr].bad : g_hrMid[x->spr].pic[x->mid].bad) { done[i] = 1; left--; } }
+        QueryPerformanceCounter(&q1); ms = (q1.QuadPart - q0.QuadPart) * 1000.0 / fq.QuadPart;
+        if (!left || ms > lim) break;
+        if (screen) LsStep(970 + 29 * (n - left) / (n > 0 ? n : 1), NULL);   /* (the loading screen's bar: 97 .. 99 %) */
+        PeekMessageA(&msg, NULL, 0, 0, PM_NOREMOVE);   /* (the window answers: no "not responding") */
+        if (!got) Sleep(1); }
+    QueryPerformanceCounter(&q1); if (!screen) g_pausedQpc += q1.QuadPart - q0.QuadPart;
+    LOG("hdrider: preloaded %d of %d player pictures (%d club pictures, %d weapons on the back) in %.0f ms, %d workers; disk cache %s: %ld read, %ld written (%ld MB)",
+        made, n, np - 1, nb, (q1.QuadPart - q0.QuadPart) * 1000.0 / fq.QuadPart, g_hrNWork, g_hrCacheDir[0] ? g_hrCacheDir : "off", (long)g_hrCacheHits, (long)g_hrCacheWrites, (long)(g_hrCacheKb / 1024));
+    g_hrPreFresh = g_hrCacheDir[0] && !g_hrCacheHits && g_hrCacheWrites > 0;
+    free(L); free(done); }
+static void HrLoadPreload(void)   /* ridercol.inc RR_RiderRow: the race set up (its course loaded, the riders being placed - the player's colour row known) - his
+                                      pictures next, behind the loading screen */
+{   unsigned c[HR_PARTS]; int p, row;
+    if (!HrWanted() || getenv("RR_HRNOPRELOAD")) return;
+    HrCacheRootInit(); row = g_hrGameRow >= 0 ? g_hrGameRow : HrCacheRow(-1); HrCacheRow(row);
+    memset(c, 0, sizeof c); for (p = 1; p < HR_PARTS; p++) c[p] = HrPlayerColour(row, p);
+    HrPreload(c, 1); }
+
 static volatile LONG g_hrAloneShot;   /* (test switch RR_SHOT_BIKEALONE: the player's bike seen lying - rrddraw.c saves the frame) */
 /* RR_GpuQuad: a rider tile in an HD Rider race - drawn here (1), else the normal way (0) */
 static int HrQuad(const RrGpuQuad *q)
@@ -274,6 +451,11 @@ static int HrQuad(const RrGpuQuad *q)
     if (wpn < 0) wpn = 0;
     wpn |= bk;
     HrColours(q, c); r = HrRiderOf(q, &ch);
+    if (q->objKind == RRO_PLAYER && (g_hrPreGen != g_w3texGen || g_hrPreCol != HrKey(c, 0, 0))) { int t, l;
+        for (t = 0; t < HR_TEX; t++) if (g_hrTex[t].keep == (unsigned)g_w3texGen + 1) {   /* (the set made at the load in other colours: freed - the textures and their slots) */
+            for (l = 0; l < g_hrTex[t].t.nl; l++) if (g_hrTex[t].t.lv[l]) SDL_DestroyTexture(g_hrTex[t].t.lv[l]); memset(&g_hrTex[t], 0, sizeof g_hrTex[t]); }
+        HrCacheRootInit(); if (g_hrPreFresh && g_hrPreGen == g_w3texGen) { char set[16]; _snprintf(set, sizeof set - 1, "%08lx", (unsigned long)g_hrPreCol); set[sizeof set - 1] = 0; HrCacheDrop(set); }   /* (the load's guess, just written: no use) */ HrCacheRow(q->riderRow >= 0 ? q->riderRow : 0); HrPreload(c, 0); }   /* (not made at the load,
+                                                                    or in other colours - his row: remembered for the next load) */
     j = (int)(g_gpuFrame - r->start);
     if (!(wpn & 0xffff) && r->prev != r->cur && (m = HrMidFor(r->prev, r->cur)) != NULL && j < m->n) {   /* an in-between (not ready: B itself) */
         tx = HrMidTex(m, j, HrKey(c, 1000 + (int)(m - g_hrMid) * 4 + j, bk), c, 1, bk); p = &m->pic[j]; }
@@ -283,11 +465,13 @@ static int HrQuad(const RrGpuQuad *q)
                                                                               original's colours, not the player's: a pink and yellow rider for the first 2..3 frames of every new
                                                                               lean and of a crash (user, 2026-12-03 "check if it looks a bit floaty", each frame checked) */
         DWORD t0 = GetTickCount(); DWORD key = HrKey(c, q->riderSprite, wpn);
-        while (!tx && GetTickCount() - t0 < 80) { Sleep(1); tx = HrSpriteTex(q->riderSprite, key, c, wpn, 1); if (g_hrSpr[q->riderSprite].bad) break; } }
+        while (!tx && GetTickCount() - t0 < 80) { Sleep(1); tx = HrSpriteTex(q->riderSprite, key, c, wpn, 1); if (g_hrSpr[q->riderSprite].bad) break; }
+        if (g_pfOn > 0) LOG("hdrider: waited %lu ms for the player's pose %d (%s)", (unsigned long)(GetTickCount() - t0), q->riderSprite, tx ? "made" : "not ready"); }   /* (RR_PROFILE / RR_FRAMELOG: frame pacing) */
     if (ch || (g_gpuFrame & 15) == 0) HrPrefetch(q->riderSprite, c, bk);
     if (!tx && bk && (tx = HrTexPeek(&g_hrSpr[q->riderSprite], q->riderSprite, HrKey(c, q->riderSprite, wpn & 0xffff))) != NULL) p = &g_hrSpr[q->riderSprite];   /* (a weapon just
                                                                               taken or lost: the pose without it while the new one is made) */
     if (!tx) return 0;   /* (not ready yet: the game's tile this frame) */
+    if (q->objKind == RRO_PLAYER) HrKeep(tx);
     q2 = *q;
     if (p->ox || p->oy || p->w != q->w || p->h != q->h) {   /* an in-between on its canvas: the quad extended over it (bilinear in the tile's texel coordinates) */
         float uL = q->u[0], uR = q->u[0], vT = q->v[0], vB = q->v[0], du, dv;

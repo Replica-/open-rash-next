@@ -86,6 +86,7 @@ static DWORD g_rcTrue[256], g_rcOrig[256]; static int g_rcTrueOk;   /* g_rcOrig:
 __declspec(dllexport) int __stdcall RR_RiderRow(int row, unsigned char *out)
 {   if (!g_rcLoaded) RcLoad();
     g_rcTrueOk = 0;
+    if (row >= 0 && row < 15 && g_w3On) { g_hrGameRow = row; HrLoadPreload(); }   /* (a race: the player's HD Rider pictures, every one, made now - hdrider.inc) */
     if (!g_rcTab || row < 0 || row >= 15) return 0;
     if (RcAnyCustom()) { int i; RcAssets(); for (i = 0; i < 256; i++) g_rcOrig[i] = g_rcPal[g_rcTab[row * 256 + i]]; }
     if (row != g_rcRow && g_vidPersist) { g_rcRow = row; RcSave(); }
