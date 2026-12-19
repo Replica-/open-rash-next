@@ -1759,8 +1759,10 @@ __declspec(dllexport) int __stdcall RR_OtherHalfShown(int rel)
 /* an object's polygons (RrGpuQuad.objDepth): every vertex from the game's projection at the object's depth (lateral U, height H over the road there)
    to the same point of the true-3D course, so riders and cars stand on the 3D road, hidden by a crest or a building like the world */
 static double g_w3plQ = -1, g_w3plU; static unsigned long g_w3plFr;   /* (where the player's bike was drawn: its piece and lateral, and the frame - the hitboxes' bike column, W3ObstShow) */
+static int g_w3mapOther;   /* (W3MapObj: the object it placed is on the other fork road than the camera's) */
 static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, float *ox, float *oy, double *dist)
 {   double cx, ry, sc, q = vp + s->objDepth - 1.0, dmin = 1e30, U[4], H[4], lift = 0; int k; unsigned of = s->oflags;   /* (of: its road - kept on its fork road below) */
+    g_w3mapOther = 0;
     if (!W3OrigAt(s->objDepth, &cx, &ry, &sc)) return 0;
     for (k = 0; k < 4; k++) { U[k] = (s->x[k] - cx) / sc; H[k] = (ry - s->y[k]) / sc; }
     if ((s->kind == RRO_CAR || s->kind == RRO_RIDER || s->kind == RRO_COP) && s->id) {   /* an object kept on its fork road while the 3D course is still split there: the game's split
@@ -1807,8 +1809,12 @@ static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, flo
            on B even the camera's own road's objects: user, 2026-11-23 "the bikes ... some major artificial magnet pulling them too far right";
            cars on the other road stood on the grass beside this one - user, 2026-11-23 "cars materialising ... from the right to the left") - its shape kept */
         int kp = (int)floor(q), ob = (of & RRQ_ONB) != 0, kf = 0; double mu = 0, g;
+        g_w3mapOther = ob != (g_w3camB != 0);
         {   static int lc = -1, nlc; if (lc < 0) lc = getenv("RR_W3LOGCAR") ? atoi(getenv("RR_W3LOGCAR")) : 0;   /* (test switch RR_W3LOGCAR=<piece>: split-road objects mapped within 40 pieces on) */
-            if (lc && kp >= lc && kp < lc + 40 && nlc < 400 && s->kind == RRO_CAR) { nlc++; LOG("w3car q %.2f kind %d onB %d edfork %d lat %.0f vp %.2f camB %d | A x %.0f z %.0f B x %.0f z %.0f", q, s->kind, ob, W3EdFork(kp), s->lat, vp, g_w3camB,
+            if (lc && kp >= lc && kp < lc + 40 && nlc < 400 && s->kind == RRO_CAR) { float pa[3] = { 0 }, pb[3] = { 0 }; nlc++;
+                if (g_w3c.frameB && W3EdFork(kp)) { C3_PointF(&g_w3c, g_w3c.frame, q, s->lat, 0, pa); C3_PointF(&g_w3c, g_w3c.frameB, q, s->lat, 0, pb); }   /* (where it is on A's / B's frame, and the eye) */
+                LOG("w3car q %.2f kind %d onB %d edfork %d lat %.0f vp %.2f camB %d '%.8s' | onA %.0f %.0f onB %.0f %.0f eye %.0f %.0f | A x %.0f z %.0f B x %.0f z %.0f", q, s->kind, ob, W3EdFork(kp), s->lat, vp, g_w3camB, s->name,
+                    pa[0], pa[2], pb[0], pb[2], g_w3view[0], g_w3view[1],
                 g_w3c.frame[kp].x, g_w3c.frame[kp].z, g_w3c.frameB ? g_w3c.frameB[kp].x : 0.0, g_w3c.frameB ? g_w3c.frameB[kp].z : 0.0); } }
         if (kp >= 0 && kp < g_w3c.n - 1 && W3EdFork(kp) && g_w3c.frameB && !g_vwHold && g_w3l.piece && kp >= g_w3lo && kp < g_w3hi && kp < g_w3l.n
             && C3_HideHalf(&g_w3l, kp, ob) && !(ob && g_w3c.bdead && g_w3c.bdead[kp])) {   /* (its road left out of the live stretch - far from the camera's, course3d.h
@@ -2691,6 +2697,12 @@ static void W3Place(int w, int h, const float *m, double vp)
             double t = (s->objDepth - 3.0) / 3.0;
             if (t < 0) t = 0; if (t > 1) t = 1;
             if (W3CamFollow()) t = 1;   /* (Camera = Follow bike: the game's own place is for its camera, square to the road - true 3D everywhere) */
+            {   static int old = -1; if (old < 0) old = getenv("RR_OLDOTHERNEAR") != NULL;   /* an object on the other fork road than the camera's: the game's own place is on the
+                    CAMERA's road (its lateral on the camera's frame - the other road's lane 125 = this road's left paving), so near the camera it slid off its own road, a block away
+                    behind the buildings, onto this one's paving and was drawn in front of the shop fronts (user notes 2026-12-19 City 2998 "i saw this car on fork A but then all of
+                    a sudden appeared in Fork B in the wall", 3204 / 3246 cars and bikes "popped in from the left", 3240 a bike riding on B's pavement): true 3D at every depth.
+                    RR_OLDOTHERNEAR=1 as before */
+                if (!old && g_w3mapOther) t = 1; }
             for (k = 0; k < 4; k++) { px[k] = (float)(px[k] + (mx[k] - px[k]) * t); py[k] = (float)(py[k] + (my[k] - py[k]) * t); }
             d = md - 150;   /* the foot stands on the road: just in front of it */
             capped = t < 1;   /* placed in true 3D: its foot is on the 3D road already, and behind a crest the road at its screen row is the crest, which must hide it */

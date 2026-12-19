@@ -184,6 +184,11 @@ Each row: what it looks like / what caused it before / where to look.
     3001 (RR_W3LOGCAR A x 995327 z 297899, B x 992667 z 296573). Also seen: A's objects first queued ~30 pieces ahead
     while on B (the game's object range, RR_OtherHalfShown) - notes 3204 / 3246 "popped in from the left".
     Not yet worked out whether A's road / buildings between are drawn wrong or the cars' place / depth is.
+    FIXED 2026-12-19 (later): the cars' place. Near the camera (objDepth 3 .. 6) W3Place blends from the game's own
+    projected place to the true-3D one, and the game's place is on the CAMERA's road - the other road's lane 125 is this
+    road's left paving, a block away from where the car really is. An object on the other fork road than the camera's
+    (W3MapObj sets g_w3mapOther) is now placed in true 3D at every depth. RR_OLDOTHERNEAR=1 as before. Seen: level 5 B,
+    seed 7, piece 3204 - the old build draws A's car at the far left edge, the new one does not.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

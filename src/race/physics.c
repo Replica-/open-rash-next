@@ -1075,7 +1075,7 @@ void __fastcall rr_RiderOffRoad(int r)
                 if (onB ? obstB(pos, I32(r, 0x28) >> 8, 1) : obst(pos, I32(r, 0x28) >> 8)) { int dmg = rr_ObstacleDamage(rd);
                     if (slot < 0) { for (i = 0; i < 16; i++) if (!who[i]) { slot = i; break; } if (slot < 0) slot = (int)(((unsigned)rd >> 4) & 15); who[slot] = rd; }
                     past[slot] = pos;
-                    { char m[256]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "obstacle: AI rider %x knocked off at piece %d lat %d (road %d..%d, kind %d) damage %d (x7/4) at speed %d, %d of %d left", rd, pos >> 8, I32(r, 0x28) >> 8, I32(sec, 0xe0), I32(sec, 0xe4), *(char *)(sec + 0x3c), dmg, I32(rd, 0xec), I32(rd, 0x2f0), I32(rd, 0x2ec));
+                    { char m[256]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "obstacle: %s %x knocked off at piece %d lat %d (road %d..%d, kind %d) damage %d (x7/4) at speed %d, %d of %d left", RrCopBike(rd) ? "police rider" : "AI rider", rd, pos >> 8, I32(r, 0x28) >> 8, I32(sec, 0xe0), I32(sec, 0xe4), *(char *)(sec + 0x3c), dmg, I32(rd, 0xec), I32(rd, 0x2f0), I32(rd, 0x2ec));
                       dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
                     RiderCollide(rd, 0x2000000, dmg < 1 ? 1 : dmg, 2); } } }
     }

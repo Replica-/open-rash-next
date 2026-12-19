@@ -3149,7 +3149,17 @@ static int C3_FacTower(const RxAssets *ra, int fac)   /* 1 = a skyscraper's fron
 #define C3_CITYTOW0 4508   /* (the City's level 5 - level 4's finish .. level 5's: skyscrapers only, C3_FacadeVary - user, 2026-12-02 "In L5 there should be skyscrapers as buildings
                               instead of just buildings") */
 #define C3_CITYSKY1 5417   /* (... to level 5's) */
+static double g_c3ShopH;   /* (C3_SHOPH below: a shop floor's height) */
+static double C3_ShopHInit(void) { g_c3ShopH = getenv("RR_OLDSHOPH") ? 520.0 : 760.0; return g_c3ShopH; }
+#define C3_SHOPMIN 1.35   /* (the City set: a building at least this many shop floors tall - a low one had no shop floor of its own, the whole picture of 8 storeys squeezed into
+                              its height: storeys and shop front half a man's height, user notes 2026-12-19 City 48 "some of the buildings ground level look too small";
+                              RR_OLDSHOPH=1 as before) */
+static void C3_FacadeVary0(const RxAssets *ra, int k, int h, int side, int *fac, double *fh);
 static void C3_FacadeVary(const RxAssets *ra, int k, int h, int side, int *fac, double *fh)
+{   C3_FacadeVary0(ra, k, h, side, fac, fh);
+    if (ra->ngen > 0 && *fac >= 0 && ra->tex[ra->gen0].shopV > 0 && *fh > 0 && !getenv("RR_OLDSHOPH")) {
+        double mn = C3_SHOPMIN * (g_c3ShopH > 0 ? g_c3ShopH : C3_ShopHInit()); if (*fh < mn) *fh = mn; } }
+static void C3_FacadeVary0(const RxAssets *ra, int k, int h, int side, int *fac, double *fh)
 {   unsigned u = (unsigned)((k + side * 3) / 8) * 2654435761u ^ (unsigned)(side * 40503 + h * 977 + 12345);
     if (ra->ngen <= 0 || *fac < 0) return;
     if (ra->tex[ra->gen0].shopV > 0) {   /* the City set */
@@ -3691,8 +3701,10 @@ static double C3_FacadeLike(C3Course *c, RxAssets *ra, int k, int h, int side, i
    where the piece before / after has no facade or another height (rows of buildings end at cross streets).  It runs from piece position pa to pb
    (k .. k + 1, shorter beside a cross street: C3_Corner); corner[end] = an end wall there whatever the neighbour */
 #define C3_BLDG 1500.0
-#define C3_SHOPH 520.0   /* a shop floor's height, the same on every building (a lane ~250 wide; the door ~0.45 of it under the sign band - user, 2026-11-29: "the doors should be
-                            same height so people could potentially enter them"; it was 400, or the picture's own shop line's height from 320 up) */
+#define C3_SHOPH (g_c3ShopH > 0 ? g_c3ShopH : C3_ShopHInit())   /* a shop floor's height, the same on every building (a lane ~250 wide; the door ~0.45 of it under the sign band - user, 2026-11-29: "the doors should be
+                            same height so people could potentially enter them"; it was 400, or the picture's own shop line's height from 320 up; then 520 - a pedestrian by the
+                            shop front reached the top of the shop windows, user notes 2026-12-19 City 48 "some of the buildings ground level look too small ... make sure they are
+                            people height": 760, the upper storeys at the same scale. Test switch RR_OLDSHOPH=1: 520; g_c3ShopH / C3_ShopHInit above C3_FacadeVary) */
 /* a canvas awning over a shop front of the City set (user, 2026-11-29: "can you do actual awnings please on different variety buildigns?"): on about 2 buildings in 5 that have no
    awning painted on (FAC00 / 06 / 26 / 28 / 30 have), striped, the whole building long; sloping out from under the sign band over the footpath, a valance at its front, closed ends */
 static unsigned C3_Dim(unsigned rgba, double f)   /* rgba's colour times f */
@@ -3747,7 +3759,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
         hv = (unsigned)(g_c3BackRow ? g_c3BackStart + 99991 : C3_BldgStart(k, h, side)) * 2654435761u ^ (unsigned)(side * 40503 + h * 977 + 4242); hv ^= hv >> 15; hv *= 2246822519u; hv ^= hv >> 13;
         ft = pal[(hv >> 3) % 6] | 0xfe000000u; ft &= 0xfeffffffu;
         fe = 0xfe000000u | (((ft & 0xff) * 200 / 255) | (((ft >> 8) & 0xff) * 200 / 255) << 8 | (((ft >> 16) & 0xff) * 200 / 255) << 16); }   /* (the shop line's height: one for all - C3_SHOPH) */
-    if (sl > fh * 0.6) sl = 0;   /* (a low building: as the picture is) */
+    if (sl > fh * 0.6 && (getenv("RR_OLDSHOPH") || sl > fh * 0.8)) sl = 0;   /* (a low building: as the picture is - the City set's are C3_SHOPMIN shop floors tall at least, C3_FacadeVary) */
     {   float a[3], b[3], cc[3], d[3], uv[8];
         uv[0] = uk0; uv[1] = 1; uv[2] = uk0; uv[3] = 0; uv[4] = uk1; uv[5] = 0; uv[6] = uk1; uv[7] = 1;   /* a / b = foot / top at pa, cc / d = top / foot at pb */
         if (sl > 0) {   /* facade: its shop floor (the picture below its shop line) a man's size whatever the building's height, the floors above it fitted to the rest (user, 2026-11-29:
@@ -3768,9 +3780,18 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
                         C3_Point(c, pa, x0, t0 + y, a); C3_Point(c, pa, x0, t0 + y + bnd * f, b); C3_Point(c, pb, x1, t1 + y + bnd * f, cc); C3_Point(c, pb, x1, t1 + y, d);
                         C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft); }
                     uv[1] = (float)r0; uv[3] = 0; uv[5] = 0; uv[7] = (float)r0; }
+                else if (A < U * v * 0.85 && !getenv("RR_OLDSHOPH")) {   /* a low building (the picture's upper floors at the shop floor's scale taller than it): the storeys right
+                    above the shop at that scale, its top (cornice, storyV) on them - not all of the picture's storeys squeezed into the height, each half a man's height (user notes
+                    2026-12-19 City 48 "the height is too short for the ground level") */
+                    double cp = r0 > 0.02 && r0 < v - 0.05 && cap < A * 0.5 ? cap : 0, lo = A - cp;
+                    uv[1] = v; uv[3] = (float)(v - lo / U); uv[5] = uv[3]; uv[7] = v;
+                    C3_Point(c, pa, x0, t0 + y, a); C3_Point(c, pa, x0, t0 + y + lo, b); C3_Point(c, pb, x1, t1 + y + lo, cc); C3_Point(c, pb, x1, t1 + y, d);
+                    C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft); y += lo;
+                    uv[1] = (float)r0; uv[3] = 0; uv[5] = 0; uv[7] = (float)r0; }
                 else { uv[1] = v; uv[3] = 0; uv[5] = 0; uv[7] = v; }
+                if (fh - y > 0.5) {
                 C3_Point(c, pa, x0, t0 + y, a); C3_Point(c, pa, x0, t0 + fh, b); C3_Point(c, pb, x1, t1 + fh, cc); C3_Point(c, pb, x1, t1 + y, d);
-                C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft); }
+                C3_QuadTint(c, a, b, cc, d, 0xffffffffu, fac, uv, ft); } }
             uv[1] = 1; uv[3] = 0; uv[5] = 0; uv[7] = 1;
             if (fac >= ra->gen0 && fac < ra->gen0 + ra->ngen && !g_c3BackRow) C3_Awning(c, k, h, side, pa, pb, x0, x1, t0, t1, sl, fac - ra->gen0); }
         else {
