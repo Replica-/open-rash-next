@@ -4410,6 +4410,48 @@ static double C3_OffFace(C3Course *c, int k, int h, double gx, double *gh)   /* 
 #define C3_WIRESEG 6
 #define C3_WIRESAG 70.0
 static int C3_IsPole(const RxAssets *ra, int t) { return t >= 0 && t < ra->ntex && !_strnicmp(ra->tex[t].name, "TELE", 4); }
+/* a street tree's (or bush's) kerb pit solid over the whole pit, not the trunk only (user note 2026-12-19 City 767 "can you increase the hitbox width on the bush please they
+   seem to be too slim" - the picture's foot made a street tree a ~6-unit post, bushes nothing); RR_OLDPITHIT=1 as before */
+static void C3_PitSolid(C3Course *c, double pp, double gx, double half)
+{   static int old = -1; if (old < 0) old = getenv("RR_OLDPITHIT") != NULL;
+    if (old) return;
+    g_c3Pic.on = 0; C3_Obst(c, pp, gx, half + C3_RIM); }
+/* the original's pedestrian-crossing signs (XWALK*) one in C3_XWALKGAP pieces: The City has runs of them a dozen pieces apart (3422, 3434, 3441, 3473, 3500, 3516) - user note
+   2026-12-19 City 3434 "can you reduce the amount of pawn signs in this area please": one is left out when the course data has another on any of the pieces before it (either
+   road, from the data alone - the live stretch builds pieces in any order).  RR_OLDXWALK=1 all as before */
+#define C3_XWALKGAP 40
+static int C3_IsXwalk(const RxAssets *ra, int t) { return t >= 0 && t < ra->ntex && !_strnicmp(ra->tex[t].name, "XWALK", 5); }
+static int C3_XwalkDrop(const C3Course *c, const RxAssets *ra, int k, int t)
+{   static int old = -1; int j, h, i, ax, ay;
+    if (old < 0) old = getenv("RR_OLDXWALK") != NULL;
+    if (old || !C3_IsXwalk(ra, t)) return 0;
+    for (j = k - 1; j >= 0 && j >= k - C3_XWALKGAP; j--) for (h = 0; h < (c->piece[j].layout == 2 ? 2 : 1); h++) { const RoadSection *s = h ? &c->piece[j].halfB : &c->piece[j].halfA;
+        for (i = 0; i < s->spriteN && i < 2; i++) if (C3_IsXwalk(ra, RX_NarrTex((RxAssets *)ra, j, h, s->sprite[i].code, 4, 1, &ax, &ay))) return 1;
+        if (s->rowN && (s->rowCode & 0x3f) != 0x3f && C3_IsXwalk(ra, RX_NarrTex((RxAssets *)ra, j, h, s->rowCode, 0, 0, &ax, &ay))) return 1; }
+    return 0; }
+/* a tree's picture (TREE*, BUSH*, BSH*, TRE*, TR<digit>*) whose foot stands in a City section's lanes: an error of the course data - the City keeps its standing pictures where the
+   original put them (C3_OutOfRoad: not the City), and a tree with no kerb pit (a cross street's piece, a lane widened over the old kerb) stood in the road (user notes 2026-12-19
+   City 4407 "why is there a tree in middle of the road", 4551 "can you check for all trees on the road and put them as errors"): to a pit at the nearer kerb (C3_TreeX), else (a cross street, no footpath) not drawn; logged "world3d: tree on the road" (the Course Editor's Errors box lists each:
+   courseedit.c "tree on the road").  RR_OLDTREEONROAD=1 drawn as before */
+static int C3_TreeName(const char *n) { return !_strnicmp(n, "TRE", 3) || !_strnicmp(n, "BUSH", 4) || !_strnicmp(n, "BSH", 3) || ((n[0] == 'T' || n[0] == 't') && (n[1] == 'R' || n[1] == 'r') && n[2] >= '0' && n[2] <= '9'); }
+static int C3_TreeInLanes(const RoadSection *s, const RxAssets *ra, int t, double x)   /* (x: the section's own frame) */
+{   static int old = -1; double l0, l1;
+    if (old < 0) old = getenv("RR_OLDTREEONROAD") != NULL;
+    if (old || g_c3GroundTrack != 1 || t < 0 || t >= ra->ntex || !C3_TreeName(ra->tex[t].name)) return 0;
+    l0 = s->laneEdgeL > s->edgeL ? s->laneEdgeL : s->edgeL; l1 = s->laneEdgeR < s->edgeR ? s->laneEdgeR : s->edgeR;   /* (the kerbs as C3_PitAtCurb has them: past them, a pit) */
+    return l1 > l0 && x > l0 - 5 && x < l1 + 5; }
+static double C3_TreeX(const RoadSection *s, const RxAssets *ra, int t, double x)   /* where its kerb pit is looked for: in the lanes, just past the nearer kerb */
+{   double l0, l1;
+    if (!C3_TreeInLanes(s, ra, t, x)) return x;
+    l0 = s->laneEdgeL > s->edgeL ? s->laneEdgeL : s->edgeL; l1 = s->laneEdgeR < s->edgeR ? s->laneEdgeR : s->edgeR;
+    return x - l0 < l1 - x ? l0 - 10 : l1 + 10; }
+static int C3_PitAtCurb(const RoadSection *s, const RxAssets *ra, double x, double *px, double *half, double *gy, double *curb);
+static int C3_TreeOnRoad(const RoadSection *s, const RxAssets *ra, int t, int k, int h, double x)   /* 1 = left out: in the lanes with no kerb pit to go to */
+{   double px, hp, gy, cx; int pit;
+    if (!C3_TreeInLanes(s, ra, t, x)) return 0;
+    pit = C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, C3_TreeX(s, ra, t, x), &px, &hp, &gy, &cx);
+    {   static int n; if (n++ < 200) LOG("world3d: tree on the road %s piece %d%c x %.0f (lanes %d..%d) - %s", ra->tex[t].name, k, h ? 'B' : 'A', x, s->laneEdgeL, s->laneEdgeR, pit ? "to the kerb" : "left out"); }
+    return !pit; }
 static void C3_SolidSprite(C3Course *c, double pp, double gx, int t, float unit, const RxAssets *ra)   /* a course sprite you could ride into, solid (user 2026-12-16 "the palm trees and rocks
                                                                             arent treated as obstacles?"): a tree's picture (TREE*, palms among them) its trunk, a rock's (ROCK*) most of its width; bushes
                                                                             not; RR_OLDSPRITESOLID=1 as before */
@@ -4517,16 +4559,16 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
 #define C3_BEACHTREE(gx, t) ((C3_IsTree(ra, t) || !strncmp(ra->tex[t].name, "TRE", 3) || (ra->tex[t].name[0] == 'T' && ra->tex[t].name[1] == 'R' && ra->tex[t].name[2] >= '0' && ra->tex[t].name[2] <= '9')) && (s->kind == SEC_WALL_SPLIT || (bt[0] && (gx) < s->edgeL + o) || (bt[1] && (gx) > s->edgeR + o)))   /* (and no tree in a tunnel - Pacific Highway's made longer, 2026-12-06) */
 #define C3_INBLDG(gx) ((fb[0] && (gx) < fx[0]) || (fb[1] && (gx) > fx[1]) || (hw[0] && (gx) < s->edgeL + o) || (hw[1] && (gx) > s->edgeR + o) || (fi == 1 && (gx) > fm) || (fi == 0 && (gx) < fm))
     for (i = 0; i < s->spriteN && i < 2; i++)   /* the section's own sprites (rr_MixChannelRefresh, kind 1): texel = 8 / 4 units */
-        if ((t = RX_NarrTex(ra, k, h, s->sprite[i].code, 4, 1, &ax, &ay)) >= 0 && !C3_INBLDG(C3_SpriteX(s, s->sprite[i].x) + o) && !C3_BEACHTREE(C3_SpriteX(s, s->sprite[i].x) + o, t) && !C3_StaleForkSign(c, ra, k, t))
+        if ((t = RX_NarrTex(ra, k, h, s->sprite[i].code, 4, 1, &ax, &ay)) >= 0 && !C3_INBLDG(C3_SpriteX(s, s->sprite[i].x) + o) && !C3_BEACHTREE(C3_SpriteX(s, s->sprite[i].x) + o, t) && !C3_StaleForkSign(c, ra, k, t) && !C3_TreeOnRoad(s, ra, t, k, h, C3_SpriteX(s, s->sprite[i].x)) && !C3_XwalkDrop(c, ra, k, t))
             { double gx = C3_SpriteX(s, s->sprite[i].x) + o, gh, px, hp; int mv = C3_PoleOffBeach(c, ra, k, h, s, o, t, &gx);   /* (a power pole off a beach) */
               gx = C3_OffRoad(s, o, gx, &ra->tex[t], ax, ay, 2.0f, (s->sprite[i].flags & 1) ^ mv);   /* (a big one off the road's edge) */
               if (!C3_PatchKind(ra, t)) gx = C3_OutOfRoad(c, k, h, s, o, gx, &ra->tex[t], ax, ay, 2.0f, (s->sprite[i].flags & 1) ^ mv);   /* (one on the road: off it) */
               gh = C3_GroundAt(c, k, h, gx); gx = C3_OffFace(c, k, h, gx, &gh); if (!mv && gh < s->sprite[i].h && !C3_HighTree(ra, t, gh, s->sprite[i].h)) gh = s->sprite[i].h;
               { const char *e = getenv("RR_SPRLOG"); if (e && t < ra->ntex && (*e == '*' || !_strnicmp(ra->tex[t].name, e, strlen(e)))) LOG("world3d: sprite %s piece %d%c x %d code %02x", ra->tex[t].name, k, h ? 'B' : 'A', s->sprite[i].x, s->sprite[i].code); }   /* (test switch RR_SPRLOG=<name prefix>) */
-              double cx; int pit = C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, s->sprite[i].x, &px, &hp, &gh, &cx); if (pit) { gx = px + o; C3_TreePit(c, k + 0.5, gx, hp, gh); C3_Leaves(c, k + 0.5, gx, hp, gh, cx + o, C3_LeafColour(ra, t)); }
+              double cx; int pit = C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, C3_TreeX(s, ra, t, s->sprite[i].x), &px, &hp, &gh, &cx); if (pit) { gx = px + o; C3_TreePit(c, k + 0.5, gx, hp, gh); C3_Leaves(c, k + 0.5, gx, hp, gh, cx + o, C3_LeafColour(ra, t)); }
               if (!pit && !C3_IsTree(ra, t) && !C3_PatchKind(ra, t)) gx = C3_OffFacade(c, k, h, s, o, ra, t, ax, 2.0f, gx, &gh, s->sprite[i].h);   /* (off the building front) */
               if (C3_PatchKind(ra, t)) C3_Patch(c, k + 0.5, gx, gh, t, ax, 2.0f, C3_PatchKind(ra, t), ra);   /* (a road patch: flat) */
-              else { C3_BillboardEx(c, k + 0.5, gx, gh, t, ax, ay, 2.0f, (s->sprite[i].flags & 1) ^ mv, ra, pit); C3_SolidSprite(c, k + 0.5, gx, t, 2.0f, ra); if (C3_IsPole(ra, t) && o == 0) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, (s->sprite[i].flags & 1) ^ mv, 2.0f, ra); } }   /* (in a pit: cut at
+              else { C3_BillboardEx(c, k + 0.5, gx, gh, t, ax, ay, 2.0f, (s->sprite[i].flags & 1) ^ mv, ra, pit); C3_SolidSprite(c, k + 0.5, gx, t, 2.0f, ra); if (pit) C3_PitSolid(c, k + 0.5, gx, hp); if (C3_IsPole(ra, t) && o == 0) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, (s->sprite[i].flags & 1) ^ mv, 2.0f, ra); } }   /* (in a pit: cut at
                                                                      its ground line; a power pole: wired to the one before - C3_PoleWires) */
     { const char *e = getenv("RR_SPRLOG"); int tr; if (e && s->rowN && (s->rowCode & 0x3f) != 0x3f && (tr = RX_NarrTex(ra, k, h, s->rowCode, 0, 0, &ax, &ay)) >= 0 && (*e == '*' || !_strnicmp(ra->tex[tr].name, e, strlen(e))))
         LOG("world3d: row %s piece %d%c n %d code %02x", ra->tex[tr].name, k, h ? 'B' : 'A', s->rowN, s->rowCode); }   /* (test switch RR_SPRLOG) */
@@ -4535,16 +4577,16 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
             !(C3_IsCross(c, k, h) && (strstr(ra->tex[t].name, "LMP") || strstr(ra->tex[t].name, "LAMP"))))   /* no lamp posts standing in a cross street (City piece 84: PRKGLMP2) */
         for (i = 0; i < s->rowN && i < 8; i++)
             { double gx = C3_SpriteX(s, s->rowX[i]) + o, gh, g0 = s->rowH[i] > 0x3e6 ? 0 : s->rowH[i], px, hp; int mv = C3_PoleOffBeach(c, ra, k, h, s, o, t, &gx);   /* (a power pole off a beach) */
-              if (C3_StaleForkSign(c, ra, k, t)) continue;
+              if (C3_StaleForkSign(c, ra, k, t) || C3_TreeOnRoad(s, ra, t, k, h, C3_SpriteX(s, s->rowX[i])) || C3_XwalkDrop(c, ra, k, t)) continue;
               gx = C3_OffRoad(s, o, gx, &ra->tex[t], ax, ay, s->rowScale * 0.25f, (s->rowFlags & 1) ^ mv);   /* (a big one off the road's edge) */
               if (!C3_PatchKind(ra, t)) gx = C3_OutOfRoad(c, k, h, s, o, gx, &ra->tex[t], ax, ay, s->rowScale * 0.25f, (s->rowFlags & 1) ^ mv);   /* (one on the road: off it) */
               gh = C3_GroundAt(c, k, h, gx); gx = C3_OffFace(c, k, h, gx, &gh); if (!mv && gh < g0 && !C3_HighTree(ra, t, gh, g0)) gh = g0;
               double pp = k + 0.5, cx; int pit = 0;
               if (C3_INBLDG(gx) || C3_BEACHTREE(gx, t)) continue;
-              if (C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, s->rowX[i], &px, &hp, &gh, &cx)) { pit = 1; gx = px + o; pp = k + 0.5 + (i % 3 - 1) * 0.3; C3_TreePit(c, pp, gx, hp, gh); C3_Leaves(c, pp, gx, hp, gh, cx + o, col ? col : (col = C3_LeafColour(ra, t))); }   /* (several in a row: spread along the kerb, not stacked) */
+              if (C3_IsTree(ra, t) && C3_PitAtCurb(s, ra, C3_TreeX(s, ra, t, s->rowX[i]), &px, &hp, &gh, &cx)) { pit = 1; gx = px + o; pp = k + 0.5 + (i % 3 - 1) * 0.3; C3_TreePit(c, pp, gx, hp, gh); C3_Leaves(c, pp, gx, hp, gh, cx + o, col ? col : (col = C3_LeafColour(ra, t))); }   /* (several in a row: spread along the kerb, not stacked) */
               if (C3_PatchKind(ra, t)) { C3_Patch(c, k + 0.5, gx, gh, t, ax, s->rowScale * 0.25f, C3_PatchKind(ra, t), ra); continue; }   /* (a road patch: flat) */
               if (!pit && !C3_IsTree(ra, t)) gx = C3_OffFacade(c, k, h, s, o, ra, t, ax, s->rowScale * 0.25f, gx, &gh, g0);   /* (off the building front) */
-              C3_BillboardEx(c, pp, gx, gh, t, ax, ay, s->rowScale * 0.25f, (s->rowFlags & 1) ^ mv, ra, pit); C3_SolidSprite(c, pp, gx, t, s->rowScale * 0.25f, ra);   /* (in a pit: cut at its ground line) */
+              C3_BillboardEx(c, pp, gx, gh, t, ax, ay, s->rowScale * 0.25f, (s->rowFlags & 1) ^ mv, ra, pit); C3_SolidSprite(c, pp, gx, t, s->rowScale * 0.25f, ra); if (pit) C3_PitSolid(c, pp, gx, hp);   /* (in a pit: cut at its ground line) */
               if (C3_IsPole(ra, t) && o == 0 && !pit && pp == k + 0.5) C3_PoleWires(c, k, h, gx, gh, t, ax, ay, (s->rowFlags & 1) ^ mv, s->rowScale * 0.25f, ra); }   /* (a power pole: wired) */
 #undef C3_INBLDG
 #undef C3_BEACHTREE

@@ -178,6 +178,12 @@ Each row: what it looks like / what caused it before / where to look.
     car (lane 125) appeared on B's frame at 125 = B's left pavement. Not reproduced; guard: a car
     flagged for a road whose lateral is 40 past that road and inside the other's lanes is drawn on
     the other (world3d.inc W3MapObj, one lateral reference). RR_OLDCARROAD=1; log "w3carroad".
+    STILL OPEN (2026-12-19 later, level 5 B runs `pch_fork_shots -Track 1 -Level 5 -Roads B` with RR_TESTNOWRECK=1,
+    RR_W3OBJLOG, RR_W3LOGCAR): A's cars, flagged A and inside A's lanes (TERCLC09 q 3000 lat -125, PORCHC06 q 3239 lat 125),
+    are drawn at the far left of B's view over the paving / in front of building fronts; A and B centres ~2970 apart at
+    3001 (RR_W3LOGCAR A x 995327 z 297899, B x 992667 z 296573). Also seen: A's objects first queued ~30 pieces ahead
+    while on B (the game's object range, RR_OtherHalfShown) - notes 3204 / 3246 "popped in from the left".
+    Not yet worked out whether A's road / buildings between are drawn wrong or the cars' place / depth is.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

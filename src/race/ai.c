@@ -101,6 +101,7 @@ int rr_LevelEdgePct(int lv) { return flat[lv < 0 ? 0 : lv > 4 ? 4 : lv]; }   /* 
 /* the police at levels 4 and 5 (user, 2026-12-16 "at level 4 and 5 can you make the cops faster to keep up with the player"): the police rider's engine force and
    target speed up by level 4 / 5: flat +15 / +25 %, and behind the player a catch-up growing from 0 at 4 pieces to +20 / +30 % at 64 pieces back; levels 1..3 as
    the original.  RR_COPEDGE=0 off, RR_COPEDGE=<n> n % of it (100 = as listed) */
+#define AI_COPCATCH5 150
 static int CopEdgePct(int r)
 {   static int sc = -1; int lv, gap, pct; static const int cflat[5] = { 0, 0, 0, 15, 25 }, ccatch[5] = { 0, 0, 0, 20, 30 };
     if (sc < 0) { char e[8]; int i; sc = 100; if (GetEnvironmentVariableA("RR_COPEDGE", e, sizeof e) > 0) { sc = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) sc = sc * 10 + (e[i] - '0'); } }
@@ -108,7 +109,11 @@ static int CopEdgePct(int r)
     lv = rec_playerRecord.g_playerLevel; lv = lv < 0 ? 0 : lv > 4 ? 4 : lv;
     pct = cflat[lv];
     gap = (I32(g_playerRider, 0x1c) - I32(r, 0x1c)) >> 8;            /* pieces behind the player */
-    if (pct && gap > 4) pct += ccatch[lv] * (gap >= 64 ? 60 : gap - 4) / 60;
+    {   static int old = -1; if (old < 0) { char e[4]; old = GetEnvironmentVariableA("RR_OLDCOPEDGE", e, sizeof e) > 0; }
+        if (lv == 4 && !old) { if (gap > 2) pct += AI_COPCATCH5 * (gap >= 24 ? 22 : gap - 2) / 22; }   /* (level 5: closing in fast - user note 2026-12-19 City 4610 "cops on level 5
+                                                                     should be able to speed up to catch up to their target extremely quickly": up to +AI_COPCATCH5 % from 2 pieces back, all
+                                                                     of it at 24; RR_OLDCOPEDGE=1 the 2026-12-16 ramp) */
+        else if (pct && gap > 4) pct += ccatch[lv] * (gap >= 64 ? 60 : gap - 4) / 60; }
     {   static int lg = -1; static unsigned last; unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime);   /* (test switch RR_COPLOG=1: every 3 s the police rider's speed against the player's) */
         if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_COPLOG", e, sizeof e) > 0; }
         if (lg && t / 90 != last) { char b[128]; static void (__stdcall *dl)(const char *); last = t / 90;
@@ -1190,6 +1195,8 @@ void __fastcall rr_AiBehaviourTick(int p)
     if (I32(p, 0x2f4) != 2) return;
 
     if (I32(st, 0x138 + I8(st, 0x160) * 4) > 0x4b0 && (g_copRider == 0 || I32(g_copRider, 0x2fc) != r)) {
+        {   static int nw = -1; if (nw < 0) { char e[4]; nw = GetEnvironmentVariableA("RR_TESTNOWRECK", e, sizeof e) > 0; }   /* (test switch RR_TESTNOWRECK: up again, meter full) */
+            if (nw && g_playerRider == p && I32(p, 0x2f0) == 0) I32(p, 0x2f0) = I32(p, 0x2ec); }
         if (I32(p, 0x2f0) == 0) {
             if (g_playerRider == p) { RaceOverWhy("down too long with the bike wrecked", p); RaceStateSet(5, 0xb4); }
             I32(r, 0xec) = 0;
@@ -1256,6 +1263,9 @@ void __fastcall rr_AiBehaviourTick(int p)
         if (I32(p, 0x2f0) == 0 && (int)AbsDiff(I32(r, 0x1c), I32(p, 0x1c)) < 0x50) {
             if (I8(ob, 0x18) < 1) return;
             if (g_playerRider == p && !(I8(r, 0xc0) & 0x10)) {
+                {   static int nw = -1; if (nw < 0) { char e[4]; nw = GetEnvironmentVariableA("RR_TESTNOWRECK", e, sizeof e) > 0; }   /* (test switch RR_TESTNOWRECK=1: the meter full again, the race on -
+                                                                     a test drive reaching a course's far pieces) */
+                    if (nw) { I32(p, 0x2f0) = I32(p, 0x2ec); return; } }
                 { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "race over: the bike wrecked (meter 0) at piece %d lat %d", I32(p, 0x1c) >> 8, I32(p, 0x28) >> 8);
                   dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
                 RaceStateSet(5, 0xb4); return; }

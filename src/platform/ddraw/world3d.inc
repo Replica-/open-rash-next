@@ -1883,7 +1883,9 @@ static void W3RoadXf(void *ctx, const float *l, float *out)
 #define W3_TRAMW 230.0
 #define W3_TRAMH 330.0
 #define W3_TRAMV 0.015   /* (~80 % of the traffic's speed - a car behind catches it up and waits, one ahead keeps clear: it had been faster, through the cars ahead; pieces a tick of the race clock - RrWorld3DCam.raceTime: it had been a frame drawn, the trams as fast as the frame rate - at 150 fps through the cars ahead of them) */
-#define W3_TRAMGAP 120
+#define W3_TRAMGAP 30   /* (the service - W3Trams; W3_TRAMGAP0 RR_OLDTRAMS=1) */
+#define W3_TRAMGAP0 120
+#define W3_TRAMWAIT 20.0   /* (at the end of the line: so long (pieces of its travel) before it leaves) */
 #define W3_TRAMDING 8.0
 #define W3_TRAMR 85.0   /* (the roof's curve: its radius) */
 #define W3_TRAMN 170.0   /* (each end's nose: this long, drawn in to its front face) */
@@ -2209,11 +2211,33 @@ static int W3Trams(R3Vert *v, int cap, double vp)   /* this frame's trams into v
     if (g_w3ntr < 0 || g_w3trExt != g_w3a.ext || g_w3trN != g_w3c.n) W3TramScan();
     if (!g_w3ntr || (tex = W3TramTex()) < 0) return 0;
     o.v = v; o.n = 0; o.cap = cap; o.xf = W3RoadXf; g_w3ntm = 0;
-    for (r = 0; r < g_w3ntr; r++) { const W3TramRun *R = &g_w3tr[r]; int len = R->k1 - R->k0 + 1, nt = len / W3_TRAMGAP + 1;
+    static int oldSvc = -1; if (oldSvc < 0) oldSvc = getenv("RR_OLDTRAMS") != NULL;
+    for (r = 0; r < g_w3ntr; r++) { const W3TramRun *R = &g_w3tr[r]; int len = R->k1 - R->k0 + 1, nt = len / (oldSvc ? W3_TRAMGAP0 : W3_TRAMGAP) + 1;
+        double sph[16]; static double prevRaw[64][16]; static unsigned char held[64][16], depot[64][16];
         if (len < TL + 2) continue;   /* (a run shorter than a tram: none) */
+        if (nt > 16) nt = 16;
+        if (!oldSvc && r < 64) {   /* a service (user note 2026-12-19 City 4110 "can you make the tram appear more often please on the tram tracks"): one every W3_TRAMGAP pieces, each
+                                      to the end of the line, waiting there W3_TRAMWAIT, then in again at the start (its depot); one due to leave while the end is in sight waits on there
+                                      (and the ones behind it queue) until it is out of sight - none vanishes in view (2026-12-01 "if a tram reaches the end of the line just make it stop.
+                                      dont make it disspear").  The old way (RR_OLDTRAMS=1): one every W3_TRAMGAP0, once to the end and parked there - at a line's start none after the
+                                      first minutes */
+            double span = len - TL, cyc = span + W3_TRAMWAIT, e = R->dir > 0 ? R->k1 + 1 : R->k0, raw[16], lim = span; int ord[16], i, j, seen = e > vp - 4 - TL && e < vp + 140 + TL;
+            for (t = 0; t < nt; t++) { double qr; raw[t] = fmod(cyc * (t + 0.5) / nt + g_w3cam.raceTime * W3_TRAMV, cyc);
+                if (raw[t] + 1e-9 < prevRaw[r][t]) { if (prevRaw[r][t] > span && seen) held[r][t] = 1; else depot[r][t] = 1; }   /* (due to leave with the end in sight: on at the end;
+                                                                     else in again at the start - but not in sight, below) */
+                if (!seen && held[r][t]) { held[r][t] = 0; depot[r][t] = 1; }
+                qr = R->dir > 0 ? R->k0 + TL + raw[t] : R->k1 + 1 - TL - raw[t];   /* (one back from the depot appears only where nobody looks: out of sight, then on its way) */
+                if (depot[r][t] && (qr < vp - 4 - TL || qr > vp + 140 + TL)) depot[r][t] = 0;
+                prevRaw[r][t] = raw[t]; ord[t] = t; }
+            for (i = 1; i < nt; i++) for (j = i; j > 0; j--) {   /* (along the line from the end back: the ones held there first, then the furthest on) */
+                int a = ord[j - 1], b = ord[j]; double ka = held[r][a] ? 1e9 + raw[a] : raw[a], kb = held[r][b] ? 1e9 + raw[b] : raw[b];
+                if (kb > ka) { ord[j - 1] = b; ord[j] = a; } else break; }
+            for (i = 0; i < nt; i++) { t = ord[i]; if (depot[r][t]) { sph[t] = -1e9; continue; } sph[t] = held[r][t] || raw[t] > lim ? lim : raw[t]; lim = sph[t] - TL * 1.12; if (sph[t] < 0) sph[t] = -1e9; } }   /* (-1e9: no room on the line - in the depot) */
         for (t = 0; t < nt && t < 16; t++) {   /* (each tram wholly on its run - from it entering at the start to it leaving at the end; at the race start half a gap in:
                                                   not on the start line - user's test, 2026-11-20: one crashed the player on the grid) */
-            double span = len - TL, ph = t * span / nt + span / nt * 0.5 + g_w3cam.raceTime * W3_TRAMV, stop = span - (nt - 1 - t) * TL * 1.12, q = (ph = ph < (stop > 0 ? stop : 0) ? ph : (stop > 0 ? stop : 0), R->dir > 0) ? R->k0 + TL + ph : R->k1 + 1 - TL - ph, mid = q - R->dir * TL * 0.5, d = fabs(mid - pl);
+            double span = len - TL, ph = !oldSvc && r < 64 ? sph[t] : t * span / nt + span / nt * 0.5 + g_w3cam.raceTime * W3_TRAMV, stop = !oldSvc && r < 64 ? span : span - (nt - 1 - t) * TL * 1.12, q, mid, d;
+            if (ph < -1e8) continue;
+            q = (ph = ph < (stop > 0 ? stop : 0) ? ph : (stop > 0 ? stop : 0), R->dir > 0) ? R->k0 + TL + ph : R->k1 + 1 - TL - ph; mid = q - R->dir * TL * 0.5; d = fabs(mid - pl);
             W3RoadPose pose; int s, NS = 8; static const float uvr[3][4] = { { 0, 0, 1, 0.5f }, { 0, 0.5f, 0.25f, 1 }, { 0.25f, 0.5f, 1, 1 } };
             if (d < W3_TRAMDING && !near_[r][t]) { static void (__stdcall *ding)(float, float); near_[r][t] = 1;   /* the bell, once as it comes near */
                 if (!ding) { HMODULE m = GetModuleHandleA("rrdsound.dll"); ding = m ? (void (__stdcall *)(float, float))GetProcAddress(m, "RR_Ding") : 0; }

@@ -570,6 +570,17 @@ static void CeSeaWalls(void)
         if (first[sd] < 0) first[sd] = k; last[sd] = k; n[sd]++; if (hh > top[sd]) top[sd] = hh; }
     for (sd = 0; sd < 2; sd++) if (first[sd] >= 0) CeErrAdd(first[sd], 0, "%5d  wall to the horizon, %s side, %d..%d: %d rock face%s over the water, up to %.0f high", first[sd], sd ? "right" : "left", first[sd], last[sd], n[sd], n[sd] > 1 ? "s" : "", top[sd]);
     }
+/* trees standing in the road (user note 2026-12-19 City 4551 "can you check for all trees on the road and put them as errors"): each section sprite / object-row picture of a tree
+   whose foot is in the lanes (course3d.h C3_TreeOnRoad - the game leaves them out) */
+static void CeTreesOnRoad(void)
+{   int k, h, i, ax, ay, t;
+    for (k = 0; k < g_c.n; k++) for (h = 0; h < (g_c.piece[k].layout == 2 ? 2 : 1); h++) { const RoadSection *s = h ? &g_c.piece[k].halfB : &g_c.piece[k].halfA;
+        for (i = 0; i < s->spriteN && i < 2; i++)
+            if ((t = RX_NarrTex(&g_ra, k, h, s->sprite[i].code, 4, 1, &ax, &ay)) >= 0 && C3_TreeInLanes(s, &g_ra, t, C3_SpriteX(s, s->sprite[i].x)))
+                CeErrAdd(k, h, "%5d  tree on the road%s: %s at %d (lanes %d..%d)", k, h ? " B" : "", g_ra.tex[t].name, (int)C3_SpriteX(s, s->sprite[i].x), s->laneEdgeL, s->laneEdgeR);
+        if (s->rowN && (s->rowCode & 0x3f) != 0x3f && (t = RX_NarrTex(&g_ra, k, h, s->rowCode, 0, 0, &ax, &ay)) >= 0)
+            for (i = 0; i < s->rowN && i < 8; i++) if (C3_TreeInLanes(s, &g_ra, t, C3_SpriteX(s, s->rowX[i]))) {
+                CeErrAdd(k, h, "%5d  tree on the road%s: %s (row) at %d (lanes %d..%d)", k, h ? " B" : "", g_ra.tex[t].name, (int)C3_SpriteX(s, s->rowX[i]), s->laneEdgeL, s->laneEdgeR); break; } } }
 static void CourseErrors(void)
 {   int ks, ke, f = 0, i; unsigned sig = 2166136261u; char t[64];
     g_nErr = 0;
@@ -581,7 +592,7 @@ static void CourseErrors(void)
             {   int j, T = 0; long X = 0, s = 0;
                 for (j = ks; j < ke; j++) { s += CeCurveAt(j, 1); X += s; } T = (int)s;
                 if (labs(X) > CE_JOINX || abs(T) > CE_JOINT) CeErrAdd(ke < g_c.n ? ke : ke - 1, 1, "%5d  fork %d (%d..%d) does not close: road B ends %ld beside road A at the join, turned %d off it", ke, f, ks, ke - 1, X, T); } }
-        CeZigZags(0, g_c.n, 0); CeBumps(0, g_c.n, 0); CeJolts(0, g_c.n, g_c.frame, 0);
+        CeZigZags(0, g_c.n, 0); CeBumps(0, g_c.n, 0); CeJolts(0, g_c.n, g_c.frame, 0); CeTreesOnRoad();
         {   DWORD t0 = GetTickCount(); static int once; CeSkyRoofs(); CeSeaWalls(); if (!once++) LOG("errors: the sky check took %lu ms", GetTickCount() - t0); } }
     for (i = 0; i < g_nErr; i++) { const char *p; for (p = g_err[i].t; *p; p++) sig = (sig ^ (unsigned char)*p) * 16777619u; }
     if (!g_errBox || sig == g_errSig) return;
@@ -7004,6 +7015,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
                 if (p > 1) VtxAdd(k, sd, p - 1, (int)(hgt * 0.28 * e)); VtxAdd(k, sd, p, (int)(hgt * e)); BlockSync(k); n++; }
             TerrEnd(); g_dirty = 1; Redraw(); LOG("raise: %d pieces %d..%d side %d point %d by %.0f", n, k0, k1, sd, p, hgt);
             if (path[0]) LOG("raise: saved as %s: %d", path, SaveRrcTo(path)); } }
+    if (getenv("CE_ERRDUMP") && g_open) { int i; CourseErrors(); for (i = 0; i < g_nErr; i++) LOG("errdump %s", g_err[i].t); LOG("errdump done: %d", g_nErr); }   /* (the Errors box to the log) */
     if (getenv("CE_FORKLANES") && g_open) { int k = 0;   /* every fork's lanes against the rule (user 2026-12-18: the 4-lane two-way road, yellow line in the middle, splits into A on
                                                        the left all oncoming and B on the right all ours): "forklanes <ks>..<ke> <at> A off L/R | B off L/R" at some pieces round it */
         while (k < g_c.n) { int ks, ke, j; if (g_c.piece[k].layout != 2) { k++; continue; }

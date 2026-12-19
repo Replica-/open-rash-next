@@ -495,8 +495,12 @@ static int TownPedsCodes(unsigned char *kk, unsigned char *kid, unsigned char *k
 static int TownPedsJog(int set, int code) { return (set == 244 && (code & 0x3f) == 0) || (set == 153 && (code & 0x3f) == 0); }   /* (its picture in the set, whichever slot (bits 6..7) holds it) */   /* (MJOG: a man running; JGW1: a woman) */
 static int TownPedsSuit(int set, int code) { return set == 246 || (set == 247 && code == 0); }   /* (BUSM / BUSW, AVGMSM: the people in suits) */
 static int TownPedsOld(void) { static int o = -1; char e[4]; if (o < 0) o = GetEnvironmentVariableA("RR_OLDJOGGERS", e, sizeof e) > 0; return o; }
+/* The City's skyscraper streets busier (user note 2026-12-19 City 4551 "can you introduce [increase] the amount of pedestrians and joggers in the sky scraper areas"): its extra spots
+   (past level 3's finish, where the towers start - world3d.inc W3_CITYPED0 = course3d.h C3_CITYSKY0) one piece-side in TP_CITY (was TP_CITY0), 6 in 16 of them joggers (the
+   Peninsula's MJOG / the course's own, either way).  RR_OLDCITYPEDS=1 as before */
+static int TownPedsCityOld(void) { static int o = -1; char e[4]; if (o < 0) o = GetEnvironmentVariableA("RR_OLDCITYPEDS", e, sizeof e) > 0; return o; }
 static void TownPedsFire(void)   /* the queued spots the rider has come near: spawned now */
-{   int i, me = g_playerRider ? I32(g_playerRider, 0x1c) : 0, nk = -1, kset[16]; unsigned char kk[16], kid[16], ka4[16];
+{   int i, me = g_playerRider ? I32(g_playerRider, 0x1c) : 0, nk = -1, kset[17]; unsigned char kk[17], kid[17], ka4[17];   /* (17: room for the one spot's jogger past 16 codes - The City has 16) */
     if (!g_playerRider) return;
     for (i = 0; i < TP_Q; i++) { int q, j; unsigned h = s_tq[i].h;
         if (!s_tq[i].obj) continue;
@@ -509,16 +513,17 @@ static void TownPedsFire(void)   /* the queued spots the rider has come near: sp
                 {   int o1, o2; nl++; wsprintfA(t, "town spot fired at road %d codes %d set %d tk %d (jog sets here: 244 %d 153 %d)", s_tq[i].ab >> 8, nk, nk > 0 ? kset[(h >> 8) % (unsigned)nk] : -1, s_tq[i].tk,
                     ResourceFind(0x46414d20, 244, (int)&o1, (int)&o2) != 0, ResourceFind(0x46414d20, 153, (int)&o1, (int)&o2) != 0); dl(t); } } }
         if (nk > 0) { q = (int)((h >> 8) % (unsigned)nk); j = (int)((h >> 20) % 61) - 30;
-            if (((s_tq[i].tk == 3 && (TownPedsSuit(kset[q], kid[q]) || (h >> 28) < 8)) || s_tq[i].tk == 6) && !TownPedsOld()) { int m, nj = 0, jg[16];   /* (tk 6: a jogger stretch - every one a
+            if (((s_tq[i].tk == 3 && (TownPedsSuit(kset[q], kid[q]) || (h >> 28) < 8)) || s_tq[i].tk == 6 || (s_tq[i].tk == 1 && !TownPedsCityOld() && (h >> 28) < 6)) && !TownPedsOld()) {
+                                                                     /* (The City's skyscraper streets: 6 in 16 of its extra spots a jogger - TownPedsCityRate) */ int m, nj = 0, jg[16];   /* (tk 6: a jogger stretch - every one a
                                                                      jogger: rrddraw RR_PedSpot, Pacific Highway 1100 .. 1200, user note 2026-12-17 1148 "can you put some joggers on either side around this section") */   /* (the Peninsula: a suit never, half the rest a jogger -
                                                                      TownPedsJog) */
                 for (m = 0; m < nk; m++) if (TownPedsJog(kset[m], kid[m])) jg[nj++] = m;
                 if (nj) q = jg[(h >> 4) % (unsigned)nj];
-                else if (s_tq[i].tk == 6 && nk < 16 && TpPrivMem(244, 1)) { kk[nk] = 5; kid[nk] = 192; ka4[nk] = 0; kset[nk] = 244; q = nk; }   /* (a jogger stretch on a course with no joggers of its own:
+                else if ((s_tq[i].tk == 6 || s_tq[i].tk == 1) && nk <= 16 && TpPrivMem(244, 1)) { kk[nk] = 5; kid[nk] = 192; ka4[nk] = 0; kset[nk] = 244; q = nk; }   /* (a jogger stretch on a course with no joggers of its own:
                                                                      the Peninsula's - MJOG, set 244, code 192 (its slot pointed at the set's own copy while it lives, road\debris.c TpIn), kind 5;
                                                                      the entry past nk: this spot's only) */
                 else for (m = 0; m < nk && TownPedsSuit(kset[q], kid[q]); m++) q = (q + 1) % nk; }   /* (no jogger loaded: the next not in a suit) */
-            g_tpFlip = (s_tq[i].tk == 3 || s_tq[i].tk == 6) && !TownPedsOld() && TownPedsJog(kset[q], kid[q]) ? 2 | ((h >> 2) & 1) : 0;   /* (a jogger: either way, at random - user 2026-12-16
+            g_tpFlip = (s_tq[i].tk == 3 || s_tq[i].tk == 6 || (s_tq[i].tk == 1 && !TownPedsCityOld())) && !TownPedsOld() && TownPedsJog(kset[q], kid[q]) ? 2 | ((h >> 2) & 1) : 0;   /* (a jogger: either way, at random - user 2026-12-16
                                                                      "the joggers should run in both directions ... just make it random") */
             {   static int on = -1, nl; char e[4], t[120]; void (__stdcall *dl)(const char *);   /* (RR_PEDLOG: a jogger's record) */
                 if (on < 0) on = GetEnvironmentVariableA("RR_PEDLOG", e, sizeof e) > 0;
@@ -526,11 +531,12 @@ static void TownPedsFire(void)   /* the queued spots the rider has come near: sp
                     nl++; wsprintfA(t, "town jogger kind %d code %d a4 %d set %d", kk[q], kid[q], ka4[q], kset[q]); dl(t); } }
             g_tpTag = kset[q]; DebrisSpawn(kk[q], kid[q], (s_tq[i].lat + j) * 0x100, ka4[q], s_tq[i].obj); g_tpTag = -1; g_tpFlip = 0; }
         s_tq[i].obj = 0; } }
-#define TP_CITY 58   /* (The City past level 3's finish: one footpath piece-side in TP_CITY gets one more - ~30 % on top of the course data's own there: a level 5 race 3863..4737
+#define TP_CITY0 58   /* (The City past level 3's finish: one footpath piece-side in TP_CITY0 gets one more - ~30 % on top of the course data's own there: a level 5 race 3863..4737
                         had 63 of its own, 1 in 6 gave 217 more, 1 in 68 gave 16 (25 %); RR_CITYPEDS=<n> test switch) */
+#define TP_CITY 10   /* (2026-12-19: ~1 in 10 - about 130 more over that race, twice the course's own; TownPedsCityOld) */
 static int TownPedsCityRate(void)
 {   static int r = -1; char e[12]; int i;
-    if (r < 0) { r = TP_CITY; if (GetEnvironmentVariableA("RR_CITYPEDS", e, sizeof e) > 0) { for (r = 0, i = 0; e[i] >= '0' && e[i] <= '9'; i++) r = r * 10 + e[i] - '0'; if (r < 1) r = 1; } }
+    if (r < 0) { r = TownPedsCityOld() ? TP_CITY0 : TP_CITY; if (GetEnvironmentVariableA("RR_CITYPEDS", e, sizeof e) > 0) { for (r = 0, i = 0; e[i] >= '0' && e[i] <= '9'; i++) r = r * 10 + e[i] - '0'; if (r < 1) r = 1; } }
     return r; }
 static void TownPeds(const int *cur, int obj)
 {   static int (__stdcall *spot)(int, int, int *); static int looked, rate = -1, last = -0x7fffffff; int pos = I32(obj, 4), ab, sd, lat, i, tk = 0;   /* (pos: the section's, from its block's start; ab: the course's -

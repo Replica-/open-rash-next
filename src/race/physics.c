@@ -974,6 +974,8 @@ static void AiDriveUnstick(int o)
 
 /* per-frame update for one rider: run the four sub-steps, then (unless a network rider's lane is remapped) the movement step, and always the final step */
 RR_REPLACE_FAST(RiderPhysicsTick, rr_RiderPhysicsTick, 4);
+static int g_obstOnly;   /* (1: rr_RiderOffRoad runs its scenery check only - the police bike, below) */
+void __fastcall rr_RiderOffRoad(int r);
 void __fastcall rr_RiderPhysicsTick(int o)
 {
     int mode;
@@ -985,7 +987,12 @@ void __fastcall rr_RiderPhysicsTick(int o)
     if (mode == -1) goto final;
     if (mode == 1 || (g_copRider != 0 && o == g_copRider)) {
         int mapped = (int)(&(*(unsigned char *)&rec_sndPlayerEngine.tbl_riderLink))[*(char *)(o + 0x328)];   /* unsigned byte, as the original declared it */
-        if (mapped != (int)*(char *)(g_playerRider + 0x328) && mapped != -1) goto final;
+        if (mapped != (int)*(char *)(g_playerRider + 0x328) && mapped != -1) {
+            static int old = -1; if (old < 0) old = getenv("RR_OLDCOPOBST") != NULL;   /* (the police bike skips the road's walls here - but not the scenery: it rode the City's
+                                                                     pavement through every prop, user note 2026-12-19 City 1089 "The cop survived like 20 side props in a row ... he should have
+                                                                     been knocked off"; the scenery part of rr_RiderOffRoad only; RR_OLDCOPOBST=1 none, as before) */
+            if (!old && g_copRider != 0 && o == g_copRider) { g_obstOnly = 1; rr_RiderOffRoad(o); g_obstOnly = 0; }
+            goto final; }
     }
     RiderOffRoad(o);
 final:
@@ -1038,13 +1045,17 @@ void __fastcall rr_RiderOffRoad(int r)
         if (off < 0) off = getenv("RR_NOAIOBST") != NULL;
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); obst = m ? (int (__stdcall *)(unsigned, int))GetProcAddress(m, "RR_ObstacleAtRider") : 0; looked = 1; }
         static int oldGate = -1; if (oldGate < 0) oldGate = getenv("RR_OLDAIOBSTGATE") != NULL;
+        static int oldSingle = -1; if (oldSingle < 0) oldSingle = getenv("RR_OLDAIOBSTSINGLE") != NULL;   /* (a single road's half byte is 7 (road_types.h), never 0: the "40 past its
+                                                                     own edges" rule below never fired off a fork - every AI rider kept the 700-out rule and rode the City's pavement through
+                                                                     hydrants, bins, newspaper boxes untouched: user note 2026-12-19 City 1089 "The cop survived like 20 side props in a row";
+                                                                     RR_OLDAIOBSTSINGLE=1 as before) */
         static int (__stdcall *obstB)(unsigned, int, int); static int lookedB, oldB = -1; int onB = (unsigned)sec >= 0x10000u && (U8(sec, 0x36) & 3) == 2;   /* (a fork's B: its own solid
                                                                      things, checked as a single road's from 40 past its edges - user 2026-12-18 "Props on road A or B should knock the rider off";
                                                                      RR_OLDOBSTB=1 none there, as before) */
         if (oldB < 0) oldB = getenv("RR_OLDOBSTB") != NULL;
         if (!lookedB) { HMODULE m = GetModuleHandleA("rrddraw.dll"); obstB = m ? (int (__stdcall *)(unsigned, int, int))GetProcAddress(m, "RR_ObstacleAtB") : 0; lookedB = 1; }
         if (obst && !off && rd && rd != g_playerRider && I32(rd, 0x2f4) == 0 && (!onB || (!oldB && obstB))
-            && (unsigned)sec >= 0x10000u && (!oldGate && ((U8(sec, 0x36) & 3) == 0 || onB) ? (I32(r, 0x28) >> 8) > I32(sec, 0xe4) + 40 || (I32(r, 0x28) >> 8) < I32(sec, 0xe0) - 40
+            && (unsigned)sec >= 0x10000u && (!oldGate && ((U8(sec, 0x36) & 3) == 0 || ((U8(sec, 0x36) & 3) == 3 && !oldSingle) || onB) ?(I32(r, 0x28) >> 8) > I32(sec, 0xe4) + 40 || (I32(r, 0x28) >> 8) < I32(sec, 0xe0) - 40
                                          : abs(I32(r, 0x28) >> 8) > 200 + (-I32(sec, 0xe0) > I32(sec, 0xe4) ? (-I32(sec, 0xe0) > 500 ? -I32(sec, 0xe0) : 500) : (I32(sec, 0xe4) > 500 ? I32(sec, 0xe4) : 500)))) {
                                                                      /* (a single road (not split): checked from 40 past its own edges - the 500-each-way floor and the 200 left every rider on
                                                                      a 250-wide road unchecked up to 700 out, riding through rock fields beside it untouched: user note 2026-12-17 Pacific Highway
@@ -1067,6 +1078,7 @@ void __fastcall rr_RiderOffRoad(int r)
                       dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
                     RiderCollide(rd, 0x2000000, dmg < 1 ? 1 : dmg, 2); } } }
     }
+    if (g_obstOnly) return;
     if (g_playerRider && (r == g_playerRider || I32(g_playerRider, 0x2fc) == r)) {
         /* the True 3D ground's cliffs (user note 2026-12-03 Sierra: "the player cant clip through the cliffs. the cliffs should block them and also act like obstacles"; then
            "instead of bouncing. just make it stop the player"): the player and its bike kept off a cliff face (the shim's RR_CliffLimits: from the road out to the foot of the
