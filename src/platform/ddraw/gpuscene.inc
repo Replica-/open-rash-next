@@ -525,9 +525,9 @@ static void HudPlate(float x, float y, float w, float h, float rad, SDL_FColor f
     for (k = 1; k < n; k++) { int j = k + 1 < n ? k + 1 : 1; ExQuad(v[k].position.x, v[k].position.y, v[j].position.x, v[j].position.y, 1.2f, rim); } }
 /* the shop's picture of an item (data\mod\shop\<key>.png) as a texture, kept */
 static SDL_Texture *HudPic(const char *key, int *w, int *h)
-{   static struct { char k[24]; SDL_Texture *t; int w, h; } c[24]; static int n; int i; char p[MAX_PATH]; SDL_Surface *s;
+{   static struct { char k[24]; SDL_Texture *t; int w, h; } c[40]; static int n; int i; char p[MAX_PATH]; SDL_Surface *s;   /* (the shop's pictures and the eight gang symbols) */
     for (i = 0; i < n; i++) if (!strcmp(c[i].k, key)) { *w = c[i].w; *h = c[i].h; return c[i].t; }
-    if (n >= 24) return NULL;
+    if (n >= 40) return NULL;
     lstrcpynA(c[n].k, key, sizeof c[n].k); c[n].t = NULL; c[n].w = c[n].h = 1;
     _snprintf(p, sizeof p, "mod\\shop\\%s.png", key); p[sizeof p - 1] = 0;
     if ((s = SDL_LoadPNG(p)) != NULL) { c[n].t = SDL_CreateTextureFromSurface(g_ren, s); c[n].w = s->w; c[n].h = s->h; SDL_DestroySurface(s);
@@ -551,6 +551,11 @@ static void GpuItemHud(int w, int h)
 {   const RrCourseProgress *p = &g_cmProg; float s = h / 480.0f, T, x, y, gap, ty; char b[64], k1[16], k2[16]; int n = 0, big; DWORD now = GetTickCount();
     SDL_Color yel = { 255, 220, 70, 255 }, wht = { 240, 240, 245, 255 }, red = { 255, 80, 60, 255 }, grn = { 120, 240, 120, 255 }, blu = { 160, 190, 255, 255 }, gry = { 170, 175, 190, 230 };
     (void)w;
+    if (g_cmHaveProg && p->rulesAge >= 0 && p->rulesAge < 180 && p->rulesMsg[0]) {   /* the rules' message on the course (src\race\rules.c - user, 2026-12-20 "There should be a warning on the
+                                                                     course that someone is out to get you"): big, centred, a third down, flashing for its first second, fading out */
+        SDL_Color c = (p->rulesAge < 30 && (p->rulesAge / 5) & 1) ? (SDL_Color){ 255, 255, 255, 255 } : (SDL_Color){ 255, 70, 50, 255 };
+        if (p->rulesAge > 140) c.a = (Uint8)(255 * (180 - p->rulesAge) / 40);
+        HudText(w / 2.0f, h * 0.30f, p->rulesMsg, (int)(30 * (s < 0.75f ? 0.75f : s)), RR_FONT_IMPACT, c, 1); }
     if (!g_cmHaveProg || (p->medikits < 0 && !p->blockKey)) return;
     if (s < 0.75f) s = 0.75f;
     big = p->medikits >= 0;   /* (a Big Game: the items; any race: the block line) */
@@ -558,7 +563,7 @@ static void GpuItemHud(int w, int h)
     if (big) {
         float x0 = x;
         {   /* the weapon: its picture, the condition under it; bare knuckles: the fist */
-            static const char *const key[RRA_N] = { "bare_knuckles", "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield" };
+            static const char *const key[RRA_N] = { "bare_knuckles", "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield", "wrench" };
             int wi = p->wpnIdx >= 0 && p->wpnIdx < RRA_N ? p->wpnIdx : 0, broken = p->wpnCond == 0;
             HudTile(x, y, T, wi == 0 && p->brass ? "brass_knuckles" : key[wi], -1, 0, -1, 0, broken);
             if (p->wpnCond > 0) { SDL_FColor c = p->wpnCond > 50 ? (SDL_FColor){ 0.35f, 0.9f, 0.4f, 1 } : p->wpnCond > 20 ? (SDL_FColor){ 1, 0.8f, 0.2f, 1 } : (SDL_FColor){ 1, 0.25f, 0.2f, (now / 250) & 1 ? 1.0f : 0.5f };
@@ -594,7 +599,13 @@ static void GpuItemHud(int w, int h)
             if (p->guardAge >= 0 && p->guardAge < (p->guardKind == 2 ? 45 : 24)) LINE(p->guardKind == 2 ? "PARRY!" : "BLOCKED", p->guardKind == 2 ? ((p->guardAge / 3) & 1 ? yel : wht) : wht);
             else { IcHudLabel(11, k1, sizeof k1); _snprintf(b, sizeof b, "BLOCK  %s", k1); b[sizeof b - 1] = 0; LINE(b, p->guarding ? wht : gry); } }
         if (big) {
-            if (p->target >= 0) { _snprintf(b, sizeof b, p->targetDone ? "%s: DONE" : "GET %s", p->targetName); b[sizeof b - 1] = 0; CharUpperA(b); LINE(b, p->targetDone ? grn : red); }
+            if (p->target >= 0) { _snprintf(b, sizeof b, p->targetDone ? "%s: DONE" : "GET %s", p->targetName); b[sizeof b - 1] = 0; CharUpperA(b);
+                {   /* the target's gang symbol after the name (user 2026-12-20): data\mod\shop\gang_<leader>.png */
+                    float wd = HudText(x0l, ty + n * lh, b, px, RR_FONT_IMPACT, p->targetDone ? grn : red, 0); int gw, gh; char gk[16]; SDL_Texture *gt = NULL;
+                    if (p->targetChar >= 1 && p->targetChar <= 8) { _snprintf(gk, sizeof gk, "gang_%d", p->targetChar); gt = HudPic(gk, &gw, &gh); }
+                    if (gt) { float sz = lh * 1.5f, f = sz / (float)(gw > gh ? gw : gh); SDL_FRect r; r.w = gw * f; r.h = gh * f; r.x = x0l + wd + 8 * s; r.y = ty + n * lh + lh * 0.5f - r.h / 2;
+                        SDL_SetTextureColorMod(gt, 255, 255, 255); SDL_SetTextureAlphaMod(gt, p->targetDone ? 140 : 255); SDL_RenderTexture(g_ren, gt, NULL, &r); }
+                    n++; } }
             if (p->healAge >= 0 && p->healAge < 60) LINE("+HEALTH", grn);
             if (p->wpnAge >= 0 && p->wpnAge < 120 && p->wpnEvent >= 1 && p->wpnEvent <= 4) {
                 static const char *const ev[5] = { "", "%s BROKE!", "STOLE %s", "ALREADY GOT %s", "HANDS FULL" };
@@ -608,6 +619,13 @@ static void W3GrPanel(int w, int h);   /* (world3d.inc: the F10 grass panel) */
 static void GpuDrawExtras(int w,int h)
 {   SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_BLEND);
     GpuItemHud(w,h);
+    if(g_cmHaveProg && (g_cmProg.wingHp[0]>=0 || g_cmProg.wingHp[1]>=0 || g_cmProg.wingHp[2]>=0)){   /* the wingmen (user 2026-12-20): distance from you and health, under the course map */
+        float s=h/480.0f, lh, x0, y0; int k, px; char t[48]; SDL_Color grn={120,235,110,255}, yel={240,210,80,255}, red={255,90,70,255}, wht={240,240,245,255};
+        if(s<0.75f) s=0.75f; px=(int)(15*s); lh=px*1.15f; x0=w-132*s; y0=(CourseMapWanted() && g_cmN>1 ? 30*s+221*s+8*s : 30*s);
+        HudText(x0,y0,"WINGMEN",px,RR_FONT_IMPACT,wht,0);
+        for(k=0;k<3;k++){ int m=g_cmProg.wingM[k], hp=g_cmProg.wingHp[k]; if(hp<0) continue;
+            _snprintf(t,sizeof t,"%d  %d%s  %d%%",k+1,m<0?-m:m,m<0?"m AHEAD":"m BEHIND",hp); t[sizeof t-1]=0; y0+=lh;
+            HudText(x0,y0,t,px,RR_FONT_IMPACT,hp>50?grn:hp>20?yel:red,0); } }
     if(g_cmN>1 && CourseMapWanted()){
         /* the course map (user, 2026-12-05: "make the ingame map abit more accurate (eg. it should show forks) and also reflect the level start and end you are on
            more accurately ... fit into the racing hud style"): this race only - its start line (segment 0: the map is built from the player's start) to its

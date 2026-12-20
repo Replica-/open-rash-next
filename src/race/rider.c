@@ -560,10 +560,10 @@ int __fastcall rr_RiderCollide(int a, int p2, int p3, int cls)
 
 /* allocate a fixed-size record through ListPoolAlloc (size 0x32c / 0x208) */
 RR_REPLACE_STD(RiderPoolAlloc, rr_RiderPoolAlloc, 0);
-void __stdcall rr_RiderPoolAlloc(void) { g_riderPool = (int *)ListPoolAlloc(0x32c, g_riderCount + 1, 0); }   /* (+1: the second police rider, rider_slots.c rr_cop2) */
+void __stdcall rr_RiderPoolAlloc(void) { g_riderPool = (int *)ListPoolAlloc(0x32c, g_riderCount + 3, 0); }   /* (+1: the second police rider, rider_slots.c rr_cop2; +2: the assassins, rules.c) */
 
 RR_REPLACE_STD(RiderRecPoolAlloc, rr_RiderRecPoolAlloc, 0);
-void __stdcall rr_RiderRecPoolAlloc(void) { g_riderRecPool = (int *)ListPoolAlloc(0x208, g_riderCount + 1, 0); }
+void __stdcall rr_RiderRecPoolAlloc(void) { g_riderRecPool = (int *)ListPoolAlloc(0x208, g_riderCount + 3, 0); }
 
 /* ---- teardown ---- */
 /* end of race: free both list heads and clear the player slots / tables */
@@ -1061,12 +1061,57 @@ void __fastcall rr_RiderControlTick(int self)
         I32(self, 0x1f8) += I32(self, 0x30) - I32(self, 0x1c);
         RRF_RiderRankCached(self);
     }
-    if (I32(self, 0x2c) != 0 && g_courseLength != 0 && I32(self, 0x1c) >= g_courseLength && !(U8(self, 0xc0) & 0x10))
+    if (I32(self, 0x2c) != 0 && g_courseLength != 0 && I32(self, 0x1c) >= g_courseLength && !(U8(self, 0xc0) & 0x10) && !RrAssassinBike(self) && !RrWingBike(self))   /* (an assassin or a wingman is not in the race: rules.c) */
         RRF_RiderCrossFinish(self);
 }
 
 /* rider-vs-rider contact: ECX = rider, EDX = "clamp only" flag */
 RR_REPLACE_FAST(RiderContact, rr_RiderContact, 8);
+/* the assassins (race\rules.c - user, 2026-12-20: "an assassin biker can be sent which is a full black bike and biker who doesn't count as a racer"): computer riders
+   (mode 1) in slots of their own past the field (rider_slots.h RR_ASSKIND), made `back` road units behind the player at lateral `lat` and the player's speed; never in the
+   standings, never at the finish; dropped as the second police rider is */
+int rr_AssassinSpawn(int k, int back, int lat)
+{
+    int *obj, seg;
+    if (k < 0 || k > 1 || rr_assBike[k] != 0 || g_playerRider == 0) return 0;
+    seg = RoadChainStep(I32(g_playerRider, 0x2c), back);
+    if (seg == 0) return 0;
+    obj = (int *)RiderBikeCreate((int)&tbl_aiRiderSpecA, (int)&tbl_aiRiderSpecB, seg, lat, 1, (char)RR_ASSKIND(k), 0xf);
+    if (obj == 0) return 0;
+    rr_assBike[k] = (int)obj;
+    I32(obj, 0xec) = I32(g_playerRider, 0xec);
+    return (int)obj;
+}
+/* the wingmen (user 2026-12-20): the player's gang, riding in his colours - computer riders (mode 1) in slots of their own (rider_slots.h RR_WINGKIND), made `back` road
+   units behind the player at lateral `lat`, at his speed; not racers - never in the standings, never at the finish (race\rules.c keeps them with him) */
+int rr_WingSpawn(int k, int back, int lat)
+{
+    int *obj, seg;
+    if (k < 0 || k > 2 || rr_wingBike[k] != 0 || g_playerRider == 0) return 0;
+    seg = RoadChainStep(I32(g_playerRider, 0x2c), back);
+    if (seg == 0) return 0;
+    obj = (int *)RiderBikeCreate((int)&tbl_aiRiderSpecA, (int)&tbl_aiRiderSpecB, seg, lat, 1, (char)RR_WINGKIND(k), 0xf);
+    if (obj == 0) return 0;
+    rr_wingBike[k] = (int)obj;
+    I32(obj, 0xec) = I32(g_playerRider, 0xec);
+    return (int)obj;
+}
+void rr_WingDrop(int k)
+{
+    int b;
+    if (k < 0 || k > 2 || (b = rr_wingBike[k]) == 0) return;
+    rr_wingBike[k] = 0;
+    ObjectRefresh(I32(b, 0x2fc));
+    ObjectRefresh(b);
+}
+void rr_AssassinDrop(int k)
+{
+    int b;
+    if (k < 0 || k > 1 || (b = rr_assBike[k]) == 0) return;
+    rr_assBike[k] = 0;
+    ObjectRefresh(I32(b, 0x2fc));
+    ObjectRefresh(b);
+}
 /* the second police rider leaves (rider_slots.c rr_cop2): as rr_ChaserDrop does for the first */
 static void Cop2Drop(void)
 {
@@ -1494,6 +1539,7 @@ static int CopDue(void)
 {   static unsigned last = 0xffffffffu; static int old = -1; unsigned t = g_raceTime_as_unsigned; int due;
     if (old < 0) old = getenv("RR_OLDCOPCOUNT") != NULL;
     if (t == last) return 0;
+    {   int rr_RulesCopDue(unsigned t, int *due); if (rr_RulesCopDue(t, &due)) { if (due) last = t; return due; } }   /* (Game Options > Police by level: rules.c) */
     due = (t & 0xfff) == 0 || CopRampDue() || (!old && rec_playerRecord.g_playerLevel >= 3 && (t & 0xfff) == 0x800);
     if (due) last = t;
     return due; }
@@ -1530,7 +1576,10 @@ void __fastcall rr_RiderCameraAnimStep(int r)
                 if (d < 5000) {
                     if (I32(r, 0x324) != 0)
                         goto state;
-                    { int rr_PlayerGhost(void); if (!rr_PlayerGhost()) RaceStateSet(4, 0xb4); }   /* (the AI drive: never busted) */
+                    { int rr_PlayerGhost(void), rr_RulesBribe(void), rr_RulesPoliceIgnore(void); void __cdecl rr_ChaserDrop(void);
+                      if (rr_RulesPoliceIgnore()) goto state;   /* (a bribe paid: the police leave the player alone - rules.c) */
+                      if (rr_RulesBribe()) { Cop2Drop(); rr_ChaserDrop(); goto state; }   /* (a bribe instead of the bust: both police riders go) */
+                      if (!rr_PlayerGhost()) RaceStateSet(4, 0xb4); }   /* (the AI drive: never busted) */
                 }
             }
         }
@@ -1548,7 +1597,8 @@ void __fastcall rr_RiderCameraAnimStep(int r)
             ChaserSpawn(RoadChainStep(I32(g_playerRider, 0x2c), back), back);
             {   int v0 = (back == -0x2700) ? 0 : I32(g_playerRider, 0xec);   /* (levels 4 and 5: up to the player's speed, as Game Options > Police sends them in - from a standstill it falls out of the stretch) */
                 if (g_copRider != had && g_copRider != 0) I32(g_copRider, 0xec) = v0;
-                else if (had != 0 && rr_cop2 != 0) I32(rr_cop2, 0xec) = v0; }
+                else if (had != 0 && rr_cop2 != 0) I32(rr_cop2, 0xec) = v0;
+                { void rr_RulesCopSpawned(int b); if (g_copRider != had && g_copRider != 0) rr_RulesCopSpawned(g_copRider); else if (had != 0 && rr_cop2 != 0) rr_RulesCopSpawned(rr_cop2); } }
         }
     }
 state:

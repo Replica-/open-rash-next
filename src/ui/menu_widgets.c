@@ -38,6 +38,7 @@ FAST_DECL(void, MessagePageShow, (int item), 4);
 FAST_DECL(void, StatusLineFormat, (unsigned flags), 4);
 unsigned char __stdcall UseMetric(void);
 #pragma comment(linker, "/alternatename:_UseMetric@0=UseMetric")
+#pragma comment(lib, "msimg32.lib")   /* AlphaBlend: the Schmooze text's see-through panel */
 
 typedef int (__stdcall *GetDCFn)(void *self, HDC *out);
 typedef int (__stdcall *ReleaseDCFn)(void *self, HDC dc);
@@ -106,9 +107,19 @@ void __fastcall rr_MenuTextDraw(HWND hwnd, HDC dc, COLORREF col, char *text)
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- MenuLabelDraw */
+static int g_csBottom = 300, g_csLeft;   /* (the character text sits left of the picture for some characters: drawFlags bit 2 clear) */
 static HGDIOBJ HelpFont(unsigned layout)
 {
-    if ((*(int *)&rec_menuScreen.g_menuScreen) == 0x1a) return g_fontFutura;
+    int scr = (*(int *)&rec_menuScreen.g_menuScreen);
+    if (scr == 0x1a || scr == 0xe) {   /* the Schmooze page: a smaller face (user 2026-12-20: "make the text smaller to fit more in - currently the yes and no doesnt fit"); the character page's text smaller too (same day) */
+        static HFONT fSm[2]; static HGDIOBJ from; int k = scr == 0xe, h = k ? 19 : 22;
+        if (!fSm[k] || from != (HGDIOBJ)g_fontFutura) { LOGFONTA lf; int j;
+            for (j = 0; j < 2; j++) { if (fSm[j]) DeleteObject(fSm[j]); fSm[j] = NULL; }
+            from = (HGDIOBJ)g_fontFutura;
+            for (j = 0; j < 2; j++) if (GetObjectA(g_fontFutura, sizeof lf, &lf) == sizeof lf) { int hh = j ? 19 : 22; lf.lfHeight = lf.lfHeight < 0 ? -hh : hh; lf.lfWidth = 0; fSm[j] = CreateFontIndirectA(&lf); } }
+        (void)h;
+        return fSm[k] ? (HGDIOBJ)fSm[k] : g_fontFutura;
+    }
     return (layout & 0x80) ? g_fontFuturaDemi : g_fontMenu;
 }
 
@@ -142,6 +153,7 @@ void __fastcall rr_MenuLabelDraw(HWND hwnd, char *text, unsigned drawFlags, unsi
             rc.bottom = 0x186; rc.right = 300;
             y = (g_statusWindow == hwnd ? 0x102 : 0) + 0x7a;
             x = ((drawFlags & 2) == 0 ? -0x134 : 0) + 0x13c;
+            if ((*(int *)&rec_menuScreen.g_menuScreen) == 0xe) { g_csLeft = !(drawFlags & 2); if (g_csLeft) { x = 23; rc.right = 270; } else { x = 0x13c + 14; rc.right = 280; } }   /* (character page: the boxes' left edge is the name panel's, 325; the text starts at the name's, 340) */
             fmt = 0x4c50;
         }
         if (GETDC(g_screenSurface, &dc) == 0) {
@@ -159,6 +171,7 @@ void __fastcall rr_MenuLabelDraw(HWND hwnd, char *text, unsigned drawFlags, unsi
         rc.right = (*(int *)&rec_sndPlayerEngine.g_optionsWidth) + x;
         rc.left = x; rc.top = y;
         rc.bottom = rc.bottom + y + 0x10;
+        if ((*(int *)&rec_menuScreen.g_menuScreen) == 0xe) g_csBottom = rc.bottom;   /* (the character text's bottom: the gang's name goes under it) */
     }
     if (layout & 8) WindowInvalidate(NULL, g_surfaceB, &rc);
     if (GETDC(g_screenSurface, &dc) == 0) {
@@ -175,6 +188,15 @@ void __fastcall rr_MenuLabelDraw(HWND hwnd, char *text, unsigned drawFlags, unsi
             rc.bottom += 2 - (int)u;
             if (df == 0x4852 && (layout & 0x80) == 0) df = 0x4850;
             if (u == 0) df |= 0x20;
+            if (((*(int *)&rec_menuScreen.g_menuScreen) == 0x1a || (*(int *)&rec_menuScreen.g_menuScreen) == 0xe) && u) {   /* the Schmooze text: a see-through dark panel behind it (user 2026-12-20), easier on the eyes */
+                HDC md = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1);
+                if (md && bm) { BLENDFUNCTION bf = { AC_SRC_OVER, 0, 150, 0 }; HGDIOBJ old = SelectObject(md, bm);
+                    SetPixel(md, 0, 0, RGB(10, 8, 20));
+                    if ((*(int *)&rec_menuScreen.g_menuScreen) == 0xe) AlphaBlend(dc, g_csLeft ? 10 : 325, rc.top - 6, 307, rc.bottom - rc.top + 8, md, 0, 0, 1, 1, bf);
+                    else AlphaBlend(dc, rc.left - 8, rc.top - 6, rc.right - rc.left + 12, rc.bottom - rc.top + 8, md, 0, 0, 1, 1, bf);
+                    SelectObject(md, old); }
+                if (bm) DeleteObject(bm); if (md) DeleteDC(md);
+            }
         }
         SetTextColor(dc, 0);
         DrawTextExA(dc, text, -1, &rc, df, NULL);
@@ -186,6 +208,18 @@ void __fastcall rr_MenuLabelDraw(HWND hwnd, char *text, unsigned drawFlags, unsi
 }
 
 static void SchmoozeWhosWho(void);   /* (below: the Schmooze page's Who's Who) */
+static void CharSelectGang(int c);    /* (below: the character select page's gang symbol and name) */
+static int g_schX = 8, g_schBottom = 300;   /* the Schmooze text's left edge and bottom (frame pixels): the standing panel goes under it */
+static void SchMeasure(const char *text, unsigned df, unsigned layout)
+{
+    HDC dc; RECT m = { 0, 0, 300, 0x186 };
+    if ((*(int *)&rec_menuScreen.g_menuScreen) != 0x1a || !text) return;
+    if (GETDC(g_screenSurface, &dc) == 0) {
+        SelectObject(dc, HelpFont(layout)); DrawTextExA(dc, (char *)text, -1, &m, 0x4c50, NULL);
+        RELEASEDC(g_screenSurface, dc);
+        g_schX = (df & 2) == 0 ? 8 : 316; g_schBottom = 0x7a + 8 + m.bottom + 8;
+    }
+}
 /* ---------------------------------------------------------------------------------------------------------------- MessagePageShow */
 RR_REPLACE_FAST(MessagePageShow, rr_MessagePageShow, 4);
 void __fastcall rr_MessagePageShow(int item)
@@ -217,6 +251,7 @@ void __fastcall rr_MessagePageShow(int item)
             unsigned df = it[0xd];
             HDC dc;
             sprintf(buf, "%s\n\n%s\n\n%s", q ? q : "", offer, last);   /* (quotes are a few lines; offer < 200, last < 120 characters: arsenal.c) */
+            SchMeasure(buf, df, it[9] & 0xfffff6ff);
             MenuLabelDraw(g_hoverWindow, buf, df, it[9] & 0xfffff6ff);
             if (sel >= 0 && GETDC(g_screenSurface, &dc) == 0) {
                 RECT m = { 0, 0, 300, 0x186 }; TEXTMETRICA tm; int x0 = ((df & 2) == 0 ? -0x134 : 0) + 0x13c + 8, y0 = 0x7a + 8, line[4];
@@ -230,8 +265,83 @@ void __fastcall rr_MessagePageShow(int item)
             return;
         }
     }
+    SchMeasure(STRTAB(it[0xc]), it[0xd], it[9] & 0xfffff6ff);
     MenuLabelDraw(g_hoverWindow, STRTAB(it[0xc]), it[0xd], it[9] & 0xfffff6ff);
     SchmoozeWhosWho();
+    CharSelectGang((int)((unsigned char *)it)[4]);
+}
+
+/* a gang's colours (the shim's hdrider.inc: part 1..5 = helmet, jacket, stripes, trousers, bike as 0xRRGGBB in rgb[0..4]); the gang's colour row is its leader's number */
+static int GangColours(int leader, unsigned *rgb)
+{   static int (__stdcall *f)(int, unsigned *); static int looked;
+    if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; f = m ? (int (__stdcall *)(int, unsigned *))GetProcAddress(m, "RR_GangColours") : 0; }
+    return f && leader >= 1 && leader <= 8 ? f(leader, rgb) : 0; }
+/* the leader's gang symbol, 48 x 48 premultiplied BGRA (data\mod\shop\gang_<n>.raw: int w, int h, pixels - made from the Fooocus picture, analysis\gangs), at (x, y) */
+static void DrawGangSymbol(HDC dc, int leader, int x, int y, int size)
+{   static HBITMAP bm[18]; static int tried[18], W[18], H[18]; const int v = leader + (size > 48 ? 9 : 0);   /* (size > 48: gang_<n>_big.raw, 96 x 96) */
+    if (leader < 1 || leader > 8) return;
+    if (!tried[v]) { char p[MAX_PATH]; HANDLE h; tried[v] = 1; wsprintfA(p, size > 48 ? "mod\\shop\\gang_%d_big.raw" : "mod\\shop\\gang_%d.raw", leader);
+        h = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) { int hd[2]; DWORD n;
+            if (ReadFile(h, hd, 8, &n, NULL) && n == 8 && hd[0] > 0 && hd[0] <= 256 && hd[1] > 0 && hd[1] <= 256) {
+                BITMAPINFO bi; void *bits = NULL; memset(&bi, 0, sizeof bi);
+                bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = hd[0]; bi.bmiHeader.biHeight = -hd[1]; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+                bm[v] = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+                if (bm[v] && bits && ReadFile(h, bits, (DWORD)(hd[0] * hd[1] * 4), &n, NULL)) { W[v] = hd[0]; H[v] = hd[1]; }
+                else if (bm[v]) { DeleteObject(bm[v]); bm[v] = NULL; } }
+            CloseHandle(h); } }
+    if (bm[v]) { HDC md = CreateCompatibleDC(dc); BLENDFUNCTION bf; HGDIOBJ old;
+        bf.BlendOp = AC_SRC_OVER; bf.BlendFlags = 0; bf.SourceConstantAlpha = 255; bf.AlphaFormat = AC_SRC_ALPHA;
+        old = SelectObject(md, bm[v]); AlphaBlend(dc, x, y, size, size, md, 0, 0, W[v], H[v], bf); SelectObject(md, old); DeleteDC(md); }
+}
+
+/* the character select page (user 2026-12-20 "in the character selection screen can you put the symbol and name of the gang"): the highlighted character's gang - its
+   symbol and name - in the top right corner, over the name's dark panel */
+static void CharSelectGang(int c)
+{
+    static HFONT fG; HDC dc; const char *gn; RECT r; int k;
+    const char *rr_GangName(int leader);
+    if ((*(int *)&rec_menuScreen.g_menuScreen) != 0xe || c < 1 || c > 8) return;   /* (screen 0xe: the character list, item byte +4 = the character) */
+    gn = rr_GangName(c);
+    if (!fG) fG = CreateFontA(15, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Arial");
+    if (GETDC(g_screenSurface, &dc) != 0) return;
+    SetBkMode(dc, TRANSPARENT);
+    {   /* the group under the text (user 2026-12-20): the symbol with the gang's name below it on the left, the default relationships beside them, one translucent panel */
+        static HFONT fR; static const char *const nm[9] = { "", "Axle", "Bose", "Cydney", "Jon", "Pearl", "Rhonda", "Jim", "Mike" };
+        int PX = g_csLeft ? 10 : 325, INS = g_csLeft ? 23 : 15, PY = g_csBottom + 10, RX = PX + 99 + INS, PR = PX + 303;
+        if (!fR) fR = CreateFontA(13, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Arial");
+        {   /* lore (user 2026-12-20 "lore friendly relationships ... Axle is dating Pearl"): Axle and Pearl are a couple, Slim Jim is Axle's one friend, Bose is the pacifist the fighters hate
+        static const char *const nm[9] = { "", "Axle", "Bose", "Cydney", "Jon", "Pearl", "Rhonda", "Jim", "Mike" };
+        {   /* lore (user 2026-12-20 "lore friendly relationships ... Axle is dating Pearl"): Axle and Pearl are a couple, Slim Jim is Axle's one friend, Bose is the pacifist the fighters hate
+               and Cydney's friend, Milwaukee Jon likes everyone but Bose, Rhonda is friendly to all but Bose (and Mike), Mike likes the good racers - the Road Rash wiki */
+            static const unsigned char partner[9] = { 0, 5, 0, 0, 0, 1, 0, 0, 0 };
+            static const unsigned short like[9] = { 0, 1 << 7, 1 << 3, 1 << 2, 1 << 1 | 1 << 3 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8, 1 << 4 | 1 << 8, 1 << 4 | 1 << 5 | 1 << 7, 1 << 1 | 1 << 6, 1 << 3 | 1 << 5 | 1 << 7 };
+            static const unsigned short hate[9] = { 0, 1 << 2 | 1 << 4 | 1 << 8, 1 << 1 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8, 1 << 1 | 1 << 4 | 1 << 5 | 1 << 7, 1 << 2, 1 << 2 | 1 << 3 | 1 << 6, 1 << 2 | 1 << 8, 1 << 2 | 1 << 3 | 1 << 4 | 1 << 8, 1 << 2 | 1 << 6 };
+            char fl[96], hl[96]; int lf = 1, lh = 1, yP, yH, i, hasP = partner[c] != 0, y2 = PY + 28; RECT pb = { PX, PY, PX + 307, PY + 112 }; HDC md = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1);
+            if (md && bm) { BLENDFUNCTION bf = { AC_SRC_OVER, 0, 150, 0 }; HGDIOBJ old = SelectObject(md, bm); SetPixel(md, 0, 0, RGB(10, 8, 20));
+                AlphaBlend(dc, pb.left, pb.top, pb.right - pb.left, pb.bottom - pb.top, md, 0, 0, 1, 1, bf); SelectObject(md, old); }
+            if (bm) DeleteObject(bm); if (md) DeleteDC(md);
+            lstrcpyA(fl, "Friends: "); lstrcpyA(hl, "Rivals: ");
+            for (i = 1; i <= 8; i++) { if (like[c] >> i & 1) { if (fl[9]) lstrcatA(fl, ", "); lstrcatA(fl, nm[i]); } if (hate[c] >> i & 1) { if (hl[8]) lstrcatA(hl, ", "); lstrcatA(hl, nm[i]); } }
+            if (!fl[9]) lstrcatA(fl, "-"); if (!hl[8]) lstrcatA(hl, "-");
+            DrawGangSymbol(dc, c, PX + INS, PY + 8, 72);   /* (the symbol, then the gang's name right under it) */
+            {   /* the gang's default colours (helmet, jacket, stripes, trousers, bike) - a column of swatches beside the symbol (user 2026-12-20) */
+                unsigned rgb[5]; int i;
+                if (GangColours(c, rgb)) for (i = 0; i < 5; i++) { unsigned v = rgb[i]; RECT sw; HBRUSH sb = CreateSolidBrush(RGB((v >> 16) & 255, (v >> 8) & 255, v & 255)), fb = CreateSolidBrush(RGB(230, 230, 240));
+                    sw.left = PX + INS + 78; sw.top = PY + 8 + i * 15; sw.right = sw.left + 14; sw.bottom = sw.top + 13; FillRect(dc, &sw, sb); FrameRect(dc, &sw, fb); DeleteObject(sb); DeleteObject(fb); } }
+            SelectObject(dc, fR);
+            {   SIZE sz; GetTextExtentPoint32A(dc, fl, lstrlenA(fl), &sz); lf = sz.cx > PR - RX ? 2 : 1;   /* (a long list wraps onto a second line; the lines below move down) */
+                GetTextExtentPoint32A(dc, hl, lstrlenA(hl), &sz); lh = sz.cx > PR - RX ? 2 : 1; }
+            yP = y2 + 17 * lf + 3; yH = yP + (hasP ? 19 : 0);
+            for (k = 0; k < 2; k++) { int o = 1 - k;
+                SelectObject(dc, fG); SetTextColor(dc, k ? RGB(255, 170, 80) : 0); SetRect(&r, PX + INS - 11 + o, PY + 84 + o, PX + INS + 91 + o, PY + 106); DrawTextA(dc, gn, -1, &r, DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                SelectObject(dc, fR);
+                SetTextColor(dc, k ? RGB(255, 150, 60) : 0); SetRect(&r, RX + o, PY + 8 + o, PR, PY + 26); DrawTextA(dc, "Starting relationships", -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+                if (hasP) { char pl[48]; wsprintfA(pl, "Partner: %s", nm[partner[c]]); SetTextColor(dc, k ? RGB(255, 140, 200) : 0); SetRect(&r, RX + o, yP + o, PR, yP + 18); DrawTextA(dc, pl, -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX); }
+                SetTextColor(dc, k ? RGB(130, 235, 120) : 0); SetRect(&r, RX + o, y2 + o, PR, y2 + 17 * lf + 2); DrawTextA(dc, fl, -1, &r, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+                SetTextColor(dc, k ? RGB(255, 100, 80) : 0); SetRect(&r, RX + o, yH + o, PR, yH + 17 * lh + 2); DrawTextA(dc, hl, -1, &r, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX); } }
+    }
+    RELEASEDC(g_screenSurface, dc);
 }
 
 /* the Schmooze page's Who's Who (user, 2026-12-04: "in the schmooze area can you show rivals and dispositions with all the main characters"): along the
@@ -265,21 +375,44 @@ static void SchmoozeWhosWho(void)
     SetBkMode(dc, TRANSPARENT);
     /* a panel at the top right (user, 2026-12-04: "put it at the right of the screen please and just show their standing towards you"): a title, then one row a
        character - the name left, its standing towards the player right, in its colour */
-    {   const int X0 = 462, X1 = 634, Y0 = 8, RH = 22, Y1 = Y0 + 28 + 8 * RH + 6; RECT box = { X0, Y0, X1, Y1 }, r; int k;
-        HBRUSH br = CreateSolidBrush(RGB(14, 12, 24)), ln = CreateSolidBrush(RGB(120, 100, 60));
-        FillRect(dc, &box, br); FrameRect(dc, &box, ln); DeleteObject(br); DeleteObject(ln);
+    {   /* (user 2026-12-20: only the one talking, with their gang's name beside it, below the text - not at the top right) */
+        int rr_ArsenalSchmoozeWho(void); const char *rr_GangName(int leader); int rr_ArsenalOfferImpact(char *out, int n);
+        const int X0 = g_schX, X1 = g_schX + 300, RH = 22, who = rr_ArsenalSchmoozeWho();
+        char imp[160]; int hasImp = rr_ArsenalOfferImpact(imp, sizeof imp);   /* ("Yes: Axle +4, Jon -4     No: Axle -1": what the answer does to the reputation) */
+        int PH = 26 + 48 + (hasImp ? 18 : 0) + 6;
+        int Y0 = g_schBottom + 6; int Y1; RECT box, r; int k;
+        if (Y0 > 480 - PH - 4) Y0 = 480 - PH - 4;
+        Y1 = Y0 + PH; box.left = X0; box.top = Y0; box.right = X1; box.bottom = Y1;
+        {   HBRUSH br = CreateSolidBrush(RGB(14, 12, 24)), ln = CreateSolidBrush(RGB(120, 100, 60));
+            FillRect(dc, &box, br); FrameRect(dc, &box, ln); DeleteObject(br); DeleteObject(ln); }
         SelectObject(dc, fN); SetTextColor(dc, RGB(255, 150, 60)); SetRect(&r, X0 + 8, Y0 + 5, X1 - 6, Y0 + 24); DrawTextA(dc, "Standing with you", -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        {   /* the gang's primary colours (its leader's colour scheme: the jacket, the helmet, the bike), top right */
+            unsigned rgb[5]; int i;
+            if (GangColours(who, rgb)) { static const int part[3] = { 1, 0, 4 };
+                SelectObject(dc, fS); SetTextColor(dc, RGB(190, 190, 205)); SetRect(&r, X0 + 120, Y0 + 7, X1 - 8 - 3 * 20 - 4, Y0 + 24); DrawTextA(dc, "Colours", -1, &r, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+                for (i = 0; i < 3; i++) { unsigned v = rgb[part[i]]; RECT sw; HBRUSH sb = CreateSolidBrush(RGB((v >> 16) & 255, (v >> 8) & 255, v & 255)), fb = CreateSolidBrush(RGB(230, 230, 240));
+                    sw.left = X1 - 8 - (3 - i) * 20 + 4; sw.top = Y0 + 6; sw.right = sw.left + 16; sw.bottom = sw.top + 16; FillRect(dc, &sw, sb); FrameRect(dc, &sw, fb); DeleteObject(sb); DeleteObject(fb); } } }
         for (c = 1; c <= 8; c++) {
-            int a, b, qa, qb, t = rr_SchmoozeInfo(c, &a, &b, &qa, &qb), y = Y0 + 28 + (c - 1) * RH, you = c == (unsigned char)rec_playerRecord.g_playerCharacter;
+            int a, b, qa, qb, t, y = Y0 + 28, you = c == (unsigned char)rec_playerRecord.g_playerCharacter;
             char lm[40];
+            if (c != who) continue;
+            t = rr_SchmoozeInfo(c, &a, &b, &qa, &qb);
             if (t < 0 || t > 2) t = 1;
             sprintf(lm, "%s", you ? "(you)" : c == bounty ? "Bounty" : mood[t]);
+            {   /* the reputation (race\rules.c, Game Options > Reputation - user 2026-12-20 "Players can piss off their opponents reputation wise which is seen in schmooze"):
+                   its number after the mood; 25 either way decides the mood */
+                int rr_RepShown(void), rr_Rep(int c); static const char *const sh[3] = { "Friendly", "Neutral", "Hates" };
+                if (!you && c != bounty && rr_RepShown()) { int v = rr_Rep(c); if (v >= 25) t = 0; else if (v <= -25) t = 2; sprintf(lm, "%s %+d", sh[t], v); } }
             for (k = 0; k < 2; k++) {   /* a black shadow, then the colour */
-                int o = 1 - k;
+                int o = 1 - k; const char *nm = rr_CharacterNameOf((unsigned char)c);
                 SelectObject(dc, fN); SetTextColor(dc, k ? RGB(240, 240, 255) : 0);
-                SetRect(&r, X0 + 8 + o, y + o, X1 - 70, y + RH); DrawTextA(dc, rr_CharacterNameOf((unsigned char)c), -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                SetRect(&r, X0 + 62 + o, y + 4 + o, X1 - 96, y + 4 + RH); DrawTextA(dc, nm, -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+                SelectObject(dc, fS); SetTextColor(dc, k ? RGB(255, 170, 80) : 0);   /* (the gang, under the name) */
+                SetRect(&r, X0 + 62 + o, y + 26 + o, X1 - 8, y + 44); DrawTextA(dc, rr_GangName(c), -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
                 SelectObject(dc, fS); SetTextColor(dc, k ? (you ? RGB(170, 170, 190) : c == bounty ? RGB(255, 200, 60) : mc[t]) : 0);
-                SetRect(&r, X1 - 80 + o, y + 3 + o, X1 - 8, y + RH); DrawTextA(dc, lm, -1, &r, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX); } } }
+                SetRect(&r, X1 - 100 + o, y + 7 + o, X1 - 8, y + 4 + RH); DrawTextA(dc, lm, -1, &r, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX); }
+            DrawGangSymbol(dc, c, X0 + 8, y, 48);   /* (the leader's symbol) */
+            if (hasImp) { SelectObject(dc, fS); SetTextColor(dc, RGB(255, 215, 120)); SetRect(&r, X0 + 8, y + 50, X1 - 6, y + 68); DrawTextA(dc, imp, -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS); } } }
     RELEASEDC(g_screenSurface, dc);
 }
 

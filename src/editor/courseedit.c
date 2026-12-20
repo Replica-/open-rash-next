@@ -455,6 +455,19 @@ static void CeZigZags(int a, int b, int road)   /* pieces a..b - 1 of road A (0)
         if (run0 >= 0) CeErrAdd(run0, road, "%5d  zig-zag curve%s, %d..%d: %d jump%s up to %d", run0, road ? " on road B (its turn off A)" : "", run0, last, n, n > 1 ? "s" : "", top);
         run0 = last = k; n = 1; top = m; }
     if (run0 >= 0) CeErrAdd(run0, road, "%5d  zig-zag curve%s, %d..%d: %d jump%s up to %d", run0, road ? " on road B (its turn off A)" : "", run0, last, n, n > 1 ? "s" : "", top); }
+/* (5b) road B pushing the bike sideways (user, 2026-12-20: "show errors please if the fork is not smoothed laterally. the lateral directions should follow the road and not
+   zig zag or strafe left and right, these would be errors"): B's own curve (the game's bend push, physics.c, from the section's +0xb8) changing by more than CE_STRAFE in one
+   piece - a rider going straight is shoved across the lane though True 3D draws B smooth (City 2984..2992 +15 +56 +60 +24 -27 -58 and 3255..3262 -25 -64 -65 -29 +24 +61:
+   not zig-zags, each step one way for a few pieces).  Mend with CE_BSMOOTH="<a> <b> <path>" (a stretch from B's first piece or to its last smooths into the road outside) */
+#define CE_STRAFE 20
+static void CeStrafe(int a, int b)   /* fork pieces a..b - 1 */
+{   int k, run0 = -1, last = -1, n = 0, top = 0;
+    for (k = a + 1; k < b; k++) { int m = abs(g_c.piece[k].halfB.curve - g_c.piece[k - 1].halfB.curve);
+        if (m <= CE_STRAFE) continue;
+        if (run0 >= 0 && k - last <= 6) { last = k; n++; if (m > top) top = m; continue; }
+        if (run0 >= 0) CeErrAdd(run0, 1, "%5d  road B pushes the bike sideways, %d..%d: its curve jumps %d time%s, up to %d a piece", run0, run0, last, n, n > 1 ? "s" : "", top);
+        run0 = last = k; n = 1; top = m; }
+    if (run0 >= 0) CeErrAdd(run0, 1, "%5d  road B pushes the bike sideways, %d..%d: its curve jumps %d time%s, up to %d a piece", run0, run0, last, n, n > 1 ? "s" : "", top); }
 /* (5) bumpy heights: the slope (RoadSection.hill, the height change a piece) kicks one way and straight back, both by CE_BUMP or more - one step doubled or left
    out in an even climb (Pacific Highway 2600: -67 -67 -134 -67; the course's 95 % of pieces change slope by 13 at most).  A single change of slope (a hill's
    foot or top) is not listed; neighbouring kicks one entry (user, 2026-12-10) */
@@ -588,7 +601,7 @@ static void CourseErrors(void)
         for (ks = 0; ks < g_c.n; ks = ke) {   /* road A outside / inside the forks alike; each fork's B, then its join */
             if (g_c.piece[ks].layout != 2) { ke = ks + 1; continue; }
             for (ke = ks; ke < g_c.n && g_c.piece[ke].layout == 2; ke++) ;
-            f++; CeZigZags(ks, ke, 1); CeBumps(ks, ke, 1); CeJolts(ks, ke, g_c.frameB, 1); CePanorama(ks, ke);
+            f++; CeZigZags(ks, ke, 1); CeStrafe(ks, ke); CeBumps(ks, ke, 1); CeJolts(ks, ke, g_c.frameB, 1); CePanorama(ks, ke);
             {   int j, T = 0; long X = 0, s = 0;
                 for (j = ks; j < ke; j++) { s += CeCurveAt(j, 1); X += s; } T = (int)s;
                 if (labs(X) > CE_JOINX || abs(T) > CE_JOINT) CeErrAdd(ke < g_c.n ? ke : ke - 1, 1, "%5d  fork %d (%d..%d) does not close: road B ends %ld beside road A at the join, turned %d off it", ke, f, ks, ke - 1, X, T); } }
@@ -4965,10 +4978,19 @@ static void SampleBSmoothH(const char *spec, int hb)
     if (g_ra.ext && a > 0 && a < g_c.n && g_c.piece[a].layout == 2) { int f0 = a, f1 = a; while (f0 > 0 && g_c.piece[f0 - 1].layout == 2) f0--; while (f1 + 1 < g_c.n && g_c.piece[f1 + 1].layout == 2) f1++; LOG("smooth: the fork runs %d..%d", f0, f1); }
     if (!g_ra.ext || a < 1 || b - a < 8 || b >= g_c.n - 1 || g_c.piece[a].layout != 2 || g_c.piece[b].layout != 2) { LOG("bsmooth: no course / not a fork stretch"); return; }
     n = b - a + 1; o = (double *)calloc(n, sizeof(double)); dv = (int *)calloc(n, sizeof(int)); if (!o || !dv) return;
-    for (j = 0; j < n; j++) { double s = 0, ws = 0; for (i = -18; i <= 18; i++) { int q = a + j + i; double w; if (g_c.piece[q < 0 ? 0 : q].layout != 2) continue; w = exp(-0.5 * i * i / (sig * sig)); s += w * HS(&g_c.piece[q])->curve; ws += w; }
+    {   /* (a stretch of B ending on its last piece - user note 2026-12-20 City 3262 "fork road b laterals are all messed up it moves the bike too much even going straight": B's
+           closing S, -25 -64 -65 -29 +24 +61 +58 +19 over 3255..3262, was left as it was by the eased end; there B goes on as the one road past the join - its curves taken from
+           the road after it and its end not eased.  RR_OLDBSMOOTHEND=1 as before) */
+        int toJoin = hb && g_c.piece[b + 1].layout != 2 && !getenv("RR_OLDBSMOOTHEND");
+        int fromSplit = hb && a > 0 && g_c.piece[a - 1].layout != 2 && !getenv("RR_OLDBSMOOTHEND");   /* (the same at B's first piece: user 2026-12-20 "when entering the fork path b its
+                                                                     rough the strafing is obvious there" - B.curve +15 +56 +60 +24 -27 -58 -58 -19 +10 over 2984..2992; B goes on from the road
+                                                                     before the split) */
+    for (j = 0; j < n; j++) { double s = 0, ws = 0; for (i = -18; i <= 18; i++) { int q = a + j + i, qq = q < 0 ? 0 : q >= g_c.n ? g_c.n - 1 : q; double w; const RoadSection *hs;
+            if (g_c.piece[qq].layout != 2 && !(toJoin && q > b) && !(fromSplit && q < a)) continue;
+            hs = g_c.piece[qq].layout == 2 ? HS(&g_c.piece[qq]) : &g_c.piece[qq].halfA; w = exp(-0.5 * i * i / (sig * sig)); s += w * hs->curve; ws += w; }
         o[j] = s / ws; }
-    for (j = 0; j < n; j++) { int d = HS(&g_c.piece[a + j])->curve; double e = (j < n - 1 - j ? j : n - 1 - j) / 6.0; if (e > 1) e = 1;   /* (the ends eased into what is outside) */
-        dv[j] = (int)floor((o[j] - d) * e + cr + 0.5); cr += (o[j] - d) * e - dv[j]; T += dv[j]; X += (long)dv[j] * (n - j); }
+    for (j = 0; j < n; j++) { int d = HS(&g_c.piece[a + j])->curve; double e = (toJoin && fromSplit ? 6 : toJoin ? j : fromSplit ? n - 1 - j : j < n - 1 - j ? j : n - 1 - j) / 6.0; if (e > 1) e = 1;   /* (the ends eased into what is outside) */
+        dv[j] = (int)floor((o[j] - d) * e + cr + 0.5); cr += (o[j] - d) * e - dv[j]; T += dv[j]; X += (long)dv[j] * (n - j); } }
     for (j = 0; j < n; j++) { double t = (j + 0.5) / n, w = sin(3.14159265358979 * t) * sin(3.14159265358979 * t), u = w * (t - 0.5); a11 += w; a12 += u; a21 += w * (n - j); a22 += u * (n - j); }
     det = a11 * a22 - a12 * a21; al = det ? (-T * a22 + X * a12) / det : 0; be = det ? (-X * a11 + T * a21) / det : 0; cr = 0;
     for (j = 0; j < n; j++) { double t = (j + 0.5) / n, w = sin(3.14159265358979 * t) * sin(3.14159265358979 * t), c = al * w + be * w * (t - 0.5); int v = (int)floor(c + cr + 0.5); cr += c - v; dv[j] += v; }

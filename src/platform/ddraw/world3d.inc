@@ -1619,7 +1619,8 @@ __declspec(dllexport) void __stdcall RR_World3DFrame(const RrWorld3DCam *c)
 
 static void WxSound(int kind, float v);   /* weather.inc */
 static void W3BloodClear(void);   /* below */
-static void W3RaceEnd(void) { g_w3On = 0; g_w3HaveCam = 0; WxSound(0, 0); W3BloodClear(); }
+static void LwRoll(void);   /* weather.inc: weather by level rolled again after every race */
+static void W3RaceEnd(void) { LwRoll(); g_w3On = 0; g_w3HaveCam = 0; WxSound(0, 0); W3BloodClear(); }
 static int g_w3ns;   /* sprites this scene (below) */
 static int g_w3InTunnel;   /* the camera is under a roof (a tunnel piece): no rain / snow falls there (weather.inc WxParticles) */
 static void W3SceneBegin(void) { g_w3ns = 0; }

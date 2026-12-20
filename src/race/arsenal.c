@@ -51,6 +51,9 @@ static void ArsLog(const char *t)
         if (h != INVALID_HANDLE_VALUE) { WriteFile(h, t, (DWORD)strlen(t), &n, NULL); WriteFile(h, "\r\n", 2, &n, NULL); CloseHandle(h); } }
 }
 
+/* race\rules.c: the gameplay rules */
+void rr_RulesRaceBegin(void); void rr_RulesTick(void); void rr_RulesHit(int a, int b); void rr_RulesDown(int r); void rr_RulesRaceEnd(char *note, int noteN, char *title, int titleN);
+int rr_RulesHud(char *t, int n); int rr_Rule(int r); void rr_RepAdd(int c, int d, const char *why);
 static int ShimCall(const char *name)
 {
     HMODULE sh = GetModuleHandleA("rrddraw.dll");
@@ -104,6 +107,9 @@ void rr_ArsenalSet(const RrArsenalSave *s)
     g_arsenal.s.vest = g_arsenal.s.vest ? 1 : 0;
     g_arsenal.s.charms &= (1 << RRC_N) - 1;
     if (g_arsenal.s.bountyChar > 8) g_arsenal.s.bountyChar = 0;
+    if (g_arsenal.s.bribes > RRA_BRIBE_MAX) g_arsenal.s.bribes = RRA_BRIBE_MAX;
+    if (g_arsenal.s.koBy > 8) g_arsenal.s.koBy = 0;
+    if (g_arsenal.s.wingmen > 3) g_arsenal.s.wingmen = 3;
 }
 
 static int BigGame(void) { return g_gameMode == 2; }
@@ -237,6 +243,7 @@ void rr_ArsenalHud(RrCourseProgress *p)
     {   int w = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0;
         p->wpnCond = BigGame() && w > 0 ? RraCondition(&g_arsenal.s, w) : -1;
         lstrcpynA(p->wpnName, g_rraWeapons[p->wpnAge >= 0 ? g_wpnEvW : w].name, sizeof p->wpnName); }
+    p->rulesAge = rr_RulesHud(p->rulesMsg, sizeof p->rulesMsg);   /* (rules.c: a message on the course - "SOMEONE IS OUT TO GET YOU") */
 }
 /* a weapon event for the HUD */
 static void WpnEvent(int ev, int w) { g_wpnEv = ev; g_wpnEvW = w > 0 && w < RRA_N ? w : 0; g_wpnEvT = RaceT() + 1; }
@@ -261,6 +268,7 @@ static void Wear(int n)
 static void ShopFacts(void)
 {
     g_arsenal.bikeNitro = BikeHasNitro((unsigned char)rec_playerRecord.g_playerBike);
+    g_arsenal.level = (unsigned char)rec_playerRecord.g_playerLevel;
     if (!g_arsenal.medKey) g_arsenal.medKey = 'H';
     if (!g_arsenal.adrKey) g_arsenal.adrKey = 'J';
 }
@@ -272,6 +280,8 @@ static void RaceBegin(void)
     char b[96];
     int i;
     g_bountyOwn = 0; g_bountyDone = 0; g_bountyIn = 0; g_bountyHitT = 0;
+    { char e[8]; if (GetEnvironmentVariableA("RR_WINGMEN", e, sizeof e) > 0 && BigGame()) g_arsenal.s.wingmen = (unsigned char)(e[0] - '0' > 3 ? 3 : e[0] - '0'); }   /* (test switch: that many wingmen hired) */
+    rr_RulesRaceBegin();
     g_arsenal.bigGame = BigGame();
     {   /* the keys of Configure Input's own rows (the shim's RR_ItemKey: 0 Block, 1 Use item, 2 Next item, 3 Medikit, 4 Adrenaline - the pad types them), else free ones */
         static int (__stdcall *ik)(int); static int looked; int k[5] = { 0, 0, 0, 0, 0 }, i;
@@ -322,6 +332,7 @@ void rr_ArsenalPlayerTick(int self)
     int start = self != lastSelf || t < lastT, w;
     if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"); init = 1; pw = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_PlayerWeapon") : 0; }
     if (start) RaceBegin();
+    { void rr_GrabTick(int a); rr_GrabTick(g_playerRider); }   /* (the backhand held: grab / clothesline - grab.c; every race) */
     if (BigGame()) w = RraBroken(&g_arsenal.s, g_arsenal.s.equipped) ? 0 : g_rraWeapons[g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0].cls;   /* (broken: fists) */
     else { w = pw ? pw() : 0; if (w <= 0) w = -1; }
     if (start || w != last) { if (w >= 0) { I32(self, 0x1c8) = w; I32(self, 0x1d4) = w; } last = w; lastSelf = self;
@@ -350,6 +361,7 @@ void rr_ArsenalPlayerTick(int self)
     }
     GuardTick();
     if (BigGame()) Supplies(self);
+    rr_RulesTick();
 }
 
 /* the carried weapon when the player swings with class cls (-1: another weapon - a stolen one, a kick) */
@@ -421,6 +433,7 @@ static void GuardTick(void)
     if (test < 0) { char e[4]; test = GetEnvironmentVariableA("RR_GUARD", e, sizeof e) > 0 ? e[0] - '0' : 0; }
     if (g_arsenal.blockKey && GetKeyboardState(keys)) down = (keys[(unsigned char)g_arsenal.blockKey] & 0x80) != 0;
     if (test == 1 || test == 2) down = 1;
+    if (BigGame() && g_arsenal.s.equipped == RRA_WRENCH && !RraBroken(&g_arsenal.s, RRA_WRENCH)) down = 0;   /* (the wrench: no block, no parry - arsenal_api.h) */
     if (!down) g_guardDownT = 0;
     else if (!g_guardHeld || test == 1) g_guardDownT = t + 1;
     g_guardHeld = down;
@@ -526,6 +539,7 @@ void rr_ArsenalBlood(int a, int b)
 void rr_ArsenalHit(int a, int b)
 {
     int own, rec;
+    rr_RulesHit(a, b);
     if (b == g_playerRider && a) { char m[80]; sprintf(m, "race: the player hit by rider %d (class %d)", *(signed char *)(a + 0x328), I32(I32(a, 0x2fc), 0x1d4)); ArsLog(m); }
     if (a != g_playerRider || !b) return;
     if (g_bountyOwn && I32(b, 0x2fc) == g_bountyOwn) g_bountyHitT = RaceT() + 1;
@@ -574,6 +588,7 @@ int rr_ArsenalSteal(int a, int cls)
 void rr_ArsenalDown(int r)
 {
     unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime);
+    rr_RulesDown(r);
     if (!g_bountyOwn || g_bountyDone || I32(r, 0x2fc) != g_bountyOwn || !g_bountyHitT || t + 1 - g_bountyHitT > 240) return;
     g_bountyDone = 1;
     ArsLog("race: bounty target taken out");
@@ -584,6 +599,7 @@ int rr_ArsenalIsTarget(int o, int *done)
     *done = g_bountyDone;
     return g_bountyOwn && o && I32(o, 0x2fc) == g_bountyOwn;
 }
+int rr_ArsenalTargetChar(void) { return g_arsenal.s.bountyChar; }
 const char *rr_ArsenalTargetName(void) { return g_arsenal.s.bountyChar ? rr_CharacterNameOf(g_arsenal.s.bountyChar) : ""; }
 
 /* menu_pages.c (the bill after a bust - the fine - or a wreck - the repair): with insurance the player pays the plan's excess at most */
@@ -621,6 +637,12 @@ void rr_ArsenalRaceEnd(void)
     char t[200];
     int w, n = 0;
     RaceEndMain();
+    rr_RulesRaceEnd(g_note, sizeof g_note, g_noteTitle, sizeof g_noteTitle);
+    if (BigGame() && rr_Rule(7) && rec_playerRecord.g_playerCash <= 0) {   /* hardcore mode (user 2026-12-20): out of money = game over, the saves are wiped */
+        void rr_HardcoreGameOver(void);
+        strcpy(g_note, "GAME OVER.  You're flat broke - and this is hardcore mode.  Your saved games have been wiped.  Start a new Big Game to ride again."); strcpy(g_noteTitle, "Game Over");
+        rr_HardcoreGameOver(); ArsLog("hardcore: game over, saves wiped");
+    }
     if (!BigGame()) { g_wpnBroke = g_wpnStolen = 0; return; }
     t[0] = 0;
     for (w = 1; w < RRA_N; w++) if (g_wpnStolen >> w & 1 && strlen(t) < 120) { sprintf(t + strlen(t), "%sYou took a %s off a rival - it has seen better days (%d%%).", n++ ? "  " : "", g_rraWeapons[w].name, RraCondition(&g_arsenal.s, w)); }
@@ -637,6 +659,7 @@ static void RaceEndMain(void)
     const char *by, *tg;
     g_offerMade = 0;   /* (Schmooze offers: one round per race) */
     g_adrUntil = 0;
+    if (BigGame()) { static unsigned ds; ds = ds * 1103515245u + 12345u + GetTickCount(); g_arsenal.s.pad2[0] = (unsigned char)(10 + (ds >> 16) % 11); g_unsavedChanges = 1; }   /* (the shop's discount: 10-20 % off until the next race - user 2026-12-20) */
     if (BigGame() && g_arsenal.s.insurance) {   /* the premium; not paid = the policy lapses */
         int p = g_rraPlans[g_arsenal.s.insurance].premium;
         if (rec_playerRecord.g_playerCash >= p) rec_playerRecord.g_playerCash -= p;
@@ -663,11 +686,13 @@ static void RaceEndMain(void)
         rec_playerRecord.g_playerCash += g_arsenal.s.bountyReward;
         sprintf(g_note, "You put %s on the pavement.  %s slips you %s.", tg, by, Money(m1, g_arsenal.s.bountyReward));
         strcpy(g_noteTitle, "Bounty collected");
+        rr_RepAdd(g_arsenal.s.bountyBy, 15, "bounty done");
     } else {
         int pay = g_arsenal.s.bountyPenalty < rec_playerRecord.g_playerCash ? g_arsenal.s.bountyPenalty : rec_playerRecord.g_playerCash;
         rec_playerRecord.g_playerCash -= pay;
         sprintf(g_note, "%s is still standing.  %s wanted %s for the failed job and takes %s.", tg, by, Money(m1, g_arsenal.s.bountyPenalty), Money(m2, pay));
         strcpy(g_noteTitle, "Bounty failed");
+        rr_RepAdd(g_arsenal.s.bountyBy, -10, "bounty failed");
     }
     ArsLog(g_note);
     g_arsenal.s.bountyChar = 0; g_arsenal.s.bountyBy = 0; g_arsenal.s.bountyReward = g_arsenal.s.bountyPenalty = 0;
@@ -696,36 +721,61 @@ int __fastcall rr_StreetShop(int *item)
 }
 
 /* ---- Schmooze: an offer in the rider's own words, under the quote, answered on the page (Yes / No) ---- */
-static struct { int kind, price, what, extra, sel, answered; char text[200], reply[120]; } g_offer;   /* kind 0 = none on this page */
+typedef struct { int kind, price, what, extra, sel, answered, declined; char text[200], reply[120]; } OfferT;
+static OfferT g_offer;   /* kind 0 = none on this page */
+static OfferT g_offerOf[9];   /* each rider's offer this round (user 2026-12-20: every rider offers; declining keeps it; a race won or lost resets them): kind 0 = taken / none */
+static unsigned char g_offerHas[9];   /* rider c's offer was made (taken or not) */
 RR_DATA(int, tbl_controlRecords);
 void __fastcall rr_MenuItemDraw(unsigned *it, unsigned *it2);   /* ui\menu_widgets.c */
 
+/* the expendables Schmooze sells (offer kind 6): medikit, adrenaline, police scanner, jail free card, nitro pack, police bribe */
+#define SUP_N 6
+static unsigned char *SupPtr(int i) { RrArsenalSave *a = &g_arsenal.s; return i == 0 ? &a->medikits : i == 1 ? &a->adrenaline : i == 2 ? &a->scanners : i == 3 ? &a->jailCards : i == 4 ? &a->nitroPacks : &a->bribes; }
+static int SupHave(int i) { return *SupPtr(i); }
+static int SupMax(int i) { return i == 0 ? RRA_MEDIKIT_MAX : i == 1 ? RRA_ADREN_MAX : i == 2 ? RRA_SCAN_MAX : i == 3 ? RRA_JAIL_MAX : i == 4 ? RRA_NITRO_MAX : RRA_BRIBE_MAX; }
+static int SupPrice(int i) { return i == 0 ? RRA_MEDIKIT_PRICE : i == 1 ? RRA_ADREN_PRICE : i == 2 ? RRA_SCAN_PRICE : i == 3 ? RRA_JAIL_PRICE : i == 4 ? RRA_NITRO_PRICE : RRA_BRIBE_PRICE; }
+static const char *SupName(int i) { static const char *const n[SUP_N] = { "Medikit", "Adrenaline Shot", "Police Scanner", "Jail Free Card", "Nitro Pack", "Police Bribe" }; return n[i]; }
 /* the offer of character `by`: 1 = a bounty, 2 = a weapon, 3 = an upgrade (0 = nothing to offer); fills text, *price, *what, *extra.  Short: it is
    drawn under the rider's quote in the page's text box */
+const char *rr_GangName(int leader); int rr_SchmoozeInfo(int c, int *a, int *b, int *qa, int *qb);
 static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
 {
     char e[16], m1[24], m2[24];
-    int kinds[4], nk = 0, k, forced = 0, cash = rec_playerRecord.g_playerCash, w, i, lvl = (unsigned char)rec_playerRecord.g_playerLevel;
+    int kinds[5], nk = 0, k, forced = 0, cash = rec_playerRecord.g_playerCash, w, i, lvl = (unsigned char)rec_playerRecord.g_playerLevel;
     int cand[RRA_N], nc, charm[RRC_N], nch;
-    if (GetEnvironmentVariableA("RR_SCHMOOZE_OFFER", e, sizeof e) > 0) forced = e[0] == 'b' ? 1 : e[0] == 'w' ? 2 : e[0] == 'u' ? 3 : e[0] == 'c' ? 4 : 0;
+    if (GetEnvironmentVariableA("RR_SCHMOOZE_OFFER", e, sizeof e) > 0) forced = e[0] == 'b' ? 1 : e[0] == 'w' ? 2 : e[0] == 'u' ? 3 : e[0] == 'c' ? 4 : e[0] == 'k' ? 5 : 0;
     if (!g_arsenal.s.bountyChar) kinds[nk++] = 1;
-    for (nc = 0, w = 1; w < RRA_N; w++) if (!RraOwns(&g_arsenal.s, w) && RraOwnedCount(&g_arsenal.s) < RRA_MAXOWN && g_rraWeapons[w].price * 60 / 100 <= cash) cand[nc++] = w;
-    if (nc) kinds[nk++] = 2;
-    w = g_arsenal.s.equipped;
-    if (w > 0 && (g_arsenal.s.dmgLv[w] < RRA_MAXLV || g_arsenal.s.reachLv[w] < RRA_MAXLV) && RraUpgradeCost(w, 0) / 2 <= cash) kinds[nk++] = 3;
-    for (nch = 0, i = 0; i < RRC_N; i++) if (!(g_arsenal.s.charms >> i & 1) && g_rraCharms[i].price * 60 / 100 <= cash) charm[nch++] = i;
-    if (nch) kinds[nk++] = 4;
+    /* (user 2026-12-20: "the offers shouldn't offer weapons - only expendables the player hasn't maxed out on": kind 6, a spare of a supply the player is not full of) */
+    for (nc = 0, w = 0; w < SUP_N; w++) if (SupHave(w) < SupMax(w) && SupPrice(w) * 60 / 100 <= cash && (w != 5 || rr_Rule(5))) cand[nc++] = w;
+    if (nc) kinds[nk++] = 6;
+    nch = 0; (void)charm;
+    if (!g_arsenal.s.koBy && rr_Rule(6)) kinds[nk++] = 5;   /* (the knockout bounty: rules.c RULE_BOUNTY) */
     if (forced) { for (i = 0; i < nk && kinds[i] != forced; i++) {} if (i == nk) return 0; k = forced; }
-    else { if (!nk || rand() % 100 >= 55) return 0; k = kinds[rand() % nk]; }
+    else { if (!nk) return 0; k = kinds[rand() % nk]; }   /* (every rider has something to offer) */
     if (k == 1) {
         int t, c[8], n = 0;
         for (t = 1; t <= 8; t++) if (t != by && t != rec_playerRecord.g_playerCharacter) c[n++] = t;
         if (!n) return 0;
         t = c[rand() % n];
         *what = t;
-        *price = 400 + lvl * 300 + rand() % 5 * 50;
+        *price = 500 + lvl * 600 + rand() % 5 * 50;   /* (cash offers rise with the level reached) */
         *extra = *price / 2;
         sprintf(text, "Knock %s off the bike next race and %s is yours.  Blow it, you owe me %s.", rr_CharacterNameOf((unsigned char)t), Money(m1, *price), Money(m2, *extra));
+    } else if (k == 5) {   /* knock off N riders next race - never the one asking (user, 2026-12-20 "bounty for knocking off X amount of players per course - but you have to avoid knocking
+                              the person who is requesting it otherwise its forfeit") */
+        *what = 1 + lvl / 2 + rand() % 2;
+        *price = 250 * *what + lvl * 400 + rand() % 4 * 50;
+        {   int ea = 0, eb = 0, qa, qb, pc = (unsigned char)rec_playerRecord.g_playerCharacter, t;
+            rr_SchmoozeInfo(by, &ea, &eb, &qa, &qb);
+            t = ea >= 1 && ea <= 8 && ea != by && ea != pc ? ea : eb >= 1 && eb <= 8 && eb != by && eb != pc ? eb : 0;
+            if (!t) { int c[8], n = 0, q; for (q = 1; q <= 8; q++) if (q != by && q != pc) c[n++] = q; t = c[rand() % n]; }
+            *extra = t; }   /* (the rival gang: its leader's character) */
+        sprintf(text, "Put down %d of the %s next race and %s is yours.  Touch me or any of my gang and the deal's off.", *what, rr_GangName(*extra), Money(m1, *price));
+    } else if (k == 6) {
+        w = cand[rand() % nc];
+        *what = w;
+        *price = SupPrice(w) * (60 + rand() % 4 * 5) / 100 / 10 * 10;
+        sprintf(text, "Got a spare %s that fell off a truck.  %s, cash.  Hurt Hardware wants %s.", SupName(w), Money(m1, *price), Money(m2, SupPrice(w)));
     } else if (k == 2) {
         w = cand[rand() % nc];
         *what = w;
@@ -747,22 +797,75 @@ static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
     return k;
 }
 
+/* a kept offer whose subject is gone (another rider's deal took the bounty, the weapon / charm is owned now, the upgrade is maxed) */
+static int OfferStale(const OfferT *o)
+{
+    int w = g_arsenal.s.equipped;
+    switch (o->kind) {
+    case 1: return g_arsenal.s.bountyChar != 0;
+    case 5: return g_arsenal.s.koBy != 0;
+    case 6: return SupHave(o->what) >= SupMax(o->what);
+    case 2: return RraOwns(&g_arsenal.s, o->what) || RraOwnedCount(&g_arsenal.s) >= RRA_MAXOWN;
+    case 4: return (g_arsenal.s.charms >> o->what & 1) != 0;
+    case 3: return w <= 0 || (o->what == 0 ? g_arsenal.s.dmgLv[w] : g_arsenal.s.reachLv[w]) >= RRA_MAXLV;
+    }
+    return 0;
+}
+
 /* race_messages.c (CommentaryText, the Schmooze page): character c talks - in a Big Game, once between races, maybe with an offer */
 void rr_ArsenalSchmoozeChar(int c)
 {
     char b[300];
     g_schmoozeChar = c;
     memset(&g_offer, 0, sizeof g_offer);
-    if (!BigGame() || g_offerMade || c < 1 || c > 8) return;
-    g_offer.kind = MakeOffer(c, g_offer.text, &g_offer.price, &g_offer.what, &g_offer.extra);
-    if (!g_offer.kind) return;
-    g_offerMade = 1;
-    sprintf(b, "schmooze: offer %d from %d (what %d, $%d): %s", g_offer.kind, c, g_offer.what, g_offer.price, g_offer.text);
-    ArsLog(b);
+    if (!BigGame() || c < 1 || c > 8) return;
+    if (!g_offerMade) { memset(g_offerOf, 0, sizeof g_offerOf); memset(g_offerHas, 0, sizeof g_offerHas); g_offerMade = 1; }   /* (reset by every race end) */
+    if (OfferStale(&g_offerOf[c])) g_offerHas[c] = 0;   /* (what it offered is gone: a fresh one) */
+    if (!g_offerHas[c]) {
+        memset(&g_offerOf[c], 0, sizeof g_offerOf[c]);
+        g_offerOf[c].kind = MakeOffer(c, g_offerOf[c].text, &g_offerOf[c].price, &g_offerOf[c].what, &g_offerOf[c].extra);
+        g_offerHas[c] = 1;
+        if (g_offerOf[c].kind) {
+            sprintf(b, "schmooze: offer %d from %d (what %d, $%d): %s", g_offerOf[c].kind, c, g_offerOf[c].what, g_offerOf[c].price, g_offerOf[c].text);
+            ArsLog(b);
+        }
+    }
+    g_offer = g_offerOf[c];   /* (a declined offer is still there on the next visit) */
 }
+
+/* ui\menu_widgets.c (the Schmooze page's standing panel): who is talking (1..8) */
+int rr_ArsenalSchmoozeWho(void) { return g_schmoozeChar; }
 
 /* ui\menu_widgets.c (the Schmooze page's Who's Who): the bounty's target (0 = none) and who pays */
 int rr_ArsenalBounty(int *by) { *by = g_arsenal.s.bountyBy; return BigGame() ? g_arsenal.s.bountyChar : 0; }
+
+/* what an answer does to the reputation (user 2026-12-20: "show the impact of the decision on the schmooze screen on the reputation"): accepting pleases the one asking
+   (+4 a bounty or a knockout deal, +2 a sale); a bounty also marks its target (-4); turning an offer down costs -1, the first time only */
+static void Impact(int yes, int *c1, int *d1, int *c2, int *d2)
+{
+    *c1 = *c2 = *d1 = *d2 = 0;
+    if (!g_offer.kind || g_schmoozeChar < 1 || g_schmoozeChar > 8) return;
+    *c1 = g_schmoozeChar;
+    if (yes) { *d1 = g_offer.kind == 1 || g_offer.kind == 5 ? 4 : 2; if (g_offer.kind == 1) { *c2 = g_offer.what; *d2 = -4; } }
+    else *d1 = g_offer.declined ? 0 : -1;
+}
+int rr_RepShown(void);
+/* ui\menu_widgets.c (under the standing): "Yes: Axle +4, Jon -4   No: Axle -1" for the open offer; 0 = none */
+int rr_ArsenalOfferImpact(char *out, int n)
+{
+    char *nm; int a, da, b, db, i; char t[96];
+    if (!g_offer.kind || g_offer.answered || !rr_RepShown() || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
+    out[0] = 0;
+    for (i = 1; i >= 0; i--) {
+        Impact(i, &a, &da, &b, &db);
+        nm = rr_CharacterNameOf((unsigned char)a);
+        if (!da && !db) sprintf(t, "%s: no change", i ? "Yes" : "No");
+        else if (db) { char n2[24]; lstrcpynA(n2, rr_CharacterNameOf((unsigned char)b), sizeof n2); sprintf(t, "%s: %s %+d, %s %+d", i ? "Yes" : "No", nm, da, n2, db); }
+        else sprintf(t, "%s: %s %+d", i ? "Yes" : "No", nm, da);
+        lstrcpynA(out + lstrlenA(out), t, n - lstrlenA(out)); if (i) lstrcpynA(out + lstrlenA(out), "     ", n - lstrlenA(out));
+    }
+    return 1;
+}
 
 /* ui\menu_widgets.c (the Schmooze page's text): the offer under the quote, and the last line - "[ Yes ]   No" / "Yes   [ No ]" (*sel = the one
    picked) or the reply.  0 = no offer on this page */
@@ -787,21 +890,31 @@ static void Answer(int yes)
     char b[160], m[24];
     const char *tg = g_offer.kind == 1 ? rr_CharacterNameOf((unsigned char)g_offer.what) : "";
     g_offer.answered = 1;
-    if (!yes) strcpy(g_offer.reply, "Suit yourself.");
-    else if (g_offer.kind != 1 && g_offer.price > rec_playerRecord.g_playerCash) { sprintf(g_offer.reply, "You're %s short.  Come back with cash.", Money(m, g_offer.price - rec_playerRecord.g_playerCash)); yes = 0; }
+    if (!yes) {
+        int c1, d1, c2, d2; strcpy(g_offer.reply, "Suit yourself.");
+        Impact(0, &c1, &d1, &c2, &d2); if (d1) rr_RepAdd(c1, d1, "turned the offer down");
+        g_offerOf[g_schmoozeChar >= 1 && g_schmoozeChar <= 8 ? g_schmoozeChar : 0].kind = 0;   /* (turned down: gone for good - it cost reputation - until the next race's new round; user 2026-12-20) */
+    }
+    else if (g_offer.kind != 1 && g_offer.kind != 5 && g_offer.price > rec_playerRecord.g_playerCash) { sprintf(g_offer.reply, "You're %s short.  Come back with cash.", Money(m, g_offer.price - rec_playerRecord.g_playerCash)); yes = 0; }
     else {
-        if (g_offer.kind == 1) {
+        if (g_offer.kind == 5) {
+            g_arsenal.s.koBy = (unsigned char)g_schmoozeChar; g_arsenal.s.koN = (unsigned char)g_offer.what; g_arsenal.s.koReward = g_offer.price; g_arsenal.s.pad2[1] = (unsigned char)g_offer.extra;
+            sprintf(g_offer.reply, "Deal.  %d of the %s.  And keep your hands off my gang.", g_offer.what, rr_GangName(g_offer.extra));
+        } else if (g_offer.kind == 1) {
             g_arsenal.s.bountyChar = (unsigned char)g_offer.what; g_arsenal.s.bountyBy = (unsigned char)g_schmoozeChar;
             g_arsenal.s.bountyReward = g_offer.price; g_arsenal.s.bountyPenalty = g_offer.extra;
             sprintf(g_offer.reply, "Deal.  %s is marked on your course map.", tg);
         } else {
             int w = g_arsenal.s.equipped;
             rec_playerRecord.g_playerCash -= g_offer.price;
-            if (g_offer.kind == 4) { g_arsenal.s.charms |= (unsigned char)(1 << g_offer.what); sprintf(g_offer.reply, "Look after the %s.  It works.", g_rraCharms[g_offer.what].name); }
+            if (g_offer.kind == 6) { (*SupPtr(g_offer.what))++; sprintf(g_offer.reply, "Pleasure doing business.  You carry %d %s now.", SupHave(g_offer.what), SupName(g_offer.what)); }
+            else if (g_offer.kind == 4) { g_arsenal.s.charms |= (unsigned char)(1 << g_offer.what); sprintf(g_offer.reply, "Look after the %s.  It works.", g_rraCharms[g_offer.what].name); }
             else if (g_offer.kind == 2) { g_arsenal.s.owned |= (unsigned short)(1 << g_offer.what); g_arsenal.s.wear[g_offer.what] = 0; g_arsenal.s.equipped = (unsigned char)g_offer.what; sprintf(g_offer.reply, "Pleasure doing business.  You carry the %s now.", g_rraWeapons[g_offer.what].name); }
             else { if (g_offer.what == 0) g_arsenal.s.dmgLv[w]++; else g_arsenal.s.reachLv[w]++; sprintf(g_offer.reply, "Done.  Your %s is better already.", g_rraWeapons[w].name); }
         }
         g_unsavedChanges = 1;
+        {   int c1, d1, c2, d2; Impact(1, &c1, &d1, &c2, &d2); if (d1) rr_RepAdd(c1, d1, "took the offer"); if (d2) rr_RepAdd(c2, d2, "marked for a bounty"); }
+        if (g_schmoozeChar >= 1 && g_schmoozeChar <= 8) g_offerOf[g_schmoozeChar].kind = 0;   /* (taken: gone; a decline keeps the offer) */
     }
     sprintf(b, "schmooze: answered %s", yes ? "yes" : "no");
     ArsLog(b);

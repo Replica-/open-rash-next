@@ -33,7 +33,69 @@ static void WxSound(int kind, float v)
     if (amb && (kind != lastK || fabsf(v - lastV) > 0.01f)) { amb(kind, v); lastK = kind; lastV = v; } }
 
 static int WxEnv(const char *n, int v, int lo, int hi) { const char *e = getenv(n); if (e && *e) { v = atoi(e); if (v < lo) v = lo; if (v > hi) v = hi; } return v; }
-static int WxTod(void) { return WxEnv("RR_TOD", g_vid.tod, 0, 4); }
+/* weather and time of day by level (user, 2026-12-20, rule RULE_WEATHER - Game Options "Weather by level"; off = the Esc pause's own settings as before):
+     level 1  daylight, fixed                          level 2  a random time of day (shown: the day and the time)
+     level 3  random weather (not torrential) and time level 4  a random start, then time and weather change along the course
+     level 5  weather and time cycle the further into the course you go
+   rolled again whenever a race ends, won or lost (GpuRaceEnd: LwRoll) and shown on the track page's level panel (RR_LevelWx, ui\menu_screen.c).  The course's
+   snow (Sierra Nevada) beats rain: once it sets in, it snows (WxWeatherRaw).  Test switches: RR_TOD / RR_TOD_CLOCK / RR_WEATHER still win; RR_LWSEED=<n> the roll,
+   RR_LWLEVEL=<1..5> the level it is made for */
+static unsigned g_lwSeed; static int g_lwRolled;
+static int CpLevelNow(void);   /* campaign.inc: the player's level 0..4 */
+static void LwRoll(void)
+{   const char *e = getenv("RR_LWSEED"), *s = getenv("RR_SEED");
+    if (e && *e) g_lwSeed = (unsigned)atoi(e) * 2654435761u + 1;
+    else if (!g_lwRolled && s && *s) g_lwSeed = (unsigned)atoi(s) * 2246822519u + 7;   /* (repeatable tests: the first roll from the seed) */
+    else g_lwSeed = g_lwSeed * 1664525u + 1013904223u + GetTickCount() * (s && *s ? 0u : 2654435761u);
+    g_lwRolled = 1; }
+typedef struct LwPlan { int lv, nw, w[4], day; double t0, span; } LwPlan;
+static int LwLevel(void) { const char *e = getenv("RR_LWLEVEL"); int l = e && *e ? atoi(e) - 1 : CpLevelNow(); return l < 0 ? 0 : l > 4 ? 4 : l; }
+static LwPlan LwMakeLv(int lv)
+{   LwPlan P; unsigned r; int i;
+    static const int pool3[6] = { 0, 0, 1, 2, 3, 4 };   /* (level 3: clear more often; no torrent) */
+    if (!g_lwRolled) LwRoll();
+    memset(&P, 0, sizeof P); P.lv = lv < 0 ? 0 : lv > 4 ? 4 : lv; r = g_lwSeed ^ (unsigned)(P.lv + 1) * 0x9e3779b9u;
+#define LW_R() (r = r * 1103515245u + 12345u, (r >> 8) & 0xffff)
+    P.day = LW_R() % 7; P.nw = 1; P.t0 = 0.5;
+    if (P.lv >= 1) P.t0 = (LW_R() % 1000) / 1000.0;
+    if (P.lv == 2) P.w[0] = pool3[LW_R() % 6];
+    if (P.lv >= 3) { P.nw = P.lv == 3 ? 3 : 4; P.span = P.lv == 3 ? 0.3 : 0.85;
+        for (i = 0; i < P.nw; i++) { int w; do w = LW_R() % 6; while (i && w == P.w[i - 1]); P.w[i] = w; } }
+#undef LW_R
+    return P; }
+static LwPlan LwMake(void) { return LwMakeLv(LwLevel()); }
+static int LwOnTime(void) { const char *a = getenv("RR_TOD"), *b = getenv("RR_TOD_CLOCK"); return RuleOn(RULE_WEATHER) && !(a && *a) && !(b && *b); }
+static int LwOnWx(void) { const char *a = getenv("RR_WEATHER"); return RuleOn(RULE_WEATHER) && !(a && *a); }
+static double LwProgress(void)   /* how far into the course the camera is, 0 .. 1 */
+{   int s = g_w3c.start > 0 ? g_w3c.start : 0, f = g_w3c.finish > s ? g_w3c.finish : g_w3c.n; double p;
+    if (!g_w3On || f <= s) return 0; p = (double)(g_pfPiece - s) / (double)(f - s); return p < 0 ? 0 : p > 1 ? 1 : p; }
+static double LwClock(void) { LwPlan P = LwMake(); double t = P.t0 + P.span * LwProgress(); return t - floor(t); }
+/* the weather along the course: the stretch it is in (i) and how far into the change to the next (t, 0 = all w[i]) */
+static void LwWxAt(int *a, int *b, float *t)
+{   LwPlan P = LwMake(); double x = LwProgress() * (P.nw - 1); int i = (int)floor(x); float f, u;
+    if (i >= P.nw - 1) { *a = *b = P.w[P.nw - 1]; *t = 0; return; }
+    if (i < 0) i = 0; f = (float)(x - i); u = (f - 0.35f) / 0.3f; if (u < 0) u = 0; if (u > 1) u = 1;
+    *a = P.w[i]; *b = P.w[i + 1]; *t = u * u * (3 - 2 * u); }
+static int LwWeatherNow(void) { int a, b; float t; LwWxAt(&a, &b, &t); return t < 0.5f ? a : b; }
+static const char *const g_lwWxName[6] = { "Clear", "Rain", "Snow", "Heavy rain", "Heavy snow", "Torrential rain" };
+static void LwTimeText(double t, int day, char *o, size_t n)
+{   static const char *const dn[7] = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
+    int m = (int)(t * 24 * 60 + 0.5) % (24 * 60), h = m / 60, h12 = h % 12 ? h % 12 : 12;
+    _snprintf(o, n, "%s %d:%02d %s", dn[day % 7], h12, m % 60, h < 12 ? "am" : "pm"); o[n - 1] = 0; }
+/* the track page's level panel (src\ui\menu_screen.c rr_LevelModsDraw): line 0 the weather, line 1 the time; lv = the level shown (0..4); 0 = the rule is off */
+__declspec(dllexport) int __stdcall RR_LevelWx(int lv, char *wx, char *tm, int n)
+{   LwPlan P; char t[64]; const char *e = getenv("RR_LWLEVEL");
+    if (!RuleOn(RULE_WEATHER) || !wx || !tm || n < 8) return 0;
+    P = e && *e ? LwMake() : LwMakeLv(lv);
+    LwTimeText(P.t0, P.day, t, sizeof t);
+    switch (P.lv) {
+    case 0: _snprintf(wx, n, "Weather: Clear"); _snprintf(tm, n, "Time: Daylight"); break;
+    case 1: _snprintf(wx, n, "Weather: Clear"); _snprintf(tm, n, "Time: %s", t); break;
+    case 2: _snprintf(wx, n, "Weather: %s", g_lwWxName[P.w[0]]); _snprintf(tm, n, "Time: %s", t); break;
+    case 3: _snprintf(wx, n, "Weather: %s, changing", g_lwWxName[P.w[0]]); _snprintf(tm, n, "Start: %s", t); break;
+    default: _snprintf(wx, n, "Weather: cycles along the course"); _snprintf(tm, n, "Time: cycles from %s", t); break; }
+    wx[n - 1] = tm[n - 1] = 0; return 1; }
+static int WxTod(void) { return LwOnTime() ? 0 : WxEnv("RR_TOD", g_vid.tod, 0, 4); }
 /* the course's snow (user, 2026-11-26: "start snow at marker so then the snow gradually builds up to the max level" - the Course Editor's SNOW STARTS / FULL SNOW
    markers, RrxAssets.opt from the course file): 0 before the start, rising to 1 at the full-snow piece (the camera's piece); 0 = none on this course */
 static float WxCourseSnow(void)
@@ -52,11 +114,12 @@ static float HsStretch(void)
     if (!g_w3On || s1 <= 0 || k <= 0) return 1;
     t = (float)k / (float)s1; if (t > 1) t = 1; return 1 + 0.9f * t * sqrtf(t); }
 static int g_wxForce = -1;   /* (WxCompute's passes for the course's snow: the setting they are made with) */
-static int WxWeatherSet(void) { return WxEnv("RR_WEATHER", g_vid.weather, 0, 5); }   /* the setting: 0 clear, 1 rain, 2 snow, 3 heavy rain, 4 heavy snow, 5 torrential rain */
-static int WxWeatherRaw(void) { int r = g_wxForce >= 0 ? g_wxForce : WxWeatherSet(); if (g_wxForce < 0 && r == 0) { float s = WxCourseSnow(); if (s > 0.02f) r = s > 0.75f ? 4 : 2; } return r; }   /* (a clear day on a course's snow: snowing) */
+static int WxWeatherSet(void) { return LwOnWx() ? LwWeatherNow() : WxEnv("RR_WEATHER", g_vid.weather, 0, 5); }   /* the setting: 0 clear, 1 rain, 2 snow, 3 heavy rain, 4 heavy snow, 5 torrential rain */
+static int WxSnowBase(int r) { return r == 0 || (RuleOn(RULE_WEATHER) && (r == 1 || r == 3 || r == 5)); }   /* (the course's snow sets in over this weather: clear - and with the level rule rain, user 2026-12-20 "the rain is overridden by snow always") */
+static int WxWeatherRaw(void) { int r = g_wxForce >= 0 ? g_wxForce : WxWeatherSet(); if (g_wxForce < 0 && WxSnowBase(r)) { float s = WxCourseSnow(); if (s > 0.02f) r = s > 0.75f ? 4 : 2; } return r; }   /* (a clear day on a course's snow: snowing) */
 static int WxWeather(void) { int r = WxWeatherRaw(); return r == 3 || r == 5 ? 1 : r == 4 ? 2 : r; }   /* its kind: 0 clear, 1 rain, 2 snow */
 static int WxHeavy(void) { return WxWeatherRaw() >= 3; }
-static float WxSnowShare(void) { return g_wxForce < 0 && WxWeatherSet() == 0 ? WxCourseSnow() : 1.0f; }   /* (how much of the snow there is: the course's snow, else all of it) */
+static float WxSnowShare(void) { int r = WxWeatherSet(); return g_wxForce < 0 && WxSnowBase(r) ? (r == 0 || WxCourseSnow() > 0.02f ? WxCourseSnow() : 1.0f) : 1.0f; }   /* (how much of the snow there is: the course's snow, else all of it) */
 static int WxTorrent(void) { return WxWeatherRaw() == 5; }   /* torrential rain (also heavy) */
 /* the Fog setting: 0 auto (with the weather), 1 off, 2 light, 3 heavy, 4 haze, 5 medium, 6 pea soup, 7 ground mist (the stored numbers; the pause
    steps through them in WX_FOGORD order, thinnest to thickest) */
@@ -69,6 +132,7 @@ static int WxFog(void) { return WxEnv("RR_FOG", g_vid.fog, 0, WX_NFOG - 1); }
 static double WxT(void)   /* time of day now */
 {   static const double fixed[5] = { 0, 0.262, 0.5, 0.738, 0.0 }; const char *e = getenv("RR_TOD_CLOCK"); int tod = WxTod();
     if (e && *e) return atof(e) - floor(atof(e));
+    if (LwOnTime()) return LwClock();
     return tod ? fixed[tod] : g_wxClock; }
 static float WxS(float a, float b, float x) { float t = (x - a) / (b - a); if (t < 0) t = 0; if (t > 1) t = 1; return t * t * (3 - 2 * t); }
 static float WxL(float a, float b, float t) { return a + (b - a) * t; }
@@ -144,9 +208,13 @@ static void WxCompute1(float dt)
 }
 /* the weather's colours, fog, cover - on a course's snow (WxCourseSnow) between a clear day's and the snow's: up to 0.6 clear -> snow, then snow -> heavy snow */
 static void WxCompute(float dt)
-{   float c = (g_wxForce < 0 && WxWeatherSet() == 0) ? WxCourseSnow() : 0, *o, *a2, *b2, t; WxState A, B; int i, n = (int)(sizeof(WxState) / sizeof(float));
+{   int base = WxWeatherSet(); float c = (g_wxForce < 0 && WxSnowBase(base)) ? WxCourseSnow() : 0, *o, *a2, *b2, t; WxState A, B; int i, n = (int)(sizeof(WxState) / sizeof(float));
+    if (c <= 0.001f && LwOnWx()) {   /* (weather by level: between the course's stretches - LwWxAt) */
+        int wa, wb; float u; LwWxAt(&wa, &wb, &u);
+        if (u > 0.001f && u < 0.999f) { g_wxForce = wa; WxCompute1(dt); A = g_wx; g_wxForce = wb; WxCompute1(0); B = g_wx; g_wxForce = -1;
+            o = (float *)&g_wx; a2 = (float *)&A; b2 = (float *)&B; for (i = 0; i < n; i++) o[i] = a2[i] + (b2[i] - a2[i]) * u; return; } }
     if (c <= 0.001f) { WxCompute1(dt); return; }
-    g_wxForce = c < 0.6f ? 0 : 2; WxCompute1(dt); A = g_wx;
+    g_wxForce = c < 0.6f ? (base == 0 || base == 2 || base == 4 ? 0 : base) : 2; WxCompute1(dt); A = g_wx;
     g_wxForce = c < 0.6f ? 2 : 4; WxCompute1(0); B = g_wx; g_wxForce = -1;
     t = c < 0.6f ? c / 0.6f : (c - 0.6f) / 0.4f; t = t * t * (3 - 2 * t);
     o = (float *)&g_wx; a2 = (float *)&A; b2 = (float *)&B;

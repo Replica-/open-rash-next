@@ -34,7 +34,7 @@ static int Wanted(void)
     char e[8]; int n = -1, i;
     if (GetEnvironmentVariableA("RR_OPPONENTS", e, sizeof e) > 0) { n = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) n = n * 10 + (e[i] - '0'); }
     else n = rr_LevelRiders(rec_playerRecord.g_playerLevel);
-    if (n < 1 || n > RR_SLOTS_MAX - 3) n = 14;   /* (the player, the police and the second police's slot RR_COP2KIND) */
+    if (n < 1 || n > RR_SLOTS_MAX - 8) n = 14;   /* (the player, the police and the second police's slot RR_COP2KIND) */
     return n;
 }
 
@@ -47,6 +47,21 @@ int RrCopKind(void) { return rr_slots - 1; }
 RR_DATA(int, g_copRider);
 #define I32(p, o) (*(int *)((char *)(p) + (o)))
 int rr_cop2;
+int rr_assBike[2], rr_assChar = 1;
+static char *OrigRecord(int slot);
+/* the assassins' blocks: character c's, their own copies (race start, and rules.c once it knows who sends them) */
+void RrAssassinSetup(int c)
+{   int k; if (c < 1 || c > 8) c = 1; rr_assChar = c;
+    for (k = 0; k < 2; k++) { memcpy(g_kind[RR_ASSKIND(k)], &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + c * 0x40, 0x40); memcpy(g_rec[RR_ASSKIND(k)], OrigRecord(c), 0x204); } }
+/* the wingmen (user 2026-12-20): the player's own character's blocks, their own copies */
+int rr_wingBike[3];
+void RrWingSetup(void)
+{   int k, c = (unsigned char)rec_playerRecord.g_playerCharacter; if (c < 1 || c > 8) c = 1;
+    for (k = 0; k < 3; k++) { memcpy(g_kind[RR_WINGKIND(k)], &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + c * 0x40, 0x40); memcpy(g_rec[RR_WINGKIND(k)], OrigRecord(c), 0x204); } }
+int RrWingBike(int b) { return b != 0 && (b == rr_wingBike[0] || b == rr_wingBike[1] || b == rr_wingBike[2]); }
+int RrWingRec(int r) { int k; if (!r) return 0; for (k = 0; k < 3; k++) if (rr_wingBike[k] && I32(rr_wingBike[k], 0x2fc) == r) return 1; return 0; }
+int RrAssassinBike(int b) { return b != 0 && (b == rr_assBike[0] || b == rr_assBike[1]); }
+int RrAssassinRec(int r) { return r != 0 && ((rr_assBike[0] && I32(rr_assBike[0], 0x2fc) == r) || (rr_assBike[1] && I32(rr_assBike[1], 0x2fc) == r)); }
 int RrCopBike(int b) { return b != 0 && (b == g_copRider || b == rr_cop2); }
 int RrCopRec(int r) { return r != 0 && ((g_copRider != 0 && I32(g_copRider, 0x2fc) == r) || (rr_cop2 != 0 && I32(rr_cop2, 0x2fc) == r)); }
 int RrFieldN(void) { return rr_slots + 1; }
@@ -56,13 +71,13 @@ int RrCop2Wanted(void)
     if (sw >= 0) return sw;
     return rec_playerRecord.g_playerLevel >= 3; }
 /* the character an extra slot borrows (1..14; the police slots: 15) */
-int RrSlotChar(int kind) { if (kind == RR_COP2KIND) return 15; if (!RrExtended() || kind < 15) return kind; if (kind == rr_slots - 1) return 15; return 1 + (kind - 15) % 14; }
+int RrSlotChar(int kind) { if (kind == RR_COP2KIND) return 15; if (kind >= RR_WINGKIND(0) && kind <= RR_WINGKIND(2)) { int c = (unsigned char)rec_playerRecord.g_playerCharacter; return c >= 1 && c <= 8 ? c : 1; } if (kind == RR_ASSKIND(0) || kind == RR_ASSKIND(1)) return rr_assChar; if (!RrExtended() || kind < 15) return kind; if (kind == rr_slots - 1) return 15; return 1 + (kind - 15) % 14; }
 int *RrRiders(void) { return RrExtended() ? g_riders : &rec_riders.tbl_riders; }
 int *RrRankRiders(void) { return RrExtended() ? g_rank : &rec_riders.tbl_rankRiders; }
 /* slot i of the whole field, the police included (the original's index 15 is g_spawnedRider / g_copRec; index rr_slots: the second police rider) */
 int RrRiderAt(int i) { if (i == rr_slots) return rr_cop2; if (RrExtended() && i == rr_slots - 1) return rec_riders.g_spawnedRider; return RrRiders()[i]; }
 int RrRankAt(int i) { if (i == rr_slots) return rr_cop2 ? I32(rr_cop2, 0x2fc) : 0; if (RrExtended() && i == rr_slots - 1) return rec_riders.g_copRec; return RrRankRiders()[i]; }
-char *RrKindParams(int kind) { if (kind == RR_COP2KIND) return g_kind[kind]; if (!RrExtended() || kind < 15) return &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + kind * 0x40; return g_kind[kind]; }
+char *RrKindParams(int kind) { if (kind >= RR_WINGKIND(0)) return g_kind[kind]; if (!RrExtended() || kind < 15) return &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + kind * 0x40; return g_kind[kind]; }
 /* the rider record of a slot (RiderRecordBind) */
 static char *OrigRecord(int slot)
 {
@@ -72,7 +87,7 @@ static char *OrigRecord(int slot)
 }
 char *RrRecord(int slot)
 {
-    if (slot == RR_COP2KIND) return g_rec[slot];
+    if (slot >= RR_WINGKIND(0)) return g_rec[slot];
     if (!RrExtended() || slot < 15) {
         if (slot >= 9 && slot < 15) (&(*(char *)&rec_sndPlayerEngine.tbl_riderRecordsSlot))[slot * 0x204] = (char)(slot + 1);   /* (as the original) */
         return OrigRecord(slot); }
@@ -80,7 +95,29 @@ char *RrRecord(int slot)
     return g_rec[slot];
 }
 /* the colour scheme row of a slot (rankings.c: the sprite remap row; the original's row is the slot) */
-int RrSlotColour(int slot) { if (slot == RR_COP2KIND) slot = rr_slots - 1; return (RrExtended() && slot >= 15) ? g_colour[slot] : slot; }
+int RrSlotColour(int slot)
+{
+    int g;
+    if (slot == RR_COP2KIND) slot = rr_slots - 1;
+    if ((g = rr_GangOf(slot)) != 0) return g;   /* (a gang rides in its leader's colours: bike, jacket, helmet - user 2026-12-20) */
+    return (RrExtended() && slot >= 15) ? g_colour[slot] : slot;
+}
+/* ---- gangs (user 2026-12-20: "each person represents a gang, the 50 bikes represent a division of the above players as their leaders"): the eight characters lead
+   one gang each (the player's own character leads none); every other rider belongs to one of them, shared out evenly.  A gang's colours are its leader's own colour
+   scheme row (the original's: character c = row c), so the riders match their leader's bike and clothes.  Their mood is the leader's: rules.c ---- */
+static const char *const g_gangNames[9] = { "", "Villains", "Giants", "Silver Spoons", "Brew Devils", "Rebel Punks", "Wolves MC", "Gypsy Jokers", "Gonzo Canucks" };
+/* (named after each leader's personality on the Road Rash wiki: Axle the cruel bad guy raised on action films, Bose Jefferson the gentle giant, Cydney Bass the spoiled rich girl,
+   Milwaukee Jon the friendly ex-con daredevil from Milwaukee, Pearl McKurdy the lawless retro-punk, Rhonda Rash the rabid ex-New Yorker "hard as asphalt", Slim Jim the class clown
+   "most likely to die young", Teflon Mike the gonzo Canadian wild man) */
+const char *rr_GangName(int leader) { return leader >= 1 && leader <= 8 ? g_gangNames[leader] : ""; }
+int rr_GangOf(int slot)
+{
+    int pc = (unsigned char)rec_playerRecord.g_playerCharacter, lead[8], n = 0, c;
+    if (slot < 1 || slot >= RR_WINGKIND(0) || slot == rr_slots - 1) return 0;   /* (the police, the wingmen and the assassins ride for no gang) */
+    if (slot <= 8) return slot == pc ? 0 : slot;
+    for (c = 1; c <= 8; c++) if (c != pc) lead[n++] = c;
+    return lead[(slot - 9) % n];
+}
 /* the bike of a slot at the current level (tbl_thrashBikes: 5 levels per character) */
 int RrSlotBike(int kind, int level) { return (&(*(unsigned char *)&rec_laneBikeIds.tbl_thrashBikes))[level + RrSlotChar(kind) * 5]; }
 /* the start values of a computer rider: lateral position, road position (extra riders: spread over the original lanes and road, half a segment off) */
@@ -100,6 +137,8 @@ static const char *const g_names[] = { "Razor", "Mad Max Mona", "Spike", "Vinnie
 const char *RrRiderName(const char *rec)
 {
     int s;
+    if (rec == g_rec[RR_ASSKIND(0)] || rec == g_rec[RR_ASSKIND(1)]) return "Assassin";
+    if (rec == g_rec[RR_WINGKIND(0)] || rec == g_rec[RR_WINGKIND(1)] || rec == g_rec[RR_WINGKIND(2)]) return "Wingman";
     if (!RrExtended()) return 0;
     for (s = 15; s < rr_slots - 1; s++) if (rec == g_rec[s]) return g_names[(s - 15) % (int)(sizeof g_names / sizeof g_names[0])];
     return 0;
@@ -116,6 +155,8 @@ void RrSlotsBegin(void)
     rr_cop2 = 0;
     memcpy(g_kind[RR_COP2KIND], &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + 15 * 0x40, 0x40);   /* (the second police rider: the police's blocks, its own copies) */
     memcpy(g_rec[RR_COP2KIND], OrigRecord(15), 0x204);
+    rr_assBike[0] = rr_assBike[1] = 0; rr_wingBike[0] = rr_wingBike[1] = rr_wingBike[2] = 0;
+    RrAssassinSetup(rr_assChar); RrWingSetup();
     if (!RrExtended()) return;
     memset(g_riders, 0, sizeof g_riders); memset(g_rank, 0, sizeof g_rank);
     r = GetTickCount() * 2654435761u;
@@ -127,4 +168,4 @@ void RrSlotsBegin(void)
 }
 
 /* race end (RidersFree): the extra slots' rider pointers go with the riders */
-void RrSlotsEnd(void) { memset(g_riders, 0, sizeof g_riders); memset(g_rank, 0, sizeof g_rank); rr_cop2 = 0; }
+void RrSlotsEnd(void) { memset(g_riders, 0, sizeof g_riders); memset(g_rank, 0, sizeof g_rank); rr_cop2 = 0; rr_assBike[0] = rr_assBike[1] = 0; rr_wingBike[0] = rr_wingBike[1] = rr_wingBike[2] = 0; }

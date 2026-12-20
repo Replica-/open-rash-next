@@ -78,7 +78,7 @@ void __fastcall rr_TileCopy256(int o)
             do {
                 unsigned char *d = dst;
                 for (w = (&rec_tilesB.tbl_tileW)[tile]; w != 0; w--) {
-                    *d = (int)row == rr_rcTrueRow ? *src : (&tbl_riderColourRemap)[(unsigned)*src + row * 0x100];   /* (the player in true-colour mode: the template index, coloured by the shim) */
+                    *d = (int)row == rr_rcTrueRow ? *src : (&tbl_riderColourRemap)[(unsigned)*src + (row < 15 ? row : 0) * 0x100];   /* (row 15: an assassin, race\rules.c - the table has 15 rows) */   /* (the player in true-colour mode: the template index, coloured by the shim) */
                     src++;
                     d++;
                 }

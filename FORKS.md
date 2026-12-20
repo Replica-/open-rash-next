@@ -167,6 +167,10 @@ Each row: what it looks like / what caused it before / where to look.
     the camera's road's. RR_OLDOBSTB=1 as before. Look: RR_OBSTLOG=1 logs "N of B's, ... from B 1,
     from A 0" at the start and "road 1" on each B hit. A and B often each have their own copy of a
     prop at the same lateral (the sides both build) - expected, not a doubled hit.
+    2026-12-20: NONE OF THIS RAN until then - RR_ObstacleAtB was only exported as _RR_ObstacleAtB@12
+    (no line in rrddraw.def), the game's GetProcAddress got NULL and skipped B (player and AI). Now in
+    the .def. Level 5 City, RR_TESTFORKB=1: 5 AI riders knocked off on B (3204..3219, B's left paving,
+    lat 135..207) vs 0 with RR_OLDOBSTB=1. A shim export the game looks up needs its .def line.
 36. **A rider on the paving between the roads rides through the other road's props.** Before (note
     2026-12-19 City 3240): row 35 checked a rider against his own road's only - the gore paving's
     sign posts, newspaper boxes are A's, a B rider there passed through them. Now on a split piece
@@ -197,6 +201,41 @@ Each row: what it looks like / what caused it before / where to look.
     sideKind 0 (street: kerb + footpath) from 2994 (backup t1.rrc.bak_20261219_before3001); A's right kept
     terrain (a street side there puts buildings between the roads). Look: RR_SECDUMP="<from> <to>" logs both
     halves' sections and their editor extras (sideKind, walk, gutter, lift, cells) at load.
+39. **B's raw curves an S in its last pieces: the bike thrown sideways riding straight, though the road is drawn
+    smooth.** Note 2026-12-20 City 3262 B ("laterals are all messed up it moves the bike too much even going straight"):
+    B.curve over 3255..3262 was -25 -64 -65 -29 +24 +61 +58 +19 (the fork's closing correction piled at its end); the
+    game's bend push (RR_BIKELOG `cv`) took the bike from lateral 267 to 532 and back to 280 in 8 pieces, while True 3D's
+    B (C3_SmoothB / C3_JoinEase) closed on A smoothly. Data fix: CE_BSMOOTH="3230 3262 <path>" (courseedit.c
+    SampleBSmoothH - a stretch ending on B's last piece now smooths into the joined road's curves, its end not eased;
+    RR_OLDBSMOOTHEND=1 as before), B's turn and place at the join kept (backup t1.rrc.bak_20261220_beforejoin3262). Check:
+    CE_TESTFORKLOG (cb column) over B's last 40 pieces, RR_BIKELOG on B through the join.
+    The same at B's entry (user 2026-12-20 "when entering the fork path b its rough the strafing is obvious there"):
+    2984..2992 +15 +56 +60 +24 -27 -58 -58 -19 +10 - CE_BSMOOTH="2984 2997 <path>" (a stretch from B's first piece smooths
+    out of the road before the split), now +2 .. +22 .. -15, steps 13 at most; B's place from 2998 on as before (backup
+    t1.rrc.bak_20261220_beforesplit2984). A longer stretch (2984..3015, or B's middle 3016..3229) moved B up to 200 / 751
+    nearer A - A's inner-side building flush against B's rail at 2994 / 2998: keep the stretch short.
+    The editor's Errors list now flags it: "road B pushes the bike sideways" where B.curve changes by more than
+    CE_STRAFE (20) in a piece (courseedit.c CeStrafe). 2026-12-20: City none; Pacific Highway 3178 (one jump of 37) left.
+40. **City join: a dark wedge between the roads, and no centre line until the one road.** Same note ("this terrain looks
+    messed up. the yellow should go to the middle of the join"): A's lanes stop at the line half way to B, B's at its own
+    lane edge - on B's last piece 126 and 250 at its near end; the merge strip (4 under the road, darker) showed between. A
+    has no lane right of its centre line (all oncoming, row 30), so no yellow until 3263. Now where the streets touch (no
+    gore rail: C3_ForkTouch) and on B's last piece, A's surface runs on to B's lanes and the yellow lies on B's left lane
+    edge (course3d.h C3_Lanes; RR_OLDJOINYELLOW=1 as before). Check: RR_TESTMERGERED=1 / 2 (the strip red / not drawn),
+    RR_LANELOG="<from> <to>". Left: seen from 3264 (past the join) the line behind the bike is white for about a piece -
+    there before as well.
+    Follow-up (notes 2026-12-20 02:26 City 3262 "the yellow is going on an angle here", "the whole map moves right from
+    Path A"): on B's last piece the line's far end took the next piece's laneEdgeL - that piece is the one road (halfA),
+    its left lane edge is A's left kerb, so the yellow ran diagonally across A's lanes. Now it ends on the one road's
+    centre line (laneEdgeL + laneL; RR_OLDJOINYEND=1 as before). Check from A too (a camera on A at 3261 looking ahead).
+41. **Where the streets part again: a black wedge across B's inner lane and under the footpath's start.** Note 2026-12-20
+    City 2997 ("seems angled can you fix the heights here and smooth them out"): B's inner lane runs on to the half-way line
+    while the streets touch (C3_Gap < 1800, row 40), and its gutter dip goes with it; on the last such piece (2996) the far
+    row was flat out to -788 while the next piece's lane started at the kerb (250) with the gutter dipping there - a step
+    with the void showing through. Also the footpath starting on 2997 had no end face over the merge cells. Now the lane runs
+    on to the line only at an end shared with another such piece, and the footpath's first piece after the merge gets an
+    end face (course3d.h C3_Lanes, C3_Roadside; RR_OLDMERGEEND=1 as before). Same check on the join side (3255..3262) and on
+    A's inner side. Check: RR_LANELOG="2994 2998" (h 1 j 0: n / f ranges), RR_TESTMERGERED=1.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

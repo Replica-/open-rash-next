@@ -73,10 +73,11 @@ static void WpList(void)
     WpTireIron(&g_wp[g_wpN]); if (g_wp[g_wpN].px) g_wpN++;   /* (2: Hurt Hardware's tire iron - arsenal_api.h pic numbers) */
     {   /* 3..7: Hurt Hardware's second counter (user, 2026-12-04), the shop's own pictures (data\mod\shop, upright: grip at the bottom); a slot is kept
            when its file is missing (the game's club is drawn then) so the numbers stay */
-        static const struct { const char *key; float len, back; } k2[5] = {
-            { "pool_cue", 1.10f, 0.55f }, { "baseball_bat", 1.12f, 0.06f }, { "nunchucks", 1.05f, 0.30f }, { "shield", 0.62f, 1.0f }, { "sledgehammer", 1.15f, 0.10f } };   /* (the shield - a stop sign: held at its middle) */
+        static const struct { const char *key; float len, back; } k2[6] = {
+            { "pool_cue", 1.10f, 0.55f }, { "baseball_bat", 1.12f, 0.06f }, { "nunchucks", 1.05f, 0.30f }, { "shield", 0.62f, 1.0f }, { "sledgehammer", 1.15f, 0.10f },
+            { "wrench", 0.95f, 0.08f } };   /* (8: the wrench, user 2026-12-20) */   /* (the shield - a stop sign: held at its middle) */
         int i, y;
-        for (i = 0; i < 5; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wp[g_wpN++];
+        for (i = 0; i < 6; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wp[g_wpN++];
             memset(m, 0, sizeof *m); lstrcpynA(m->name, k2[i].key, sizeof m->name); m->len = k2[i].len; m->back = k2[i].back;
             _snprintf(path, sizeof path, "mod\\shop\\%s.png", k2[i].key); path[sizeof path - 1] = 0;
             if ((s = SDL_LoadPNG(path)) != NULL) { c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s); }
@@ -318,7 +319,7 @@ static int WpPlayerPic(int spr)
    weapon is in the hand then).  The weapon number is the HD rider job's bits 16.. (hdrider.inc).  Drawing only. */
 static WpImg g_wpBack[RRA_N]; static int g_wpBackLoaded;
 static void WpBackLoad(void)   /* (the main thread: the worker only looks at them) */
-{   static const char *key[RRA_N] = { NULL, "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield" };
+{   static const char *key[RRA_N] = { NULL, "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield", "wrench" };
     int i, y; if (g_wpBackLoaded) return; g_wpBackLoaded = 1;
     for (i = 1; i < RRA_N; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wpBack[i];
         if (!key[i]) continue;

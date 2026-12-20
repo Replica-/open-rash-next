@@ -11,6 +11,7 @@ __declspec(dllexport) void __stdcall RR_CampState(volatile BYTE *level, volatile
 #define CP_LEVEL (*g_cpLevel)
 #define CP_MASK  (*g_cpMask)
 #define CP_CASH  (*g_cpCash)
+static int CpLevelNow(void) { int l = CP_LEVEL; return l > 4 ? 4 : l; }   /* (weather.inc: the player's level 0..4) */
 static int g_campPhase; static char g_campDir[MAX_PATH]; static FILE *g_campJ; static int g_campSnap; static char g_campTag[64];
 
 static void CampMark(const char *fmt, ...)

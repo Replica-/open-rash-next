@@ -22,7 +22,7 @@
 #include "../platform/playercfg_api.h"
 
 #define RRN_MAGIC     0x314E5252u   /* "RRN1" */
-#define RRN_VERSION   3          /* 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
+#define RRN_VERSION   4          /* 4: the wrench (eleven weapons), reputation, bribes, the knockout bounty (2026-12-20, rrn_from_v3); 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
 #define REC_COUNT     10
 #define REC_STRIDE    0x204      /* bytes between consecutive records of the 10 */
 #define REC_SIZE      12
@@ -69,20 +69,53 @@ static void rrn_from_v1(const RrnFileV1 *o, RrnFile *f)
     s->insurance = a->insurance; s->charms = a->charms; s->jailCards = a->jailCards;
 }
 
+/* version 3's arsenal (frozen: ten weapons; 68 bytes) - versions 2 and 3 are read into it, then rrn_arsenal_v3 makes today's (eleven weapons - the wrench,
+   2026-12-20 - and the rules' fields, all zero: neutral reputation) */
+typedef struct RrArsenalSaveV3 {
+    unsigned short owned;
+    unsigned char equipped, bountyChar, dmgLv[10], reachLv[10], backLv[10], bountyBy, medikits;
+    int bountyReward, bountyPenalty;
+    unsigned char nitroPacks, bootDmg, bootPush, vest, adrenaline, scanners, insurance, charms, jailCards, wear[10], pad2[4];
+} RrArsenalSaveV3;
+typedef char rrn_v3_arsenal_is_68_bytes[sizeof (RrArsenalSaveV3) == 68 && offsetof(RrArsenalSaveV3, wear) == 53 ? 1 : -1];
+static void rrn_arsenal_v3(const RrArsenalSaveV3 *a, RrArsenalSave *s)
+{
+    int w;
+    memset(s, 0, sizeof *s);
+    s->owned = a->owned; s->equipped = a->equipped; s->bountyChar = a->bountyChar; s->bountyBy = a->bountyBy; s->medikits = a->medikits;
+    for (w = 0; w < 10; w++) { s->dmgLv[w] = a->dmgLv[w]; s->reachLv[w] = a->reachLv[w]; s->backLv[w] = a->backLv[w]; s->wear[w] = a->wear[w]; }
+    s->bountyReward = a->bountyReward; s->bountyPenalty = a->bountyPenalty;
+    s->nitroPacks = a->nitroPacks; s->bootDmg = a->bootDmg; s->bootPush = a->bootPush; s->vest = a->vest; s->adrenaline = a->adrenaline;
+    s->scanners = a->scanners; s->insurance = a->insurance; s->charms = a->charms; s->jailCards = a->jailCards;
+}
 /* version 2: the arsenal without the wear (frozen: the first 53 bytes are version 3's, then 7 bytes of zero padding) */
 typedef struct RrnFileV2 {
     uint32_t magic, version, size, checksum, player[8], rec[REC_COUNT][3];
     unsigned char arsenal[60];
     RrPlayerCfg cfg;
 } RrnFileV2;
-typedef char rrn_v3_keeps_v2_layout[offsetof(RrArsenalSave, wear) == 53 ? 1 : -1];
 static void rrn_from_v2(const RrnFileV2 *o, RrnFile *f)
 {
     memset(f, 0, sizeof *f);
     memcpy(f->player, o->player, sizeof f->player);
     memcpy(f->rec, o->rec, sizeof f->rec);
     f->cfg = o->cfg;
-    memcpy(&f->arsenal, o->arsenal, offsetof(RrArsenalSave, wear));   /* (wear: all like new) */
+    {   RrArsenalSaveV3 a; memset(&a, 0, sizeof a); memcpy(&a, o->arsenal, offsetof(RrArsenalSaveV3, wear)); rrn_arsenal_v3(&a, &f->arsenal); }   /* (wear: all like new) */
+}
+
+/* version 3: the arsenal up to pad2 (frozen: 67 bytes, then a byte of padding) - version 4 adds the rules' fields after it (all zero: neutral reputation) */
+typedef struct RrnFileV3 {
+    uint32_t magic, version, size, checksum, player[8], rec[REC_COUNT][3];
+    unsigned char arsenal[68];
+    RrPlayerCfg cfg;
+} RrnFileV3;
+static void rrn_from_v3(const RrnFileV3 *o, RrnFile *f)
+{
+    memset(f, 0, sizeof *f);
+    memcpy(f->player, o->player, sizeof f->player);
+    memcpy(f->rec, o->rec, sizeof f->rec);
+    f->cfg = o->cfg;
+    {   RrArsenalSaveV3 a; memcpy(&a, o->arsenal, sizeof a); rrn_arsenal_v3(&a, &f->arsenal); }
 }
 
 extern RrArsenal g_arsenal;      /* race\arsenal.c */
@@ -90,8 +123,19 @@ void rr_ArsenalReset(void);
 void rr_ArsenalSet(const RrArsenalSave *s);
 
 RR_DATA(char,    g_playerFilePath);  /* path of the current player file */
+RR_DATA(int, g_gameMode);      /* 2 = Big Game (rr_CharacterStartMoney) */
+/* hardcore mode (user 2026-12-20, Game Options > Hardcore mode, Big Game): no manual saving, one autosave only, out of money = game over and the saves are wiped */
+int rr_Rule(int r);
+int rr_hcDead;
+static int Hardcore(void) { return g_gameMode == 2 && rr_Rule(7); }
 RR_DATA(char,    g_unsavedChanges);  /* "unsaved changes" flag */
 RR_DATA(int,     g_configBlock);  /* pointer to the string/config block */
+void rr_HardcoreGameOver(void)
+{
+    DeleteFileA("saves\\Autosave1.RRN"); DeleteFileA("saves\\Autosave2.RRN");
+    if (g_playerFilePath) DeleteFileA(&g_playerFilePath);
+    rr_hcDead = 1; g_unsavedChanges = 0;
+}
 
 /* original helpers (called by their bare original names; the originals or their replacements are used) */
 unsigned int __fastcall Checksum(unsigned char *data, unsigned int count);      /* checksum (already converted) */
@@ -147,6 +191,7 @@ void __stdcall rr_SavePlayerFile(void)
     DWORD written;
     RrnFile f;
 
+    if (rr_hcDead || Hardcore()) return;   /* (hardcore: no manual saving) */
     h = CreateFileA(&g_playerFilePath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return;
@@ -166,9 +211,10 @@ void __stdcall rr_LoadPlayerFile(void)
     DWORD got = 0;
     int i, k;
     RrnFile f;
-    union { RrnFile v2; RrnFileV1 v1; RrnFileV2 old2; } raw;
-    int v1 = 0, v2 = 0;
+    union { RrnFile v2; RrnFileV1 v1; RrnFileV2 old2; RrnFileV3 old3; } raw;
+    int v1 = 0, v2 = 0, v3 = 0;
 
+    rr_hcDead = 0;   /* (a player loaded: saving is allowed again) */
     h = CreateFileA(&g_playerFilePath, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return;
@@ -180,12 +226,13 @@ void __stdcall rr_LoadPlayerFile(void)
     } else if (got < 16 || raw.v2.magic != RRN_MAGIC
                || !((v1 = raw.v2.version == 1 && got == sizeof raw.v1 && raw.v2.size == sizeof raw.v1)
                     || (v2 = raw.v2.version == 2 && got == sizeof raw.old2 && raw.v2.size == sizeof raw.old2)
+                    || (v3 = raw.v2.version == 3 && got == sizeof raw.old3 && raw.v2.size == sizeof raw.old3)
                     || (raw.v2.version == RRN_VERSION && got == sizeof raw.v2 && raw.v2.size == sizeof raw.v2))) {   /* (an old .RRS file too) */
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c4));
     } else if (Checksum((unsigned char *)&raw + 16, raw.v2.size - 16) != raw.v2.checksum) {
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c8));
     } else {
-        if (v1) rrn_from_v1(&raw.v1, &f); else if (v2) rrn_from_v2(&raw.old2, &f); else f = raw.v2;
+        if (v1) rrn_from_v1(&raw.v1, &f); else if (v2) rrn_from_v2(&raw.old2, &f); else if (v3) rrn_from_v3(&raw.old3, &f); else f = raw.v2;
         SkillTablesRegenerate();
         for (i = 0; i < 8; i++)
             (&(*(uint32_t *)&rec_playerRecord.g_playerRecord))[i] = f.player[i];
@@ -219,7 +266,6 @@ void rr_TestSaveAs(void)
 /* Auto save (the first two slots of the save screen, platform\ddraw\savedlg.inc): after every Big Game race the player file is also written to
  * saves\Autosave1.RRN or saves\Autosave2.RRN, whichever is missing or older.  The game's own state (the "unsaved changes" flag, the current file
  * name) is left as it was.  Not in the automated tests (they never write files). */
-RR_DATA(int, g_gameMode);      /* 2 = Big Game (rr_CharacterStartMoney) */
 void rr_AutoSave(void)
 {
     static const char *const name[2] = { "saves\\Autosave1.RRN", "saves\\Autosave2.RRN" };
@@ -229,11 +275,12 @@ void rr_AutoSave(void)
     HANDLE h;
     DWORD written;
     char e[4];
-    if (g_gameMode != 2 || (unsigned char)rec_playerRecord.g_playerCharacter < 1 || (unsigned char)rec_playerRecord.g_playerCharacter > 8) return;
+    if (g_gameMode != 2 || rr_hcDead || (unsigned char)rec_playerRecord.g_playerCharacter < 1 || (unsigned char)rec_playerRecord.g_playerCharacter > 8) return;
     if (GetEnvironmentVariableA("RR_AUTORACE", e, sizeof e) || GetEnvironmentVariableA("RR_SCRIPT", e, sizeof e) || GetEnvironmentVariableA("RR_HEADLESS", e, sizeof e)) return;
     CreateDirectoryA("saves", NULL);
     for (i = 0; i < 2; i++) have[i] = GetFileAttributesExA(name[i], GetFileExInfoStandard, &fa[i]) != 0;
     pick = !have[0] ? 0 : !have[1] ? 1 : (CompareFileTime(&fa[0].ftLastWriteTime, &fa[1].ftLastWriteTime) <= 0 ? 0 : 1);
+    if (Hardcore()) { pick = 0; DeleteFileA(name[1]); }   /* (hardcore: one autosave only, overwritten every race) */
     rrn_make(&f);
     h = CreateFileA(name[pick], GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE) return;

@@ -8,7 +8,7 @@
 #ifndef ARSENAL_API_H
 #define ARSENAL_API_H
 
-#define RRA_N       10                      /* weapons in the shop, 0 = bare knuckles (always owned); 5.. the second counter (user, 2026-12-04) */
+#define RRA_N       11                      /* weapons in the shop, 0 = bare knuckles (always owned); 5.. the second counter (user, 2026-12-04) */
 #define RRA_N1      5                       /* the first counter's (WEAPONS: the original five) */
 #define RRA_MAXLV   3                       /* upgrade levels per weapon (damage, reach) */
 #define RRA_DMGSTEP 10                      /* + percent damage per damage level */
@@ -28,16 +28,18 @@ typedef struct RrWeaponDef {
 /* pic: weapons.inc g_wp - 1 hammer, 2 tire iron (drawn there), 3.. the second counter's (data\mod\shop\<key>.png, the shop's pictures too) */
 static const RrWeaponDef g_rraWeapons[RRA_N] = {
     { "Bare Knuckles",   0, 0, 0, 100, 50, 100, "What your mother gave you.  Free, and you can't lose them." },
-    { "Billy Club",    150, 1, 0, 100, 70, 100, "Hardwood, leather strap.  A classic for a reason." },
-    { "Claw Hammer",   600, 1, 1, 115, 70, 100, "Drives nails, and points home.  Hits harder than a club." },
-    { "Tire Iron",    1200, 1, 2, 125, 80, 100, "Cast steel and a long handle: more reach, more hurt." },
-    { "Bike Chain",   2000, 2, 0, 110, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
-    { "Pool Cue",      400, 1, 3,  85, 115, 145, "Five feet of maple from the Klub's back room.  Reaches anyone - but it swings like a lazy Sunday." },
-    { "Baseball Bat",  900, 1, 4, 125, 75, 110, "Louisville's finest.  A solid swing that sends riders into the bleachers." },
-    { "Nunchucks",    1100, 1, 5,  65, 105, 65, "Two sticks and a long chain: they snap out further than a club and before the other guy blinks - but they only sting." },   /* (reach 62 -> 105, damage 90 -> 65: user, 2026-12-04 "it has high range but low damage") */
-    { "Sledgehammer", 1800, 1, 7, 165, 72, 165, "Twelve pounds of steel.  Every hit is a wreck - if you can get it round in time." },
-    { "Stop Sign",    1500, 1, 6,  60, 55,  85, "Torn off its post at the county line, bullet holes and all.  It bashes like a door, but it turns any blow: a wider parry, and a block soaks up nearly everything." },
-};   /* (9 was the Katana until 2026-12-04 - user: "get rid of the sword please. ... add shield to the list of weapons please a small one"; a save that owned it owns the shield.
+    { "Billy Club",    200, 1, 0, 100, 70, 100, "Hardwood, leather strap.  A classic for a reason." },
+    { "Claw Hammer",   800, 1, 1, 115, 70, 100, "Drives nails, and points home.  Hits harder than a club." },
+    { "Tire Iron",    1600, 1, 2, 125, 80, 100, "Cast steel and a long handle: more reach, more hurt." },
+    { "Bike Chain",   2600, 2, 0, 110, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
+    { "Pool Cue",      550, 1, 3,  85, 115, 145, "Five feet of maple from the Klub's back room.  Reaches anyone - but it swings like a lazy Sunday." },
+    { "Baseball Bat", 1200, 1, 4, 125, 75, 110, "Louisville's finest.  A solid swing that sends riders into the bleachers." },
+    { "Nunchucks",    1450, 1, 5,  65, 105, 65, "Two sticks and a long chain: they snap out further than a club and before the other guy blinks - but they only sting." },   /* (reach 62 -> 105, damage 90 -> 65: user, 2026-12-04 "it has high range but low damage") */
+    { "Sledgehammer", 2400, 1, 7, 165, 72, 165, "Twelve pounds of steel.  Every hit is a wreck - if you can get it round in time." },
+    { "Stop Sign",    2000, 1, 6,  60, 55,  85, "Torn off its post at the county line, bullet holes and all.  It bashes like a door, but it turns any blow: a wider parry, and a block soaks up nearly everything." },
+    { "Wrench",       1700, 1, 8, 175, 68, 170, "Two feet of chrome-vanadium off a tow truck.  Lands like a truck - but it is slow to swing and you can't block with it." },   /* (user, 2026-12-20: "add a wrench as a weapon please, its slow but does alot of damage and also cant block" - rr_ArsenalGuard) */
+};
+#define RRA_WRENCH 10   /* (9 was the Katana until 2026-12-04 - user: "get rid of the sword please. ... add shield to the list of weapons please a small one"; a save that owned it owns the shield.
         The shield was a scrap of roadworks barrier, then a stop sign - user, 2026-12-04 "can you change the shield to a stop sign please": data\mod\shop\shield.png from
         analysis\shop\stopsign.py) */
 #define RRA_SHIELD  9
@@ -84,7 +86,21 @@ typedef struct RrArsenalSave {
     unsigned char jailCards;                /* Get Out of Jail Free cards: one is handed over at a bust instead of the fine (user, 2026-12-04) */
     unsigned char wear[RRA_N];              /* (file version 3) weapon w's wear, 0 = like new .. RRA_WEAR_BROKEN = broken (carried as bare knuckles) */
     unsigned char pad2[4];
+    /* (file version 4, 2026-12-20: the gameplay rules - race\rules.c) */
+    signed char rep[8];                     /* the player's reputation with character c + 1, -100 (hates) .. +100; Schmooze's Who's Who shows it */
+    unsigned char bribes;                   /* police bribes (Hurt Hardware): a bust turned into 2 minutes the police leave the player alone */
+    unsigned char koBy;                     /* knockout bounty: who asks (1..8, 0 = none) - knock off koN riders next race, never koBy */
+    unsigned char koN;
+    unsigned char wingmen;                  /* gang wingmen hired at Hurt Hardware (user 2026-12-20): bought once, with the player for the whole game (was koPad: older files read 0) */
+    int koReward;                           /* dollars */
 } RrArsenalSave;
+/* wingmen: gang members riding in the player's colours, never ahead of him, never against him, defending him when he is attacked - how many a level allows (1,1,2,2,3 for
+   levels 1-5) and what the next one costs (dear: 2500 + 1500 per level reached, times the number it will make) */
+static __inline int RraWingMax(int lvl) { static const int m[5] = { 1, 1, 2, 2, 3 }; return m[lvl < 0 ? 0 : lvl > 4 ? 4 : lvl]; }
+static __inline int RraWingPrice(int lvl, int have) { return (2500 + 1500 * (lvl < 0 ? 0 : lvl > 4 ? 4 : lvl)) * (have + 1); }
+#define RRA_BRIBE_PRICE 1200                /* a police bribe - "they can be quite expensive" (user, 2026-12-20) */
+#define RRA_BRIBE_MAX   3
+#define RRA_BRIBE_TICKS 3600                /* race ticks (30 a second): 2 minutes with no police after a bribe */
 
 /* wear (user, 2026-12-05: "weapons should deterioate and break. you can repair the weapons in the shop. you cant steal a weapon you already have and
    you can only carry 2 weapons at a time" - at most RRA_MAXOWN weapons owned besides bare knuckles; a stolen one is kept, worn RRA_STOLEN_WEAR..+30) */
@@ -92,7 +108,7 @@ typedef struct RrArsenalSave {
 #define RRA_MAXOWN      2
 #define RRA_STOLEN_WEAR 40
 /* the wear a landed hit (or a blow taken on a block / parry) puts on weapon w */
-static int RraWearPerHit(int w) { static const unsigned char k[RRA_N] = { 0, 3, 2, 1, 2, 5, 3, 3, 1, 2 }; return w > 0 && w < RRA_N ? k[w] : 0; }
+static int RraWearPerHit(int w) { static const unsigned char k[RRA_N] = { 0, 3, 2, 1, 2, 5, 3, 3, 1, 2, 1 }; return w > 0 && w < RRA_N ? k[w] : 0; }
 static int RraCondition(const RrArsenalSave *s, int w) { return w <= 0 || w >= RRA_N ? 100 : s->wear[w] >= RRA_WEAR_BROKEN ? 0 : 100 - s->wear[w]; }
 static int RraBroken(const RrArsenalSave *s, int w) { return w > 0 && w < RRA_N && s->wear[w] >= RRA_WEAR_BROKEN; }
 /* the shop's repair (back to like new) and sale prices of weapon w */
@@ -137,6 +153,7 @@ typedef struct RrArsenal {
     int bigGame;                            /* 1 = a Big Game is in play: the arsenal decides the player's weapon */
     int unsaved;                            /* the shop set it after a purchase: the game marks its unsaved changes */
     int bikeNitro;                          /* the player's bike has nitro (the packs work only there) */
+    int level;                              /* the player's level 0..4 (the wingmen: how many a level allows, what they cost) */
     char medKey;                            /* the medikit key's letter (decided at each race start: a key no control uses) */
     char adrKey;                            /* the adrenaline key's letter */
     char blockKey;                          /* the block / parry key's letter (every race, not only a Big Game) */

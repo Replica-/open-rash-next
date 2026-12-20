@@ -15,13 +15,13 @@
  * also the window as shown (gpu903.bmp: the readme picture).  RR_TEST_MODSCFG_OPEN=1 opens the screen by itself, like RR_TEST_VIDEOCFG=1 (McTestHook).
  */
 static int HrInstalled(void);   /* hdrider.inc */
-#define MC_ROWS 6
-#define MC_NVAL 4                                          /* rows with a value; then Reset to defaults, Done */
-#define MC_Y0 104
-#define MC_DY 26
+#define MC_ROWS 14
+#define MC_NVAL 11                                         /* rows with a value; then Reset to defaults, Done */
+#define MC_Y0 92
+#define MC_DY 21
 #define MC_VX 236
-enum { MC_MAP, MC_HDRIDER, MC_CAMERA, MC_CLOTHES, MC_RESET, MC_DONE };   /* (Opponents: by level now - src\race\rider_slots.c Wanted, user 2026-11-30) */
-static const char *const g_mcLabel[MC_ROWS] = { "Course map","HD Rider","Camera","Change clothes","Reset to defaults","Done" };
+enum { MC_MAP, MC_HDRIDER, MC_CAMERA, MC_CLOTHES, MC_RULE0, MC_RESET = MC_RULE0 + RULE_N, MC_DONE };   /* (MC_RULE0 + r: gameplay rule r, winscale.inc g_ruleKey - user 2026-12-20 "Put flags for each thing ... so they can be switched on and off") */   /* (Opponents: by level now - src\race\rider_slots.c Wanted, user 2026-11-30) */
+static const char *const g_mcLabel[MC_ROWS] = { "Course map","HD Rider","Camera","Change clothes","Weather by level","Police by level","Grudge riders","Assassins","Reputation","Police bribes","Knockout bounty","Hardcore mode","Reset to defaults","Done" };
 static int McRowY(int i){ return MC_Y0+i*MC_DY+(i>=MC_RESET?12:0); }
 static int McIndent(int i){ (void)i; return 36; }
 
@@ -31,17 +31,18 @@ static void McValue(int row,char *b,size_t n)
     case MC_HDRIDER: _snprintf(b,n,"%s",!HrInstalled()?"Not installed  (mod\\hdrider)":g_vid.hdRider?"On  (high resolution, bright colours, smooth moves)":"Off"); break;
     case MC_CAMERA: _snprintf(b,n,"Road  (Follow bike is switched off for now)"); break;
     case MC_CLOTHES: _snprintf(b,n,"Press Enter  (your rider's colours)"); break;
-    default: b[0]=0; }
+    default: if(row>=MC_RULE0 && row<MC_RULE0+RULE_N){ _snprintf(b,n,"%s",(g_vid.rules>>(row-MC_RULE0))&1?"On":"Off"); break; } b[0]=0; }
     b[n-1]=0; }
 static int McRowEnabled(int row){ return row!=MC_CAMERA; }   /* (Camera: disabled for the time being, user 2026-12-10 - world3d.inc W3CamFollow) */
 
 static void McAdjust(VcState *s,int row,int dir)
 {   if(row==MC_HDRIDER){ g_vid.hdRider=!g_vid.hdRider; VcMsg(s,HrInstalled()?"Applies from the next race":"The HD rider pictures are not installed (mod\\hdrider)"); VidSave(); return; }
     if(row==MC_CAMERA) return;   /* (disabled: McRowEnabled) */
+    if(row>=MC_RULE0 && row<MC_RULE0+RULE_N){ g_vid.rules^=1<<(row-MC_RULE0); VcMsg(s,"Applies from the next race"); VidSave(); return; }
     if(row!=MC_MAP) return;   /* (Change clothes: Enter opens it, McActivate) */
     g_vid.map=!g_vid.map; VcMsg(s,"Applies from the next race");
     VidSave(); }
-static void McReset(VcState *s){ g_vid.police=0; g_vid.map=1; g_vid.hdRider=1; g_vid.camFollow=0; VidSave(); VcMsg(s,"Defaults restored"); }
+static void McReset(VcState *s){ g_vid.rules=0x7f; g_vid.police=0; g_vid.map=1; g_vid.hdRider=1; g_vid.camFollow=0; VidSave(); VcMsg(s,"Defaults restored"); }
 
 static const char *const g_mcHelp[MC_ROWS][2] = {
     [MC_MAP]={ "A map of the whole course on the right of the race view: your place, the other riders,",
@@ -52,13 +53,29 @@ static const char *const g_mcHelp[MC_ROWS][2] = {
       "your bike and turns the way it rides - steer across the road and the view swings with you.  True 3D races." },
     [MC_CLOTHES]={ "Your rider's colours: helmet, jacket, stripes, trousers and bike, each from the game's colour schemes or any colour",
       "(from the next race).  Enter opens the editor." },
-    [MC_RESET]={ "Puts the options back to their defaults: the course map and HD Rider on, the Road camera.", "" },
+    [MC_RULE0]={ "Level 1 daylight; 2 a random time; 3 random weather (no torrent) and time; 4 random start that changes along the course;",
+      "5 weather and time cycle the further you go.  Shown on the track page, rolled again after each race.  Sierra snow beats rain." },
+    [MC_RULE0+1]={ "More police the higher the level, and more of them come for you - catching up and matching your speed",
+      "(level 1: now and then, level 5: nearly always)." },
+    [MC_RULE0+2]={ "Riders who dislike you (Schmooze: their reputation with you) may hunt you down - from behind, or waiting",
+      "ahead - and ride at your speed to attack." },
+    [MC_RULE0+3]={ "Hated badly by a rider (reputation -60 or worse) and leading the race: two black assassin bikers, not in the race,",
+      "come for you every 4-5 miles until they are knocked off.  A warning shows on the course." },
+    [MC_RULE0+4]={ "Knocking riders off makes them like you less; doing their bounties and knocking off their enemies makes",
+      "them like you more.  Shown on Schmooze's Who's Who." },
+    [MC_RULE0+5]={ "Hurt Hardware sells police bribes: caught by the police off your bike or stopped, a bribe is used instead",
+      "of the bust and the police leave you alone for 2 minutes." },
+    [MC_RULE0+6]={ "Schmooze can offer a bounty for knocking off a number of riders in the next race - knock off the one",
+      "who asked and the deal is off." },
+    [MC_RULE0+7]={ "Big Game only: out of money after a race and it is GAME OVER - your saves are wiped.  One autosave only (it is overwritten",
+      "each race) and no manual saving.  Off by default." },
+    [MC_RESET]={ "Puts the options back to their defaults: the course map and HD Rider on, the Road camera, every rule on.", "" },
     [MC_DONE]={ "Saves everything and returns to the Restroom.", "" } };
 static void McDraw(Surf *tmp,const Surf *base,const VcState *s,DWORD now)
 {   HDC dc; HFONT title,row,fSm,fMid,old; int i; char t[128];
     memcpy(tmp->bits,base->bits,(size_t)tmp->pitch*tmp->h); SdDarken(tmp,0,0,tmp->w,tmp->h); SdDarken(tmp,8,8,632,472);
     S_GetDC(&tmp->itf,&dc); SetBkMode(dc,TRANSPARENT);
-    title=CreateFontA(44,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_IMPACT)); row=CreateFontA(20,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_IMPACT));
+    title=CreateFontA(44,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_IMPACT)); row=CreateFontA(18,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_IMPACT));
     fSm=CreateFontA(13,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_ARIAL)); fMid=CreateFontA(15,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_ARIAL));
     old=(HFONT)SelectObject(dc,title); IcText(dc,18,8,"Game Options",RGB(255,96,40),TA_LEFT|TA_TOP);
     SelectObject(dc,fMid); IcText(dc,20,62,VidHdArtInstalled()?"Widescreen mod installed: widescreen menus, upscaled sprites and clouds are on":"Widescreen mod: not installed - copy the widescreen folder into the game's mod folder",RGB(190,190,215),TA_LEFT|TA_TOP);

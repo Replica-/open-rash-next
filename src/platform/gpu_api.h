@@ -72,6 +72,8 @@ typedef struct RrCourseProgress {
     int target;                             /* Big Game bounty (race\arsenal.c): the rival[] entry to take out, -1 = none in this race */
     int targetDone;                         /* 1 = taken out */
     char targetName[32];
+    int wingHp[3], wingM[3];                /* the player's wingmen (race\rules.c rr_WingInfo): health percent (-1 = not riding) and metres behind the player (negative = ahead) */
+    int targetChar;                         /* the target's character 1..8 = its gang's symbol (data\mod\shop\gang_<n>.png), 0 = none */
     int medikits;                           /* Big Game supplies on board (-1 = not a Big Game: no item HUD) */
     int nitro;                              /* nitro charges left (-1 = no nitro on this bike) */
     int medKey;                             /* the medikit key's letter */
@@ -91,6 +93,8 @@ typedef struct RrCourseProgress {
     int useKey, nextKey;                    /* Use item / Next item keys */
     int itemNoAge;                          /* race ticks since a Use item found nothing to use (-1 = none) */
     int nitroPacks, jailCards;              /* the other things on board */
+    int rulesAge;                           /* race ticks since the rules' message (race\rules.c: an assassin, a bribe, a grudge; -1 = none) */
+    char rulesMsg[64];
 } RrCourseProgress;
 
 /* True-3D world (analysis\TRUE3D_PROJECT.md M4; game side src\render\world3d_feed.c, shim src\platform\ddraw\world3d.inc).

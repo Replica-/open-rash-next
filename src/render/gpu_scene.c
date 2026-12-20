@@ -77,14 +77,15 @@ static void CourseProgress(void)
     p.player = player[0x1f8 / 4] / 256.0f;
     p.miles = player[0x1f8 / 4] / 85600.0f;
     p.nRivals = 0;
-    p.target = -1; p.targetDone = 0; p.targetName[0] = 0;
+    p.target = -1; p.targetDone = 0; p.targetName[0] = 0; p.targetChar = 0;
+    { int rr_WingInfo(int k, int *metres, int *hp); int k; for (k = 0; k < 3; k++) { int m = 0, hp = 0; if (rr_WingInfo(k, &m, &hp)) { p.wingHp[k] = hp; p.wingM[k] = m; } else { p.wingHp[k] = -1; p.wingM[k] = 0; } } }
     rr_ArsenalHud(&p); p.cop = -1;
     for (i = 1; i < RrFieldN() && p.nRivals < 64; i++) {   /* (every slot, the police last, then the second police rider: race\rider_slots.c) */
         int *o = (int *)RrRiderAt(i), *r, done;
         if (!o) continue;
         r = (int *)o[0x2fc / 4];
         if (!r || r == player) continue;
-        if (rr_ArsenalIsTarget((int)o, &done)) { p.target = p.nRivals; p.targetDone = done; lstrcpynA(p.targetName, rr_ArsenalTargetName(), sizeof p.targetName); }
+        if (rr_ArsenalIsTarget((int)o, &done)) { p.target = p.nRivals; p.targetDone = done; lstrcpynA(p.targetName, rr_ArsenalTargetName(), sizeof p.targetName); { int rr_ArsenalTargetChar(void); p.targetChar = rr_ArsenalTargetChar(); } }
         if (i >= g_riderCount - 1) { float dn = r[0x1f8 / 4] / 256.0f - p.player, dc = p.cop >= 0 ? p.rival[p.cop] - p.player : 0; if (dn < 0) dn = -dn; if (dc < 0) dc = -dc; if (p.cop < 0 || dn < dc) p.cop = p.nRivals; }   /* (the police: the last slot, the second police rider past it - the nearer one) */
         p.rival[p.nRivals++] = r[0x1f8 / 4] / 256.0f;
     }

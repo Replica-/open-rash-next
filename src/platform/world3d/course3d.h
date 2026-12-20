@@ -957,7 +957,9 @@ static void C3_Span(C3Course *c, int k, double u0, double h0, double u1, double 
 #define C3_BUMPW 90.0
 static double C3_FitMid(const C3Course *c, int k, int h); static int C3_FitInner(const C3Course *c, int k, int h);   /* (below) */
 static double C3_Gap(const C3Course *c, int k, int h);   /* (below) */
+static int C3_ForkTouch(const C3Course *c, int k);   /* (below, by C3_ForkGore) */
 #define C3_JOINLINE 2500.0   /* (C3_JoinMerge: the centre lines this close) */
+#define C3_YLINEW 40.0   /* (C3_Lanes: the yellow line drawn along a City fork's centre where its streets touch - the YELLOW lane picture's first C3_YLINEW / 250 across) */
 static int C3_JoinMerge(const C3Course *c, int k)   /* split piece k is B running into its join with A, the centre lines closer than C3_JOINLINE: B's centre line is not yellow -
                                                          two yellow lines side by side ran into each other (user note 2026-12-14 City 3262 "there shouldnt be two yellow lanes");
                                                          test switch RR_OLDJOINLINE=1 as before */
@@ -985,7 +987,9 @@ static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const
     double l1 = l0;   /* (the far end's grid: the next piece's centre line - the lines slant across a piece whose centre line moves, instead of a step at each piece: the Sierra's
                          4 lanes narrowing to 3 at 818 .. 826, user note 2026-12-15 "The road here is all messed up"; RR_OLDLANESLANT=1 as before) */
     {   static int old = -1; if (old < 0) old = getenv("RR_OLDLANESLANT") != NULL;
-        if (!old && g_c3GroundTrack == 2) l1 = -250.0 * s0->lanesL + s1->laneEdgeL + s1->laneL * (250.0 / 256); }
+        if (!old && (g_c3GroundTrack == 2 || g_c3GroundTrack == 1)) l1 = -250.0 * s0->lanesL + s1->laneEdgeL + s1->laneL * (250.0 / 256); }   /* (The City too: its centre line eased
+                                                                     sideways where the road widens to the fork, 2944 .. 2953 - each piece's lines slanted, then stepped back at the next: user note
+                                                                     2026-12-20 City 2948 "Why are these on an angled. the line should be a smooth line?") */
     {   int exL = (int)s1->lanesL - (int)s0->lanesL, exR = (int)s1->lanesR - (int)s0->lanesR;
         if (exL < 0) exL = 0;
         if (exR < 0) exR = 0;
@@ -1034,7 +1038,13 @@ static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const
         if (g_c3GroundTrack == 1 && !getenv("RR_OLDPLAINLANE") && ra && fh && fs == 0 && n1 - n0 > 0.5 && n0 <= el0 + 0.01 && f0 <= el1 + 0.01 && s0->kind == SEC_OPEN && C3_Gap(c, k, 1) < 1800.0 /* (C3_MERGEGAP) */) {   /* (B's lane at its edge facing A where the streets
                                                                      meet: on out to the line half way to A - the road surface there, C3_Strip's merge cells, came tinted as footpath, a purple-brown
                                                                      band down the join: user note 2026-12-14 City 3262; RR_OLDPLAINLANE=1 as before) */
-            if (fm0 < n0) n0 = fm0; if (fm1 < f0) f0 = fm1;
+            static int oe = -1; int xn = 1, xf = 1; if (oe < 0) oe = getenv("RR_OLDMERGEEND") != NULL;
+            if (!oe) {   /* (only the end shared with a piece that runs on to the line as well: where the streets part again its next piece's lane starts at the kerb, the
+                            gutter dipping there - this piece's far row flat out to the line stood over it, a black wedge across B's lane: user note 2026-12-20 City 2997 "seems
+                            angled can you fix the heights here and smooth them out"; RR_OLDMERGEEND=1 as before) */
+                if (k > 0 && c->piece[k - 1].layout == 2 && C3_Gap(c, k - 1, 1) >= 1800.0) xn = 0;
+                if (k + 1 < c->n && c->piece[k + 1].layout == 2 && C3_Gap(c, k + 1, 1) >= 1800.0) xf = 0; }
+            if (xn && fm0 < n0) n0 = fm0; if (xf && fm1 < f0) f0 = fm1;
             if (tex == ra->global[17] || tex == ra->global[18]) { tex = ra->global[18]; midU = 1; } }   /* (its picture's middle: no edge line stretched across) */   /* (The City's split street: a PLAIN lane on its side facing the other road - fork B's left lane, mid-street once the roads
                                                    meet - in the WHITE lane's picture, its middle clear of the line: the PLAIN picture is purpler, a dark band down the join,
                                                    user note 2026-12-14 City 3262 "that shape in the road doesnt make sense"; RR_OLDPLAINLANE=1 as before) */
@@ -1076,6 +1086,37 @@ static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const
                 C3_QuadT(c, q[0][0], q[0][1], q[1][1], q[1][0], C3_Colour(M_ROAD, 0, k), tex, uv); C3_QuadT(c, q[1][0], q[1][1], q[2][1], q[2][0], C3_Colour(M_ROAD, 0, k), tex, uv); }   /* (cobbles: vertex alpha 240 - render3d.h, each stone bumped and glossy; the rainbow road: 235, animated) */
         }
     }
+    {   /* The City's fork where its streets touch (C3_MERGEGAP: B's lane facing A already runs on to the line half way between them): A all oncoming, B all ours (FORKS.md row 30)
+           - that line is the street's centre line (user note 2026-12-20 City 3262 "this terrain looks messed up. the yellow should go to the middle of the join. 3 lanes left, 2 lanes
+           right"): A's side up to it was the merge strip (C3_Strip's merge cells, 4 under the road), a darker wedge as the roads closed, and the yellow line only began on the one road
+           after the join.  Now A's lane surface runs on to the line (the WHITE picture's middle, as B's), and the YELLOW picture's line lies along it on B's side.  RR_OLDJOINYELLOW=1 as before */
+        static int old = -1; if (old < 0) old = getenv("RR_OLDJOINYELLOW") != NULL;
+        if (!old && g_c3GroundTrack == 1 && ra && fs >= 0 && s0->kind == SEC_OPEN && (c->piece[k].halfA.laneR >> 8) == 0 && (c->piece[k].halfB.laneL >> 8) == 0 && C3_Gap(c, k, 1) < 1800.0 && (C3_ForkTouch(c, k) || (k + 1 < c->n && c->piece[k + 1].layout != 2))) {   /* (B's last piece too: its far end the join's row, no gore edges there; only
+                                                                     whole lanes counted: B's last piece has 1 / 256 of one either side, its lanesL / lanesR rounded up; only
+                                                                     where the streets touch - no gore rail between them, C3_ForkGore: beside the rails a yellow line on a one-way road's edge) */
+            float a[3], b[3], cc[3], d[3], uv[8];
+            if (!fh) {   /* (A: its road surface on from where its lanes end - its right lane edge, or the line half way to B where that is nearer - to where B's begin, the
+                            line as B has it: on B's last piece A cut its lanes at 126 and B began at 250, the wedge between the merge strip's) */
+                double e0 = s0->laneEdgeR < s0->edgeR ? s0->laneEdgeR : s0->edgeR, e1 = s1->laneEdgeR < s1->edgeR ? s1->laneEdgeR : s1->edgeR; int tw = ra->global[18] >= 0 ? ra->global[18] : ra->global[17];
+                double t0 = C3_FitMid(c, k, 1), t1 = C3_FitMid(c, k + 1 <= c->n ? k + 1 : k, 1);   /* (B's line; the roads' frames as one where they touch) */
+                if (fm0 < e0) e0 = fm0; if (fm1 < e1) e1 = fm1;
+                if (t0 < fm0) t0 = fm0; if (t1 < fm1) t1 = fm1;
+                if (k + 1 < c->n && c->piece[k + 1].layout != 2 && t0 < c->piece[k].halfB.laneEdgeL) t0 = c->piece[k].halfB.laneEdgeL;   /* (B's last piece: B's lanes start at its lane
+                                                                     edge, 250, at its near end - not at the line, 124) */
+                if (t0 < e0) t0 = e0; if (t1 < e1) t1 = e1;
+                if (tw >= 0 && (t0 > e0 + 0.5 || t1 > e1 + 0.5)) {
+                    C3_Point(c, k, e0 + o0, 0, a); C3_Point(c, k, t0 + o0, 0, b); C3_Point(c, k + 1, t1 + o1, 0, cc); C3_Point(c, k + 1, e1 + o1, 0, d);
+                    uv[0] = 0.3f; uv[1] = 1; uv[2] = 0.7f; uv[3] = 1; uv[4] = 0.7f; uv[5] = 0; uv[6] = 0.3f; uv[7] = 0;
+                    C3_QuadT(c, a, b, cc, d, C3_Colour(M_ROAD, 0, k), tw, uv); } }
+            else if (ra->global[19] >= 0) {   /* (B: the yellow line, its lane picture's left edge, on B's left lane edge - at the join the one road's centre line, 250 - a hair
+                                                 over B's lane there) */
+                int ty = ra->global[19]; float e = ra->tex[ty].w > 0 ? 0.5f / ra->tex[ty].w : 0.0f, u1 = (float)(C3_YLINEW / 250.0); double y0 = s0->laneEdgeL, y1 = s1->laneEdgeL;
+                if (k + 1 < c->n && c->piece[k + 1].layout != 2 && !getenv("RR_OLDJOINYEND")) y1 = s1->laneEdgeL + s1->laneL * (250.0 / 256);   /* (B's last piece: its far row is the one road's
+                                                                     (halfA) - its centre line, not its left lane edge: the line ran off across A's lanes to A's left kerb, user notes 2026-12-20
+                                                                     City 3262 "the yellow is going on an angle here"; RR_OLDJOINYEND=1 as before) */
+                C3_Point(c, k, y0 + o0, 1, a); C3_Point(c, k, y0 + C3_YLINEW + o0, 1, b); C3_Point(c, k + 1, y1 + C3_YLINEW + o1, 1, cc); C3_Point(c, k + 1, y1 + o1, 1, d);
+                uv[0] = e; uv[1] = 1; uv[2] = u1; uv[3] = 1; uv[4] = u1; uv[5] = 0; uv[6] = e; uv[7] = 0;
+                C3_QuadT(c, a, b, cc, d, C3_Colour(M_ROAD, 0, k), ty, uv); } } }
     if (fs == 1 && !fh && !getenv("RR_NOSEAMSTRIP")) {   /* (a bfit fork's A: a strip of road just under the edge it shares with B - two meshes side by side, B's pieces a little along A's: sky showed
                                through the seam between them) */
         double e0 = s0->laneEdgeR < s0->edgeR ? s0->laneEdgeR : s0->edgeR, e1 = s1->laneEdgeR < s1->edgeR ? s1->laneEdgeR : s1->edgeR; float a[3], b[3], cc[3], d[3];
@@ -3150,7 +3191,7 @@ static int C3_FacTower(const RxAssets *ra, int fac)   /* 1 = a skyscraper's fron
                               instead of just buildings") */
 #define C3_CITYSKY1 5417   /* (... to level 5's) */
 static double g_c3ShopH;   /* (C3_SHOPH below: a shop floor's height) */
-static double C3_ShopHInit(void) { g_c3ShopH = getenv("RR_OLDSHOPH") ? 520.0 : 760.0; return g_c3ShopH; }
+static double C3_ShopHInit(void) { g_c3ShopH = getenv("RR_OLDSHOPH") ? 520.0 : 380.0; return g_c3ShopH; }
 #define C3_SHOPMIN 1.35   /* (the City set: a building at least this many shop floors tall - a low one had no shop floor of its own, the whole picture of 8 storeys squeezed into
                               its height: storeys and shop front half a man's height, user notes 2026-12-19 City 48 "some of the buildings ground level look too small";
                               RR_OLDSHOPH=1 as before) */
@@ -3281,9 +3322,9 @@ static int C3_CabPlanAt(const C3Course *c, const RxAssets *ra, int k, int h, int
             if (hi - lo > 150) return 0; } }
     P->s = C3_CabRnd(&s);
     return 1; }
-typedef struct C3Cab { C3Course *c; double p0, uf, sg; int t0, h, gk; C3Row gr[2]; } C3Cab;   /* a building's frame: a along the road from p0, d away from the road from uf, y the world's height
-                                                                     (h: the carriageway; gk / gr: the ground's rows last asked for - C3_CabGY) */
-static void C3_CabPt(const C3Cab *b, double a, double d, double y, float *o) { C3_Point(b->c, b->p0 + a / b->c->L, b->uf + b->sg * d, 0, o); o[1] = (float)y; }
+typedef struct C3Cab { C3Course *c; double p0, uf, sg; int t0, h, gk; C3Row gr[2]; double ys, yb; } C3Cab;   /* a building's frame: a along the road from p0, d away from the road from uf, y the world's height
+                                                                     (h: the carriageway; gk / gr: the ground's rows last asked for - C3_CabGY; ys > 0: heights over yb times ys - a suburb house) */
+static void C3_CabPt(const C3Cab *b, double a, double d, double y, float *o) { C3_Point(b->c, b->p0 + a / b->c->L, b->uf + b->sg * d, 0, o); o[1] = (float)(b->ys > 0 && y > b->yb ? b->yb + (y - b->yb) * b->ys : y); }
 static int C3_PropSprite(C3Course *c, double pp, double x, double y, const char *name, int mirror);
 /* a lot's yard solid (user note 2026-12-15 Peninsula 1177 "everything on the side is an obstacle that can harm bikers. also fences should stop the player like how safety rails are
    done"): its props, trees and the fence between lots C3_Obst; its front fence a barrier as the beach walls (c->sw: world3d.inc RR_CliffLimits holds the player off it, as a
@@ -3408,7 +3449,7 @@ static int C3_LawnTree(const C3CabPlan *P, int i, double *a, double *d, unsigned
     return 0; }
 static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int side, double uf, double hr)   /* the lot's building (built with its first piece) - uf, hr: the front line's lateral and height there */
 {   C3Cab B; double W = P->W, D = P->D, fl, foot, ymin = 1e30, ymax = -1e30, E, R; unsigned s = P->s; int i; const unsigned WH = C3_CT(0xffffffu);
-    B.c = c; B.sg = side ? 1 : -1; B.p0 = P->start + P->a0 / c->L; B.uf = uf + B.sg * P->sb; B.t0 = ra->cab0; B.h = h; B.gk = -1;
+    B.c = c; B.sg = side ? 1 : -1; B.p0 = P->start + P->a0 / c->L; B.uf = uf + B.sg * P->sb; B.t0 = ra->cab0; B.h = h; B.gk = -1; B.ys = 0; B.yb = 0;
     if (!g_c3CabBack) {   int ia, id; double rr = (W > D ? W : D) / 5.0 + 20; for (ia = 0; ia < 3; ia++) for (id = 0; id < 3; id++) C3_Obst(c, B.p0 + (ia + 0.5) * W / 3.0 / c->L, B.uf + B.sg * (id + 0.5) * D / 3.0, rr); }   /* (the cabin solid - user 2026-12-13 "all props ... should act like obstacles") */
     for (i = 0; i < 6; i++) { float o[3]; double a = i & 1 ? W + 40 : -40, d = i < 2 ? -340 : i < 4 ? 0 : D + 40; C3_Point(c, B.p0 + a / c->L, B.uf + B.sg * d, hr, o); if (o[1] < ymin) ymin = o[1]; if (o[1] > ymax) ymax = o[1]; }
     fl = ymax + 30; foot = ymin - 60; E = fl + P->eave; R = E + P->rise;
@@ -3538,6 +3579,8 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
         double rx, Rh = Eh + P->rise; unsigned wt = brick ? WH : C3_CT(cT[s % 8]), rt = C3_CT(rTt[(s >> 9) % 4]), trim = C3_CT(0xf8f8f8u); int wallT = brick ? C3C_BRICK : C3C_CLAP;
         int roofT = (s >> 21) % 3 == 0 ? C3C_SHINGLE : C3C_TILE; double roofR = roofT == C3C_SHINGLE ? 200 : 260;   /* (one roof in three shingles; the tiles larger - 160 read as a flat colour from the road) */
         if (roofT == C3C_SHINGLE) rt = C3_CT(0xffffffu);
+        if (!getenv("RR_OLDHOUSEH")) { B.ys = 0.8; B.yb = fl; }   /* the house 0.8 as tall over its floor - walls, roof, doors (272 -> 218), garage (its door 250 -> 200), windows, chimney; not its yard
+                                                                 (user, 2026-12-19 late: "the houses in the suburb areas are probably 20% too high and need slight reduction").  RR_OLDHOUSEH=1 as before */
         C3_CabBox(&B, hb0 - 20, hb1 + 20, -20, D + 20, foot, fl, C3C_BRICK, 200, C3_CT(0x8890a0u));   /* (the footing) */
         C3_CabRect(&B, hb0, 0, hb1, 0, fl, Eh, wallT, brick ? 140 : 200, Eh, wt); C3_CabRect(&B, hb1, 0, hb1, D, fl, Eh, wallT, 200, Eh, wt);
         C3_CabRect(&B, hb1, D, hb0, D, fl, Eh, wallT, 200, Eh, wt); C3_CabRect(&B, hb0, D, hb0, 0, fl, Eh, wallT, 200, Eh, wt);
@@ -3571,6 +3614,7 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
                 if (!brick) { double ca[2] = { hb0, hb1 }; int e; for (e = 0; e < 2; e++) { C3_CabBox(&B, ca[e] - 14, ca[e] + 14, -14, 14, fl, Eh - 20, C3C_BOARD, 240, trim); C3_CabBox(&B, ca[e] - 14, ca[e] + 14, D - 14, D + 14, fl, Eh - 20, C3C_BOARD, 240, trim); } }
                 C3_CabBox(&B, (ge ? hb0 + 30 : hb1 - 46), (ge ? hb0 + 46 : hb1 - 30), -40, -24, fl - 10, Eh - 24, C3C_METAL, 90, C3_CT(0xd0d4d8u)); } }
         C3_CabBox(&B, hb1 - 300, hb1 - 180, D * 0.66, D * 0.66 + 110, Eh, Rh + 120, C3C_BRICK, 200, WH);   /* (the chimney) */
+        B.ys = 0;   /* (the yard at full size) */
         {   /* the yard (user, 2026-11-29: "all houses must have drive ways, and props like mailboxes, bins, some houses have fences ... give them matching fenches"): a mailbox by the
                driveway at the front line, two wheelie bins by the garage, and on two lots in three a fence along the front line - white pickets in the house's trim or wall colour
                (weatherboard), a low brick wall with piers (brick) - its gaps for the driveway and the path to the door */
@@ -3704,7 +3748,24 @@ static double C3_FacadeLike(C3Course *c, RxAssets *ra, int k, int h, int side, i
 #define C3_SHOPH (g_c3ShopH > 0 ? g_c3ShopH : C3_ShopHInit())   /* a shop floor's height, the same on every building (a lane ~250 wide; the door ~0.45 of it under the sign band - user, 2026-11-29: "the doors should be
                             same height so people could potentially enter them"; it was 400, or the picture's own shop line's height from 320 up; then 520 - a pedestrian by the
                             shop front reached the top of the shop windows, user notes 2026-12-19 City 48 "some of the buildings ground level look too small ... make sure they are
-                            people height": 760, the upper storeys at the same scale. Test switch RR_OLDSHOPH=1: 520; g_c3ShopH / C3_ShopHInit above C3_FacadeVary) */
+                            people height": 760, the upper storeys at the same scale; then halved to 380 (user, 2026-12-19 late: "all the first floors height for the buildings need to be
+                            halved ... they look like giants live there"). Test switch RR_OLDSHOPH=1: 520; g_c3ShopH / C3_ShopHInit above C3_FacadeVary) */
+/* a City facade's own shop floor height (user, 2026-12-19 late: "some of them look abit too big or too small still can you look at all the textures and make sure they are a nice
+   height roughly abit higher 20%~ than the height of a standard pedestrian"): its door made C3_DOORH tall - the game's pedestrians are 132..146 units (jogger, bus stop, skater:
+   their quads over the road, W3MapObj), 1.2 times that.  k_c3ShopDoor = FAC<nn>'s door height in hundredths of its shop floor (the picture below shopV), read off each picture;
+   a front of glass with no door (offices) its glass made 1.6 pedestrians tall (entered as glass x 168 / 225); FAC00 / 07 / 12 / 16 (their shop line high - only the openings' tops
+   in the band, no door) 44 = C3_SHOPH as before.  Clamped to 200 .. 560.  Test switch RR_SHOPFLAT=1: C3_SHOPH on every facade, as before */
+#define C3_DOORH 168.0
+static const unsigned char k_c3ShopDoor[80] = {
+    44, 73, 73, 74, 68, 57, 47, 44, 74, 70,  64, 72, 44, 55, 48, 74, 44, 47, 55, 72,   /* FAC00 .. 19 */
+    70, 72, 73, 74, 70, 70, 58, 74, 53, 53,  58, 62, 72, 55, 58, 73,  0,  0,  0,  0,   /* FAC20 .. 39 (36 .. 39: none) */
+    56, 56, 54, 54, 56, 64, 62, 68, 62, 55,  52, 55, 54, 54, 54, 47, 54, 54, 54, 54,   /* FAC40 .. 59 */
+    54, 54, 54, 42, 45, 45, 48, 58, 58, 45,  48, 45, 68, 68, 68, 60, 68, 68, 68, 68 }; /* FAC60 .. 79 */
+static double C3_TexShopH(const RxTex *tx)
+{   static int fl = -1; int i; double h;
+    if (fl < 0) fl = getenv("RR_SHOPFLAT") != NULL || getenv("RR_OLDSHOPH") != NULL;
+    if (fl || strncmp(tx->name, "CITYFC", 6) || (i = atoi(tx->name + 6)) < 0 || i >= 80 || !k_c3ShopDoor[i]) return C3_SHOPH;
+    h = C3_DOORH * 100.0 / k_c3ShopDoor[i]; return h < 200 ? 200 : h > 560 ? 560 : h; }
 /* a canvas awning over a shop front of the City set (user, 2026-11-29: "can you do actual awnings please on different variety buildigns?"): on about 2 buildings in 5 that have no
    awning painted on (FAC00 / 06 / 26 / 28 / 30 have), striped, the whole building long; sloping out from under the sign band over the footpath, a valance at its front, closed ends */
 static unsigned C3_Dim(unsigned rgba, double f)   /* rgba's colour times f */
@@ -3715,6 +3776,10 @@ static void C3_Awning(C3Course *c, int k, int h, int side, double pa, double pb,
                                         { 0xff1c5ab4u, 0xffe8f0f0u }, { 0xff6a2a7au, 0xffd8d8e0u } };
     int b = C3_BldgStart(k, h, side), e = C3_BldgStart(k + 1, h, side) != b, s0 = b == k, n, j; unsigned ca, cb;
     double sg = side ? 1 : -1, out = -sg, top = sl * 0.70, low = sl * 0.56, val = 34, dep = 125, p0 = pa, p1 = pb;
+    if (!getenv("RR_SHOPFLAT") && !getenv("RR_OLDSHOPH")) {   /* (its low edge over the door - C3_DOORH - not a share of a shop floor that is now the facade's own, C3_TexShopH: on a short one
+                                                                 it hung across the doors, user 2026-12-19 late "the covers are at the wrong height now ... go up abit") */
+        if (low < C3_DOORH + 22) low = C3_DOORH + 22;
+        if (top < low + 40) top = low + 40; }
     if (fi == 0 || fi == 6 || fi == 26 || fi == 28 || fi == 30 || C3_Hu(b * 7 + 3, side * 5 + h * 3 + 1.5) >= 0.42 || (c->skRa && C3_FacIndustrial(c->skRa, c->skRa->gen0 + fi))) return;   /* (no awning on a warehouse) */
     { int ci = (int)(C3_Hu(b * 3 + 11, side + h * 2 + 4.5) * 6) % 6; ca = col[ci][0]; cb = col[ci][1]; }
     if (s0) p0 = pa + 40.0 / c->L; if (e) p1 = pb - 40.0 / c->L;
@@ -3750,7 +3815,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
     double texel = fh / (tx->h > 0 ? tx->h : 1), sq = c->L / ((tx->w > 0 ? tx->w : 64) * texel), n = sq < 1.5 ? 0.5 : 1, per = c->L / n;
     float uk0 = (float)(pa * n), uk1 = (float)(pb * n), ud = (float)(bd / per);
     tx->key = 1; tx->facade = 1;   /* drawn as sprites by the game: index 0 is see-through (roof outlines ...); facade: lit windows at night (world3d.inc W3GpuTex) */
-    unsigned roof = 0xff3c3a38u; int end; double sl = tx->shopV > 0 && tx->shopV < 1 ? C3_SHOPH : 0;
+    unsigned roof = 0xff3c3a38u; int end; double sl = tx->shopV > 0 && tx->shopV < 1 ? C3_TexShopH(tx) : 0;
     /* a skyscraper's own look (user, 2026-12-02 "can you do more variety for the sky scrapers"): each tower (once per building: C3_BldgStart) its glass tinted one of six ways -
        clear, blue, green, bronze, teal, steel - and its top one of seven: flat with plant on the roof, a set-back tier (the same front, inset, a fifth as tall again), a tier and a spire,
        a spire, antenna masts, a tier and masts, a water tank on a frame (C3_TowerTop below) */
@@ -4115,6 +4180,13 @@ static void C3_Roadside(C3Course *c, int k, int h, const RoadSection *s0, double
             unsigned bh = ((unsigned)(k / 24) * 2654435761u + (unsigned)side * 40503u) >> 16; int tiles = (bh & 3) == 1 || (bh & 3) == 2;
             if (walk >= 0 && walk < ra->ntex && ra->tex[walk].gen) { if (!strcmp(ra->tex[walk].name, "TILES")) tiles = 1; else if (!strcmp(ra->tex[walk].name, "SLABS")) tiles = 0; }
             int m0 = c->nv; C3_Span(c, k, e0 + sgn * rl, t0e, x0, t0x, e1 + sgn * rl, t1e, x1, t1x, C3_Colour(M_WALK, 0, k), walk, 0); C3_Mark(c, m0, tiles ? 0xf2 : 0xf6); }
+        if (k > 0 && c->piece[k].layout == 2 && c->piece[k - 1].layout == 2 && s0->kind == SEC_OPEN && C3_InnerSide(c, k, h) == side && C3_Gap(c, k - 1, h) < C3_MERGEGAP
+            && !getenv("RR_OLDMERGEEND")) {   /* (the footpath's first piece after the streets met - the piece before road surface out to the line: its front end stood open over
+                                                 the merge cells, a black sliver under it; user note 2026-12-20 City 2997.  Its end face, kerb top and footpath down to the
+                                                 road's.  RR_OLDMERGEEND=1 as before) */
+            float a[3], b[3], cc[3], d[3]; double lo = -(gdp > 4 ? gdp : 4) - 2;
+            C3_Point(c, k, e0, lo, a); C3_Point(c, k, x0, lo, b); C3_Point(c, k, x0, t0x, cc); C3_Point(c, k, e0 + sgn * rl, t0e, d);
+            C3_Quad(c, a, b, cc, d, C3_Colour(M_WALK, 0, k)); C3_Quad(c, d, cc, b, a, C3_Colour(M_WALK, 0, k)); }
         {   int g = ra->ext && k < ra->next ? ra->ext[k].gutter[h & 1][side] & 3 : 0; if (g != 2) C3_Gutter(c, k, side, e0, e1, t0e, t1e, 0, gw, gdp); }   /* (RrcExtra.gutter 2: none) */
         {   double pc = 0, f = C3_Corner(c, k, h, side, s0, e0, x0, t0x, e1, x1, t1x, ra, &pc), pa = k, pb = k + 1, xa = x0, xb = x1, ta = t0x, tb = t1x;
             int corner[2] = { 0, 0 };
@@ -4675,6 +4747,11 @@ static int C3_GoreEdges(const C3Course *c, int k, int fi, double *ea, double *eb
     D = C3_FitD(c, k); mA = (a->edgeL + a->edgeR) * 0.5;
     if (fi) { *ea = a->edgeR; *eb = mA + D - (b->edgeR - b->edgeL) * 0.5; } else { *ea = a->edgeL; *eb = mA + D + (b->edgeR - b->edgeL) * 0.5; }
     return fi ? 1 : -1; }
+static int C3_ForkTouch(const C3Course *c, int k)   /* split piece k's roads touching at both its ends - inner edges under C3_GORENOSE apart, where C3_ForkGore draws no rail */
+{   int fi; double a0, b0, a1, b1, s;
+    if (k < 0 || k + 1 >= c->n || c->piece[k].layout != 2 || (fi = C3_GoreSide(c, k)) < 0) return 0;
+    if (!C3_GoreEdges(c, k, fi, &a0, &b0) || !C3_GoreEdges(c, k + 1, fi, &a1, &b1)) return 0;
+    s = fi ? 1 : -1; return (b0 - a0) * s < C3_GORENOSE && (b1 - a1) * s < C3_GORENOSE; }
 static void C3_ForkGore(C3Course *c, int k)
 {   int fi, q, s0, s1; double a0, b0, a1, b1, x[2][2], g0, g1, s;
     if (getenv("RR_NOGORE")) return;   /* (test switch RR_NOGORE=1: no gore - rails, barrels, ground) */

@@ -16,9 +16,13 @@ enum { VS_ASPECT, VS_INTEGER, VS_STRETCH, VS_WIDE };   /* VS_WIDE = Keep 4:3 + t
 enum { RV_WIDE, RV_BARS, RV_STRETCH };   /* race view: Widescreen (wider field of view, picture keeps its shape) / Black bars (4:3 picture) / Stretched (4:3 picture fills the window) */
 enum { DD_NORMAL = 33 };   /* the game's view: 33 road segments (Pseudo 3D always; test switch RR_DRAW_DIST=<n> on the game side, src\render\road_view_tables.c) */
 #define W3_FAR 150   /* True 3D: the 3D world drawn 150 segments ahead (Far distance) */
+/* gameplay rules (user, 2026-12-20: "Put flags for each thing below so they can be switched on and off"): Restroom > Game Options rows (modscfg.inc), video.ini keys
+   g_ruleKey, all on by default; the game asks with RR_Rule (src\race\rules.c).  Test switch RR_RULES=<hex mask>: those on (bit r = rule r), the rest off */
+enum { RULE_WEATHER, RULE_POLICE, RULE_GRUDGE, RULE_ASSASSIN, RULE_REP, RULE_BRIBE, RULE_BOUNTY, RULE_HARDCORE, RULE_N };
+static const char *const g_ruleKey[RULE_N] = { "level_weather", "police_scaling", "grudge_riders", "assassins", "reputation", "police_bribe", "knockout_bounty", "hardcore" };
 typedef struct VidCfg { int mode, winW, winH, fsW, fsH, fsHz, scale, filter, vsync, fsPref, race, map, fps, songs, videos, segpos, opp, tod, weather, dayMin, fog, road, weapon, bldgShadow,
-    dist, grass, oshadow, refl, interior, ground, rscale, gdist, halos, wxfx, glare, spray, traffic, police, hdEngine, hdRider, camFollow; } VidCfg;   /* camFollow: Game Options > Camera, 0 Road (the original) / 1 Follow bike (world3d.inc W3CamFollow) */   /* traffic: Game Options > Traffic, 0 Default .. 3 Rush hour (RR_Traffic); police: Game Options > Police, 0 Default .. 3 Relentless (RR_Police) */   /* winW/winH 0 = automatic size; fsPref = the fullscreen kind Alt+Enter switches to */
-static VidCfg g_vid = { VM_WINDOW, 0,0, 0,0,0, VS_ASPECT, 0, 0, VM_BORDERLESS, RV_WIDE, 1, 1, 0, 0, 0, 14, 0, 0, 5, 0, .hdEngine = 1, .hdRider = 1 };   /* map / fps = course map, FPS counter; songs = Sound Mix > Music (musicbox.inc, default off); videos = Video Options > Videos (videoplay.inc, default off);
+    dist, grass, oshadow, refl, interior, ground, rscale, gdist, halos, wxfx, glare, spray, traffic, police, hdEngine, hdRider, camFollow, rules; } VidCfg;   /* camFollow: Game Options > Camera, 0 Road (the original) / 1 Follow bike (world3d.inc W3CamFollow) */   /* traffic: Game Options > Traffic, 0 Default .. 3 Rush hour (RR_Traffic); police: Game Options > Police, 0 Default .. 3 Relentless (RR_Police) */   /* winW/winH 0 = automatic size; fsPref = the fullscreen kind Alt+Enter switches to */
+static VidCfg g_vid = { VM_WINDOW, 0,0, 0,0,0, VS_ASPECT, 0, 0, VM_BORDERLESS, RV_WIDE, 1, 1, 0, 0, 0, 14, 0, 0, 5, 0, .hdEngine = 1, .hdRider = 1, .rules = 0x7f };   /* map / fps = course map, FPS counter; songs = Sound Mix > Music (musicbox.inc, default off); videos = Video Options > Videos (videoplay.inc, default off);
    tod / weather / dayMin = True 3D time of day (0 Cycle, 1 Dawn, 2 Day, 3 Sunset, 4 Night), weather (0 Clear, 1 Rain, 2 Snow), race minutes per day of the Cycle (weather.inc; the race's Esc pause);
    segpos = Video Options > Segment tracker (rrddraw.c ShowRoadPos, default off).  scale / race are not options (2026-11-11, user): widescreen is automatic - menus Keep 4:3 with the
    widescreen mod's side strips (VS_WIDE) whenever the mod folder is there, races widescreen whenever the window is wider than 4:3 (RR_RaceBegin); only the test switches
@@ -92,7 +96,8 @@ static void VidLoad(void)
         else if(!_stricmp(k,"draw_distance")) g_vid.dist=v; else if(!_stricmp(k,"grass_density")) g_vid.grass=v; else if(!_stricmp(k,"grass")) g_vid.grass=v==2?3:v;   /* (grass: the old off / low / high) */ else if(!_stricmp(k,"object_shadows")) g_vid.oshadow=v; else if(!_stricmp(k,"puddle_reflections")) g_vid.refl=v;
         else if(!_stricmp(k,"window_interiors")) g_vid.interior=v; else if(!_stricmp(k,"ground_detail")) g_vid.ground=v; else if(!_stricmp(k,"render_scale")) g_vid.rscale=v;
         else if(!_stricmp(k,"gfx_device")) iniDeck=v;
-        else if(!_stricmp(k,"effects_distance") || !_stricmp(k,"grass_distance")) g_vid.gdist=v; else if(!_stricmp(k,"light_halos")) g_vid.halos=v; else if(!_stricmp(k,"weather_particles")) g_vid.wxfx=v; else if(!_stricmp(k,"sun_glare")) g_vid.glare=v; else if(!_stricmp(k,"spray")) g_vid.spray=v; }   /* (an older video.ini's scaling / race_view / clouds / sprites / widescreen_mod / widescreen_menus are ignored: not options any more) */
+        else if(!_stricmp(k,"effects_distance") || !_stricmp(k,"grass_distance")) g_vid.gdist=v; else if(!_stricmp(k,"light_halos")) g_vid.halos=v; else if(!_stricmp(k,"weather_particles")) g_vid.wxfx=v; else if(!_stricmp(k,"sun_glare")) g_vid.glare=v; else if(!_stricmp(k,"spray")) g_vid.spray=v;
+        else { int r; for(r=0;r<RULE_N;r++) if(!_stricmp(k,g_ruleKey[r])) g_vid.rules=v?(g_vid.rules|(1<<r)):(g_vid.rules&~(1<<r)); } }   /* (an older video.ini's scaling / race_view / clouds / sprites / widescreen_mod / widescreen_menus are ignored: not options any more) */
     fclose(f);
     if(VidOnDeck() ? iniDeck!=1 : iniDeck==1) VidGfxPreset(VidOnDeck());   /* (settings made on another kind of machine - a PC's video.ini copied to the Deck: this one's preset) */
     VidSanitize(); }
@@ -109,6 +114,9 @@ static void VidSave(void)
     fprintf(f,"# Sound Mix > HD engine: 1 = the bikes' engines synthesised, each bike its own engine with its gear changes; 0 = the game's own engine sounds\nhd_engine=%d\n",g_vid.hdEngine);
     fprintf(f,"# Game Options > HD Rider: 1 = the riders redrawn in high resolution (mod\\hdrider), each in bright colours of its own, their moves smoothed; 0 = the original sprites\nhd_rider=%d\n",g_vid.hdRider);
     fprintf(f,"# Game Options > Camera: 0 = Road (the original, looking down the road), 1 = Follow bike (behind the bike, turned the way it travels)\ncamera_follow=%d\n",g_vid.camFollow);
+    {   int r; fprintf(f,"# Game Options > rules (1 on, 0 off): level_weather = weather / time of day by level (shown on the track page), police_scaling = more police by level, out for you,\n"
+            "# grudge_riders = riders who dislike you chase you down, assassins = black bikers sent by riders who hate you, reputation = hits / favours change it (Schmooze),\n# police_bribe = Hurt Hardware sells bribes, knockout_bounty = Schmooze asks you to knock off a number of riders\n");
+        for(r=0;r<RULE_N;r++) fprintf(f,"%s=%d\n",g_ruleKey[r],(g_vid.rules>>r)&1); }
     fprintf(f,"# Video Options > Videos: 1 = play the game's videos (VIDEO_UP\\*.mp4), 0 = skip them all\nvideos=%d\n",g_vid.videos);
     fprintf(f,"# Video Options > Segment tracker: 1 = the course position (track, road segment, lateral position) top left during races, 0 = off\nsegment_tracker=%d\n",g_vid.segpos);
     fprintf(f,"# Restroom > Game Options > Opponents: the computer riders in a race, 1..50 (14 = the original field)\nopponents=%d\n",g_vid.opp);
@@ -121,6 +129,11 @@ static void VidSave(void)
     fclose(f); }
 /* Sound Mix > HD engine (src\audio\engine_sound.c asks every frame; the dsound shim's engine_synth.inc makes the sound); test switch RR_HDENGINE=0 / 1 */
 __declspec(dllexport) int __stdcall RR_HdEngine(void){ static int env=-2; if(env==-2){ const char *e=getenv("RR_HDENGINE"); env=(e && *e)?(*e!='0'):-1; } return env>=0?env:g_vid.hdEngine; }
+/* a gameplay rule on (1) or off (0) - g_ruleKey */
+static int RuleOn(int r)
+{   static int env = -2; if (env == -2) { const char *e = getenv("RR_RULES"); env = e && *e ? (int)strtol(e, NULL, 16) : -1; }
+    if (r < 0 || r >= RULE_N) return 0; return ((env >= 0 ? env : g_vid.rules) >> r) & 1; }
+__declspec(dllexport) int __stdcall RR_Rule(int r){ return RuleOn(r); }
 /* the opponents of the next race (src\race\rider_slots.c; Game Options > Opponents) */
 __declspec(dllexport) int __stdcall RR_Opponents(void){ return g_vid.opp; }
 /* how often traffic spawns, percent of the original (src\road\road_features.c; Game Options > Traffic); test switch RR_TRAFFIC=<0..3> */
@@ -139,9 +152,10 @@ static int VidFitsWork(int cw,int ch,const RECT *wa)
 {   RECT r; r.left=0; r.top=0; r.right=cw; r.bottom=ch; AdjustWindowRect(&r,VID_STYLE_WIN,FALSE); return (r.right-r.left)<=(wa->right-wa->left) && (r.bottom-r.top)<=(wa->bottom-wa->top); }
 /* client size of the window in windowed mode: the setting, or the largest whole multiple that fits the work area */
 static void VidWinClient(const RECT *wa,int *cw,int *ch)
-{   int n; if(g_vid.winW>0 && g_vid.winH>0 && VidFitsWork(g_vid.winW,g_vid.winH,wa)){ *cw=g_vid.winW; *ch=g_vid.winH; return; }
-    for(n=16;n>1;n--) if(VidFitsWork(g_w*n,g_h*n,wa)) break;
-    *cw=g_w*n; *ch=g_h*n; }
+{   int n, h, w;   /* (widescreen is forced, user 2026-12-20: the window is always 16:9 - a saved 4:3 size keeps its height) */
+    if(g_vid.winW>0 && g_vid.winH>0){ h=g_vid.winH; w=(h*16/9+1)&~1; if(VidFitsWork(w,h,wa)){ *cw=w; *ch=h; return; } }
+    for(n=16;n>1;n--){ h=g_h*n; w=(h*16/9+1)&~1; if(VidFitsWork(w,h,wa)) break; }
+    h=g_h*n; *ch=h; *cw=(h*16/9+1)&~1; }
 static void VidLeaveExclusive(void){ if(g_vidExcl){ ChangeDisplaySettingsA(NULL,0); g_vidExcl=0; } }
 static int VidSetExclusive(const MONITORINFOEXA *mi)
 {   DEVMODEA dm; LONG r; int w=g_vid.fsW, h=g_vid.fsH, hz=g_vid.fsHz; memset(&dm,0,sizeof dm); dm.dmSize=sizeof dm;

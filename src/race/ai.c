@@ -122,9 +122,11 @@ static int CopEdgePct(int r)
             wsprintfA(b, "copedge t=%u lv=%d police%d speed %d lat %d player %d, %d pieces behind, edge %d%%", t, lv + 1, ck + 1, I32(r, 0xec), I32(I32(r, 0x2fc), 0x50) >> 8, I32(g_playerRider, 0xec), gap, pct * sc / 100); if (dl) dl(b); } }
     return pct * sc / 100;
 }
+int rr_HuntEdgePct(int r); void rr_HuntRival(int r, int *rival, int *sel); void rr_HuntSpeed(int r, int ai);   /* (race\rules.c: riders out for the player) */
 int rr_AiEdgePct(int r)
 {
     int i, lv, gap, pct, sc = AiEdgeScale();
+    {   int h = rr_HuntEdgePct(r); if (h >= 0) return h; }   /* (a rider hunting the player: closing in hard - rules.c) */
     if (r != 0 && r != g_playerRider && is_chaser(r)) return CopEdgePct(r);   /* (the police: above) */
     if (sc == 0 || r == 0 || g_playerRider == 0 || r == g_playerRider || is_chaser(r)) return 0;
     for (i = 1; i < rr_slots - 1; i++) if (RrRiders()[i] == r) break;
@@ -227,10 +229,10 @@ void __fastcall rr_AiSpeedControl(int r)
         rival = 0;
         sel = 0;
     }
+    rr_HuntRival(r, &rival, &sel);   /* (rules.c: a police rider / grudge rider / assassin out for the player takes the player) */
     I32(ai, 0x168) = rival;
     I32(ai, 0x174) = sel;
-    if (is_chaser(r))
-        return;
+    if (is_chaser(r)) { rr_HuntSpeed(r, ai); return; }
 
     /* target speed */
     I32(ai, 0x1a4) = I32(ai, 0x1bc + (unsigned)(*(unsigned char *)&rec_playerRecord.g_playerLevel) * 4);
@@ -288,6 +290,7 @@ void __fastcall rr_AiSpeedControl(int r)
             I32(ai, 0x1a4) = I32(ai, 0x1a4) / 2;
         }
     }
+    rr_HuntSpeed(r, ai);   /* (rules.c: at the player's speed once alongside) */
     if (AiDriveRider(r)) { int l, top = 0, top2 = 0; for (l = 0; l < 5; l++) { if (I32(ai, 0x1bc + l * 4) > top) top = I32(ai, 0x1bc + l * 4); if (I32(ai, 0x1a8 + l * 4) > top2) top2 = I32(ai, 0x1a8 + l * 4); }
         I32(ai, 0x1a4) = top + top / 4; I32(ai, 0x1a0) = top2; }   /* (the AI drive: flat out) */
 }
@@ -776,6 +779,7 @@ void __fastcall rr_AiAttackResolve(int a)
     char bHit;
     { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(a)) return; }   /* (parried: his blows go nowhere for a moment - arsenal.c) */
     if (!(*(unsigned *)(*(int *)(*(int *)(pa + 0x7c) + 0x10) + 4) & 0x600000) && *(char *)(pbAnim + 0x11) != 2) return;
+    { int rr_GrabResolve(int a); if (a == g_playerRider && rr_GrabResolve(a)) return; }   /* (the backhand held down: grab / clothesline - grab.c) */
     obj = (int *)AiStateSlotAlloc(a);
     b = *(int *)(b + 0x168);
     { static int hl = -1; if (hl < 0) { char e[4]; hl = GetEnvironmentVariableA("RR_HITLOG", e, sizeof e) > 0; }   /* (test switch RR_HITLOG=1: every blow resolved - who on whom) */

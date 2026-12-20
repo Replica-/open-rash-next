@@ -107,7 +107,8 @@ static unsigned HrHsv(float h, float s, float v)
     return ((unsigned)(r * 255 + 0.5f) << 16) | ((unsigned)(g * 255 + 0.5f) << 8) | (unsigned)(b * 255 + 0.5f); }
 /* the bright scheme of colour row r: parts 1 helmet, 2 jacket, 3 stripes, 4 trousers, 5 bike */
 static unsigned HrScheme(int r, int part)
-{   static const float jh[15] = { 0.0f, 0.60f, 0.33f, 0.15f, 0.08f, 0.83f, 0.50f, 0.75f, 0.25f, 0.92f, 0.46f, 0.12f, 0.55f, 0.97f, 0.70f };   /* red, blue, green, yellow, orange, magenta, cyan, purple, lime, pink, teal, gold, sky, crimson, violet */
+{   if (r == 15) return part == 1 ? 0x0c0c0eu : part == 3 ? 0x2a2a2eu : 0x141416u;   /* (row 15: an assassin - the whole bike and rider black, src\race\rules.c) */
+    static const float jh[15] = { 0.0f, 0.60f, 0.33f, 0.15f, 0.08f, 0.83f, 0.50f, 0.75f, 0.25f, 0.92f, 0.46f, 0.12f, 0.55f, 0.97f, 0.70f };   /* red, blue, green, yellow, orange, magenta, cyan, purple, lime, pink, teal, gold, sky, crimson, violet */
     float h = jh[(r % 15 + 15) % 15]; int light = h > 0.1f && h < 0.56f;   /* (yellow .. cyan: light jackets get dark stripes) */
     switch (part) {
     case 1: return HrHsv(h + 0.5f, 0.85f, 1.0f);   /* helmet: the opposite hue */
@@ -115,6 +116,8 @@ static unsigned HrScheme(int r, int part)
     case 3: return light ? 0x181818u : 0xf4f4f4u;
     case 4: return light ? 0x222226u : HrHsv(h, 0.9f, 0.45f);   /* trousers: the jacket's hue, dark (light jackets: black - a dark yellow is olive) */
     default: return HrHsv(h + 0.04f, 0.9f, 0.95f); } }
+/* the game's Schmooze page (ui\menu_widgets.c): a gang's colours, part 1..5 (helmet, jacket, stripes, trousers, bike) as 0xRRGGBB in rgb[0..4] - the gang's colour row is its leader's */
+__declspec(dllexport) int __stdcall RR_GangColours(int row, unsigned *rgb){ int p; if(!rgb) return 0; for(p=1;p<HR_PARTS;p++) rgb[p-1]=HrScheme(row,p); return 1; }
 static unsigned HrPlayerColour(int row, int p)   /* the player's part p (1..5): Change clothes - a custom colour as it is, a scheme / own as that row's bright scheme */
 {   unsigned rgb = 0; int k = RcPartPick(p - 1, &rgb); return k == 15 ? rgb : HrScheme(k >= 0 && k < 15 ? k : row, p); }
 static void HrColours(const RrGpuQuad *q, unsigned *c)   /* c[1..5] */
