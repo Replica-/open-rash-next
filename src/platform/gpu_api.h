@@ -95,6 +95,9 @@ typedef struct RrCourseProgress {
     int nitroPacks, jailCards;              /* the other things on board */
     int rulesAge;                           /* race ticks since the rules' message (race\rules.c: an assassin, a bribe, a grudge; -1 = none) */
     char rulesMsg[64];
+    int guardSide;                          /* the guard pose (ddraw\hdrider.inc): -1 the nearest rival on the left, 1 on the right (race\arsenal.c) */
+    int guardHits, guardHitsMax;            /* blows blocked within the last 5 s, and how many break the guard */
+    int guardBroken;                        /* race ticks the guard stays broken (0 = not broken) */
 } RrCourseProgress;
 
 /* True-3D world (analysis\TRUE3D_PROJECT.md M4; game side src\render\world3d_feed.c, shim src\platform\ddraw\world3d.inc).

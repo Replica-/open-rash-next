@@ -116,7 +116,7 @@ static void HsNoteOpen(const char *rel); static void HsDraw(int fw, int fh);   /
 static void HhNoteOpen(const char *rel); static void HhSceneBegin(void); static void HhDraw(const Surf *s, const DWORD *lut);   /* hdhud.inc */
 #include "inject.inc"
 static void StartController(void); static void IcTestHook(void); static void VcTestHook(void); static void McTestHook(void);
-static void StartJukebox(void); static void SgDraw(void); static void SpDraw(const DWORD *px); static void StartSongs(void); static int SgTickerUp(void); static void VpTestHook(void);   /* jukebox.inc, musicbox.inc, videoplay.inc */
+static void StartJukebox(void); static void SgDraw(void); static void SpDraw(const DWORD *px); static void MpDraw(const DWORD *px); static void StartSongs(void); static int SgTickerUp(void); static void VpTestHook(void);   /* jukebox.inc, musicbox.inc, videoplay.inc */
 /* ---------- presentation ---------- */
 static void ToRGB32(Surf *s, DWORD *out)
 {
@@ -374,7 +374,7 @@ static void Present(Surf *s)
     if (!GpuCompose(s)) {   /* GPU race: background + GPU world + overlay (gpuscene.inc) */
     plain = 1; px=(DWORD*)malloc((size_t)s->w*s->h*4); if(!px) return; { Surf *v=TxClean(s); ToRGB32(v?v:s,px); }   /* (the shown copy without the text TxDraw draws sharp) */
     SDL_UpdateTexture(g_tex,NULL,px,s->w*4);
-    SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); MwDraw(px); SpDraw(px); free(px); TxDraw(s); }   /* (black bars: the draw colour is whatever an overlay last set) */
+    SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); MwDraw(px); SpDraw(px); MpDraw(px); free(px); TxDraw(s); }   /* (black bars: the draw colour is whatever an overlay last set) */
     { static int shot=-1; if(shot<0){ char *e=getenv("RR_SONGS_SHOT"); shot=(e && *e=='1'); } if(shot) SgDraw(); }   /* test switch RR_SONGS_SHOT=1: the ticker before the dumps (pictures of it) */
     { static long r0=-2, r1=0, rs=1; if(r0==-2){ char *e=getenv("RR_DUMP_GPU_RANGE"); r0=-1; if(e) sscanf(e,"%ld %ld %ld",&r0,&r1,&rs); if(rs<1) rs=1; } if(r0>=0 && (long)g_frame>=r0 && (long)g_frame<=r1 && ((long)g_frame-r0)%rs==0) gpuDump=1; }   /* (test switch RR_DUMP_GPU_RANGE="<from> <to> [<step>]" + RR_DUMP_GPU: every (step'th) frame between) */
     if (g_dumpGpu[0]){ if(gpuDump) DumpGpu(g_frame); else if(g_gpuReq){ unsigned long q=g_gpuReq; g_gpuReq=0; DumpGpu(q); } }   /* what the renderer drew (before the buffer flip) */
@@ -642,6 +642,7 @@ HRESULT WINAPI DirectDrawCreate(GUID *guid, LPDIRECTDRAW *out, IUnknown *outer)
 #include "musicbox.inc"     /* Sound Mix > Music = Random songs: AUDIO\MUSIC\*.RRA + the now-playing ticker */
 #include "loadscreen.inc"   /* the race start's loading screen: a progress bar while the race is set up */
 #include "splash.inc"       /* the opening splash: NEXT under the logo, the version */
+#include "menupics.inc"     /* sharp pictures on the menus: the gang symbols at the window's resolution */
 #include "videoplay.inc"    /* the game's videos (VIDEO_UP\*.mp4) through Media Foundation */
 #include "jukebox.inc"
 #include "controller.inc"

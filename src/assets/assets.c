@@ -62,8 +62,10 @@ unsigned int __fastcall rr_LoadSpriteSet(int nameId, int *buffer, SpriteEntry *e
     uint8_t *p;
     unsigned int ok = 0;
 
-    if (g_searchFirstRoot != 0)
-        path = PathFind((unsigned int)&(*(char *)&rec_ShadoC.s_Data_Bikers_Hi), nameId, (unsigned int)&(*(char *)&rec_ShadoC.s_dotDAT));
+    /* (user, 2026-12-20 "NO low res rendering versions for any sprite"): the high-res set (Data\Bikers\Hi: HiBob, HiShadow - the sets the HD Rider pictures are
+       of) always, whatever the old Bikers setting (g_searchFirstRoot, the registry's HiResBikers) says; the low-res one only if it is missing */
+    (void)g_searchFirstRoot;
+    path = PathFind((unsigned int)&(*(char *)&rec_ShadoC.s_Data_Bikers_Hi), nameId, (unsigned int)&(*(char *)&rec_ShadoC.s_dotDAT));
     if (path == NULL)
         path = PathFind((unsigned int)&(*(char *)&rec_ShadoC.s_Data_Bikers_Lo), nameId, (unsigned int)&(*(char *)&rec_ShadoC.s_dotDAT));
     if (path == NULL)

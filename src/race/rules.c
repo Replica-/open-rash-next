@@ -137,6 +137,23 @@ int rr_HuntKind(int bike) { int i = Hunt(bike); return i < 0 ? 0 : g_hunt[i].kin
 static int PlayerUp(void) { return g_playerRider && I32(g_playerRider, 0x2f4) == 0 && I32(g_playerRider, 0x324) != -1; }
 static int Gap(int bike) { return (I32(g_playerRider, 0x1c) - I32(bike, 0x1c)) >> 8; }   /* pieces the rider is behind the player (- = ahead) */
 
+/* the track page (ui\menu_screen.c rr_LevelModsDraw - user, 2026-12-20 "That someone is out to get you should appear in the level selection not in the game"): the character
+   who has put a price on the player's head - assassins in the next race, as rr_RulesRaceBegin decides it - or 0 */
+static void RepSetEnv(void)   /* test switch RR_REPSET=<c>:<rep>[,...]: reputations (at the race start, and on the track page) */
+{
+    char e[64];
+    if (BigGame() && GetEnvironmentVariableA("RR_REPSET", e, sizeof e) > 0) {
+        char *p = e; while (*p) { int cc = 0, v = 0, neg = 0; while (*p >= '0' && *p <= '9') cc = cc * 10 + *p++ - '0'; if (*p == ':') { p++; if (*p == '-') { neg = 1; p++; } while (*p >= '0' && *p <= '9') v = v * 10 + *p++ - '0'; }
+            if (cc >= 1 && cc <= 8) g_arsenal.s.rep[cc - 1] = (signed char)(neg ? -v : v); while (*p && *p != ',') p++; if (*p) p++; } }
+}
+int rr_AssassinThreat(void)
+{
+    int c, worst = 0, who = 0;
+    RepSetEnv();
+    if (!BigGame() || !rr_Rule(RULE_ASSASSIN) || !rr_Rule(RULE_REP)) return 0;
+    for (c = 1; c <= 8; c++) if (c != (unsigned char)rec_playerRecord.g_playerCharacter && g_arsenal.s.rep[c - 1] < worst) { worst = g_arsenal.s.rep[c - 1]; who = c; }
+    return worst <= -60 ? who : 0;
+}
 /* arsenal.c RaceBegin (the player's first race frame) */
 void rr_RulesRaceBegin(void)
 {
@@ -152,13 +169,12 @@ void rr_RulesRaceBegin(void)
         if (!o || !(own = I32(o, 0x2fc))) continue;
         nm = (const char *)rr_RiderHudObject(own);
         for (c = 1; c <= 8; c++) if (nm && !g_charBike[c] && !strcmp(nm, rr_CharacterNameOf((unsigned char)c))) { g_charBike[c] = o; break; } }
-    if (BigGame() && GetEnvironmentVariableA("RR_REPSET", e, sizeof e) > 0) {   /* test switch RR_REPSET=<c>:<rep>[,...] */
-        char *p = e; while (*p) { int cc = 0, v = 0, neg = 0; while (*p >= '0' && *p <= '9') cc = cc * 10 + *p++ - '0'; if (*p == ':') { p++; if (*p == '-') { neg = 1; p++; } while (*p >= '0' && *p <= '9') v = v * 10 + *p++ - '0'; }
-            if (cc >= 1 && cc <= 8) g_arsenal.s.rep[cc - 1] = (signed char)(neg ? -v : v); while (*p && *p != ',') p++; if (*p) p++; } }
+    RepSetEnv();
     if (BigGame() && GetEnvironmentVariableA("RR_BRIBES", e, sizeof e) > 0) g_arsenal.s.bribes = (unsigned char)Num(e);
     if (BigGame() && rr_Rule(RULE_ASSASSIN) && rr_Rule(RULE_REP)) {   /* (assassins: the worst reputation -60 or less) */
         for (c = 1; c <= 8; c++) if (c != (unsigned char)rec_playerRecord.g_playerCharacter && g_arsenal.s.rep[c - 1] < worst) { worst = g_arsenal.s.rep[c - 1]; g_assChar = c; }
-        if (worst <= -60) { g_assOn = 1; RrAssassinSetup(g_assChar); sprintf(b, "%s HAS PUT A PRICE ON YOUR HEAD", rr_CharacterNameOf((unsigned char)g_assChar)); Msg(b); } }
+        if (worst <= -60) { g_assOn = 1; RrAssassinSetup(g_assChar); sprintf(b, "%s has put a price on your head", rr_CharacterNameOf((unsigned char)g_assChar)); Log(b); } }   /* (told on the
+                                                                     track page, not in the race - user 2026-12-20: ui\menu_screen.c rr_LevelModsDraw, rr_AssassinThreat below) */
     sprintf(b, "race begin: big game %d, rules %d%d%d%d%d%d%d, worst rep %d (character %d), assassins %d", BigGame(), rr_Rule(0), rr_Rule(1), rr_Rule(2), rr_Rule(3), rr_Rule(4), rr_Rule(5), rr_Rule(6), worst, g_assChar, g_assOn); Log(b);
 }
 
@@ -269,9 +285,10 @@ void rr_RulesTick(void)
             for (i = 1; i < RrFieldN() && lead; i++) { int o = RrRiderAt(i); if (o && o != g_copRider && o != rr_cop2 && I32(o, 0x1c) > I32(g_playerRider, 0x1c)) lead = 0; }
         if (!g_assNextDist) g_assNextDist = dist - 85600 * 3 / 2;   /* (the first pair a mile and a half in) */
         if (now ? t > 300 && g_assNextDist > 0 : lead && dist <= g_assNextDist && dist > 85600 / 2 && t > 300) {
-            int a = rr_AssassinSpawn(0, -0x1400, 16384), b = rr_AssassinSpawn(1, -0x1800, 36864);   /* (lanes as the extra riders' - rider_slots.c RrSlotStart) */
+            int ahead = now && e[0] == '2';   /* (RR_ASSNOW=2: the pair just ahead of the player, in view - for screenshots) */
+            int a = rr_AssassinSpawn(0, ahead ? 0x100 : -0x1400, 16384), b = rr_AssassinSpawn(1, ahead ? 0x200 : -0x1800, 36864);   /* (lanes as the extra riders' - rider_slots.c RrSlotStart) */
             if (a) HuntAdd(a, 3, 0, "an assassin"); if (b) HuntAdd(b, 3, 0, "an assassin");
-            if (a || b) Msg("SOMEONE IS OUT TO GET YOU");
+            if (a || b) Log("assassins ride");   /* (the warning is on the track page now: rr_AssassinThreat) */
             g_assNextDist = dist - 85600 * 4 - Rnd(85600); } }
     if (BigGame() && PlayerUp()) {   /* the wingmen: the ones hired ride from a few seconds in; one knocked off, or left behind, comes back after a spell */
         static const int lane[3] = { 16384, 36864, 24576 }; int n = g_arsenal.s.wingmen > 3 ? 3 : g_arsenal.s.wingmen;
@@ -280,6 +297,14 @@ void rr_RulesTick(void)
             if (b && g_wingDropAt[i] && t >= g_wingDropAt[i]) { g_wingDropAt[i] = 0; rr_WingDrop(i); g_wingSpawnAt[i] = t + 450; Log("a wingman knocked off: back in 15 s"); }
             else if (b && (Gap(b) > 80 || Gap(b) < -30)) { rr_WingDrop(i); g_wingSpawnAt[i] = t + 150; Log("a wingman out of reach: dropped"); }
             else if (!b && t > 90 && t >= g_wingSpawnAt[i]) { if (rr_WingSpawn(i, -0x1000 - i * 0x400, lane[i])) { g_wingDropAt[i] = 0; Log("a wingman rides"); } else g_wingSpawnAt[i] = t + 150; } } }
+    if (PlayerUp()) for (i = 0; i < 2; i++) { int b = rr_assBike[i], gap, pv, cap;   /* the assassins' pace, every tick: rr_HuntSpeed runs only with the AI's speed control (every ~2 s) and
+                                                                     the throttle took them straight past the player - found 2026-12-20, they rode off ahead at 9000 against 7000 and never struck */
+        if (!b || I32(b, 0x2f4) != 0) continue;
+        gap = Gap(b); pv = I32(g_playerRider, 0xec);
+        if (gap > 1) continue;                                   /* (behind: closing in, rr_HuntEdgePct) */
+        cap = gap >= -1 ? pv + (gap > 0 ? 250 : 0) : pv - 1500;  /* (alongside: his speed; ahead: dropping back to him) */
+        if (cap < 0) cap = 0;
+        if (I32(b, 0xec) > cap) I32(b, 0xec) = cap; }
     for (i = 0; i < 2; i++) { int b = rr_assBike[i];
         if (b && g_assDropAt[i] && t >= g_assDropAt[i]) { g_assDropAt[i] = 0; Log("an assassin knocked off: gone"); rr_AssassinDrop(i); }   /* (3 s after he came off) */
         else if (b && (Gap(b) > 70 || Gap(b) < -70)) { g_assDropAt[i] = 0; Log("an assassin left behind: dropped"); rr_AssassinDrop(i); } }   /* (out of reach) */

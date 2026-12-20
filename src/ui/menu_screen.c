@@ -118,7 +118,7 @@ static HFONT s_lmFont;
 void rr_LevelModsDraw(void)
 {
     static const char *const agg[5] = { "Low", "Moderate", "High", "Very high", "Ruthless" };
-    int lv = rec_playerRecord.g_playerLevel, i, dx, dy, nt = 3; HDC dc = 0; HGDIOBJ old; char t[5][64]; RECT rc = { 300, 262, 636, 362 };
+    int lv = rec_playerRecord.g_playerLevel, i, dx, dy, nt = 3, hit = -1; HDC dc = 0; HGDIOBJ old; char t[6][64]; RECT rc = { 300, 262, 636, 362 };
     if (lv < 0) lv = 0; if (lv > 4) lv = 4;
     if (!g_surfaceA || ((MsGetDCFn)(*(void ***)g_surfaceA)[0x44 / 4])(g_surfaceA, &dc) != 0 || !dc) return;
     wsprintfA(t[0], "Riders: %d", rr_LevelRiders(lv));
@@ -130,12 +130,16 @@ void rr_LevelModsDraw(void)
         static int (__stdcall *lw)(int, char *, char *, int); static int looked;
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; lw = m ? (int (__stdcall *)(int, char *, char *, int))GetProcAddress(m, "RR_LevelWx") : 0; }
         if (lw && lw(lv, t[3], t[4], 64)) { nt = 5; rc.top = 212; } }
+    {   /* a price on the player's head (user, 2026-12-20 "That someone is out to get you should appear in the level selection not in the game"): assassins in the next race -
+           race\rules.c rr_AssassinThreat; one line more, in red */
+        int rr_AssassinThreat(void); char * __fastcall rr_CharacterNameOf(unsigned char slot); int who = rr_AssassinThreat();
+        if (who) { wsprintfA(t[nt], "%s has a price on your head", rr_CharacterNameOf((unsigned char)who)); hit = nt++; rc.top -= 25; } }
     if (!s_lmFont) s_lmFont = CreateFontA(-21, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, "Arial");   /* (about the
                                                                      description's size; the shim's sharp text draws it again at the window's scale) */
     SetBkMode(dc, TRANSPARENT); old = SelectObject(dc, s_lmFont); SetTextAlign(dc, TA_RIGHT | TA_TOP);
     for (i = 0; i < nt; i++) { int y = rc.top + 22 + i * 25, x = rc.right - 8;
         SetTextColor(dc, 0); for (dy = -1; dy <= 2; dy++) for (dx = -1; dx <= 2; dx++) if (dx || dy) TextOutA(dc, x + dx, y + dy, t[i], lstrlenA(t[i]));   /* (a black outline, heavier down-right) */
-        SetTextColor(dc, i == 1 ? RGB(255, 210, 120) : i >= 3 ? RGB(170, 220, 255) : RGB(255, 255, 255)); TextOutA(dc, x, y, t[i], lstrlenA(t[i])); }
+        SetTextColor(dc, i == hit ? RGB(255, 70, 60) : i == 1 ? RGB(255, 210, 120) : i >= 3 ? RGB(170, 220, 255) : RGB(255, 255, 255)); TextOutA(dc, x, y, t[i], lstrlenA(t[i])); }
     SetTextAlign(dc, TA_LEFT | TA_TOP); SelectObject(dc, old);
     ((MsReleaseDCFn)(*(void ***)g_surfaceA)[0x68 / 4])(g_surfaceA, dc);
     WindowInvalidate(0, (int)g_surfaceA, (int)&rc);

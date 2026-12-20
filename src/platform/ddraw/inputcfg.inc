@@ -18,7 +18,7 @@ __declspec(dllexport) void __stdcall RR_InputSetup(BYTE *blob, BYTE *keymap){ g_
 static const int g_icSlot[IC_ROWS] = { 0,1,2,9,3,10,4,5,6,7,8,-1,-1,-1,-1,-1 };   /* (the shim's rows: not in the table) */                       /* row -> slot of the 22-byte table */
 static const BYTE g_icDefId[IC_ROWS] = { 0x94,0x96,0x93,0x95,0x84,0x81,0x6e,0x85,0x0d,0x20,0x64,0,0,0,0,0 };   /* the game's own defaults (key ids) */
 static const int g_icDefVk[IC_ROWS] = { VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_HOME,VK_PRIOR,'N',VK_INSERT,VK_RETURN,VK_SPACE,'D','B','U','I','H','J' };
-static const char *const g_icLabel[IC_ROWS] = { "Accelerate","Brake","Turn left","Turn right","Lean 1","Lean 2","Nitro boost","Swing","Kick","Backhand","Dismount","Block","Use item","Next item","Medikit","Adrenaline" };
+static const char *const g_icLabel[IC_ROWS] = { "Accelerate","Brake","Turn left","Turn right","Lean 1","Lean 2","Nitro boost","Swing","Kick","Backhand","Dismount","Parry / Block","Use item","Next item","Medikit","Adrenaline" };
 static const COLORREF g_icCol[IC_ROWS] = { RGB(80,200,90),RGB(220,70,60),RGB(70,150,240),RGB(240,160,50),RGB(170,110,230),RGB(220,110,200),RGB(255,230,70),RGB(60,210,210),RGB(240,120,120),RGB(150,200,60),RGB(200,200,200),RGB(120,170,255),RGB(255,255,255),RGB(170,170,190),RGB(90,230,130),RGB(255,150,40) };
 
 static int IcIdToVk(BYTE id)

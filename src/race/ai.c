@@ -683,7 +683,7 @@ void __fastcall rr_AiAttackTick(int self)
         unsigned flag;
         int calm = (int)Random() % S8(edi, 0x1d0) != 0; if (AiDriveRider(self)) calm = 0;   /* (the AI drive: always the attack - the roll still made, the game's random sequence kept) */
         { static int all = -1; if (all < 0) { char e[4]; all = GetEnvironmentVariableA("RR_AIATTACK", e, sizeof e) > 0 && e[0] == '1'; } if (all) calm = 0; }   /* (test switch RR_AIATTACK=1: every rider attacks whenever he may - block / parry checks, analysis\shop\guard_race.ps1) */
-        if (calm || (RrCopRec(ebx))) {
+        if (calm || (RrCopRec(ebx)) || RrAssassinRec(ebx)) {   /* (an assassin: always the katana, never a kick - user 2026-12-20 "thats their weapon") */
             I32(I32(self, 0x2fc), 0x1d4) = I32(I32(self, 0x2fc), 0x1c8);
             flag = ((int)Random() % S8(edi, 0x1d1)) == 0;
         } else {
@@ -801,7 +801,7 @@ void __fastcall rr_AiAttackResolve(int a)
     if (*(char *)(pb + 0x80) == 9) return;
     if (!(char)RidersAlongside(a, pb, (unsigned char)RiderInLaneSlotsB(a), *(int *)(pa + 0x1d4))) return;
     if (*(unsigned *)(pb + 0x1cc) < (*(unsigned *)&rec_featureAccum1.g_raceTime) && *(signed char *)(bAnim + 0x11) <= 1 && *(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 0 &&
-        (state = *(int *)(pb + 0x1d4)) != 0 && state != 3 && (char)RiderInLaneSlots(b) && ((unsigned char)Random_x() & 3) == 3 &&
+        (state = *(int *)(pb + 0x1d4)) != 0 && state != 3 && (char)RiderInLaneSlots(b) && !RrAssassinBike(a) && !RrAssassinBike(b) && ((unsigned char)Random_x() & 3) == 3 &&   /* (an assassin's katana is never taken, nor does he take another weapon: user 2026-12-20) */
         rr_ArsenalSteal(a, *(int *)(pb + 0x1c8))) {   /* (the player in a Big Game: not a weapon he owns, not a third one - arsenal.c) */
         *(int *)(*(int *)(a + 0x2fc) + 0x1c8) = *(int *)(pb + 0x1c8);
         *(int *)(*(int *)(a + 0x2fc) + 0x1d4) = *(int *)(pb + 0x1c8);
@@ -825,6 +825,7 @@ void __fastcall rr_AiAttackResolve(int a)
         { void rr_ArsenalHit(int a, int b); rr_ArsenalHit(a, b); }   /* (a hit that lands: the bounty, backhand boost, charms - arsenal.c) */
         { void rr_ArsenalBlood(int a, int b); rr_ArsenalBlood(a, b); }   /* (and blood out of b's far side, carried back by the wind: the shim - drawing only) */
         RiderHitBonus(a, b);
+        { int rr_ArsenalLethal(int a, int b); if (b == g_playerRider && *(int *)(pa + 0x1d4) == 1 && rr_ArsenalLethal(a, b)) RiderCollide(b, 0x2000000, 1, 2); }   /* (an assassin's katana without arm guards: thrown off, as by a crash - arsenal.c) */
         RiderVectorAccumulate(b, a, 2);
         RiderVectorAccumulate(a, b, 4);
         r = Random_x() % (6 - (*(unsigned char *)&rec_playerRecord.g_playerLevel));
@@ -835,7 +836,7 @@ void __fastcall rr_AiAttackResolve(int a)
         { int rr_ArsenalBlockShove(int v), sv = (bHit == 0 ? 0xffffe890 : 0) + 3000; *(int *)(b + 0x288) += guard ? rr_ArsenalBlockShove(sv) : sv; }   /* (blocked: the shove cut too) */
         *(int *)(a + 0x288) += (bHit == 0 ? 0x7d0 : 0) - 0x3e8;
     }
-    if (*(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 3) { int rr_ArsenalKickPush(int a, int v), rr_ArsenalBlockShove(int v), sv; sv = rr_ArsenalKickPush(a, (bHit == 0 ? 0xffffc180 : 0) + 8000); *(int *)(b + 0x288) += guard ? rr_ArsenalBlockShove(sv) : sv; }   /* (a kick's shove; the boots: arsenal.c) */
+    if (*(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 3) { int rr_ArsenalKickPush(int a, int v), rr_ArsenalBlockKick(int v), sv; sv = rr_ArsenalKickPush(a, (bHit == 0 ? 0xffffc180 : 0) + 8000); *(int *)(b + 0x288) += guard ? rr_ArsenalBlockKick(sv) : sv; }   /* (a kick's shove; the boots: arsenal.c; blocked: cut harder than a blow's) */
     { int lim = *(int *)(a + 0x29c); if (*(int *)(a + 0x288) > lim) *(int *)(a + 0x288) = lim; if (*(int *)(a + 0x288) < -lim) *(int *)(a + 0x288) = -lim; }
     { int lim = *(int *)(b + 0x29c); if (*(int *)(b + 0x288) > lim) *(int *)(b + 0x288) = lim; if (*(int *)(b + 0x288) < -lim) *(int *)(b + 0x288) = -lim; }
 }

@@ -293,6 +293,10 @@ static void DrawGangSymbol(HDC dc, int leader, int x, int y, int size)
     if (bm[v]) { HDC md = CreateCompatibleDC(dc); BLENDFUNCTION bf; HGDIOBJ old;
         bf.BlendOp = AC_SRC_OVER; bf.BlendFlags = 0; bf.SourceConstantAlpha = 255; bf.AlphaFormat = AC_SRC_ALPHA;
         old = SelectObject(md, bm[v]); AlphaBlend(dc, x, y, size, size, md, 0, 0, W[v], H[v], bf); SelectObject(md, old); DeleteDC(md); }
+    {   /* and the full picture over it at the window's resolution (user, 2026-12-20 "the icons are abit low res": the shim's menupics.inc) */
+        static void (__stdcall *mp)(const char *, int, int, int, int); static int looked; char p[MAX_PATH];
+        if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; mp = m ? (void (__stdcall *)(const char *, int, int, int, int))GetProcAddress(m, "RR_MenuPic") : 0; }
+        if (mp && bm[v]) { wsprintfA(p, "mod\\shop\\gang_%d.png", leader); mp(p, x, y, size, size); } }
 }
 
 /* the character select page (user 2026-12-20 "in the character selection screen can you put the symbol and name of the gang"): the highlighted character's gang - its
@@ -317,12 +321,12 @@ static void CharSelectGang(int c)
             static const unsigned char partner[9] = { 0, 5, 0, 0, 0, 1, 0, 0, 0 };
             static const unsigned short like[9] = { 0, 1 << 7, 1 << 3, 1 << 2, 1 << 1 | 1 << 3 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8, 1 << 4 | 1 << 8, 1 << 4 | 1 << 5 | 1 << 7, 1 << 1 | 1 << 6, 1 << 3 | 1 << 5 | 1 << 7 };
             static const unsigned short hate[9] = { 0, 1 << 2 | 1 << 4 | 1 << 8, 1 << 1 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8, 1 << 1 | 1 << 4 | 1 << 5 | 1 << 7, 1 << 2, 1 << 2 | 1 << 3 | 1 << 6, 1 << 2 | 1 << 8, 1 << 2 | 1 << 3 | 1 << 4 | 1 << 8, 1 << 2 | 1 << 6 };
-            char fl[96], hl[96]; int lf = 1, lh = 1, yP, yH, i, hasP = partner[c] != 0, y2 = PY + 28; RECT pb = { PX, PY, PX + 307, PY + 112 }; HDC md = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1);
+            char fl[96], hl[96]; int lf = 1, lh = 1, yP, yH, i, hasP = 0, y2 = PY + 28; RECT pb = { PX, PY, PX + 307, PY + 112 }; HDC md = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1);
             if (md && bm) { BLENDFUNCTION bf = { AC_SRC_OVER, 0, 150, 0 }; HGDIOBJ old = SelectObject(md, bm); SetPixel(md, 0, 0, RGB(10, 8, 20));
                 AlphaBlend(dc, pb.left, pb.top, pb.right - pb.left, pb.bottom - pb.top, md, 0, 0, 1, 1, bf); SelectObject(md, old); }
             if (bm) DeleteObject(bm); if (md) DeleteDC(md);
             lstrcpyA(fl, "Friends: "); lstrcpyA(hl, "Rivals: ");
-            for (i = 1; i <= 8; i++) { if (like[c] >> i & 1) { if (fl[9]) lstrcatA(fl, ", "); lstrcatA(fl, nm[i]); } if (hate[c] >> i & 1) { if (hl[8]) lstrcatA(hl, ", "); lstrcatA(hl, nm[i]); } }
+            for (i = 1; i <= 8; i++) { if ((like[c] | (partner[c] ? 1 << partner[c] : 0)) >> i & 1) {   /* (the partner is one of the friends - no line of its own: user 2026-12-20) */ if (fl[9]) lstrcatA(fl, ", "); lstrcatA(fl, nm[i]); } if (hate[c] >> i & 1) { if (hl[8]) lstrcatA(hl, ", "); lstrcatA(hl, nm[i]); } }
             if (!fl[9]) lstrcatA(fl, "-"); if (!hl[8]) lstrcatA(hl, "-");
             DrawGangSymbol(dc, c, PX + INS, PY + 8, 72);   /* (the symbol, then the gang's name right under it) */
             {   /* the gang's default colours (helmet, jacket, stripes, trousers, bike) - a column of swatches beside the symbol (user 2026-12-20) */

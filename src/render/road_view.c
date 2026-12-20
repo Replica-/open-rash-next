@@ -57,7 +57,8 @@ void __fastcall rr_TileCopy256(int o)
     unsigned char *src, *dst;
     unsigned h, w;
 
-    if ((int)row < 15) {   /* (the 15 colour scheme rows of tbl_riderColourRemap: g_riderCount - 1 in the original, 15 with its 16 riders; more opponents keep 15) */
+    if ((int)row <= 15) {   /* (the 15 colour scheme rows of tbl_riderColourRemap: g_riderCount - 1 in the original, 15 with its 16 riders; more opponents keep 15 - and row 15, the
+                               assassins' (race\rankings.c, drawn with row 0's remap below; was < 15 and they were never drawn - found 2026-12-20) */
         rr_tileSpr = tile;
         tile *= 8;
         src = *(unsigned char **)(&(*(unsigned char *)&rec_tilesB.tbl_tilesB) + tile);

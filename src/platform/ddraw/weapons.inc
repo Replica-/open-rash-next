@@ -73,11 +73,13 @@ static void WpList(void)
     WpTireIron(&g_wp[g_wpN]); if (g_wp[g_wpN].px) g_wpN++;   /* (2: Hurt Hardware's tire iron - arsenal_api.h pic numbers) */
     {   /* 3..7: Hurt Hardware's second counter (user, 2026-12-04), the shop's own pictures (data\mod\shop, upright: grip at the bottom); a slot is kept
            when its file is missing (the game's club is drawn then) so the numbers stay */
-        static const struct { const char *key; float len, back; } k2[6] = {
+        static const struct { const char *key; float len, back; } k2[7] = {
             { "pool_cue", 1.10f, 0.55f }, { "baseball_bat", 1.12f, 0.06f }, { "nunchucks", 1.05f, 0.30f }, { "shield", 0.62f, 1.0f }, { "sledgehammer", 1.15f, 0.10f },
-            { "wrench", 0.95f, 0.08f } };   /* (8: the wrench, user 2026-12-20) */   /* (the shield - a stop sign: held at its middle) */
+            { "wrench", 0.95f, 0.08f }, { "katana", 1.6f, 0.084f } };   /* (8: the wrench, user 2026-12-20; 9 WP_KATANA: the assassins' - 1.6 x the club from the hand, the short handle
+                                                                     behind it ("The handle needs to be shorter and the blade longer please its way too short", user 2026-12-20 - the picture reshaped by
+                                                                     analysis\shop\katana_reshape.py, drawn on the bigger canvases WP_KATSLOT; preview: rider_hd\scripts\katana_pose.py <root> <out> 1.6 0.084) */   /* (the shield - a stop sign: held at its middle) */
         int i, y;
-        for (i = 0; i < 6; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wp[g_wpN++];
+        for (i = 0; i < 7; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wp[g_wpN++];
             memset(m, 0, sizeof *m); lstrcpynA(m->name, k2[i].key, sizeof m->name); m->len = k2[i].len; m->back = k2[i].back;
             _snprintf(path, sizeof path, "mod\\shop\\%s.png", k2[i].key); path[sizeof path - 1] = 0;
             if ((s = SDL_LoadPNG(path)) != NULL) { c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s); }
@@ -124,21 +126,32 @@ static void WpRowStep(int d)
 /* the club in the riders' swing sprites (HiBob 140..142 one side, 159..161 the other; found with RR_WPSWING + RR_WPLOG, ends picked on
    analysis\tools\rider_club.ps1's pictures): sprite size, grip and tip in sprite pixels */
 static const struct { int spr, sw, sh; float gx, gy, tx, ty; } g_wpClub[] = {
-    { 140,  64, 162,  7, 21, 36,  0 }, { 141,  56, 156,  8, 12, 43,  0 }, { 142, 130, 132, 33, 46,  0, 36 },
-    { 159,  62, 152, 47, 19, 16,  0 }, { 160,  60, 152, 37,  9,  0,  1 }, { 161, 128, 132, 98, 45, 126, 37 },
-    { 143,  70, 138, 50, 32, 68,  0 }, { 162,  76, 138, 19, 33,  1,  1 } };   /* (143 / 162: the backhand's wind-up, the club up behind the shoulder - user, 2026-12-05: with the
+    { 140,  64, 162,  6, 22, 36,  0 }, { 141,  56, 156, 12, 14, 43,  0 }, { 142, 130, 132, 38, 46,  0, 36 },
+    { 159,  62, 152, 49, 20, 16,  0 }, { 160,  60, 152, 36, 10,  0,  1 }, { 161, 128, 132, 94, 47, 126, 37 },
+    { 143,  70, 138, 50, 29, 68,  0 }, { 162,  76, 138, 19, 32,  1,  1 } };   /* (the grips moved onto the middle of each fist, frame by frame - user, 2026-12-20 "place the weapons
+                                                                    better into the hands per sprite": analysis\rider_hd\scripts\grip_sheet.py close-ups + grip_find.py; 141's was in the air, 142's / 161's at
+                                                                    the club's end past the fist) */   /* (143 / 162: the backhand's wind-up, the club up behind the shoulder - user, 2026-12-05: with the
                                                                     nunchucks "sometimes it switches to the bat" when attacking; ends picked by eye: rider_club.ps1's fit is pulled off by the bike there) */
+/* the assassins' katana swings on bigger canvases (user, 2026-12-20 "the blade longer please its way too short" - it ran off the tile): HD pictures WP_KATSLOT + k are swing pose
+   g_wpKatBase[k] with WP_KATPAD sprite pixels of room on every side (analysis\rider_hd\scripts\katana_canvas.py; hdrider.inc HR_KAT0) */
+#define WP_KATSLOT 328
+#define WP_KATPAD 40
+static const int g_wpKatBase[8] = { 140, 141, 142, 143, 159, 160, 161, 162 };
+static int WpKatSlot(int spr) { int k; for (k = 0; k < 8; k++) if (g_wpKatBase[k] == spr) return WP_KATSLOT + k; return -1; }
 static int WpClubSprite(int spr) { int i; for (i = 0; i < (int)(sizeof g_wpClub / sizeof g_wpClub[0]); i++) if (g_wpClub[i].spr == spr) return 1; return 0; }
 /* the player's swing picture px (w x h ARGB, alpha 0 = see-through): the club taken out (every pixel within 2 of its line) and weapon wpn's picture
    drawn along the same line - upright picture, grip at the bottom, its length the club's + 8 % - 3 x 3 samples a pixel, opaque where half covered */
+static void WpClubSwapIn(DWORD *px, int w, int h, const WpImg *m, int nph, int x0, int y0, int x1, int y1, float gx, float gy, float ax, float ay, float nx, float ny, float L, float Lw, float Lt, float bk, float sx);
 static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn)
 {   int i, x, y, x0, x1, y0, y1, nph = (wpn >> 8) - 1; float sx, sy, gx, gy, tx, ty, ax, ay, L, Lw, nx, ny, pad, bk, Lt, bx, by; const WpImg *m;
     wpn &= 255;   /* (bits 8..: the nunchucks' angle + 1) */
     WpList(); if (wpn <= 0 || wpn >= g_wpN || !(m = &g_wp[wpn])->px || m->w <= 0 || m->h <= 0) return;
-    for (i = 0; i < (int)(sizeof g_wpClub / sizeof g_wpClub[0]) && g_wpClub[i].spr != spr; i++) {}
-    if (i == (int)(sizeof g_wpClub / sizeof g_wpClub[0])) return;
-    sx = (float)w / g_wpClub[i].sw; sy = (float)h / g_wpClub[i].sh;   /* (the tile at another size than the sprite) */
-    gx = g_wpClub[i].gx * sx + 0.5f; gy = g_wpClub[i].gy * sy + 0.5f; tx = g_wpClub[i].tx * sx + 0.5f; ty = g_wpClub[i].ty * sy + 0.5f;
+    {   int cp = 0;   /* (hdrider.inc HR_KAT0 + k: swing pose WP_KATCANVAS[k] on a canvas WP_KATPAD sprite pixels bigger each side - the assassins' longer blade) */
+        if (spr >= WP_KATSLOT && spr < WP_KATSLOT + 8) { spr = g_wpKatBase[spr - WP_KATSLOT]; cp = WP_KATPAD; }
+        for (i = 0; i < (int)(sizeof g_wpClub / sizeof g_wpClub[0]) && g_wpClub[i].spr != spr; i++) {}
+        if (i == (int)(sizeof g_wpClub / sizeof g_wpClub[0])) return;
+        sx = (float)w / (g_wpClub[i].sw + 2 * cp); sy = (float)h / (g_wpClub[i].sh + 2 * cp);   /* (the tile at another size than the sprite) */
+        gx = (g_wpClub[i].gx + cp) * sx + 0.5f; gy = (g_wpClub[i].gy + cp) * sy + 0.5f; tx = (g_wpClub[i].tx + cp) * sx + 0.5f; ty = (g_wpClub[i].ty + cp) * sy + 0.5f; }
     ax = tx - gx; ay = ty - gy; L = sqrtf(ax * ax + ay * ay); if (L < 4) return;
     ax /= L; ay /= L; nx = -ay; ny = ax; Lw = L * (m->len > 0 ? m->len : 1.08f);
     bk = m->back; Lt = Lw * (1 + bk);   /* (the picture: from bk * Lw behind the grip to Lw ahead of it - a pool cue held a third of the way up) */
@@ -146,9 +159,30 @@ static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn)
     pad = Lt * m->w / m->h * 0.5f + 3;
     x0 = (int)floorf((bx < tx ? bx : tx) - pad); x1 = (int)ceilf((bx > tx ? bx : tx) + pad); y0 = (int)floorf((by < ty ? by : ty) - pad); y1 = (int)ceilf((by > ty ? by : ty) + pad);
     if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > w - 1) x1 = w - 1; if (y1 > h - 1) y1 = h - 1;
-    for (y = nph >= 0 ? 0 : y0; y <= (nph >= 0 ? h - 1 : y1); y++) for (x = nph >= 0 ? 0 : x0; x <= (nph >= 0 ? w - 1 : x1); x++) {   /* the club out */
-        float dx = x + 0.5f - gx, dy = y + 0.5f - gy, t = dx * ax + dy * ay, s = dx * nx + dy * ny;
-        if (t > -1.0f && (t < L * 1.2f + 2.0f * sx || nph >= 0) && fabsf(s) <= 2.6f * sx) px[y * w + x] = 0; }   /* (the nunchucks - nothing over the line: from the hand on out
+    {   /* the fist over the handle (user, 2026-12-20 "place the weapons better into the hands"): the picture's own dark (glove) pixels within 3 sprite pixels of the grip -
+           kept here and put back over the weapon below, so the hand closes around it instead of the weapon lying over the hand */
+        float hr = 3.0f * sx; int hx0 = (int)floorf(gx - hr), hy0 = (int)floorf(gy - hr), hx1 = (int)ceilf(gx + hr), hy1 = (int)ceilf(gy + hr), hw, hh; DWORD *hand;
+        if (hx0 < 0) hx0 = 0; if (hy0 < 0) hy0 = 0; if (hx1 > w - 1) hx1 = w - 1; if (hy1 > h - 1) hy1 = h - 1;
+        hw = hx1 - hx0 + 1; hh = hy1 - hy0 + 1;
+        hand = (nph < 0 && hw > 0 && hh > 0) ? (DWORD *)malloc((size_t)hw * hh * 4) : NULL;
+        if (hand) for (y = 0; y < hh; y++) memcpy(hand + y * hw, px + (size_t)(hy0 + y) * w + hx0, (size_t)hw * 4);
+        WpClubSwapIn(px, w, h, m, nph, x0, y0, x1, y1, gx, gy, ax, ay, nx, ny, L, Lw, Lt, bk, sx);
+        if (hand) { for (y = 0; y < hh; y++) for (x = 0; x < hw; x++) { DWORD c = hand[y * hw + x]; float dx = hx0 + x + 0.5f - gx, dy = hy0 + y + 0.5f - gy;
+                int lum = (int)(((c >> 16) & 255) * 0.299f + ((c >> 8) & 255) * 0.587f + (c & 255) * 0.114f);
+                if ((c >> 24) >= 128 && lum < 80 && dx * dx + dy * dy <= hr * hr) px[(size_t)(hy0 + y) * w + hx0 + x] = c; }
+            free(hand); } }
+}
+static void WpClubSwapIn(DWORD *px, int w, int h, const WpImg *m, int nph, int x0, int y0, int x1, int y1, float gx, float gy, float ax, float ay, float nx, float ny, float L, float Lw, float Lt, float bk, float sx)
+{   int x, y, e = (int)(5.0f * sx) + 1, cx0 = x0 - e, cy0 = y0 - e, cx1 = x1 + e, cy1 = y1 + e;
+    if (cx0 < 0) cx0 = 0; if (cy0 < 0) cy0 = 0; if (cx1 > w - 1) cx1 = w - 1; if (cy1 > h - 1) cy1 = h - 1;
+    for (y = nph >= 0 ? 0 : cy0; y <= (nph >= 0 ? h - 1 : cy1); y++) for (x = nph >= 0 ? 0 : cx0; x <= (nph >= 0 ? w - 1 : cx1); x++) {   /* the club out */
+        float dx = x + 0.5f - gx, dy = y + 0.5f - gy, t = dx * ax + dy * ay, s = dx * nx + dy * ny; DWORD c = px[y * w + x];
+        if (t > -1.0f && (t < L * 1.2f + 2.0f * sx || nph >= 0) && fabsf(s) <= 2.6f * sx) { px[y * w + x] = 0; continue; }
+        if (t > 3.0f * sx && (t < L * 1.25f + 3.0f * sx || nph >= 0) && fabsf(s) <= 5.0f * sx) {   /* the club's pale edges just outside that band (user, 2026-12-20 "yes please
+                clean them up": thin strips of the picture's own club were left beside the cut on 142, 143, 159..162 - analysis\rider_hd\scripts\cut_diag.py): light grey
+                pixels and half see-through ones, from 3 sprite px past the grip on - the dark jacket / glove / helmet stay */
+            int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            if ((c >> 24) < 200 || (r * 0.299f + g * 0.587f + b * 0.114f >= 70 && mx - mn < 70)) px[y * w + x] = 0; } }   /* (the nunchucks - nothing over the line: from the hand on out
             to the picture's edge, a little wider - the HD picture's pipe ran on past the sprite's tip and its pale edges showed, user 2026-12-04 "i dont think the pipe was
             completely culled if you look carefully you can see the pipe still") */   /* (past the tip a little: the club's last faint pixels showed past the nunchucks) */   /* (sx: an HD rider's 4x picture, hdrider.inc) */
     if (nph >= 0) return;   /* (the nunchucks: the club out only - WpNunOverlay draws them over the picture, live) */
@@ -317,11 +351,14 @@ static int WpPlayerPic(int spr)
    (data\mod\shop) diagonally over it, the handle up over the right shoulder.  The player in a Big Game: the weapon equipped (arsenal); everyone else
    (and the player outside a Big Game): the game's class of the weapon carried (object +0x1c8: 1 club, 2 chain).  Not while the club is swung (the
    weapon is in the hand then).  The weapon number is the HD rider job's bits 16.. (hdrider.inc).  Drawing only. */
-static WpImg g_wpBack[RRA_N]; static int g_wpBackLoaded;
+#define WP_KATANA 9                 /* the assassins' katana: g_wp's picture (WpList) */
+#define WP_BACK_KATANA RRA_N        /* ... and its slot in g_wpBack, past the arsenal's weapons (not one of them: only the assassins carry it) */
+#define WP_BACK_N (RRA_N + 1)
+static WpImg g_wpBack[WP_BACK_N]; static int g_wpBackLoaded;
 static void WpBackLoad(void)   /* (the main thread: the worker only looks at them) */
-{   static const char *key[RRA_N] = { NULL, "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield", "wrench" };
+{   static const char *key[WP_BACK_N] = { NULL, "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield", "wrench", "katana" };
     int i, y; if (g_wpBackLoaded) return; g_wpBackLoaded = 1;
-    for (i = 1; i < RRA_N; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wpBack[i];
+    for (i = 1; i < WP_BACK_N; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wpBack[i];
         if (!key[i]) continue;
         _snprintf(path, sizeof path, "mod\\shop\\%s.png", key[i]); path[sizeof path - 1] = 0;
         if ((s = SDL_LoadPNG(path)) != NULL) { c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s); }
@@ -336,15 +373,18 @@ static int WpChainPose(int spr) { return (spr >= 81 && spr <= 89) || (spr >= 100
 /* the poses with the rider on his bike (HiBob 0..232 and 252..255); the rest (241..247, 256..: thrown off, tumbling, lying, standing, walking, running back,
    picking the bike up, the bike alone) carry no weapon on the back (user, 2026-12-13 "when the biker falls off the bike dont show the weapon on them. it
    should only be on their back while they are riding") */
-static int WpRidingPose(int spr) { return (spr >= 0 && spr <= 232) || (spr >= 252 && spr <= 255); }
+static int WpRidingPose(int spr) { return (spr >= 0 && spr <= 232) || (spr >= 252 && spr <= 255) || spr == 326 || spr == 327; }   /* (326 / 327: hdrider.inc's guard poses) */
 static int WpBackOf(const RrGpuQuad *q)   /* the weapon on rider q's back: an arsenal weapon number (arsenal_api.h), 0 = none */
 {   int w;
     if (q->riderSprite < 0 || (q->objKind != RRO_PLAYER && q->objKind != RRO_RIDER) || WpClubSprite(q->riderSprite) || WpChainPose(q->riderSprite)
         || !WpRidingPose(q->riderSprite)) return 0;
     WpBackLoad();
     if (q->objKind == RRO_PLAYER && WpBigGame()) w = RraBroken(&g_ars->s, g_ars->s.equipped) ? 0 : g_ars->s.equipped;   /* (broken: nothing on the back) */
+    else if (q->objKind == RRO_RIDER && q->riderRow == 15) w = WP_BACK_KATANA;   /* (an assassin - colour row 15, race\rankings.c: his katana) */
     else { int cls; if ((size_t)q->objId < 0x10000u) return 0; cls = *(const int *)((size_t)q->objId + 0x1c8); w = cls == 1 ? 1 : cls == 2 ? 4 : 0; }
-    return w > 0 && w < RRA_N && g_wpBack[w].px ? w : 0; }
+    return w > 0 && w < WP_BACK_N && g_wpBack[w].px ? w : 0; }
+static int WpRiderPic(const RrGpuQuad *q)   /* a computer rider's picture over his club on a swing (0 = the game's own): an assassin's katana */
+{   return q->objKind == RRO_RIDER && q->riderRow == 15 && WpClubSprite(q->riderSprite) ? WP_KATANA : 0; }
 /* picture m painted on a 4x rider picture px (W x H, part map lab): from (gx, gy) along (ax, ay) for Lw (its top there), Ww wide across (nx, ny); behind the
    helmet and the bike, and under the jacket's end (bot) only over clothes */
 static void WpBackPaint(DWORD *px, const BYTE *lab, int W, int H, const WpImg *m, float gx, float gy, float ax, float ay, float nx, float ny, float Lw, float Ww, int bot)
@@ -365,7 +405,7 @@ static void WpBackPaint(DWORD *px, const BYTE *lab, int W, int H, const WpImg *m
 static void WpBackDraw(DWORD *px, const BYTE *lab, int W, int H, int back, float *anc)
 {   const WpImg *m; int x, y, n = 0, top = -1, bot = -1, hbot = -1, htop = -1, k, mir = back & 0x80; double sx = 0; float cx, th, tw, gx, gy, ax, ay, nx, ny, Lw, Ww, S;
     back &= 0x7f;   /* (+ 0x80: the picture is drawn mirrored - the weapon painted mirrored here, the same way round on the screen: hdrider.inc HrQuad) */
-    if (!lab || back <= 0 || back >= RRA_N || !(m = &g_wpBack[back])->px || m->w <= 0 || m->h <= 0) return;
+    if (!lab || back <= 0 || back >= WP_BACK_N || !(m = &g_wpBack[back])->px || m->w <= 0 || m->h <= 0) return;
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) { int l = lab[y * W + x]; if (!(px[y * W + x] >> 24)) continue;
         if (l == 1) { if (htop < 0) htop = y; hbot = y; }
         if (l == 2 || l == 3) { if (top < 0) top = y; bot = y; } }

@@ -50,10 +50,20 @@ static const RrWeaponDef g_rraWeapons[RRA_N] = {
    RRA_BLOCK_PCT of its strength (and shove); pressed within RRA_PARRY_TICKS before the hit = a parry: nothing lands, the attacker is thrown off (shoved
    away, slowed) and can neither swing nor steer for RRA_STAGGER_TICKS; sparks fly and steel rings.  The shield: a wider window, a softer block, a longer
    stagger.  While the key is held the player does not swing */
-#define RRA_PARRY_TICKS     8               /* race ticks (30 a second) */
-#define RRA_PARRY_SHIELD    15
+/* (user, 2026-12-20: "change it to parry / block. It becomes a parry if the timing is exact ... otherwise its a block, also block has a block count which
+   expires if taken too many hits within a 5 second time frame", "it should also mitigate kicks too"): the parry window cut from 8 ticks to 3 (~100 ms - a race
+   tick is 33 ms, the finest there is); RRA_GUARD_HITS blows blocked within RRA_GUARD_WINDOW break the guard for RRA_GUARD_BROKEN (no block, no parry: the next
+   blow lands whole); a blocked kick's shove cut to RRA_BLOCK_KICK_PCT, a kick counted as one blow however many ticks it pushes */
+#define RRA_PARRY_TICKS     3               /* race ticks (30 a second) */
+#define RRA_PARRY_SHIELD    5
 #define RRA_BLOCK_PCT       40              /* percent of a hit's strength that still lands through a block */
 #define RRA_BLOCK_SHIELD    15
+#define RRA_BLOCK_KICK_PCT  25              /* percent of a kick's shove that still lands through a block */
+#define RRA_BLOCK_KICK_SHIELD 10
+#define RRA_GUARD_HITS      3               /* blows blocked within RRA_GUARD_WINDOW that break the guard */
+#define RRA_GUARD_HITS_SHIELD 5
+#define RRA_GUARD_WINDOW    150             /* race ticks (5 s) a blocked blow counts towards the break */
+#define RRA_GUARD_BROKEN    60              /* race ticks (2 s) the guard stays broken */
 #define RRA_STAGGER_TICKS   40
 #define RRA_STAGGER_SHIELD  60
 
@@ -85,7 +95,8 @@ typedef struct RrArsenalSave {
     unsigned char charms;                   /* bit c = charm c owned (and working) */
     unsigned char jailCards;                /* Get Out of Jail Free cards: one is handed over at a bust instead of the fine (user, 2026-12-04) */
     unsigned char wear[RRA_N];              /* (file version 3) weapon w's wear, 0 = like new .. RRA_WEAR_BROKEN = broken (carried as bare knuckles) */
-    unsigned char pad2[4];
+    unsigned char pad2[3];                  /* (pad2[0]: the store's discount - shop.inc ShD) */
+    unsigned char armGuards;                /* 1 = arm guards worn (user, 2026-12-20): an assassin's katana is no longer lethal (arsenal.c rr_ArsenalStrength) - was pad2[3], 0 in older files */
     /* (file version 4, 2026-12-20: the gameplay rules - race\rules.c) */
     signed char rep[8];                     /* the player's reputation with character c + 1, -100 (hates) .. +100; Schmooze's Who's Who shows it */
     unsigned char bribes;                   /* police bribes (Hurt Hardware): a bust turned into 2 minutes the police leave the player alone */
@@ -129,6 +140,7 @@ static int RraSellPrice(const RrArsenalSave *s, int w) { return g_rraWeapons[w].
 #define RRA_JAIL_PRICE    500               /* a Get Out of Jail Free card: no fine at a bust */
 #define RRA_JAIL_MAX      3
 #define RRA_VEST_PRICE    900              /* damage taken -25 % */
+#define RRA_ARMGUARD_PRICE 1500            /* arm guards: an assassin's katana blow is an ordinary hit, not a kill (user, 2026-12-20) */
 #define RRA_BOOT_PRICE(lv) (150 * ((lv) + 1))   /* each boots upgrade */
 #define RRA_BACK_PRICE(lv) (120 * ((lv) + 1))   /* each backhand boost level */
 #define RRA_BACK_SPEED    350               /* speed (rider +0xec) a backhand hit adds per backhand level */

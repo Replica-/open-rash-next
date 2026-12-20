@@ -1080,6 +1080,11 @@ int rr_AssassinSpawn(int k, int back, int lat)
     if (obj == 0) return 0;
     rr_assBike[k] = (int)obj;
     I32(obj, 0xec) = I32(g_playerRider, 0xec);
+    {   /* the katana (user, 2026-12-20 "make the assassins carry katana swords please and thats their weapon. they cant be stolen"): weapon class 1 - the club's swings, drawn
+           as the katana (ddraw\weapons.inc, colour row 15); never taken from them, nor do they take one (ai.c rr_AiAttackResolve) */
+        int own = I32((int)obj, 0x2fc);
+        if (own) { I32(own, 0x1c8) = 1; I32(own, 0x1d4) = 1; }
+    }
     return (int)obj;
 }
 /* the wingmen (user 2026-12-20): the player's gang, riding in his colours - computer riders (mode 1) in slots of their own (rider_slots.h RR_WINGKIND), made `back` road

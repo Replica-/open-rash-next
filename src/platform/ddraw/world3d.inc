@@ -1194,8 +1194,12 @@ static R3Vert *W3ClipRect(R3Vert *o, float cx, float cy, float rx, float ry, int
         o->x = x / w * 2.0f - 1.0f; o->y = 1.0f - y / h * 2.0f; o->z = z; o->u = (q == 0 || q == 3) ? 0.0f : 1.0f; o->v = q < 2 ? 0.0f : 1.0f;
         o->rgba = rgba; o->tex = wp[0]; o->ox = wp[1]; o->oy = wp[2]; o++; }
     return o; }
+/* the sprite whose tail lamp (riderlamps.inc) a picture has: HD Rider's guard poses 326 / 327 (hdrider.inc HR_GUARD_L / _R) are pose 85 redrawn, its size, the lamp
+   in the middle of the tail */
+static int W3LampSpr(int spr) { return spr == 326 || spr == 327 ? 85 : spr; }
 static int W3LampTex(int spr)   /* a rider sprite's tail lamp as a picture: its lamp pixels (riderlamps.inc) white, in its box + a clear 1-pixel rim (soft edges) */
 {   static int tex[RL_SPRITES], gen[RL_SPRITES]; const RlLamp *L;
+    spr = W3LampSpr(spr);
     if (spr < 0 || spr >= RL_SPRITES || !(L = &g_rlLamp[spr])->w) return -1;
     if (gen[spr] != g_w3texGen + 1) { unsigned px[18 * 64]; int x, y, w = L->w + 2, h = L->h + 2;
         if (h > 64) return -1;
@@ -1219,7 +1223,7 @@ static void W3TexDump(const char *what, int spr, const unsigned *px, int w, int 
 static int W3LampTex3D(int spr, int *core)   /* the lamp as a lens (8x its pixels): red, its rim bevelled - lit along the top with a glint, unlit along the bottom -; *core = its
                                                white-hot middle while braking (soft, the rim left out, so the bevel still shows) */
 {   static int tex[RL_SPRITES], texc[RL_SPRITES], gen[RL_SPRITES]; const RlLamp *L;
-    *core = -1;
+    *core = -1; spr = W3LampSpr(spr);
     if (spr < 0 || spr >= RL_SPRITES || !(L = &g_rlLamp[spr])->w) return -1;
     if (gen[spr] != g_w3texGen + 1) { const int S = 8; int w = (L->w + 2) * S, h = (L->h + 2) * S, x, y; float *cov = (float*)malloc(sizeof(float) * w * h), *ht = (float*)malloc(sizeof(float) * w * h), *cd = (float*)malloc(sizeof(float) * w * h), gmax = 1e-6f, hmax = 1e-6f;
         unsigned *px = (unsigned*)malloc(sizeof(unsigned) * w * h), *pc = (unsigned*)malloc(sizeof(unsigned) * w * h);
@@ -1259,8 +1263,8 @@ typedef struct W3Red { DWORD hash; int n; float u[2], v[2]; } W3Red;
 static int W3IsLampRed(const PALETTEENTRY *c) { return c->peRed > 105 && c->peRed > c->peGreen * 3 && c->peRed > c->peBlue * 3; }   /* a tail lamp's red: also the darker ones, but pure (orange - green half the red - is a jacket, not a lamp) */
 static const W3Red *W3RedSpots(const GpuTex *tx)
 {   static W3Red cache[512], rl[RL_SPRITES]; static int nc; W3Red *e; int i, x, y, cols[512], c0, k; const PALETTEENTRY *pe;
-    if (tx && tx->rspr >= 0 && tx->rspr < RL_SPRITES) {   /* a rider sprite (HiBob): its lamp hardcoded (riderlamps.inc), the middle of its box - no looking */
-        const RlLamp *L = &g_rlLamp[tx->rspr]; e = &rl[tx->rspr];
+    if (tx && W3LampSpr(tx->rspr) >= 0 && W3LampSpr(tx->rspr) < RL_SPRITES) {   /* a rider sprite (HiBob): its lamp hardcoded (riderlamps.inc), the middle of its box - no looking */
+        const RlLamp *L = &g_rlLamp[W3LampSpr(tx->rspr)]; e = &rl[W3LampSpr(tx->rspr)];
         e->n = L->w && tx->lox + L->x + L->w <= tx->w && tx->loy + L->y + L->h <= tx->h; e->u[0] = (tx->lox + L->x + L->w * 0.5f) / tx->w; e->v[0] = (tx->loy + L->y + L->h * 0.5f) / tx->h;   /* (lox, loy: an HD Rider in-between, hdrider.inc) */
         return e; }
     if (!tx || !tx->bits || tx->w > 512 || tx->h > 512 || tx->w * 2 >= tx->h * 3 || !g_primary || !g_primary->pal) return NULL;   /* (the rest - a police rider, raw tiles - by colour: wide low pictures - the shadows under the bikes, a fallen rider - are left out; a bike from behind is taller than wide) */
@@ -2849,7 +2853,7 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
                     L->rgba = W3Rgba(1.0f, 0.10f + 0.12f * br, 0.05f + 0.05f * br, a); L->core = br > 0.05f ? W3Rgba(1.0f, 0.6f, 0.5f, br) : 0; L->tex = -1;
                     if (lj >= 0 && g_w3s[lj].tx->rspr >= 0 && (L->tex = W3LampTex(g_w3s[lj].tx->rspr)) >= 0) {   /* a rider sprite: exactly its lamp's pixels, where the sprite is drawn */
                         L->tex3 = W3LampTex3D(g_w3s[lj].tx->rspr, &L->texc); L->rgba3 = W3Rgba(1.0f, 1.0f, 1.0f, a);
-                        const W3Spr *t = &g_w3s[lj]; const RlLamp *rl = &g_rlLamp[t->tx->rspr]; float u0 = (t->tx->lox + rl->x - 1.0f) / t->tx->w, u1 = (t->tx->lox + rl->x + rl->w + 1.0f) / t->tx->w, v0 = (t->tx->loy + rl->y - 1.0f) / t->tx->h, v1 = (t->tx->loy + rl->y + rl->h + 1.0f) / t->tx->h; int c;
+                        const W3Spr *t = &g_w3s[lj]; const RlLamp *rl = &g_rlLamp[W3LampSpr(t->tx->rspr)]; float u0 = (t->tx->lox + rl->x - 1.0f) / t->tx->w, u1 = (t->tx->lox + rl->x + rl->w + 1.0f) / t->tx->w, v0 = (t->tx->loy + rl->y - 1.0f) / t->tx->h, v1 = (t->tx->loy + rl->y + rl->h + 1.0f) / t->tx->h; int c;
                         for (c = 0; c < 4; c++) if (!W3TexToScreen(t->u, t->v, P + 8 * lj, P + 8 * lj + 4, c == 0 || c == 3 ? u0 : u1, c < 2 ? v0 : v1, &L->qx[c], &L->qy[c])) L->tex = -1; } }
                 if (nl && br > 0.05f && dark > 0.05f && nv + 18 <= 6 * cap + W3_HALOV) {   /* braking after dark: a strong red glow round it */
                     nv = (int)(W3ClipHalo(v + nv, lx, ly, bw * 1.15f, w, h, d, W3Rgba(1.0f, 0.06f, 0.03f, 1.0f * br * dark), wf) - v);

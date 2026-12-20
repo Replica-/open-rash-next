@@ -596,8 +596,11 @@ static void GpuItemHud(int w, int h)
 #define LINE(str, col) do { HudText(x0l, ty + n * lh, (str), px, RR_FONT_IMPACT, (col), 0); n++; } while (0)
         float x0l = 10 * s;
         if (p->blockKey) {
-            if (p->guardAge >= 0 && p->guardAge < (p->guardKind == 2 ? 45 : 24)) LINE(p->guardKind == 2 ? "PARRY!" : "BLOCKED", p->guardKind == 2 ? ((p->guardAge / 3) & 1 ? yel : wht) : wht);
-            else { IcHudLabel(11, k1, sizeof k1); _snprintf(b, sizeof b, "BLOCK  %s", k1); b[sizeof b - 1] = 0; LINE(b, p->guarding ? wht : gry); } }
+            if (p->guardBroken > 0) { _snprintf(b, sizeof b, "GUARD BROKEN  %d.%ds", p->guardBroken / 30, p->guardBroken % 30 / 3); b[sizeof b - 1] = 0; LINE(b, (p->guardBroken / 4) & 1 ? red : wht); }   /* (arsenal_api.h RRA_GUARD_HITS) */
+            else if (p->guardAge >= 0 && p->guardAge < (p->guardKind == 2 ? 45 : 24)) {
+                if (p->guardKind == 2) LINE("PARRY!", (p->guardAge / 3) & 1 ? yel : wht);
+                else { _snprintf(b, sizeof b, "BLOCKED  %d/%d", p->guardHits, p->guardHitsMax); b[sizeof b - 1] = 0; LINE(b, p->guardHits + 1 >= p->guardHitsMax ? yel : wht); } }
+            else { IcHudLabel(11, k1, sizeof k1); _snprintf(b, sizeof b, p->guardHits > 0 ? "PARRY / BLOCK  %s   %d/%d" : "PARRY / BLOCK  %s", k1, p->guardHits, p->guardHitsMax); b[sizeof b - 1] = 0; LINE(b, p->guarding ? wht : gry); } }
         if (big) {
             if (p->target >= 0) { _snprintf(b, sizeof b, p->targetDone ? "%s: DONE" : "GET %s", p->targetName); b[sizeof b - 1] = 0; CharUpperA(b);
                 {   /* the target's gang symbol after the name (user 2026-12-20): data\mod\shop\gang_<leader>.png */
