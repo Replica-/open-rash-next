@@ -485,8 +485,9 @@ static int HrQuad(const RrGpuQuad *q)
         if (mir) bk |= 0x80 << 16;
         { static int lg = -1; static unsigned char seen[HR_SPR][2]; if (lg < 0) lg = getenv("RR_BACKLOG") != NULL; if (lg && !seen[q->riderSprite][mir]) { seen[q->riderSprite][mir] = 1; LOG("backwpn frame %lu kind %d spr %d wpn %d mirrored %d x %.0f", (unsigned long)g_gpuFrame, q->objKind, q->riderSprite, (bk >> 16) & 0x7f, mir, q->x[0]); } } }   /* (test switch RR_BACKLOG=1) */
     if (wpn < 0) wpn = 0;
-    if (gs < 0 && wpn == WP_KATANA) { int ks = WpKatSlot(q->riderSprite); if (ks >= 0 && ks < HR_SPR && g_hrSpr[ks].w > 0) ps = ks; }   /* (an assassin's swing: the pose on its bigger
-                                                                    canvas - the long blade has room past the tile, weapons.inc WP_KATSLOT) */
+    if (gs < 0 && (wpn & 0xff) > 0) { int ks = WpKatSlot(q->riderSprite); if (ks >= 0 && ks < HR_SPR && g_hrSpr[ks].w > 0) ps = ks; }   /* (a swing with any weapon of its own: the pose on
+                                                                    its bigger canvas - the weapon has room past the tile, weapons.inc WP_KATSLOT; first the assassins' katana only,
+                                                                    then every weapon - user, 2026-12-20 "the hammer clearly looks cut off can you remove the length restrictions for all weapons") */
     wpn |= bk;
     HrColours(q, c); r = HrRiderOf(q, &ch);
     if (q->objKind == RRO_PLAYER && (g_hrPreGen != g_w3texGen || g_hrPreCol != HrKey(c, 0, 0))) { int t, l;

@@ -126,7 +126,7 @@ static void WpRowStep(int d)
 /* the club in the riders' swing sprites (HiBob 140..142 one side, 159..161 the other; found with RR_WPSWING + RR_WPLOG, ends picked on
    analysis\tools\rider_club.ps1's pictures): sprite size, grip and tip in sprite pixels */
 static const struct { int spr, sw, sh; float gx, gy, tx, ty; } g_wpClub[] = {
-    { 140,  64, 162,  6, 22, 36,  0 }, { 141,  56, 156, 12, 14, 43,  0 }, { 142, 130, 132, 38, 46,  0, 36 },
+    { 140,  64, 162,  6, 22, 36,  0 }, { 141,  56, 156, 12, 14, 43,  0 }, { 142, 130, 132, 38, 48,  0, 38 },
     { 159,  62, 152, 49, 20, 16,  0 }, { 160,  60, 152, 36, 10,  0,  1 }, { 161, 128, 132, 94, 47, 126, 37 },
     { 143,  70, 138, 50, 29, 68,  0 }, { 162,  76, 138, 19, 32,  1,  1 } };   /* (the grips moved onto the middle of each fist, frame by frame - user, 2026-12-20 "place the weapons
                                                                     better into the hands per sprite": analysis\rider_hd\scripts\grip_sheet.py close-ups + grip_find.py; 141's was in the air, 142's / 161's at
@@ -159,17 +159,18 @@ static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn)
     pad = Lt * m->w / m->h * 0.5f + 3;
     x0 = (int)floorf((bx < tx ? bx : tx) - pad); x1 = (int)ceilf((bx > tx ? bx : tx) + pad); y0 = (int)floorf((by < ty ? by : ty) - pad); y1 = (int)ceilf((by > ty ? by : ty) + pad);
     if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > w - 1) x1 = w - 1; if (y1 > h - 1) y1 = h - 1;
-    {   /* the fist over the handle (user, 2026-12-20 "place the weapons better into the hands"): the picture's own dark (glove) pixels within 3 sprite pixels of the grip -
-           kept here and put back over the weapon below, so the hand closes around it instead of the weapon lying over the hand */
-        float hr = 3.0f * sx; int hx0 = (int)floorf(gx - hr), hy0 = (int)floorf(gy - hr), hx1 = (int)ceilf(gx + hr), hy1 = (int)ceilf(gy + hr), hw, hh; DWORD *hand;
-        if (hx0 < 0) hx0 = 0; if (hy0 < 0) hy0 = 0; if (hx1 > w - 1) hx1 = w - 1; if (hy1 > h - 1) hy1 = h - 1;
+    {   /* the fist over the handle (user, 2026-12-20 "place the weapons better into the hands" / "the glove should cover the handle"): the picture's own pixels within
+           4.5 sprite pixels of the grip, and all of them behind the grip (the arm over the weapon's butt), kept here and put back over the weapon below - all but the old
+           club's pale grey, so brown gloves (142) count too - so the hand closes around the handle instead of the weapon lying over the hand */
+        float hr = 4.5f * sx; int hx0 = x0, hy0 = y0, hx1 = x1, hy1 = y1, hw, hh; DWORD *hand;
         hw = hx1 - hx0 + 1; hh = hy1 - hy0 + 1;
         hand = (nph < 0 && hw > 0 && hh > 0) ? (DWORD *)malloc((size_t)hw * hh * 4) : NULL;
         if (hand) for (y = 0; y < hh; y++) memcpy(hand + y * hw, px + (size_t)(hy0 + y) * w + hx0, (size_t)hw * 4);
         WpClubSwapIn(px, w, h, m, nph, x0, y0, x1, y1, gx, gy, ax, ay, nx, ny, L, Lw, Lt, bk, sx);
         if (hand) { for (y = 0; y < hh; y++) for (x = 0; x < hw; x++) { DWORD c = hand[y * hw + x]; float dx = hx0 + x + 0.5f - gx, dy = hy0 + y + 0.5f - gy;
-                int lum = (int)(((c >> 16) & 255) * 0.299f + ((c >> 8) & 255) * 0.587f + (c & 255) * 0.114f);
-                if ((c >> 24) >= 128 && lum < 80 && dx * dx + dy * dy <= hr * hr) px[(size_t)(hy0 + y) * w + hx0 + x] = c; }
+                int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+                if ((c >> 24) >= 128 && !(r * 0.299f + g * 0.587f + b * 0.114f >= 100 && mx - mn < 60) && (dx * dx + dy * dy <= hr * hr || dx * ax + dy * ay < 0))
+                    px[(size_t)(hy0 + y) * w + hx0 + x] = c; }
             free(hand); } }
 }
 static void WpClubSwapIn(DWORD *px, int w, int h, const WpImg *m, int nph, int x0, int y0, int x1, int y1, float gx, float gy, float ax, float ay, float nx, float ny, float L, float Lw, float Lt, float bk, float sx)
