@@ -396,7 +396,7 @@ static void SchmoozeWhosWho(void)
         int rr_ArsenalSchmoozeWho(void); const char *rr_GangName(int leader); int rr_ArsenalOfferImpact(char *out, int n);
         const int X0 = g_schX, X1 = g_schX + 300, RH = 22, who = rr_ArsenalSchmoozeWho();
         char imp[160]; int hasImp = rr_ArsenalOfferImpact(imp, sizeof imp);   /* ("Yes: Axle +4, Jon -4     No: Axle -1": what the answer does to the reputation) */
-        int PH = 26 + 48 + (hasImp ? 18 : 0) + 6;
+        int PH = 26 + 48 + (hasImp ? 22 : 0) + 6;
         int Y0 = g_schBottom + 6; int Y1; RECT box, r; int k;
         if (Y0 > 480 - PH - 4) Y0 = 480 - PH - 4;
         Y1 = Y0 + PH; box.left = X0; box.top = Y0; box.right = X1; box.bottom = Y1;
@@ -429,7 +429,18 @@ static void SchmoozeWhosWho(void)
                 SelectObject(dc, repOn ? fN : fS); SetTextColor(dc, k ? (you ? RGB(170, 170, 190) : c == bounty ? RGB(255, 200, 60) : repOn ? RepCol(repV) : mc[t]) : 0);
                 SetRect(&r, X1 - 100 + o, y + 7 + o, X1 - 8, y + 4 + RH); DrawTextA(dc, lm, -1, &r, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX); }
             DrawGangSymbol(dc, c, X0 + 8, y, 48);   /* (the leader's symbol) */
-            if (hasImp) { SelectObject(dc, fS); SetTextColor(dc, RGB(255, 215, 120)); SetRect(&r, X0 + 8, y + 50, X1 - 6, y + 68); DrawTextA(dc, imp, -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS); } } }
+            if (hasImp) {   /* the answers' reputation changes: "Yes: [symbol] +1 [symbol] -1   No: no change" - each gang by its symbol, its change beside it (user 2026-12-22: no leader names) */
+                int rr_ArsenalOfferImpactParts(int yes, int *a, int *da, int *b, int *db, int *top); int x = X0 + 8, yy = y + 52, yes;
+                SelectObject(dc, fS);
+                for (yes = 1; yes >= 0; yes--) { int ga, da, gb, db, top; char s[24]; SIZE z;
+                    if (!rr_ArsenalOfferImpactParts(yes, &ga, &da, &gb, &db, &top)) break;
+                    SetTextColor(dc, RGB(255, 215, 120)); strcpy(s, yes ? "Yes:" : "No:"); TextOutA(dc, x, yy + 2, s, lstrlenA(s)); GetTextExtentPoint32A(dc, s, lstrlenA(s), &z); x += z.cx + 5;
+                    if (!da && !db) { SetTextColor(dc, RGB(190, 190, 205)); strcpy(s, "no change"); TextOutA(dc, x, yy + 2, s, lstrlenA(s)); GetTextExtentPoint32A(dc, s, lstrlenA(s), &z); x += z.cx; }
+                    else { int k2; for (k2 = 0; k2 < 2; k2++) { int g = k2 ? gb : ga, d = k2 ? db : da; if (!d || g < 1 || g > 8) continue;
+                        DrawGangSymbol(dc, g, x, yy, 18); x += 20;
+                        if (!k2 && top) { strcpy(s, "max - better deal"); SetTextColor(dc, RGB(120, 230, 140)); } else { sprintf(s, "%+d", d); SetTextColor(dc, RepCol(d)); }
+                        TextOutA(dc, x, yy + 2, s, lstrlenA(s)); GetTextExtentPoint32A(dc, s, lstrlenA(s), &z); x += z.cx + 8; } }
+                    x += 18; } } } }
     RELEASEDC(g_screenSurface, dc);
 }
 

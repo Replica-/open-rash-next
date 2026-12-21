@@ -988,7 +988,7 @@ static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
         *what = t;
         *price = TOPPAY(500 + lvl * 600 + rand() % 5 * 50);   /* (cash offers rise with the level reached) */
         *extra = *price / 2;
-        sprintf(text, "Knock %s off the bike next race and %s is yours.  Blow it, you owe me %s.", rr_CharacterNameOf((unsigned char)t), Money(m1, *price), Money(m2, *extra));
+        sprintf(text, "Knock the leader of the %s off the bike next race and %s is yours.  Blow it, you owe me %s.", rr_GangName(t), Money(m1, *price), Money(m2, *extra));   /* (the gang, not the leader's name - user 2026-12-22) */
     } else if (k == 5) {   /* knock off N riders next race - never the one asking (user, 2026-12-20 "bounty for knocking off X amount of players per course - but you have to avoid knocking
                               the person who is requesting it otherwise its forfeit") */
         *what = 1 + lvl / 2 + rand() % 2;
@@ -1082,7 +1082,7 @@ int rr_ArsenalOfferBrief(int c, char *out, int n)
     if (!o->kind || OfferStale(o)) return 0;
     Money(m, o->price);
     switch (o->kind) {
-    case 1: sprintf(t, "Bounty: %s, %s", rr_CharacterNameOf((unsigned char)o->what), m); break;
+    case 1: sprintf(t, "Bounty: leader of the %s, %s", rr_GangName(o->what), m); break;
     case 2: sprintf(t, "%s, %s", g_rraWeapons[o->what].name, m); break;
     case 3: sprintf(t, "Weapon upgrade, %s", m); break;
     case 4: sprintf(t, "%s, %s", g_rraCharms[o->what].name, m); break;
@@ -1103,9 +1103,9 @@ int rr_ArsenalAcceptedBrief(int i, char *out, int n)
     const char *rr_GangName(int leader);
     if (!BigGame()) return 0;
     if (i == 0 && g_arsenal.s.bountyChar >= 1 && g_arsenal.s.bountyChar <= 8) {
-        sprintf(out, "Bounty on %s, $%d from %s", rr_CharacterNameOf(g_arsenal.s.bountyChar), g_arsenal.s.bountyReward, rr_CharacterNameOf(g_arsenal.s.bountyBy)); out[n - 1] = 0; return 1; }
+        sprintf(out, "Bounty: %s leader, $%d from the %s", rr_GangName(g_arsenal.s.bountyChar), g_arsenal.s.bountyReward, rr_GangName(g_arsenal.s.bountyBy)); out[n - 1] = 0; return 1; }   /* (gangs, not leaders' names - user 2026-12-22) */
     if (i == 1 && g_arsenal.s.koN && g_arsenal.s.koBy >= 1 && g_arsenal.s.koBy <= 8) {
-        sprintf(out, "Knock out %d of %s, $%d from %s", g_arsenal.s.koN, rr_GangName(g_arsenal.s.pad2[1]), g_arsenal.s.koReward, rr_CharacterNameOf(g_arsenal.s.koBy)); out[n - 1] = 0; return 1; }
+        sprintf(out, "Knock out %d of %s, $%d from the %s", g_arsenal.s.koN, rr_GangName(g_arsenal.s.pad2[1]), g_arsenal.s.koReward, rr_GangName(g_arsenal.s.koBy)); out[n - 1] = 0; return 1; }
     return 0;
 }
 int rr_ArsenalBounty(int *by) { *by = g_arsenal.s.bountyBy; return BigGame() ? g_arsenal.s.bountyChar : 0; }
@@ -1136,6 +1136,14 @@ int rr_ArsenalOfferImpact(char *out, int n)
         else sprintf(t, "%s: %s %+d", i ? "Yes" : "No", nm, da);
         lstrcpynA(out + lstrlenA(out), t, n - lstrlenA(out)); if (i) lstrcpynA(out + lstrlenA(out), "     ", n - lstrlenA(out));
     }
+    return 1;
+}
+/* the same, in parts, for the Schmooze panel's drawn line (user 2026-12-22 "it should list the gang name and show the symbol and the impact to the reputation of that symbol next
+   to it"): what answer `yes` does - gang a by da, gang b by db (0 = none); *top = a's at the most already (a better deal instead).  0 = no open offer */
+int rr_ArsenalOfferImpactParts(int yes, int *a, int *da, int *b, int *db, int *top)
+{
+    if (!g_offer.kind || g_offer.answered || !rr_RepShown() || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
+    Impact(yes, a, da, b, db); *top = *da > 0 && rr_Rep(*a) >= 10;
     return 1;
 }
 

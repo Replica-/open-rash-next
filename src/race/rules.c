@@ -160,11 +160,11 @@ static int RepOn(void) { return BigGame() && rr_Rule(RULE_REP); }
 static const unsigned char g_relPartner[9] = { 0, 5, 0, 0, 0, 1, 0, 0, 0 };
 static const unsigned short g_relLike[9] = { 0, 1 << 7, 1 << 3, 1 << 2, 1 << 1 | 1 << 3 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8, 1 << 4 | 1 << 8, 1 << 4 | 1 << 5 | 1 << 7, 1 << 1 | 1 << 6, 1 << 3 | 1 << 5 | 1 << 7 };
 static const unsigned short g_relHate[9] = { 0, 1 << 2 | 1 << 4 | 1 << 8, 1 << 1 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8, 1 << 1 | 1 << 4 | 1 << 5 | 1 << 7, 1 << 2, 1 << 2 | 1 << 3 | 1 << 6, 1 << 2 | 1 << 8, 1 << 2 | 1 << 3 | 1 << 4 | 1 << 8, 1 << 2 | 1 << 6 };
-int rr_LeaderRel(int c, int o)
+int rr_LeaderRel(int c, int o)   /* (+1 / -1: user 2026-12-22 "starting reputation should be +1 or -1 not +3 -3" - the partner +1 too; was +5 / +3 / -3) */
 {   if (c < 1 || c > 8 || o < 1 || o > 8 || c == o) return 0;
-    if (g_relPartner[c] == o) return REP_PARTNER;
-    if (g_relLike[c] >> o & 1) return REP_FRIENDLY;
-    if (g_relHate[c] >> o & 1) return REP_HOSTILE;
+    if (getenv("RR_OLDREPSTART")) { if (g_relPartner[c] == o) return REP_PARTNER; if (g_relLike[c] >> o & 1) return REP_FRIENDLY; if (g_relHate[c] >> o & 1) return REP_HOSTILE; return 0; }
+    if (g_relPartner[c] == o || (g_relLike[c] >> o & 1)) return 1;
+    if (g_relHate[c] >> o & 1) return -1;
     return 0; }
 /* a new Big Game's character picked (ui\menu_actions.c rr_CharacterSelect): the other leaders' reputation with the player starts as his leader's relationships - his friends
    friendly, his rivals hostile (user 2026-12-22 "when the player selects a leader it should apply the reputations to the player on a new game") */
