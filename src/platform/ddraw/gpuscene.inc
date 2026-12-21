@@ -17,7 +17,7 @@ static void W3Blood(int fw, int fh); static void W3Draw(int w, int h, const SDL_
 static const PALETTEENTRY *volatile g_cdPal;   /* the race start countdown (weather.inc RR_RaceCountdown): its frames drawn with the race palette, not the dimmed one */
 static Pal *GpuCdPal(void){ static Pal p; const PALETTEENTRY *e=g_cdPal; if(!e) return g_primary?g_primary->pal:NULL; memcpy(p.e,e,sizeof p.e); return &p; }
 static void WxUpdate(void); static void WxBatchMod(SDL_Texture *t, int on); static void WxParticles(int fw, int fh); static void WxLeaves(int fw, int fh); static void WxPanel(int w, int h); static void WxGlare(int fw, int fh); static void CdDraw(int fw, int fh);   /* weather.inc */
-static int WpClubSprite(int spr); static int WpChainPose(int spr); static int WpRidingPose(int spr); static int WpPicture(void); static int WpPlayerPic(int spr); static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn);   /* weapons.inc */
+static int WpClubSprite(int spr); static int WpChainPose(int spr); static int WpRidingPose(int spr); static int WpPicture(void); static int WpPlayerPic(int spr); static void WpClubCut(DWORD *px, int w, int h, int spr); static void WpSwingLive(int pi, int spr, int pw, int ph, int wpn, SDL_Texture *mk); static void WpWhipCut(DWORD *px, const BYTE *lab, int W, int H, int spr); static void WpWhipLive(int pi, unsigned key, int spr);   /* weapons.inc */
 static int g_gpuOn;                    /* this race is drawn by the GPU renderer (RR_GpuRace at the race start) */
 static int g_gpuScene;                 /* a scene (background + polygon list) is ready to compose */
 static BYTE *g_gpuBg; static int g_gpuBgW, g_gpuBgH, g_gpuBgCap; static int g_gpuClip[4];
@@ -398,7 +398,7 @@ static void SlScene(void)   /* a race scene: the palette on screen counted */
     if (++n % 1800 == 0 && g_slNew != saved) { saved = g_slNew; SlWrite(); } }   /* (every 30 s of racing with new ones: kept even when the race never ends - the editor's viewer closed, a test stopped) */
 static GpuTex *GpuTexFor(const RrGpuQuad *q)
 {   if (q->objKind == RRO_CAR && q->objId && q->name[0]) GpuCarLearn(*(const signed char *)((const char *)(size_t)q->objId + 0x1fc), q->name);   /* (which vehicle each traffic variant is: the Course Editor's Map settings) */   int pitch=q->pitch?q->pitch:q->w, key=((q->flags&RRG_KEY)!=0)|((q->flags&RRG_TRUECOL)?2:0), w=q->w, h=q->h, l;   /* (key bit 2: true-colour rider tile, a texture of its own) */ DWORD hs=GpuHashMemo(q->bits[0],w,h,pitch,(q->flags&RRG_SNAP)!=0);
-    int wpn=(q->objKind==RRO_PLAYER && WpClubSprite(q->riderSprite))?WpPlayerPic(q->riderSprite):0; if(wpn>0) hs^=0x9e3779b9u*(unsigned)wpn;   /* the player swinging the club: drawn as the chosen weapon (weapons.inc) - a texture of its own per choice */
+    int wpn=(q->objKind==RRO_PLAYER && WpClubSprite(q->riderSprite))?(WpPlayerPic(q->riderSprite)>0):0; if(wpn>0) hs^=0x9e3779b9u;   /* the player swinging a weapon of his own: the game's club cut out (weapons.inc WpClubCut; the weapon drawn live, RR_GpuQuad) - a texture of its own */
     int cv=0, cc=0; if(q->objKind==RRO_CAR && q->name[0] && !(q->flags&RRG_SNAP) && HdTexOn() && _strnicmp(q->name,"TAXI",4) && _strnicmp(q->name,"POLICE",6)) GpuCarPick(q->objId,HdCarVariants(q->name),&cv,&cc);
     if(cv) hs^=0x7f4a7c15u*(unsigned)cv; if(cc) hs^=0x5bd1e995u*(unsigned)cc;
     int pn=GpuNewPed(q,w,h), pv=pn?0:GpuPedVar(q,w,h); if(pv) hs^=0x27d4eb2fu*(unsigned)pv; if(pn) hs^=0x2c1b3c6du*(unsigned)pn;   /* (a new pedestrian: GpuNewPed) */   /* (a pedestrian in another outfit: a texture of its own) */   /* (a traffic car in one of its family's other pictures / another paint: a texture of its own; taxis and police cars keep their livery) */
@@ -426,7 +426,7 @@ static int GpuTexBuild(GpuTex *e, const GpuTexSrc *s, Pal *pal, const RrGpuQuad 
     px=GpuExpand(bits,w,h,pitch,key&1,pal); if(!px) return 0;
     if(key&2){ const DWORD *lut=RcTrueLut(); int x, y;   /* the player's tile in true-colour mode (ridercol.inc): template index -> the player's own colours */
         if(lut) for(y=0;y<h;y++){ const BYTE *r=bits+(size_t)y*pitch; for(x=0;x<w;x++) if(px[y*w+x]&0xFF000000u) px[y*w+x]=lut[r[x]]; } }
-    if(wpn>0) WpClubSwap(px,w,h,s->rspr,wpn);
+    if(wpn>0) WpClubCut(px,w,h,s->rspr);
     if(q){ static int dt=-1; static char dd[MAX_PATH]; if(dt<0){ char *sv=getenv("RR_DUMP_TEX"); dt=(sv && *sv); if(dt){ strncpy(dd,sv,MAX_PATH-1); CreateDirectoryA(dd,NULL); } }   /* RR_DUMP_TEX=<dir>: every new texture as <kind>_<w>x<h>_<hash>.raw (int w, int h, w*h ARGB) */
       if(dt){ char fn[MAX_PATH+64]; FILE *f; _snprintf(fn,sizeof fn-1,"%s\\%s_%dx%d_%08lx.raw",dd,q->objDepth>=0?"object":(q->world?"world":"other"),w,h,(unsigned long)hs); fn[sizeof fn-1]=0;
           if(GetFileAttributesA(fn)==INVALID_FILE_ATTRIBUTES && (f=fopen(fn,"wb"))!=NULL){ fwrite(&w,4,1,f); fwrite(&h,4,1,f); fwrite(px,4,(size_t)w*h,f); fclose(f); } } }
@@ -551,6 +551,7 @@ static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx);   /* world3d.inc: int
 static int HrQuad(const RrGpuQuad *q);   /* hdrider.inc: an HD Rider tile */
 static float g_hrXDrop;   /* screen pixels HrQuad lowered the next quad by on top of the tyre fit (pose 8): W3Sprite keeps it in W3Spr.xdrop - the rider's shadow ignores it (user 2026-12-21: the bike moves, its shadow stays) */
 static void WpNunOverlay(int spr, int w, int h);   /* weapons.inc: the nunchucks over the player's swing */
+static int g_w3ns;   /* (world3d.inc: the sprites queued this scene - the last is the one W3Sprite just queued) */
 __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
 {   GpuTex *tx;
     if(!g_gpuOn || !g_gpuScene || !q || W3Replaces(q)) return;
@@ -570,7 +571,9 @@ __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
     if(!(tx=GpuTexFor(q))) return;
     if(!W3Sprite(q,tx)) GpuEmitQuad(q,tx);
     else {
-        if(q->objKind==RRO_PLAYER && !(q->objFlags&RRQ_SHADOW) && WpClubSprite(q->riderSprite)) WpNunOverlay(q->riderSprite,q->w,q->h); } }   /* (the nunchucks: drawn live over him, weapons.inc) */
+        if(q->objKind==RRO_PLAYER && !(q->objFlags&RRQ_SHADOW) && WpClubSprite(q->riderSprite)){ int lw=WpPlayerPic(q->riderSprite);
+            if(lw>0 && !(lw&0xff00)) WpSwingLive(g_w3ns-1,q->riderSprite,q->w,q->h,lw,NULL);   /* (his weapon, live over the tile - no mask: the game's tile has none) */
+            WpNunOverlay(q->riderSprite,q->w,q->h); } } }   /* (the nunchucks / the stop sign: drawn live over him, weapons.inc) */
 
 /* ---------------------------------------------------------------- course map + FPS counter (Video Options, GPU races) */
 /* The course comes from the game at the race start (RR_GpuCourse, src\road\road_build.c): per segment the curve of the road, its width and, on split
@@ -730,11 +733,9 @@ static void GpuItemHud(int w, int h)
 #define LINE(str, col) do { HudText(x0l, ty + n * lh, (str), px, RR_FONT_IMPACT, (col), 0); n++; } while (0)
         float x0l = 10 * s;
         if (p->blockKey) {
-            if (p->guardBroken > 0) { _snprintf(b, sizeof b, "GUARD BROKEN  %d.%ds", p->guardBroken / 30, p->guardBroken % 30 / 3); b[sizeof b - 1] = 0; LINE(b, (p->guardBroken / 4) & 1 ? red : wht); }   /* (arsenal_api.h RRA_GUARD_HITS) */
-            else if (p->guardAge >= 0 && p->guardAge < (p->guardKind == 2 ? 45 : 24)) {
-                if (p->guardKind == 2) LINE("PARRY!", (p->guardAge / 3) & 1 ? yel : wht);
-                else { _snprintf(b, sizeof b, "BLOCKED  %d/%d", p->guardHits, p->guardHitsMax); b[sizeof b - 1] = 0; LINE(b, p->guardHits + 1 >= p->guardHitsMax ? yel : wht); } }
-            else { IcHudLabel(11, k1, sizeof k1); _snprintf(b, sizeof b, p->guardHits > 0 ? "PARRY / BLOCK  %s   %d/%d" : "PARRY / BLOCK  %s", k1, p->guardHits, p->guardHitsMax); b[sizeof b - 1] = 0; LINE(b, p->guarding ? wht : gry); } }
+            if (p->guardKind != 2 && p->guardAge >= 0 && p->guardAge < 24) LINE("BLOCKED", wht);   /* (a parry shows no word - the sparks say it: user 2026-12-21 "remove the parry word";
+                                                                                                    no count either: the guard break is gone) */
+            /* (no standing "PARRY / BLOCK <key>" line - user 2026-12-22 "remove the parry / block page up thing": the keys are on the pause screen's controls preview, Escape) */ }
         if (big) {
             if (p->target >= 0) { _snprintf(b, sizeof b, p->targetDone ? "%s: DONE" : "GET %s", p->targetName); b[sizeof b - 1] = 0; CharUpperA(b);
                 {   /* the target's gang symbol after the name (user 2026-12-20): data\mod\shop\gang_<leader>.png */

@@ -169,6 +169,10 @@ int __stdcall rr_WinMainLoop(HINSTANCE inst, int created, int unused, int cmdSho
     g_perfTimer.g_mainThreadId = GetCurrentThreadId();
     QueryPerformanceFrequency(&(*(LARGE_INTEGER *)&g_perfTimer.g_perfFrequency));
     StaticPoolInit();
+    {   /* first run: the original game files and the HD assets into the game folder (rrddraw setup.inc); Cancel = quit */
+        HMODULE sh = GetModuleHandleA("rrddraw.dll");
+        int (__stdcall *setup)(void) = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_FirstRunSetup") : 0;
+        if (setup && !setup()) return 0; }
     if (!(char)CommandLineParse((int)rr_FixedDriveFind())) return 0;
     if (!(char)OptionsLoad()) return 0;
     ForceFullQuality();

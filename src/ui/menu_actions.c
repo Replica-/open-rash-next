@@ -175,6 +175,7 @@ int __fastcall rr_CharacterSelect(char *item)
         for (k = 1; k <= 8; k++) if (strcmp(pn, rr_CharacterName(k)) == 0) typed = 0;   /* still a character's default name: follow the new character */
         if (!typed && rr_CharacterName((*(unsigned char *)&rec_playerRecord.g_playerCharacter))[0])
             strcpy(pn, rr_CharacterName((*(unsigned char *)&rec_playerRecord.g_playerCharacter)));   /* the player's name = the character picked, unless one was typed (Player Name changes it) */
+        { void rr_RepStart(int c); rr_RepStart((*(unsigned char *)&rec_playerRecord.g_playerCharacter)); }   /* (the other leaders' starting reputation: his leader's friends and rivals - race\rules.c) */
         MenuEnableBuild(2);
         g_unsavedChanges = 1;
         return g_bigGameHub;

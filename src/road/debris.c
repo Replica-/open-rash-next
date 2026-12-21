@@ -35,6 +35,7 @@ int g_tpTag = -1;   /* (TownPeds: the set id around its DebrisSpawn) */
 #define TP_MAX 64
 static struct { int p, slot, set, mem, flip, run, x0; } s_tp[TP_MAX]; static int s_tpN;
 int TpJogOld(void) { static int old = -1; char e[4]; if (old < 0) old = GetEnvironmentVariableA("RR_OLDJOGSIDE", e, sizeof e) > 0; return old; }   /* (PedestrianTick: joggers along their footpath) */
+static int TpJogRunOn(void) { static int o = -1; char e[4]; if (o < 0) o = GetEnvironmentVariableA("RR_OLDJOGRUN", e, sizeof e) > 0; return o; }   /* (PedestrianTick: a jogger across the road runs on) */
 #define TP_JOGRIGHT 0x400000   /* (a jogger's heading across the road to the right - a quarter turn) */
 int TpJogInfo(unsigned rec) { int i; if (!rec) return 0; for (i = 0; i < TP_MAX; i++) if (s_tp[i].p == (int)rec) return s_tp[i].flip; return 0; }   /* (render\gpu_scene.c: a town jogger's
                                                                      picture faced its way) */
@@ -274,13 +275,17 @@ static void PedestrianTickBody(int *t)
             if (!s_tp[i].run) { s_tp[i].run = 1; t[0x1e8 / 4] = 1; if (B(0x1e0)) AnimSetMode((int)anim, 5);
                 if (!TpJogOld()) { s_tp[i].flip = (s_tp[i].flip & ~5) | (t[0x28 / 4] < 0 ? 1 : 0); s_tp[i].x0 = t[0x28 / 4]; }
                 TpLog("town jogger %x starts at lateral %d flip %d", (int)t, t[0x28 / 4] >> 8, s_tp[i].flip); }
-            if (!(s_tp[i].run++ % 30)) { TpLog("town jogger %x at lateral %d flip %d", (int)t, t[0x28 / 4] >> 8, s_tp[i].flip); TpLog("town jogger %x speed %d state %d", (int)t, t[0xec / 4], t[0x1e8 / 4] | (B(0x1e0) << 8)); }   /* (RR_PEDLOG: every 30 of its ticks) */
+            if (!(s_tp[i].run++ % 30)) { TpLog("town jogger %x at lateral %d flip %d", (int)t, t[0x28 / 4] >> 8, s_tp[i].flip); TpLog("town jogger %x speed %d state %x", (int)t, t[0xec / 4], t[0x1e8 / 4] | (B(0x1e0) << 8) | (*((unsigned char *)anim + 0x11) << 16)); }   /* (state: + its animation frame << 16) */   /* (RR_PEDLOG: every 30 of its ticks) */
             if (TpJogOld()) t[0x1f0 / 4] = (s_tp[i].flip & 1) ? 0 : -0x800000;
             else {   /* across the road from the side it started on to the other (user 2026-12-17 "all joggers must run left to right side of the road, or vise versa. joggers cant start
                         on the left side and run left" - they ran along their footpath, their side-on pictures facing away from the road): bit 0 = to the right; once as far out on
                         the other side as it started (bit 2), on along that footpath, away from the camera.  RR_OLDJOGSIDE=1 along the footpath, either way at random, as before */
                 if (!(s_tp[i].flip & 4) && ((s_tp[i].flip & 1) ? t[0x28 / 4] >= -s_tp[i].x0 : t[0x28 / 4] <= -s_tp[i].x0)) { s_tp[i].flip |= 4; TpLog("town jogger %x across at lateral %d flip %d", (int)t, t[0x28 / 4] >> 8, s_tp[i].flip); }
                 t[0x1f0 / 4] = (s_tp[i].flip & 4) ? 0 : (s_tp[i].flip & 1) ? TP_JOGRIGHT : -TP_JOGRIGHT; }
+            if ((s_tp[i].flip & 4) && !TpJogOld() && !TpJogRunOn()) {   /* across: stopped where it got to, its picture held on the frame it reached (user 2026-12-21 "once the jogger reaches
+                                                                     the opposite side they should stop and freeze frame") - no speed, the animation's step never ending (render\anim_script.c
+                                                                     steps on when the race time reaches + 0x14).  RR_OLDJOGRUN=1: on along the footpath, as before */
+                t[0x1f4 / 4] = 0; anim[0x14 / 4] = 0x7fffffff; goto apply; }
             t[0x1f4 / 4] = 8;
             goto apply; } }
     r = (int)AiNearestOvertakeTarget((int)t);

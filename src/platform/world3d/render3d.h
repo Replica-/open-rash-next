@@ -47,7 +47,7 @@ static const char r3_hlsl[] =
     "#define FXD (opt.z > 0 ? opt.z : 7000)\n"   /* the effects' reach (R3Frame.opt[2]: True 3D detail > Effects distance; 0 = not given: 7000) */
     "struct VI { float3 p : POSITION; float2 t : TEXCOORD0; float4 c : COLOR; float k : TEXCOORD1; float2 o : TEXCOORD2; };\n"
     "struct VO { float4 p : SV_Position; float2 t : TEXCOORD0; float4 c : COLOR; float d : TEXCOORD1; float3 w : TEXCOORD2; };\n"
-    "Texture2D T : register(t0); Texture2D K : register(t1); Texture2D Rf : register(t2); Texture2D Sm : register(t3); Texture2D Wn : register(t4); SamplerState S : register(s0); SamplerComparisonState SC : register(s1);\n"
+    "Texture2D T : register(t0); Texture2D K : register(t1); Texture2D Rf : register(t2); Texture2D Sm : register(t3); Texture2D Wn : register(t4); Texture2D Mk : register(t5); SamplerState S : register(s0); SamplerComparisonState SC : register(s1);\n"
     "VO vsshadow(VI i) { VO o; o.t = i.t; o.c = i.c; o.d = 0; o.w = i.p;\n"   /* the shadow map's pass (the sun's view, svp in vp): only the buildings' walls cast (vertex */
     "  o.p = abs(i.c.a - 0.996) < 0.002 && all(i.o == 0) ? mul(float4(i.p, 1), vp) : float4(0, 0, -1, 1); return o; }\n"   /* alpha 254, not billboards: the trees / lamps have their own) */
     "float4 psshadow(VO i) : SV_Target { if (T.Sample(S, i.t).a * i.c.a < 0.5) discard; return 0; }\n"
@@ -72,6 +72,8 @@ static const char r3_hlsl[] =
     "  if (abs(i.c.a - 0.9098) < 0.0015) { float m = 0.5 * max(abs(dx.y), abs(dy.y)) + 0.5 / sz.y; uv.y = clamp(uv.y, m, 1 - m); }\n"   /* a cut-out picture standing up (vertex alpha 232, course3d.h C3_CUTV): v kept a footprint off its top / bottom - the wrap took the other edge's texels in (a thin dark line over far hedges) */
     "  if (abs(i.c.a - 0.9137) < 0.0015) uv.y -= fad.w * 0.55;\n"   /* a waterfall (vertex alpha 233, course3d.h C3_Waterfalls): its streaks run down (and out, across the stream) */
     "  float4 c = T.SampleGrad(S, uv, dx, dy) * i.c;\n"
+    "  if (abs(i.c.a - 0.8863) < 0.0015) { if (Mk.SampleGrad(S, i.t, dx, dy).a < 0.5) discard; c.a = T.SampleGrad(S, uv, dx, dy).a; }\n"   /* a masked overlay (vertex alpha 226, the sprites pass: R3Frame.dynMasks): a rider's picture again over his weapon, only where the
+                                                                                                                                             pose's mask (t5) says it is in front - the fist over the handle, the helmet / bike over the weapon on his back (hdrider.inc HrOccluder) */
     "  float3 c0 = c.rgb;\n"   /* (the texel as painted, before the light: a neon tube's own colour - below) */
     "  if (abs(i.c.a - 0.9137) < 0.0015) { float2 q = i.t; float t = fad.w, a1 = Nu(float2(q.x * 55, q.y * 3.0 - t * 1.6)), a2 = Nu(float2(q.x * 140 + 3.1, q.y * 7.0 - t * 3.9)), a3 = Nu(float2(q.x * 22 + 9.7, q.y * 1.5 - t * 0.8));\n"
     "    float fo = saturate((a1 * 0.55 + a2 * 0.45 + a3 * 0.40 - 0.42) * 1.9); c.rgb = lerp(float3(0.20, 0.40, 0.50), float3(0.96, 0.98, 1.0), fo) * (0.92 + 0.16 * a2) * i.c.rgb; }\n"   /* falling water (user note 2026-12-06 "dynamic water ... instead of a texture"): */
@@ -111,7 +113,9 @@ static const char r3_hlsl[] =
     "          float3 tx = c.rgb; c.rgb = rev ? T.SampleLevel(S, float2(U + ru * rc * 1.4, v + rv * rc * 1.4), 0).rgb * 0.45 : lerp(col * (wg > 1 ? 1.0 : 0.72), tx, wg > 1 ? 0.10 : 0.25);\n"   /* reveal (the wall's side, in shade); the room, the pane's own (curtains) */
     "          facLit = rev ? 0 : wg > 1 ? step(0.12, rs2) : step(rs, 0.5) * step(0.25, H(floor(i.w.xz / 900) + 3.1)); }\n"   /* night: half the rooms of three buildings in four; nearly every shop */
     "        facE = col * (rs2 < 0.3 ? float3(0.75, 0.85, 1.0) : float3(1.0, 0.80, 0.52)) * (wg > 1 ? 1.5 : 1.25); facK = wg; }\n"   /* warm or cool light */
-    "      else if ((trk.w > 0 || (wg > 0 && opt.y <= 0)) && c.a < 0.985 && c.a > 0.55 && (i.t.y < sv || i.t.y > sv + 0.045)) { if (wg > 0 && opt.y <= 0) c.rgb *= 0.6; float U = i.t.x, base = floor(U), fu = U - base, v = i.t.y, sp = v > sv ? 1 : 0;\n"   /* far off at night (user: "the window lights */
+    /* (not sign lettering, 0xA6 = 0.651: it glows in its own colour below - as glass it got rooms, warm or cool by the cell, on the fast food pole signs' badge a disc in stripes:
+       user note 2026-12-22 track 1 piece 2104 "These signs are broken at night?") */
+    "      else if ((trk.w > 0 || (wg > 0 && opt.y <= 0)) && c.a < 0.985 && c.a > 0.55 && abs(c.a - 0.651) >= 0.012 && (i.t.y < sv || i.t.y > sv + 0.045)) { if (wg > 0 && opt.y <= 0) c.rgb *= 0.6; float U = i.t.x, base = floor(U), fu = U - base, v = i.t.y, sp = v > sv ? 1 : 0;\n"   /* far off at night (user: "the window lights */
     "        float cells = sp > 0 ? B : C, cu = min(floor(fu * cells), cells - 1), fl = sp > 0 ? 99 : clamp(floor((v - ct) / ((sv - ct) / F)), 0, F - 1);\n"   /* dont show until the player is close"): the */
     "        float rs = Hu(float2(cu + base * 11 + (nf.x > 0 ? 500 : 0), fl * 3 + (nf.z > 0 ? 77 : 0))), rs2 = frac(rs * 7.31 + 0.17), f = saturate((1 - c.a) / (sp > 0 ? 0.40 : 0.302));\n"   /* mips blend glass into wall: */
     "        facK = 3; facLit = (sp > 0 ? step(0.12, rs2) : step(rs, 0.5) * step(0.25, H(floor(i.w.xz / 900) + 3.1))) * f;\n"   /* how much of the texel is glass (from its alpha) */
@@ -544,9 +548,10 @@ typedef struct R3Frame {
     const R3Batch *staticBatches; int nStatic;
     const R3Batch *liveBatches; int nLive;   /* the live part (R3_SetLive) */
     const R3Vert *dyn; int nDyn; const R3Batch *dynBatches; int nDynBatches;   /* per-frame geometry (billboards) */
+    const int *dynMasks;                /* per dyn batch: the mask texture (R3_External) of a masked overlay (vertex alpha 226), -1 none; NULL = none at all */
 } R3Frame;
 
-static void R3_DrawPass(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb, int pass)   /* pass -1 = all batches, 0 = the opaque ones, 1 = the translucent ones, 2 = background (opaque, alpha 2) */
+static void R3_DrawPassM(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb, int pass, const int *mk)   /* mk: per batch the mask texture (t5) of a masked overlay, -1 none (NULL: no masks) */
 {
     UINT stride = sizeof(R3Vert), off = 0; int i;
     ID3D11DeviceContext_IASetVertexBuffers(r->ctx, 0, 1, &vb, &stride, &off);
@@ -556,6 +561,7 @@ static void R3_DrawPass(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb, int p
         if (b[i].count <= 0) continue;
         ID3D11ShaderResourceView *t = (b[i].tex >= R3_EXT && b[i].tex < R3_EXT + r->next) ? r->ext[b[i].tex - R3_EXT] : ((b[i].tex >= 0 && b[i].tex < r->ntex) ? r->tex[b[i].tex] : r->white);
         ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 1, &t);
+        if (mk && mk[i] >= R3_EXT && mk[i] < R3_EXT + r->next) ID3D11DeviceContext_PSSetShaderResources(r->ctx, 5, 1, &r->ext[mk[i] - R3_EXT]);
         if (b[i].alpha == 1) { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsAlpha, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsTest, 0); }
         else if (b[i].alpha == 3) { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsAdd, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsTest, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psGlow, NULL, 0); }
         else if (b[i].alpha == 5) { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsLens, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsTest, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psLens, NULL, 0); }
@@ -566,6 +572,7 @@ static void R3_DrawPass(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb, int p
         if (b[i].alpha == 3 || b[i].alpha == 5 || b[i].alpha == 6 || (b[i].alpha == 2 && r->psSkirt)) ID3D11DeviceContext_PSSetShader(r->ctx, r->ps, NULL, 0);
     }
 }
+static void R3_DrawPass(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb, int pass) { R3_DrawPassM(r, vb, b, nb, pass, NULL); }   /* pass -1 = all batches, 0 = the opaque ones, 1 = the translucent ones, 2 = background (opaque, alpha 2) */
 static void R3_Draw(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb) { R3_DrawPass(r, vb, b, nb, -1); }
 
 /* the immediate context's state this renderer changes (no deferred context: SDL's device is single-threaded); SDL_FlushRenderer only invalidates
@@ -694,7 +701,7 @@ static void R3_DrawWorld(R3 *r, const R3Frame *f, const D3D11_VIEWPORT *vpt, int
         if (r->vbLive && f->nLive) R3_DrawPass(r, r->vbLive, f->liveBatches, f->nLive, pass);
         if (pass == 2) ID3D11DeviceContext_RSSetViewports(r->ctx, 1, vpt);
     }
-    if (dyn) R3_Draw(r, r->vbDyn, f->dynBatches, f->nDynBatches);
+    if (dyn) { ID3D11ShaderResourceView *none = NULL; R3_DrawPassM(r, r->vbDyn, f->dynBatches, f->nDynBatches, -1, f->dynMasks); if (f->dynMasks) ID3D11DeviceContext_PSSetShaderResources(r->ctx, 5, 1, &none); }
 }
 
 static int R3_Render(R3 *r, const R3Frame *f)

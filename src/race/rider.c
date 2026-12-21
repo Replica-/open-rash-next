@@ -124,7 +124,10 @@ void __fastcall rr_RiderApplyHit(int r, int *p2, int *p3, int kind)
         if ((unsigned char)x != *(unsigned char *)(g_playerRider + 0x328) && (unsigned char)x != 0xff) return;
     }
     if (*(int *)(r + 0x2f4) != 0) return;
+    { int rr_DuelInvuln(int o); void rr_DuelSavedFall(int r); if (rr_DuelInvuln(r)) { rr_DuelSavedFall(r); return; } }   /* (the duel test, rules.c: neither rider comes off - user
+                                                                    2026-12-21 "make it so the test cant fall off the bike"; counted) */
     { void rr_ArsenalDown(int r); rr_ArsenalDown(r); }   /* (a bounty's target taken out: arsenal.c) */
+    { void rr_AiCelebDown(int r); rr_AiCelebDown(r); }   /* (level 4-5: whoever hit him celebrates now - ai.c) */
     {   /* the shim (world3d.inc RR_HitFx): blood sprays from the rider who is hit (object f) - drawing only, nothing here changes */
         static void (__stdcall *fx)(unsigned); static int init;
         if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"); init = 1; fx = m ? (void (__stdcall *)(unsigned))GetProcAddress(m, "RR_HitFx") : 0; }
@@ -437,6 +440,8 @@ unsigned __fastcall rr_RiderReactionStep(int o, int dt)
     int owner = I32(o, 0x2fc);
     int mapped, mine, rec, half;
     if (o == g_playerRider && GodMode()) goto result;   /* (RR_GODMODE) */
+    {   int rr_DuelInvuln(int o); extern int rr_duelDmg;   /* (the duel test, rules.c: the player and the assassin lose nothing - the loss counted) */
+        if (rr_DuelInvuln(o)) { rr_duelDmg += dt > 0 ? dt : 0; return I32(I32(owner, 0x1e0), 0x3c) > 0 ? I32(I32(owner, 0x1e0), 0x3c) : 1; } }
     if (mode == -1) goto result;
     mapped = (int)(&tbl_riderLink_as_uchar)[*(char *)(o + 0x328)];           /* unsigned byte, as the original declared it */
     mine = (mapped == (int)*(char *)(g_playerRider + 0x328));
@@ -469,6 +474,7 @@ unsigned __fastcall rr_RiderPenaltyCountdown(int rider, int dt)
     int mode = I32(rider, 0x324);
     int mapped, mine;
     if (rider == g_playerRider && GodMode()) return I32(rider, 0x2f0);   /* (RR_GODMODE) */
+    { int rr_DuelInvuln(int o); if (rr_DuelInvuln(rider)) return I32(rider, 0x2f0) > 0 ? I32(rider, 0x2f0) : 1; }   /* (the duel test: the bike neither) */
     if (mode == -1) return I32(rider, 0x2f0);
     mapped = (int)(&tbl_riderLink_as_uchar)[*(char *)(rider + 0x328)];      /* unsigned byte, as the original declared it */
     mine = (mapped == (int)*(char *)(g_playerRider + 0x328));
@@ -648,7 +654,7 @@ void __cdecl rr_RaceSpawnRiders(void)
     RrRankRiders()[0] = *(int *)(g_playerRider + 0x2fc);
     ParamBlockLoad((&(*(int *)&g_songState.tbl_riderSpecChunks))[*(unsigned char *)(*(int *)(*(int *)(g_playerRider + 0x2fc) + 0x1e0) + 5)] + 0x14c);
     { void rr_ArsenalNitroSetup(int bike); rr_ArsenalNitroSetup(*(unsigned char *)(*(int *)(*(int *)(g_playerRider + 0x2fc) + 0x1e0) + 5)); }   /* (the nitro block just loaded: Hurt Hardware's packs on top, race\arsenal.c) */
-    RiderColoursApply(*(unsigned char *)(*(int *)(*(int *)(g_playerRider + 0x2fc) + 0x1e0) + 5));   /* the player's colour row (rankings.c rr_RiderRankLookup) */
+    RiderColoursApply(RrPlayerColourRow());   /* the player's colour row (rankings.c rr_RiderRankLookup: his character's, rider_slots.c) */
     for (i = 1; i < g_riderCount - 1; i++) {
         if ((g_gameMode == 2 && (*(signed char *)&rec_fadeFactors.g_selectedRecordSet) == i) || i > rr_opponents) { RrRiders()[i] = 0; RrRankRiders()[i] = 0; continue; }   /* (fewer opponents: the slots past the count stay empty) */
         if (*(int *)(L + 8 * i) == -1) {

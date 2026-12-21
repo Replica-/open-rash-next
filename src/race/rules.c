@@ -57,7 +57,79 @@ static int Level(void) { int l = rec_playerRecord.g_playerLevel; return l < 0 ? 
    TestDriveFrom; any race, Big Game or not, nothing saved): RR_TD_ASSASSINS=1 = a pair of assassins from 10 s in whatever the reputations (lethal: the player has no arm guards),
    RR_POLICE=<1..5> = the police as at that level whatever the race's (how often they come, the chance one hunts the player, the second police rider at 4-5) */
 static int EnvDigit(const char *n) { char e[4]; return GetEnvironmentVariableA(n, e, sizeof e) > 0 && e[0] >= '0' && e[0] <= '9' ? e[0] - '0' : -1; }
-int rr_TdAssassins(void) { static int v = -2; if (v == -2) v = EnvDigit("RR_TD_ASSASSINS") == 1; return v; }
+int rr_TdAssassins(void) { static int v = -2; if (v == -2) v = EnvDigit("RR_TD_ASSASSINS") == 1 || EnvDigit("RR_DUEL") == 1; return v; }
+/* ---- the duel test (user 2026-12-21: "show a video of the player fighting an assassin for 2 minutes straight. make them both invulnerable during the test. and log what
+   they did, statistics wise. make it a test"): test switch RR_DUEL=1 (analysis\test_duel.ps1) - one assassin, sent 10 s in just ahead of the player (sent again 2 s after he
+   is dropped), and for 2 minutes from then neither he nor the player loses health to the other's blows (ai.c rr_AiAttackResolve tops it up before the hit and puts it back
+   after, the damage counted) and the katana kills nobody; the AI drive has the player swing his weapon (ai.c) and block / parry the assassin's blows (arsenal.c GuardTick).
+   Every blow's outcome, each swing and kick, falls, a summary every 30 s and at the end go to RR_DUEL_LOG; then the game quits */
+/* RR_DUEL=2 (user 2026-12-21 "show me a duel between two riders ... on the highest level l5"): the player against one of the race's own riders - the nearest from 10 s in, on a
+   retaliation hunt (rules.c rr_HuntRival steers him to the player, ai.c has him swing his weapon - rr_RulesRetaliating) paced alongside as an assassin is (AssPace); apart
+   4 s, the next nearest.  Everything else as RR_DUEL=1 */
+int rr_Duel(void) { static int v = -2; if (v == -2) v = EnvDigit("RR_DUEL"); return v == 1 || v == 2; }
+static int DuelMode(void) { return EnvDigit("RR_DUEL"); }
+static int g_dOpp;   /* (RR_DUEL=2: the rider the player duels) */
+static struct { int swings, kicks, hits, blocked, bparried, aparried, dmg, lethal, falls; } g_ds[2];
+static unsigned g_assDropAt[2], g_dApartT;    /* an assassin knocked off: dropped at this race time; the duel's riders apart since */
+static int g_dSwingNo[2], g_dOutNo[2] = { -1, -1 }, g_dMode[2], g_dFrame[2], g_dDone, g_dSpawns, g_dDrops, g_dNear, g_dTicks; static unsigned g_dT0, g_dDrop;
+static void DuelLog(const char *t)
+{   static int on = -1; static char path[MAX_PATH];
+    if (on < 0) on = GetEnvironmentVariableA("RR_DUEL_LOG", path, sizeof path) > 0;
+    if (on) { HANDLE h = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL); DWORD n; int l = 0; while (t[l]) l++;
+        if (h != INVALID_HANDLE_VALUE) { WriteFile(h, t, (DWORD)l, &n, NULL); WriteFile(h, "\r\n", 2, &n, NULL); CloseHandle(h); } } }
+static const char *g_dWho[2] = { "player", "assassin" };
+static int DuelWho(int bike) { return !bike ? -1 : bike == g_playerRider ? 0 : (g_dOpp ? bike == g_dOpp : RrAssassinBike(bike)) ? 1 : -1; }
+int rr_DuelLive(void) { return rr_Duel() && g_dT0 && !g_dDone; }
+int rr_duelDmg;   /* (rider.c: the rider meter loss the duel pair was spared - ai.c reads it round each hit) */
+int rr_DuelInvuln(int o) { return rr_DuelLive() && DuelWho(o) >= 0; }
+/* rider.c rr_RiderApplyHit: a duel rider would have come off (a crash, a kick into something) - kept on, counted (once a second at most: a crash is felt tick after tick) */
+void rr_DuelSavedFall(int r)
+{   static unsigned last[2]; int w = DuelWho(r); unsigned t = RaceT(); char m[80];
+    if (w < 0 || (last[w] && t - last[w] < 30)) return;
+    last[w] = t; g_ds[w].falls++; sprintf(m, "duel t=%u: the %s would have come off - kept on the bike", t - g_dT0, g_dWho[w]); DuelLog(m); }
+int rr_DuelPair(int a, int b) { return rr_DuelLive() && DuelWho(a) >= 0 && DuelWho(b) >= 0 && DuelWho(a) != DuelWho(b); }
+/* ai.c: rider a's blow on b - out 0 lands, 1 blocked (lands cut), 2 parried by a block, 3 parried by an attack, 4 the katana's kill (not dealt); dmg = health it took */
+void rr_DuelBlow(int a, int b, int out, int dmg)
+{   static const char *const on[5] = { "lands", "is blocked", "is parried (block)", "is parried (attack)", "would have killed (katana, no arm guards)" };
+    int w = DuelWho(a); char m[160];
+    if (!rr_DuelPair(a, b)) return;
+    g_ds[w].dmg += dmg;
+    if (out == 4) { g_ds[w].lethal++; sprintf(m, "duel t=%u: the %s's blow %s", RaceT() - g_dT0, g_dWho[w], on[4]); DuelLog(m); return; }
+    if (g_dOutNo[w] == g_dSwingNo[w]) { if (dmg) { sprintf(m, "duel t=%u:   (and %d more damage)", RaceT() - g_dT0, dmg); DuelLog(m); } return; }   /* (one outcome a swing) */
+    g_dOutNo[w] = g_dSwingNo[w];
+    if (out == 0) g_ds[w].hits++; else if (out == 1) g_ds[w].blocked++; else if (out == 2) g_ds[w].bparried++; else g_ds[w].aparried++;
+    sprintf(m, "duel t=%u: the %s's %s %s (damage %d)", RaceT() - g_dT0, g_dWho[w], I32(I32(a, 0x2fc), 0x1d4) == 3 ? "kick" : "blow", on[out], dmg); DuelLog(m); }
+static void DuelSummary(const char *head)
+{   char m[200]; int w; unsigned s = (RaceT() - g_dT0) / 30;
+    sprintf(m, "duel %s at %u:%02u - opponents %d, given up / dropped %d; within reach %d%% of the time", head, s / 60, s % 60, g_dSpawns, g_dDrops, g_dTicks ? g_dNear * 100 / g_dTicks : 0); DuelLog(m);
+    for (w = 0; w < 2; w++) { int att = g_ds[w].swings + g_ds[w].kicks, res = g_ds[w].hits + g_ds[w].blocked + g_ds[w].bparried + g_ds[w].aparried;
+        sprintf(m, "  %-8s swings %3d  kicks %3d | landed %3d  blocked %3d  parried(block) %3d  parried(attack) %3d  missed %3d | damage dealt %5d  katana kills saved %d  falls saved %d",
+            g_dWho[w], g_ds[w].swings, g_ds[w].kicks, g_ds[w].hits, g_ds[w].blocked, g_ds[w].bparried, g_ds[w].aparried, att > res ? att - res : 0, g_ds[w].dmg, g_ds[w].lethal, g_ds[w].falls); DuelLog(m); } }
+/* rr_RulesTick, every tick in a duel */
+static void DuelOpp(unsigned t);
+int rr_DuelOpponent(void) { return DuelMode() == 2 ? g_dOpp : rr_assBike[0]; }   /* (arsenal.c: whose swings the AI drive's guard watches) */
+static void DuelTick(unsigned t)
+{   int w, ab = rr_assBike[0];
+    if (DuelMode() == 2) { DuelOpp(t); ab = g_dOpp; }
+    if (!g_dT0 || g_dDone) return;
+    for (w = 0; w < 2; w++) { int b = w ? ab : g_playerRider, own = b ? I32(b, 0x2fc) : 0, md, fr, hr; char m[96];
+        if (!own) { g_dMode[w] = -1; continue; }
+        if ((hr = I32(own, 0x1e0)) != 0 && I32(hr, 0x3c) < I32(hr, 0x38)) I32(hr, 0x3c) = I32(hr, 0x38);   /* (invulnerable: the rider meter kept full - rider.c spares its losses too) */
+        md = *(unsigned char *)(own + 0x70 + 0x10); fr = *(char *)(own + 0x70 + 0x11);
+        if ((md != g_dMode[w] || fr < g_dFrame[w]) && md >= 10 && md <= 27) {   /* (a new swing: another animation, or the same one started over) */ if (md >= 26) g_ds[w].kicks++; else g_ds[w].swings++; g_dSwingNo[w]++;
+            sprintf(m, "duel t=%u: the %s %s (animation %d)", t - g_dT0, g_dWho[w], md >= 26 ? "kicks" : "swings", md); DuelLog(m); }
+        g_dMode[w] = md; g_dFrame[w] = fr; }
+    { void rr_DuelPlayerAttack(int ab); rr_DuelPlayerAttack(ab); }   /* (ai.c: the player's attacks) */
+    if (DuelMode() == 1 && ab && g_playerRider && !g_assDropAt[0]) { int dz = I32(ab, 0x1c) - I32(g_playerRider, 0x1c); if (dz < -1500 || dz > 1500) { if (!g_dApartT) g_dApartT = t; } else g_dApartT = 0;
+        if (g_dApartT && t - g_dApartT > 120) { char m[80]; sprintf(m, "duel t=%u: apart 4 s (%d units) - the assassin sent again", t - g_dT0, dz); DuelLog(m);   /* (kept together) */
+            g_dApartT = 0; rr_AssassinDrop(0); g_dDrop = t - 45; g_dDrops++; ab = 0; } }
+    if (ab && g_playerRider) { int dz = I32(ab, 0x1c) - I32(g_playerRider, 0x1c), dx = (I32(ab, 0x28) - I32(g_playerRider, 0x28)) >> 8; g_dTicks++;
+        if (dz > -400 && dz < 400 && dx > -0x50 && dx < 0x50) g_dNear++; }
+    if (ab && g_playerRider && (t - g_dT0) % 30 == 0) { int c = I32(g_playerRider, 0x140); char m[120];   /* (once a second: where both ride against the road's edges) */
+        sprintf(m, "duel t=%u: pos player lat %d, %s lat %d, road %d..%d, gap %d", t - g_dT0, I32(g_playerRider, 0x28) >> 8, g_dWho[1], I32(ab, 0x28) >> 8, c ? I32(c, 0xe0) : 0, c ? I32(c, 0xe4) : 0,
+            (I32(ab, 0x1c) - I32(g_playerRider, 0x1c)) >> 4); DuelLog(m); }
+    if ((t - g_dT0) % 900 == 0 && t != g_dT0) DuelSummary("so far");
+    if (t - g_dT0 >= 3600) { g_dDone = 1; DuelSummary("OVER (2 minutes)"); DuelLog("duel end"); ExitProcess(0); } }
 static int TdPolice(void) { static int v = -2; if (v == -2) { v = EnvDigit("RR_POLICE"); v = v >= 1 && v <= 5 ? v - 1 : -1; } return v; }
 int rr_PoliceLevel(void) { return TdPolice() >= 0 ? TdPolice() : Level(); }   /* (0..4 - rider_slots.c RrCop2Wanted) */
 static void Log(const char *t)
@@ -68,16 +140,50 @@ static unsigned g_rs = 1;   /* the race's own random sequence */
 static int Rnd(int n) { g_rs = g_rs * 1103515245u + 12345u; return n > 0 ? (int)((g_rs >> 8) % (unsigned)n) : 0; }
 
 /* ---- reputation ---- */
+/* (user 2026-12-21: "you dont lose reputation for hitting gangs at the end of the race / you only lose 1 point to a maximum of one gang per race depending on who you
+   annoyed the most. if you didnt knock anyone off you didnt piss anyone off ... do a max of +10 -10"): the reputation runs -10 .. +10 (REP_MAX); a race costs -1 with the
+   one gang the player knocked off the most riders of (its leader counts double), nothing for hits; hostile at REP_HOSTILE or worse, friendly at REP_FRIENDLY, assassins
+   at REP_ASSASSIN.  Saves from before (-100 .. +100) are divided by 10 when read (RepFix) */
+#define REP_MAX       10
+#define REP_HOSTILE  (-3)
+#define REP_FRIENDLY   3
+#define REP_ASSASSIN (-6)
+static void RepFix(void)
+{   int i, big = 0;
+    for (i = 0; i < 8; i++) if (g_arsenal.s.rep[i] > REP_MAX || g_arsenal.s.rep[i] < -REP_MAX) big = 1;
+    if (big) for (i = 0; i < 8; i++) g_arsenal.s.rep[i] = (signed char)(g_arsenal.s.rep[i] / 10); }
 static int RepOn(void) { return BigGame() && rr_Rule(RULE_REP); }
+/* the leaders' relationships (user 2026-12-20 "lore friendly relationships ... Axle is dating Pearl" - the Road Rash wiki): Axle and Pearl are a couple, Slim Jim is Axle's one
+   friend, Bose is the pacifist the fighters hate and Cydney's friend, Milwaukee Jon likes everyone but Bose, Rhonda is friendly to all but Bose (and Mike), Mike likes the good
+   racers.  rr_LeaderRel: what leader c starts out feeling for leader o - REP_PARTNER, REP_FRIENDLY, REP_HOSTILE or 0 (ui\menu_widgets.c shows it on the character page) */
+#define REP_PARTNER 5
+static const unsigned char g_relPartner[9] = { 0, 5, 0, 0, 0, 1, 0, 0, 0 };
+static const unsigned short g_relLike[9] = { 0, 1 << 7, 1 << 3, 1 << 2, 1 << 1 | 1 << 3 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8, 1 << 4 | 1 << 8, 1 << 4 | 1 << 5 | 1 << 7, 1 << 1 | 1 << 6, 1 << 3 | 1 << 5 | 1 << 7 };
+static const unsigned short g_relHate[9] = { 0, 1 << 2 | 1 << 4 | 1 << 8, 1 << 1 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8, 1 << 1 | 1 << 4 | 1 << 5 | 1 << 7, 1 << 2, 1 << 2 | 1 << 3 | 1 << 6, 1 << 2 | 1 << 8, 1 << 2 | 1 << 3 | 1 << 4 | 1 << 8, 1 << 2 | 1 << 6 };
+int rr_LeaderRel(int c, int o)
+{   if (c < 1 || c > 8 || o < 1 || o > 8 || c == o) return 0;
+    if (g_relPartner[c] == o) return REP_PARTNER;
+    if (g_relLike[c] >> o & 1) return REP_FRIENDLY;
+    if (g_relHate[c] >> o & 1) return REP_HOSTILE;
+    return 0; }
+/* a new Big Game's character picked (ui\menu_actions.c rr_CharacterSelect): the other leaders' reputation with the player starts as his leader's relationships - his friends
+   friendly, his rivals hostile (user 2026-12-22 "when the player selects a leader it should apply the reputations to the player on a new game") */
+void rr_RepStart(int c)
+{   int o; char b[96];
+    for (o = 1; o <= 8; o++) g_arsenal.s.rep[o - 1] = (signed char)rr_LeaderRel(c, o);
+    g_unsavedChanges = 1; sprintf(b, "reputation: a new game as %s - the leader's relationships", rr_CharacterNameOf((unsigned char)c)); Log(b); }
 int rr_RepShown(void) { return RepOn(); }   /* (ui\menu_widgets.c: Who's Who shows the numbers) */
-int rr_Rep(int c) { return c >= 1 && c <= 8 ? g_arsenal.s.rep[c - 1] : 0; }
+int rr_Rep(int c) { RepFix(); return c >= 1 && c <= 8 ? g_arsenal.s.rep[c - 1] : 0; }
+static int g_annoy[9];   /* this race: riders of gang c the player knocked off (its leader counts 2) - the race end's -1 goes to the most */
+static int g_annoyLeader[9];   /* ... and the leader himself among them */
+static int g_charBike[9];          /* character c's bike in this race (0 = not in it) */
 /* reputation changes made in a race wait until the race is over (user 2026-12-20: "the reputation impacts only happen at the end of the race ... the win / loss screen should
    show what happened to the reputation and why"): queued here, merged by character and reason, applied and listed by rr_RulesRaceEnd.  Schmooze answers (outside a race) apply at once */
 static int g_inRace;
 static struct { int c, d, n; char why[64]; } g_rq[40]; static int g_rqN;
 static void RepApply(int c, int d, const char *why)
 {   int v; char b[120];
-    v = g_arsenal.s.rep[c - 1] + d; if (v < -100) v = -100; if (v > 100) v = 100;
+    v = g_arsenal.s.rep[c - 1] + d; if (v < -REP_MAX) v = -REP_MAX; if (v > REP_MAX) v = REP_MAX;
     g_arsenal.s.rep[c - 1] = (signed char)v; g_unsavedChanges = 1;
     sprintf(b, "reputation %s %+d = %d (%s)", rr_CharacterNameOf((unsigned char)c), d, v, why); Log(b); }
 void rr_RepAdd(int c, int d, const char *why)
@@ -90,11 +196,17 @@ void rr_RepAdd(int c, int d, const char *why)
 static const char *RepWhy(const char *w)
 {   static const char *const m[][2] = { { "hit", "you hit him" }, { "hit one of his gang", "you hit his gang" }, { "knocked off", "you knocked him off his bike" },
         { "knocked off one of his gang", "you knocked off his gang" }, { "knocked off an enemy of his", "you knocked off someone he hates" }, { "bounty done", "you finished his bounty" },
+        { "annoyed most", "you knocked off his riders the most" }, { "annoyed most, him too", "you knocked him and his riders off the most" },
         { "bounty failed", "you failed his bounty" }, { "knockout bounty done", "you did his gang job" }, { "knockout bounty forfeited", "you touched him or his gang" } };
     int i; for (i = 0; i < (int)(sizeof m / sizeof m[0]); i++) if (!strcmp(m[i][0], w)) return m[i][1]; return w; }
 /* the race is over: apply the queue, and the lines for the win / loss screen (appended to *note) */
 static void RepFlush(char *note, int noteN, char *title, int titleN)
-{   char t[420]; int i, any = 0; t[0] = 0;
+{   char t[420]; int i, any = 0, c, most = 0, who = 0, lost = rec_sndPlayerEngine.g_raceState != 2; t[0] = 0;   /* (lost: wrecked, busted or beaten - session.c's result screens) */
+    for (c = 1; c <= 8; c++) if (g_annoy[c] > most) { most = g_annoy[c]; who = c; }   /* (the one gang annoyed the most: -1; nobody knocked off, nobody annoyed) */
+    if (who && !lost) rr_RepAdd(who, -1, g_charBike[who] && g_annoy[who] >= 2 && g_annoyLeader[who] ? "annoyed most, him too" : "annoyed most");
+    if (lost) { int k = 0; for (i = 0; i < g_rqN; i++) if (g_rq[i].d > 0) g_rq[k++] = g_rq[i]; if (k < g_rqN) Log("reputation: race lost - its losses dropped"); g_rqN = k; }   /* (a race lost costs
+                                                                    no reputation - user 2026-12-22 "when you completely crash out / or lose forget the reputation hit, the damage is bad enough") */
+    memset(g_annoy, 0, sizeof g_annoy); memset(g_annoyLeader, 0, sizeof g_annoyLeader);
     g_inRace = 0;
     for (i = 0; i < g_rqN; i++) { char l[100]; int c = g_rq[i].c, d = g_rq[i].d, before = g_arsenal.s.rep[c - 1];
         RepApply(c, d, g_rq[i].why);
@@ -109,7 +221,6 @@ static void RepFlush(char *note, int noteN, char *title, int titleN)
 }
 
 /* ---- this race ---- */
-static int g_charBike[9];          /* character c's bike in this race (0 = not in it) */
 static unsigned g_lastHit[64]; static int g_lastHitBike[64];   /* the player's last hit on a rider (race time + 1) */
 #define HUNT_N 12
 static struct { int bike, kind; unsigned until; } g_hunt[HUNT_N];   /* kind 1 police, 2 grudge, 3 assassin; until 0 = no end */
@@ -118,7 +229,6 @@ static int g_koCount, g_koForfeit; /* knockout bounty: riders the player knocked
 static int g_assOn, g_assChar;     /* assassins this race, sent by character g_assChar */
 static int g_assNextDist;          /* the player's distance to go (rider +0x1f8) at which the next pair comes; 0 = not yet set */
 static unsigned g_grudgeBeat;     /* the grudge roll's last 300-tick block */
-static unsigned g_assDropAt[2];    /* an assassin knocked off: dropped at this race time */
 static unsigned g_wingDropAt[3], g_wingSpawnAt[3];   /* the wingmen (user 2026-12-20): one knocked off is dropped at this race time; one gone comes back at this one */
 static int g_atkBike; static unsigned g_atkT;        /* the last rider to hit the player (not police, not a wingman) and when (race time + 1): the wingmen go for him */
 static char g_msg[64]; static unsigned g_msgT;   /* a message on the course (the HUD: rr_RulesHud) */
@@ -144,6 +254,23 @@ static void HuntAdd(int bike, int kind, unsigned until, const char *why)
     sprintf(b, "hunter %d (%s) out for the player: %s", kind, kind == 1 ? "police" : kind == 3 ? "assassin" : CharOf(bike) ? rr_CharacterNameOf((unsigned char)CharOf(bike)) : "gang member", why); Log(b); }
 static void HuntEnd(int i) { if (i >= 0 && i < HUNT_N) memset(&g_hunt[i], 0, sizeof g_hunt[i]); }
 int rr_HuntKind(int bike) { int i = Hunt(bike); return i < 0 ? 0 : g_hunt[i].kind; }
+/* RR_DUEL=2 (DuelTick, every tick): the player's rival - kept on a retaliation hunt and at the assassins' pace alongside; apart 4 s, given up for the next nearest */
+static void DuelOpp(unsigned t)
+{   int i, best = 0, bd = 3000; char m[120]; int AssPace(int b);
+    if (g_dDone || !g_playerRider || t <= 300) return;
+    if (g_dOpp) { int dz = I32(g_dOpp, 0x1c) - I32(g_playerRider, 0x1c), v = AssPace(g_dOpp), h = Hunt(g_dOpp);
+        if (v >= 0) I32(g_dOpp, 0xec) = v;
+        if (h < 0 || g_hunt[h].kind != 2) HuntAdd(g_dOpp, 2, t + 600, "the duel"); else g_hunt[h].until = t + 600;
+        if (dz < -1500 || dz > 1500) { if (!g_dApartT) g_dApartT = t; } else g_dApartT = 0;
+        if (g_dApartT && t - g_dApartT > 120) { sprintf(m, "duel t=%u: apart 4 s (%d units) - the next nearest rider", t - g_dT0, dz); DuelLog(m); HuntEnd(Hunt(g_dOpp)); g_dOpp = 0; g_dApartT = 0; g_dDrops++; }
+        return; }
+    for (i = 1; i < RrFieldN(); i++) { int o = RrRiderAt(i), d; if (!o || o == g_playerRider || RrCopBike(o) || RrAssassinBike(o) || RrWingBike(o)) continue;
+        d = I32(o, 0x1c) - I32(g_playerRider, 0x1c); if (d < 0) d = -d; if (d < bd) { bd = d; best = o; } }
+    if (!best) return;
+    g_dOpp = best; if (!g_dT0) g_dT0 = t; g_dSpawns++; g_dWho[1] = "rival";
+    HuntAdd(best, 2, t + 600, "the duel");
+    sprintf(m, "duel t=%u: the player's rival: %s (weapon class %d), %d units away", t - g_dT0, CharOf(best) ? rr_CharacterNameOf((unsigned char)CharOf(best)) : "a gang member",
+        I32(I32(best, 0x2fc), 0x1c8), bd); DuelLog(m); }
 static int PlayerUp(void) { return g_playerRider && I32(g_playerRider, 0x2f4) == 0 && I32(g_playerRider, 0x324) != -1; }
 static int Gap(int bike) { return (I32(g_playerRider, 0x1c) - I32(bike, 0x1c)) >> 8; }   /* pieces the rider is behind the player (- = ahead) */
 
@@ -152,8 +279,10 @@ static int Gap(int bike) { return (I32(g_playerRider, 0x1c) - I32(bike, 0x1c)) >
 static void RepSetEnv(void)   /* test switch RR_REPSET=<c>:<rep>[,...]: reputations (at the race start, and on the track page) */
 {
     char e[64];
+    RepFix();
     if (BigGame() && GetEnvironmentVariableA("RR_REPSET", e, sizeof e) > 0) {
         char *p = e; while (*p) { int cc = 0, v = 0, neg = 0; while (*p >= '0' && *p <= '9') cc = cc * 10 + *p++ - '0'; if (*p == ':') { p++; if (*p == '-') { neg = 1; p++; } while (*p >= '0' && *p <= '9') v = v * 10 + *p++ - '0'; }
+            if (v > REP_MAX) v = REP_MAX;
             if (cc >= 1 && cc <= 8) g_arsenal.s.rep[cc - 1] = (signed char)(neg ? -v : v); while (*p && *p != ',') p++; if (*p) p++; } }
 }
 int rr_AssassinThreat(void)
@@ -162,13 +291,13 @@ int rr_AssassinThreat(void)
     RepSetEnv();
     if (!BigGame() || !rr_Rule(RULE_ASSASSIN) || !rr_Rule(RULE_REP)) return 0;
     for (c = 1; c <= 8; c++) if (c != (unsigned char)rec_playerRecord.g_playerCharacter && g_arsenal.s.rep[c - 1] < worst) { worst = g_arsenal.s.rep[c - 1]; who = c; }
-    return worst <= -60 ? who : 0;
+    return worst <= REP_ASSASSIN ? who : 0;
 }
 /* arsenal.c RaceBegin (the player's first race frame) */
 void rr_RulesRaceBegin(void)
 {
     int i, c, worst = 0; char e[64], b[120];
-    g_inRace = BigGame(); g_rqN = 0;
+    g_inRace = BigGame(); g_rqN = 0; memset(g_annoy, 0, sizeof g_annoy); memset(g_annoyLeader, 0, sizeof g_annoyLeader);
     memset(g_charBike, 0, sizeof g_charBike); memset(g_lastHit, 0, sizeof g_lastHit); memset(g_lastHitBike, 0, sizeof g_lastHitBike); memset(g_hunt, 0, sizeof g_hunt);
     g_immuneUntil = 0; g_koCount = g_koForfeit = 0; g_assOn = 0; g_assChar = 0; g_assNextDist = 0; g_msgT = 0; g_assDropAt[0] = g_assDropAt[1] = 0; g_grudgeBeat = 0;
     memset(g_wingDropAt, 0, sizeof g_wingDropAt); memset(g_wingSpawnAt, 0, sizeof g_wingSpawnAt); g_atkBike = 0; g_atkT = 0;
@@ -178,12 +307,13 @@ void rr_RulesRaceBegin(void)
         int o = RrRiderAt(i), own; const char *nm;
         if (!o || !(own = I32(o, 0x2fc))) continue;
         nm = (const char *)rr_RiderHudObject(own);
-        for (c = 1; c <= 8; c++) if (nm && !g_charBike[c] && !strcmp(nm, rr_CharacterNameOf((unsigned char)c))) { g_charBike[c] = o; break; } }
+        for (c = 1; c <= 8; c++) if (nm && !g_charBike[c] && !strcmp(nm, rr_CharacterNameOf((unsigned char)c))) { g_charBike[c] = o; break; }
+        { char m[120]; sprintf(m, "field: slot %d \"%s\" gang %d (%s)", i, nm ? nm : "?", rr_GangOf(i), rr_GangName(rr_GangOf(i))); Log(m); } }   /* (RR_RULESLOG: who rides for whom) */
     RepSetEnv();
     if (BigGame() && GetEnvironmentVariableA("RR_BRIBES", e, sizeof e) > 0) g_arsenal.s.bribes = (unsigned char)Num(e);
     if (BigGame() && rr_Rule(RULE_ASSASSIN) && rr_Rule(RULE_REP)) {   /* (assassins: the worst reputation -60 or less) */
         for (c = 1; c <= 8; c++) if (c != (unsigned char)rec_playerRecord.g_playerCharacter && g_arsenal.s.rep[c - 1] < worst) { worst = g_arsenal.s.rep[c - 1]; g_assChar = c; }
-        if (worst <= -60) { g_assOn = 1; RrAssassinSetup(g_assChar); sprintf(b, "%s has put a price on your head", rr_CharacterNameOf((unsigned char)g_assChar)); Log(b); } }   /* (told on the
+        if (worst <= REP_ASSASSIN) { g_assOn = 1; RrAssassinSetup(g_assChar); sprintf(b, "%s has put a price on your head", rr_CharacterNameOf((unsigned char)g_assChar)); Log(b); } }   /* (told on the
                                                                      track page, not in the race - user 2026-12-20: ui\menu_screen.c rr_LevelModsDraw, rr_AssassinThreat below) */
     if (rr_TdAssassins() && !g_assOn) {   /* (the Course Editor's "Assassins": sent by the first character who is not the player) */
         for (c = 1; c <= 8 && c == (unsigned char)rec_playerRecord.g_playerCharacter; c++) {}
@@ -293,12 +423,31 @@ void rr_RulesTick(void)
 {
     unsigned t = RaceT(); int i, c;
     if (!g_playerRider) return;
+    {   /* test switch RR_KOTEST=1: knockoffs by the player without a fight - at 10, 12 and 14 s a rider of the first gang found, at 16 s one of another gang (the race end
+           must take one point off the first gang only) */
+        static int bt = -1; int rr_ArsenalAiDefend(int a, int b, int kick); int rr_RulesRetaliating(int bike);   /* (test switch RR_AIBLOCKTEST=1: from 10 s, a blow of the player's every second on the nearest
+                                                                                 rider - through the opponents' block, arsenal.c rr_ArsenalAiDefend - logged, with any retaliation) */
+        if (bt < 0) { char e[4]; bt = GetEnvironmentVariableA("RR_AIBLOCKTEST", e, sizeof e) > 0 && e[0] == '1'; }
+        if (bt && t >= 300 && t % 30 == 0) { int best = 0, bg = 1 << 30; char m[96];
+            for (i = 1; i < RrFieldN(); i++) { int b = RrRiderAt(i), g; if (!b || b == g_playerRider || RrCopBike(b) || RrAssassinBike(b)) continue; g = Gap(b) < 0 ? -Gap(b) : Gap(b); if (g < bg) { bg = g; best = b; } }
+            if (best) { int r = rr_ArsenalAiDefend(g_playerRider, best, 0); sprintf(m, "RR_AIBLOCKTEST: blow on rider %08x (gap %d): %s%s", best, bg, r ? "blocked" : "lands", rr_RulesRetaliating(best) ? ", he is after the player" : ""); Log(m); } }
+    }
+    {   static int kt = -1; static int g1; void rr_RulesDown(int r);
+        if (kt < 0) { char e[4]; kt = GetEnvironmentVariableA("RR_KOTEST", e, sizeof e) > 0 && e[0] == '1'; }
+        if (kt && (t == 300 || t == 360 || t == 420 || t == 480)) {
+            for (i = 1; i < RrFieldN(); i++) { int b = RrRiderAt(i), L = GangOfBike(b), k; char m[80];
+                if (!b || !L || CharOf(b) || (t < 480 ? (g1 && L != g1) : L == g1)) continue;
+                if (t == 300) g1 = L;
+                for (k = 0; k < 64 && g_lastHitBike[k] && g_lastHitBike[k] != b; k++) {}
+                if (k == 64) k = 0;
+                g_lastHitBike[k] = b; g_lastHit[k] = t + 1; rr_RulesDown(b);
+                sprintf(m, "RR_KOTEST: a rider of %s's gang knocked off (annoyed now %d)", rr_CharacterNameOf((unsigned char)L), g_annoy[L]); Log(m); break; } } }
     for (i = 0; i < HUNT_N; i++) {   /* (hunts that are over: time up, the police rider gone, an assassin gone) */
         int b = g_hunt[i].bike; if (!b) continue;
         if ((g_hunt[i].until && t >= g_hunt[i].until) || (g_hunt[i].kind == 1 && b != g_copRider && b != rr_cop2) || (g_hunt[i].kind == 3 && !RrAssassinBike(b))) HuntEnd(i); }
     if (BigGame() && rr_Rule(RULE_GRUDGE) && rr_Rule(RULE_REP)  && t / 300 != g_grudgeBeat && PlayerUp() && (g_grudgeBeat = t / 300, 1)) {   /* grudge riders: every 10 s (once in each 300 ticks: the race time can step more than 1) */
-        for (c = 1; c <= 8; c++) { int b = g_charBike[c], rep = g_arsenal.s.rep[c - 1], gap, pct; char m[80];
-            if (!b || rep > -25 || Hunt(b) >= 0 || I32(b, 0x2f4) != 0) continue;
+        for (c = 1; c <= 8; c++) { int b = g_charBike[c], rep = g_arsenal.s.rep[c - 1] * 10, gap, pct; char m[80];   /* (rep * 10: the chances as on the old -100 .. +100 scale) */
+            if (!b || rep > REP_HOSTILE * 10 || Hunt(b) >= 0 || I32(b, 0x2f4) != 0) continue;
             gap = Gap(b); if (gap > 60 || gap < -40) continue;
             pct = gap > 0 ? 20 + (-rep - 25) / 2 : 8 + (-rep - 25) / 4;
             if (Rnd(100) < pct) { HuntAdd(b, 2, t + 1800, gap > 0 ? "a grudge, from behind" : "a grudge, waiting ahead");
@@ -308,8 +457,8 @@ void rr_RulesTick(void)
             static unsigned gangMsg;
             for (i = 1; i < RrFieldN(); i++) { int b = RrRiderAt(i), L, rep, gap, pct; char m[80];
                 if (i <= 8 || !b || (L = GangOfBike(b)) == 0) continue;
-                rep = g_arsenal.s.rep[L - 1];
-                if (rep > -25 || Hunt(b) >= 0 || I32(b, 0x2f4) != 0) continue;
+                rep = g_arsenal.s.rep[L - 1] * 10;
+                if (rep > REP_HOSTILE * 10 || Hunt(b) >= 0 || I32(b, 0x2f4) != 0) continue;
                 gap = Gap(b); if (gap > 60 || gap < -40) continue;
                 pct = gap > 0 ? 8 + (-rep - 25) / 4 : 3 + (-rep - 25) / 8;
                 if (Rnd(100) < pct) { HuntAdd(b, 2, t + 1800, gap > 0 ? "a gang member, from behind" : "a gang member, waiting ahead");
@@ -320,9 +469,11 @@ void rr_RulesTick(void)
         if (!now)
             for (i = 1; i < RrFieldN() && lead; i++) { int o = RrRiderAt(i); if (o && o != g_copRider && o != rr_cop2 && I32(o, 0x1c) > I32(g_playerRider, 0x1c)) lead = 0; }
         if (!g_assNextDist) g_assNextDist = dist - 85600 * 3 / 2;   /* (the first pair a mile and a half in) */
-        if (now ? t > 300 && g_assNextDist > 0 : lead && dist <= g_assNextDist && dist > 85600 / 2 && t > 300) {
-            int ahead = now && e[0] == '2';   /* (RR_ASSNOW=2: the pair just ahead of the player, in view - for screenshots) */
-            int a = rr_AssassinSpawn(0, ahead ? 0x100 : -0x1400, 16384), b = rr_AssassinSpawn(1, ahead ? 0x200 : -0x1800, 36864);   /* (lanes as the extra riders' - rider_slots.c RrSlotStart) */
+        if (rr_Duel() ? t > 300 && !g_dDone && (!g_dDrop || t >= g_dDrop + 60) : now ? t > 300 && g_assNextDist > 0 : lead && dist <= g_assNextDist && dist > 85600 / 2 && t > 300) {
+            int ahead = (now && e[0] == '2') || rr_Duel();   /* (RR_ASSNOW=2: the pair just ahead of the player, in view - for screenshots; a duel too) */
+            int a = rr_AssassinSpawn(0, ahead ? 0x100 : -0x1400, 16384), b = rr_Duel() ? 0 : rr_AssassinSpawn(1, ahead ? 0x200 : -0x1800, 36864);   /* (lanes as the extra riders' - rider_slots.c RrSlotStart;
+                                                                    a duel: one) */
+            if (rr_Duel() && a) { char m[64]; if (!g_dT0) g_dT0 = t; g_dSpawns++; sprintf(m, "duel t=%u: an assassin rides", t - g_dT0); DuelLog(m); }
             if (a) HuntAdd(a, 3, 0, "an assassin"); if (b) HuntAdd(b, 3, 0, "an assassin");
             if (a || b) Log("assassins ride");   /* (the warning is on the track page now: rr_AssassinThreat) */
             g_assNextDist = dist - 85600 * 4 - Rnd(85600); } }
@@ -340,10 +491,26 @@ void rr_RulesTick(void)
             sprintf(m, "assassin %d: %d units behind, lat %d, speed %d (player %d), state %d rival %d", i, I32(g_playerRider, 0x1c) - I32(b, 0x1c), (I32(b, 0x28) - I32(g_playerRider, 0x28)) >> 8,
                 I32(b, 0xec), I32(g_playerRider, 0xec), pl ? I32(pl, 0x160) : -1, pl ? I32(pl, 0x168) == g_playerRider : -1); Log(m); } }
     for (i = 0; i < 2; i++) { int b = rr_assBike[i];
-        if (b && g_assDropAt[i] && t >= g_assDropAt[i]) { g_assDropAt[i] = 0; Log("an assassin knocked off: gone"); rr_AssassinDrop(i); }   /* (3 s after he came off) */
-        else if (b && (Gap(b) > 70 || Gap(b) < -70)) { g_assDropAt[i] = 0; Log("an assassin left behind: dropped"); rr_AssassinDrop(i); } }   /* (out of reach) */
+        if (b && g_assDropAt[i] && t >= g_assDropAt[i]) { g_assDropAt[i] = 0; Log("an assassin knocked off: gone"); rr_AssassinDrop(i); if (rr_DuelLive()) { g_dDrop = t; g_dDrops++; DuelLog("duel: the assassin came off - dropped, another in 2 s"); } }   /* (3 s after he came off) */
+        else if (b && (Gap(b) > 70 || Gap(b) < -70)) { g_assDropAt[i] = 0; Log("an assassin left behind: dropped"); rr_AssassinDrop(i); if (rr_DuelLive()) { char m[80]; g_dDrop = t; g_dDrops++;
+            sprintf(m, "duel: the assassin out of reach (gap %d) - dropped, another in 2 s", Gap(b)); DuelLog(m); } } }   /* (out of reach) */
+    if (rr_Duel()) DuelTick(t);
 }
 
+/* retaliation (user 2026-12-21: "as the skill level of the opponent gets higher they should block more often and retaliate more aggressively with weapons and try to kick
+   the player into obstacles"): a rider who blocked a blow of the player's (strong) or took one (weak) may come after him - a hunt (as a grudge's: rr_HuntRival steers him to
+   the player) of 4 s + 1 s a level, more likely the higher the level; while it lasts ai.c AiAttackTick has him swing his weapon rather than kick (rr_RulesRetaliating).
+   Every race (the police and the assassins hunt anyway) */
+static unsigned g_retRs = 0x1f3a9c27u;
+static int RetRnd(int n) { g_retRs = g_retRs * 1103515245u + 12345u; return (int)((g_retRs >> 8) % (unsigned)n); }
+void rr_RulesRetaliate(int bike, int strong)
+{   int lv = Level(), h; unsigned t = RaceT();
+    if (!bike || bike == g_playerRider || RrCopBike(bike) || RrAssassinBike(bike) || RrWingBike(bike) || !PlayerUp()) return;
+    if ((h = Hunt(bike)) >= 0) { if (g_hunt[h].kind == 2 && g_hunt[h].until && g_hunt[h].until < t + 120 + 30 * lv) g_hunt[h].until = t + 120 + 30 * lv; return; }   /* (already after him: a little longer) */
+    if (RetRnd(100) >= (strong ? 35 + 15 * lv : 10 + 8 * lv)) return;
+    HuntAdd(bike, 2, t + 120 + 30 * lv, strong ? "retaliation for a blocked blow" : "retaliation for a hit");
+}
+int rr_RulesRetaliating(int bike) { int h = Hunt(bike); return h >= 0 && g_hunt[h].kind == 2; }   /* (a grudge or a retaliation: ai.c - his weapon, not his boot) */
 /* the player hits rider b (arsenal.c rr_ArsenalHit) */
 void rr_RulesHit(int a, int b)
 {
@@ -353,13 +520,13 @@ void rr_RulesHit(int a, int b)
     for (i = 0; i < 64 && g_lastHitBike[i] && g_lastHitBike[i] != b; i++) {}
     if (i == 64) i = (int)(RaceT() % 64);
     g_lastHitBike[i] = b; g_lastHit[i] = RaceT() + 1;
-    if ((c = CharOf(b)) != 0 && RaceT() % 2 == 0) rr_RepAdd(c, -1, "hit");   /* (every other hit: a fight is a run of them) */
-    else if (!c && RaceT() % 4 == 0 && (c = GangOfBike(b)) != 0) rr_RepAdd(c, -1, "hit one of his gang");
+    (void)c;   /* (hits cost no reputation - user 2026-12-21: only knocking riders off annoys a gang, rr_RulesDown) */
 }
 /* rider r comes off the bike (arsenal.c rr_ArsenalDown) */
 void rr_RulesDown(int r)
 {
     int i, c, k; unsigned t = RaceT(); char b[96];
+    if (rr_DuelLive() && DuelWho(r) >= 0) { char m[80]; sprintf(m, "duel t=%u: the %s comes off the bike (past the test's hold)", t - g_dT0, g_dWho[DuelWho(r)]); DuelLog(m); }   /* (test_duel.ps1: a FAIL) */
     for (k = 0; k < 2; k++) if (r && r == rr_assBike[k] && !g_assDropAt[k]) g_assDropAt[k] = t + 90;
     for (k = 0; k < 3; k++) if (r && r == rr_wingBike[k] && !g_wingDropAt[k]) g_wingDropAt[k] = t + 90;
     if (RrWingBike(r)) return;   /* (dropped by rr_RulesTick, not here: the hit is still being dealt with) */
@@ -372,12 +539,9 @@ void rr_RulesDown(int r)
         int L = GangOfBike(r), by = g_arsenal.s.koBy;
         if (by && L == by && !g_koForfeit) { g_koForfeit = 1; sprintf(b, "YOU TOUCHED THE %s - THE DEAL'S OFF", rr_GangName(by)); { char *p; for (p = b + 10; *p && *p != '-'; p++) if (*p >= 'a' && *p <= 'z') *p -= 32; } Msg(b); }
         else if (by && !g_koForfeit && rr_Rule(RULE_BOUNTY) && L == g_arsenal.s.pad2[1]) { g_koCount++; sprintf(b, "RIVAL GANG DOWN %d OF %d", g_koCount, g_arsenal.s.koN); Msg(b); }
-        if (!c && L != 0) { rr_RepAdd(L, -3, "knocked off one of his gang"); }
+        if (!c && L >= 1 && L <= 8) g_annoy[L]++;   /* (a gang rider knocked off: his gang annoyed - the race end decides who loses a point) */
     }
-    if (c) {
-        int o;
-        rr_RepAdd(c, -12, "knocked off");
-        for (o = 1; o <= 8; o++) { int ea = 0, eb = 0, qa, qb; if (o == c) continue; rr_SchmoozeInfo(o, &ea, &eb, &qa, &qb); if (ea == c || eb == c) rr_RepAdd(o, 6, "knocked off an enemy of his"); } }
+    if (c) { g_annoy[c] += 2; g_annoyLeader[c] = 1; }   /* (the leader himself: twice as annoying) */
 }
 
 /* the race is over (arsenal.c RaceEndMain): the knockout bounty paid or not; the note for the next menu (appended to *note) */
@@ -394,9 +558,9 @@ static void RaceEndKo(char *note, int noteN, char *title, int titleN)
     for (i = 0; i < 3; i++) rr_wingBike[i] = 0;
     memset(g_hunt, 0, sizeof g_hunt); g_immuneUntil = 0;
     if (!BigGame() || !by) return;
-    if (g_koForfeit) { sprintf(t, "You touched %s or his gang.  The deal is off - and %s won't forget it.", rr_CharacterNameOf((unsigned char)by), rr_CharacterNameOf((unsigned char)by)); rr_RepAdd(by, -20, "knockout bounty forfeited"); }
+    if (g_koForfeit) { sprintf(t, "You touched %s or his gang.  The deal is off - and %s won't forget it.", rr_CharacterNameOf((unsigned char)by), rr_CharacterNameOf((unsigned char)by)); rr_RepAdd(by, -2, "knockout bounty forfeited"); }
     else if (g_koCount >= g_arsenal.s.koN) { rec_playerRecord.g_playerCash += g_arsenal.s.koReward; sprintf(m, "$%d", g_arsenal.s.koReward);
-        sprintf(t, "%d of the %s down.  %s pays up: %s.", g_koCount, rr_GangName(g_arsenal.s.pad2[1]), rr_CharacterNameOf((unsigned char)by), m); rr_RepAdd(by, 15, "knockout bounty done"); }
+        sprintf(t, "%d of the %s down.  %s pays up: %s.", g_koCount, rr_GangName(g_arsenal.s.pad2[1]), rr_CharacterNameOf((unsigned char)by), m); rr_RepAdd(by, 2, "knockout bounty done"); }
     else sprintf(t, "Only %d of the %d rival riders %s wanted down.  No pay.", g_koCount, g_arsenal.s.koN, rr_CharacterNameOf((unsigned char)by));
     Log(t);
     g_arsenal.s.koBy = 0; g_arsenal.s.koN = 0; g_arsenal.s.koReward = 0; g_unsavedChanges = 1;

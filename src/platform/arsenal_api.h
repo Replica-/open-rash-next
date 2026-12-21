@@ -29,7 +29,7 @@ typedef struct RrWeaponDef {
 static const RrWeaponDef g_rraWeapons[RRA_N] = {
     { "Bare Knuckles",   0, 0, 0, 100, 50, 100, "What your mother gave you.  Free, and you can't lose them." },
     { "Metal Bat",     300, 1, 4, 110, 72, 105, "Aluminium and grip tape.  Heavier than a club, and it rings off a helmet." },   /* (was the Billy Club; user 2026-12-20: "make the billy club just a metal baseball bat") */
-    { "Claw Hammer",   800, 1, 1, 115, 70, 100, "Drives nails, and points home.  Hits harder than a club." },
+    { "Claw Hammer",   800, 1, 1, 115, 70, 100, "Drives nails, and points home.  Hits harder than a club, and about one hit in three leaves them reeling." },   /* (the stagger: RRA_HAMMER_STAGGER_PCT) */
     { "Tire Iron",    1600, 1, 2, 125, 80, 100, "Cast steel and a long handle: more reach, more hurt." },
     { "Bike Chain",   2600, 2, 0, 110, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
     { "Taser",        1300, 0, 3,  45, 130, 75, "Fifty thousand volts, fired from an outstretched arm: bolts leap across the road and whoever they hit locks up for a moment - no swinging, no steering.  It barely hurts." },   /* (class 0: the punch pose, arm out - user 2026-12-21 "make the tazer shoot animation the pose where the arm is extended ... bolts half the screen length"; reach 62 -> 130; was the Pool Cue - user 2026-12-20: "remove the pool cue ... in exotic can you put taser"; a hit staggers the rider, arsenal.c) */
@@ -43,6 +43,10 @@ static const RrWeaponDef g_rraWeapons[RRA_N] = {
         The shield was a scrap of roadworks barrier, then a stop sign - user, 2026-12-04 "can you change the shield to a stop sign please": data\mod\shop\shield.png from
         analysis\shop\stopsign.py) */
 #define RRA_SHIELD  9
+#define RRA_HAMMER  2
+#define RRA_HAMMER_STAGGER_PCT 30   /* the claw hammer's special (user, 2026-12-22 "the claw hammer should have a special property to stagger the opponent it hit % wise"): a hit
+                                       that lands staggers the rider this often - no swing, no steering, as the taser's but shorter (RRA_HAMMER_STAGGER_T ticks) */
+#define RRA_HAMMER_STAGGER_T 30
 #define RRA_NUNCHUCKS 7
 #define RRA_TASER   5
 #define RRA_TASER_CHARGES(lv) (2 + (lv))    /* the taser's charges a race (user 2026-12-21): 2, +1 a battery upgrade (the weapon's backLv, no backhand boost on it), 5 at most */
@@ -55,18 +59,34 @@ static const RrWeaponDef g_rraWeapons[RRA_N] = {
    stagger.  While the key is held the player does not swing */
 /* (user, 2026-12-20: "change it to parry / block. It becomes a parry if the timing is exact ... otherwise its a block, also block has a block count which
    expires if taken too many hits within a 5 second time frame", "it should also mitigate kicks too"): the parry window cut from 8 ticks to 3 (~100 ms - a race
-   tick is 33 ms, the finest there is); RRA_GUARD_HITS blows blocked within RRA_GUARD_WINDOW break the guard for RRA_GUARD_BROKEN (no block, no parry: the next
-   blow lands whole); a blocked kick's shove cut to RRA_BLOCK_KICK_PCT, a kick counted as one blow however many ticks it pushes */
+   tick is 33 ms, the finest there is); (the block count / guard break: dropped 2026-12-21 - RRA_BLOCK_LOCK); a blocked kick's shove cut to RRA_BLOCK_KICK_PCT, a
+   kick counted as one blow however many ticks it pushes */
 #define RRA_PARRY_TICKS     3               /* race ticks (30 a second) */
+/* (user 2026-12-21: "when you attack normally with a weapon at the same time the opponent hits you to execute a parry attack too ... null the damage of the
+   attack and open the enemy up for a follow up attack with twice the damage ... the button cant just be held down though for repeat attack it has to be timed
+   perfectly. also when you have no weapon you cant parry unless you have arm guards"): an attack (swing / backhand) pressed within RRA_PARRY_TICKS before a
+   rival's blow lands parries it like the guard's parry; a press within RRA_ATKPARRY_LOCK ticks of the previous one does not count (no mashing); after any
+   parry the player's next hit on that rider within RRA_RIPOSTE_TICKS does RRA_RIPOSTE_PCT damage.  Bare-handed (weapon class 0), no parry of either kind
+   without arm guards - the guard key only blocks */
+#define RRA_ATKPARRY_LOCK   15
+/* (user 2026-12-21: "the weapon parry can only happen if the weapon is extended frame ... tiny ... slower weapons are easier to parry"): an attack-parry needs the player's
+   swing at its extended frame (frame 2) within RraAtkParryWin ticks of the blow - by the blow's class: 0 a punch, 1 a club, 2 a chain, 3 a kick */
+static int RraAtkParryWin(int cls) { return cls == 3 ? 2 : cls == 1 || cls == 2 ? 1 : 0; }
+/* (user 2026-12-21: "all weapons have a block speed, unarmed is the fastest block, larger weapons have a slower block speed"): ticks from the press until the guard is up -
+   a blow before that lands whole; the parry is its first RRA_PARRY_TICKS ticks up */
+static int RraBlockRaise(int w) { static const unsigned char r[11] = { 1, 3, 3, 4, 2, 1, 3, 2, 5, 3, 5 }; return w >= 0 && w < 11 ? r[w] : 3; }   /* (fists, bat, hammer, tire iron, chain,
+                                                                    taser, -, nunchucks, sledgehammer, stop sign, wrench) */
+#define RRA_RIPOSTE_TICKS   60
+#define RRA_RIPOSTE_PCT     200
 #define RRA_PARRY_SHIELD    5
 #define RRA_BLOCK_PCT       40              /* percent of a hit's strength that still lands through a block */
 #define RRA_BLOCK_SHIELD    15
 #define RRA_BLOCK_KICK_PCT  25              /* percent of a kick's shove that still lands through a block */
 #define RRA_BLOCK_KICK_SHIELD 10
-#define RRA_GUARD_HITS      3               /* blows blocked within RRA_GUARD_WINDOW that break the guard */
-#define RRA_GUARD_HITS_SHIELD 5
-#define RRA_GUARD_WINDOW    150             /* race ticks (5 s) a blocked blow counts towards the break */
-#define RRA_GUARD_BROKEN    60              /* race ticks (2 s) the guard stays broken */
+/* (the guard break - so many blows blocked and the guard gave way - is gone, user 2026-12-21 "while the block animation is going you cant block again. forget the guard
+   break idea"): after a block, for RRA_BLOCK_LOCK ticks - the block's reaction, hdrider.inc HrBlockFrame (320 ms) - no block or guard parry, the next blow lands whole
+   (a kick blocked stays blocked through its shove); the opponents' block the same */
+#define RRA_BLOCK_LOCK      10              /* race ticks (30 a second) */
 #define RRA_STAGGER_TICKS   40
 #define RRA_STAGGER_SHIELD  60
 
@@ -99,7 +119,7 @@ typedef struct RrArsenalSave {
     unsigned char jailCards;                /* Get Out of Jail Free cards: one is handed over at a bust instead of the fine (user, 2026-12-04) */
     unsigned char wear[RRA_N];              /* (file version 3) weapon w's wear, 0 = like new .. RRA_WEAR_BROKEN = broken (carried as bare knuckles) */
     unsigned char pad2[3];                  /* (pad2[0]: the store's discount - shop.inc ShD) */
-    unsigned char armGuards;                /* 1 = arm guards worn (user, 2026-12-20): an assassin's katana is no longer lethal (arsenal.c rr_ArsenalStrength) - was pad2[3], 0 in older files */
+    unsigned char armGuards;                /* 1 = arm guards worn (user, 2026-12-20): an assassin's katana is no longer lethal (arsenal.c rr_ArsenalStrength); bare-handed parries need them (2026-12-21) - was pad2[3], 0 in older files */
     /* (file version 4, 2026-12-20: the gameplay rules - race\rules.c) */
     signed char rep[8];                     /* the player's reputation with character c + 1, -100 (hates) .. +100; Schmooze's Who's Who shows it */
     unsigned char bribes;                   /* police bribes (Hurt Hardware): a bust turned into 2 minutes the police leave the player alone */
@@ -168,7 +188,15 @@ static __inline int RraWingWpnPrice(int lv) { return 1500 * (lv + 1); }   /* win
 static __inline int RraWingArmPrice(int lv) { return 1200 * (lv + 1); }   /* wingmen's armour: -12 % damage taken a level */
 
 /* charms: bought once, work from then on */
-enum { RRC_NITRO, RRC_BOOST, RRC_LEECH, RRC_TORCH, RRC_GOGGLES, RRC_N };
+enum { RRC_NITRO, RRC_BOOST, RRC_LEECH, RRC_TORCH, RRC_GOGGLES, RRC_THIEF, RRC_N };
+/* the Pickpocket's Glove (user 2026-12-21: "remove steal weapon by default if you have just bare fists, can you add a charm that does it please low percent chance to start
+   with but can be upgraded to 3 levels to match the existing logic"): bare-handed, the player takes a rival's weapon only with the charm - level 1..3 (owned = charms
+   bit RRC_THIEF, the upgrades in charms bits 6-7), RRA_THIEF_PCT(lv) of the blows that could take one (the game's own rule: every rider, 25 %).  Upgrades as the others':
+   tier lv (0..1) needs level RraUpgradeReq(lv) + 1 */
+#define RRA_THIEF_MAX     3
+#define RRA_THIEF_PCT(lv) ((lv) <= 1 ? 8 : (lv) == 2 ? 16 : 25)
+static __inline int RraThief(const RrArsenalSave *s) { return s->charms >> RRC_THIEF & 1 ? 1 + (s->charms >> 6 & 3) : 0; }
+static __inline int RraThiefPrice(int lv) { return lv == 0 ? 800 : 700 * (lv + 1); }   /* buy (lv 0), then 1400, 2100 */
 typedef struct RrCharm { const char *name; int price; const char *blurb; } RrCharm;
 static const RrCharm g_rraCharms[RRC_N] = {
     { "Spark Plug Charm", 900, "Every hit you land tops up your nitro meter.  Worthless on a bike without nitro." },
@@ -176,6 +204,7 @@ static const RrCharm g_rraCharms[RRC_N] = {
     { "Vampire Fang", 1100, "Each hit you land patches you up a little.  Bleed them, heal yourself." },
     { "Miner's Lamp", 600, "See further in the dark, the fog and the rain: a brighter headlight and the murk pushed back." },
     { "VR Goggles", 1500, "Augmented-reality lenses: every rider you can see gets a health bar and his gang's symbol floating over his head." },   /* (user 2026-12-20) */
+    { "Pickpocket's Glove", 800, "Light fingers.  Swing bare-handed at an armed rider and now and then his weapon ends up in your hand.  Without it, fists just hit.  Upgrade it twice for quicker fingers." },
 };
 
 typedef struct RrArsenal {
@@ -193,9 +222,11 @@ typedef struct RrArsenal {
 
 /* the player's strength (percent of the class) and reach (tenths of 0x1000) with weapon w */
 static int RraDamage(const RrArsenalSave *s, int w) { return g_rraWeapons[w].dmg + (w ? RRA_DMGSTEP : 25) * s->dmgLv[w]; }   /* (bare knuckles: +25 % a level - brass knuckles) */
-static int RraReach(const RrArsenalSave *s, int w) { return g_rraWeapons[w].reach + RRA_REACHSTEP * s->reachLv[w]; }
+static int RraReach(const RrArsenalSave *s, int w) { (void)s; return g_rraWeapons[w].reach; }   /* (no reach upgrades - user 2026-12-21; reachLv in old saves is ignored) */
 static int RraOwns(const RrArsenalSave *s, int w) { return w == 0 || (s->owned >> w & 1); }
-static int RraOwnedCount(const RrArsenalSave *s) { int w, n = 0; for (w = 1; w < RRA_N; w++) n += s->owned >> w & 1; return n; }
+/* the weapons owned that count towards RRA_MAXOWN: the taser is a utility, owned alongside them (user, 2026-12-22 "the player can own a taser alongside a weapon") */
+static int RraOwnedCount(const RrArsenalSave *s) { int w, n = 0; for (w = 1; w < RRA_N; w++) if (w != RRA_TASER) n += s->owned >> w & 1; return n; }
+static int RraRoomFor(const RrArsenalSave *s, int w) { return w == RRA_TASER || RraOwnedCount(s) < RRA_MAXOWN; }   /* (may weapon w be added: the taser always) */
 static int RraSwing(int w) { return w >= 0 && w < RRA_N ? g_rraWeapons[w].swing : 100; }
 /* bare knuckles with damage upgrades are brass knuckles */
 static const char *RraName(const RrArsenalSave *s, int w) { static const char *const brass[4] = { "Bare Knuckles", "Brass Knuckles", "Studded Brass", "Spiked Brass" }; return w == 0 ? brass[s->dmgLv[0] < 4 ? s->dmgLv[0] : 3] : g_rraWeapons[w].name; }

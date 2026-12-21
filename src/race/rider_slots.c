@@ -7,14 +7,15 @@
  *   up to 14 opponents  the original slots, nothing else changes (slots past the count stay empty, as the Big Game leaves the player's character's)
  *   more                rr_slots = opponents + 2: the police take the last slot, the extra riders 15 .. rr_slots - 2.  The rider arrays and the blocks of
  *                       slots 15 and up are this file's (RrRiders / RrRankRiders, RrKindParams, RrRecord); an extra rider borrows a computer
- *                       rider's character (RrSlotChar: specs, sprites, bike, record values) but gets a name of its own (RrRiderName) and a random
- *                       colour scheme of the 15 (RrSlotColour).  The original data is never written then, so 14 opponents is the original exactly.
+ *                       rider's character (RrSlotChar: specs, sprites, bike, record values) but gets a name of its own (RrRiderName) and its
+ *                       gang's colours (RrSlotColour).  The original data is never written then, so 14 opponents is the original exactly.
  * The count comes from the level (Wanted: 14 at level 1 up to 49 at level 5) or the test switch RR_OPPONENTS=<n>. */
 #include "../rr.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
 
 RR_DATA(int, g_riderCount);
+RR_DATA(int, g_configBlock);   /* (the riders' name strings: SlotRawName) */
 RR_DATA(int, tbl_bikePairsLow);  RR_DATA(int, tbl_bikePairsHigh);
 
 #include "rider_slots.h"   /* (RR_SLOTS_MAX: the player, 50 computer riders, the police) */
@@ -23,7 +24,6 @@ int rr_opponents = 14;                        /* this race's computer riders */
 static int g_riders[RR_SLOTS_MAX], g_rank[RR_SLOTS_MAX];
 static char g_kind[RR_SLOTS_MAX][0x40];
 static char g_rec[RR_SLOTS_MAX][0x204];
-static unsigned char g_colour[RR_SLOTS_MAX];
 
 /* the computer riders of a level (0..4) - by level (user, 2026-11-30: "the opposing riders they should increase per level - remove the option from the game to override it. it
    should start by default i think 14, and it should do 49 bikers by the end of it. evenly distribute the bikers per level"): 14, 23, 32, 40, 49 - level 5 fifty bikes with the
@@ -100,8 +100,12 @@ int RrSlotColour(int slot)
     int g;
     if (slot == RR_COP2KIND) slot = rr_slots - 1;
     if ((g = rr_GangOf(slot)) != 0) return g;   /* (a gang rides in its leader's colours: bike, jacket, helmet - user 2026-12-20) */
-    return (RrExtended() && slot >= 15) ? g_colour[slot] : slot;
+    return slot;   /* (no gang: the player's character's own slot, empty in a race, and the police - raw tiles, not a colour row) */
 }
+/* the colour rows in use (user 2026-12-21, "it should only be the gangs + the assassin set"): the 8 gangs' (1..8), the assassins' 15 - and the player's, his character's
+   row (was his bike's, 0..14: a 9th..16th set of HD Rider pictures, and a gang on his bike's row was drawn in row 0's).  His character's gang never races (rr_GangOf),
+   so no rival shares it; his wingmen ride in it with him (rankings.c) */
+int RrPlayerColourRow(void) { int c = (unsigned char)rec_playerRecord.g_playerCharacter; return c >= 1 && c <= 8 ? c : 1; }
 /* ---- gangs (user 2026-12-20: "each person represents a gang, the 50 bikes represent a division of the above players as their leaders"): the eight characters lead
    one gang each (the player's own character leads none); every other rider belongs to one of them, shared out evenly.  A gang's colours are its leader's own colour
    scheme row (the original's: character c = row c), so the riders match their leader's bike and clothes.  Their mood is the leader's: rules.c ---- */
@@ -110,14 +114,42 @@ static const char *const g_gangNames[9] = { "", "Villains", "Giants", "Silver Sp
    Milwaukee Jon the friendly ex-con daredevil from Milwaukee, Pearl McKurdy the lawless retro-punk, Rhonda Rash the rabid ex-New Yorker "hard as asphalt", Slim Jim the class clown
    "most likely to die young", Teflon Mike the gonzo Canadian wild man) */
 const char *rr_GangName(int leader) { return leader >= 1 && leader <= 8 ? g_gangNames[leader] : ""; }
+/* the leader riding in original slot `slot` (1..14), by the name on his record (+0x165: the name index, as ui\hud.c reads it) - the game deals the characters' names out
+   to the slots its own way: a race at level 1 had Mike in slot 1, Cydney in 2, Jim in 3 ... (RR_RULESLOG "field:" lines), so slot c is not character c.  0 = no leader */
+char * __fastcall rr_CharacterNameOf(unsigned char slot);
+static const char *SlotRawName(int slot)
+{   const char *rec; if (slot < 1 || slot >= 15) return 0; rec = RrRecord(slot); if (!rec || !g_configBlock) return 0;
+    return *(const char **)(g_configBlock + (&(*(int *)&rec_laneBikeIds.tbl_laneBikeIds))[*(char *)(rec + 0x165)] * 4); }
+static int SlotLeader(int slot)
+{   const char *nm = SlotRawName(slot); int c; if (!nm) return 0;
+    for (c = 1; c <= 8; c++) { const char *cn = rr_CharacterNameOf((unsigned char)c); if (cn && !strcmp(nm, cn)) return c; }
+    return 0; }
+/* the gang of a slot (user 2026-12-22 "make sure the leaders are in the correct gang while riding"): a leader rides in his own gang (the player's own character in none), every
+   other rider is shared out among the gangs whose leader is not the player's character */
 int rr_GangOf(int slot)
 {
-    int pc = (unsigned char)rec_playerRecord.g_playerCharacter, lead[8], n = 0, c;
+    int pc = (unsigned char)rec_playerRecord.g_playerCharacter, lead[8], n = 0, c, L;
     if (slot < 1 || slot >= RR_WINGKIND(0) || slot == rr_slots - 1) return 0;   /* (the police, the wingmen and the assassins ride for no gang) */
-    if (slot <= 8) return slot == pc ? 0 : slot;
+    if ((L = SlotLeader(slot)) != 0) return L == pc ? 0 : L;
     for (c = 1; c <= 8; c++) if (c != pc) lead[n++] = c;
-    return lead[(slot - 9) % n];
+    return n ? lead[slot % n] : 0;
 }
+/* the gang members' names (user 2026-12-22 "give gang member names that correspond with the gang theme (Dont rename the leaders)"): each gang's own, by its leader's character
+   (the Road Rash wiki, as the gangs' names above) - a member is the k-th of his gang in the field, his name the k-th of its list */
+static const char *const g_memberNames[9][12] = { { 0 },
+    { "Knuckles", "Viper", "Mad Dog", "Scarface", "Brutus", "Venom", "Cutthroat", "Snake Eyes", "Grim", "Dagger", "Bruiser", "Thorn" },                    /* Villains: Axle's action-film heavies */
+    { "Big Ben", "Moose", "Tank", "Goliath", "Boulder", "Hoss", "Titan", "Grizzly", "Mountain", "Bigfoot", "Atlas", "Ox" },                               /* Giants: Bose's gentle big men */
+    { "Chad", "Muffy", "Biff", "Trust Fund Trey", "Buffy", "Sterling", "Prescott", "Tiffany", "Chip", "Bitsy", "Thurston", "Courtney" },                  /* Silver Spoons: Cydney's rich kids */
+    { "Hops", "Lager Larry", "Stout", "Barley", "Six-Pack", "Keg", "Pilsner Pete", "Foam", "Tap", "Brewski", "Bock", "Growler" },                         /* Brew Devils: Milwaukee Jon's */
+    { "Sid", "Mohawk", "Anarchy", "Safety Pin", "Riot", "Sneer", "Spiky", "Chaos", "Gobber", "Rotten", "Static", "Glue" },                                /* Rebel Punks: Pearl's */
+    { "Lobo", "Fang", "Howler", "Moon Dog", "Lone Wolf", "Timber", "Snarl", "Lupa", "Grey", "Alpha", "Ripper", "Pack Rat" },                              /* Wolves MC: Rhonda's */
+    { "Bozo", "Jester", "Giggles", "Pranks", "Wildcard", "Slapstick", "Banana Pete", "Chuckles", "Ace", "Joker Joe", "Whoopee", "Trixie" },               /* Gypsy Jokers: Slim Jim's clowns */
+    { "Moose Jaw", "Mountie", "Poutine", "Hoser", "Lumberjack", "Maple", "Beaver", "Puck", "Yukon", "Loonie", "Toque", "Mukluk" } };                      /* Gonzo Canucks: Teflon Mike's */
+static const char *MemberName(int slot)
+{   int g = rr_GangOf(slot), k = 0, t;
+    if (!g || SlotLeader(slot)) return 0;
+    for (t = 1; t < slot; t++) if (rr_GangOf(t) == g && !SlotLeader(t)) k++;
+    return g_memberNames[g][k % 12]; }
 /* the bike of a slot at the current level (tbl_thrashBikes: 5 levels per character) */
 int RrSlotBike(int kind, int level) { return (&(*(unsigned char *)&rec_laneBikeIds.tbl_thrashBikes))[level + RrSlotChar(kind) * 5]; }
 /* the start values of a computer rider: lateral position, road position (extra riders: spread over the original lanes and road, half a segment off) */
@@ -139,15 +171,16 @@ const char *RrRiderName(const char *rec)
     int s;
     if (rec == g_rec[RR_ASSKIND(0)] || rec == g_rec[RR_ASSKIND(1)]) return "Assassin";
     if (rec == g_rec[RR_WINGKIND(0)] || rec == g_rec[RR_WINGKIND(1)] || rec == g_rec[RR_WINGKIND(2)]) return "Wingman";
+    for (s = 1; s < 15 && s < rr_slots - 1; s++) if (rec == RrRecord(s)) return MemberName(s);   /* (an original slot: a member gets his gang's name, a leader keeps his own) */
     if (!RrExtended()) return 0;
-    for (s = 15; s < rr_slots - 1; s++) if (rec == g_rec[s]) return g_names[(s - 15) % (int)(sizeof g_names / sizeof g_names[0])];
+    for (s = 15; s < rr_slots - 1; s++) if (rec == g_rec[s]) { const char *m = MemberName(s); return m ? m : g_names[(s - 15) % (int)(sizeof g_names / sizeof g_names[0])]; }
     return 0;
 }
 
 /* race start (RaceSpawnRiders, before any rider is made): this race's count, the extra slots' blocks from their characters' */
 void RrSlotsBegin(void)
 {
-    int s; unsigned r;
+    int s;
     rr_opponents = Wanted();
     rr_slots = rr_opponents > 14 ? rr_opponents + 2 : 16;
     { char b[80]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
@@ -159,11 +192,10 @@ void RrSlotsBegin(void)
     RrAssassinSetup(rr_assChar); RrWingSetup();
     if (!RrExtended()) return;
     memset(g_riders, 0, sizeof g_riders); memset(g_rank, 0, sizeof g_rank);
-    r = GetTickCount() * 2654435761u;
     for (s = 15; s < rr_slots; s++) {
         int c = RrSlotChar(s);
         memcpy(g_kind[s], &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + c * 0x40, 0x40);
-        if (s < rr_slots - 1) { memcpy(g_rec[s], OrigRecord(c), 0x204); r = r * 1103515245u + 12345u; g_colour[s] = (unsigned char)(1 + (r >> 16) % 14); }
+        if (s < rr_slots - 1) memcpy(g_rec[s], OrigRecord(c), 0x204);   /* (its colours: its gang's, RrSlotColour) */
     }
 }
 

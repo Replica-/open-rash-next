@@ -51,15 +51,15 @@ unsigned __fastcall rr_RiderRankLookup(int rider)
     int *p;
     if (I32(rider, 0xc4) != 8) return 0xffffffff;
     if (RrCopRec(rider)) return 0xde;
-    if (RrWingRec(rider)) return *(unsigned char *)(I32(I32(g_playerRider, 0x2fc), 0x1e0) + 5);   /* (a wingman: the player's own colours - user 2026-12-20) */
+    if (RrWingRec(rider)) return (unsigned)RrPlayerColourRow();   /* (a wingman: the player's own colours - user 2026-12-20) */
     if (RrAssassinRec(rider)) return 15;   /* (an assassin: colour row 15 - all black in the HD rider pictures, row 0's colours in the original sprites: render\road_view.c) */
-    if (RrRankRiders()[0] == rider) return *(unsigned char *)(I32(I32(g_playerRider, 0x2fc), 0x1e0) + 5);
+    if (RrRankRiders()[0] == rider) return (unsigned)RrPlayerColourRow();   /* (the player: his character's row - was his bike's, rider_slots.c RrPlayerColourRow) */
     i = 1;
     if (1 < g_riderCount - 1) {
         p = RrRankRiders() + 1;
         do {
-            if (*p == rider) { unsigned c = (unsigned)RrSlotColour((int)i);   /* (the slot's colour row: the slot; extra riders a random one, rider_slots.c) */
-                return ((unsigned)(*(unsigned char *)(I32(I32(g_playerRider, 0x2fc), 0x1e0) + 5) == c) - 1) & c; }
+            if (*p == rider) { unsigned c = (unsigned)RrSlotColour((int)i);   /* (the slot's colour row: its gang's, rider_slots.c) */
+                return (((unsigned)RrPlayerColourRow() == c) - 1) & c; }   /* (the player's row: row 0 - never now, his character's gang does not race) */
             p++;
             i++;
         } while ((int)i < g_riderCount - 1);
@@ -75,15 +75,15 @@ unsigned __fastcall rr_RiderRankSweep(int rider)
     int *p;
     if (I32(rider, 0xc4) != 4) return 0xffffffff;
     if (RrCopBike(rider)) return 0xde;
-    if (RrWingBike(rider)) return *(unsigned char *)(I32(I32(g_playerRider, 0x2fc), 0x1e0) + 5);
+    if (RrWingBike(rider)) return (unsigned)RrPlayerColourRow();
     if (RrAssassinBike(rider)) return 15;
-    if (RrRiders()[0] == rider) return *(unsigned char *)(I32(I32(g_playerRider, 0x2fc), 0x1e0) + 5);
+    if (RrRiders()[0] == rider) return (unsigned)RrPlayerColourRow();
     i = 1;
     if (1 < g_riderCount - 1) {
         p = RrRiders() + 1;
         do {
             if (*p == rider) { unsigned c = (unsigned)RrSlotColour((int)i);
-                return ((unsigned)(*(unsigned char *)(I32(I32(g_playerRider, 0x2fc), 0x1e0) + 5) == c) - 1) & c; }
+                return (((unsigned)RrPlayerColourRow() == c) - 1) & c; }
             p++;
             i++;
         } while ((int)i < g_riderCount - 1);

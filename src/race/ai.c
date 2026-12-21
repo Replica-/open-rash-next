@@ -672,6 +672,68 @@ int * __fastcall rr_AiStateSlotAlloc(int obj)
     return NULL;
 }
 
+/* (user 2026-12-21: "as the skill level of the opponent gets higher they should ... retaliate more aggressively with weapons and try to kick the player into obstacles"):
+   a rider about to attack the player - after a block or a hit of his (race\rules.c rr_RulesRetaliating) swings his weapon if he has one, more surely the higher the level;
+   otherwise, from level 2 on, kicks when the player is in the outer quarter of the road on the far side from him (a kick shoves the player away: towards the verge, the
+   kerb, the parked cars and posts); own random sequence (the game's Random() calls are kept).  Test switch RR_AIKICKLOG=1: each choice logged */
+static unsigned g_akRs = 0x2c9e17d3u;
+static int AkRnd(int n) { g_akRs = g_akRs * 1103515245u + 12345u; return (int)((g_akRs >> 8) % (unsigned)n); }
+static int AiNewVerge(void) { static int o = -1; char e[4]; if (o < 0) o = GetEnvironmentVariableA("RR_OLDVERGEKICK", e, sizeof e) <= 0; return o; }   /* (RR_OLDVERGEKICK=1: as before 2026-12-21) */
+static int PlayerByVerge(int self)   /* the player's distance to the road's edge on the side away from rider self, under a quarter of the road */
+{   int p = g_playerRider, cur, lo, hi, px, d;
+    if (!p || !self || !(cur = I32(p, 0x140))) return 0;
+    lo = I32(cur, 0xe0) << 8; hi = I32(cur, 0xe4) << 8; px = I32(p, 0x28);
+    if (hi <= lo) return 0;
+    d = I32(self, 0x28) < px ? hi - px : px - lo;
+    return d < (hi - lo) / 4 && (d >= 0 || AiNewVerge()); }   /* (on the kerb or footpath already - past the edge - counts too: 2026-12-21, he rode there pinned and was never kicked) */
+static int SelfOnRoad(int self) { int cur = self ? I32(self, 0x140) : 0, x = self ? I32(self, 0x28) : 0; return cur && x >= I32(cur, 0xe0) << 8 && x <= I32(cur, 0xe4) << 8; }   /* (within his piece's edges) */
+static int SelfByVerge(int self)   /* rider self within a quarter of the road of its edge on the side away from the player - the player between him and the road: being squeezed off */
+{   int p = g_playerRider, cur, lo, hi, sx, d;
+    if (!p || !self || !(cur = I32(self, 0x140))) return 0;
+    lo = I32(cur, 0xe0) << 8; hi = I32(cur, 0xe4) << 8; sx = I32(self, 0x28);
+    if (hi <= lo) return 0;
+    d = I32(p, 0x28) < sx ? hi - sx : sx - lo;
+    return d < (hi - lo) / 4; }
+/* (user 2026-12-21: "if the ai is being pushed onto the side walk or about to, they are more likely to kick to give them some breathing room to go back onto the road. vise versa,
+   if the opponent is able to kick a rider onto the foot path or side of the road they are more likely do that but there is a less chance"): squeezed towards his own verge (the
+   player on the road side of him) a rider kicks for room - 35 + 12 a level (35 .. 83 %), before anything else, a retaliation's weapon too; the player by the verge on the far
+   side, he kicks him towards it at 10 + 8 a level (10 .. 42 %, was 15 + 15) - the weaker pull */
+static int AiChooseAgainstPlayer(int self, int calm)   /* calm: 1 = the weapon, 0 = the boot - returns the choice */
+{   int own = I32(self, 0x2fc), tgt = I32(I32(own, 0x1d8), 0x168), lv = (unsigned char)rec_playerRecord.g_playerLevel, rr_RulesRetaliating(int bike), c = calm, why = 0;
+    static int lg = -1, old = -1; if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_AIKICKLOG", e, sizeof e) > 0; old = GetEnvironmentVariableA("RR_OLDVERGEKICK", e, sizeof e) > 0; }   /* (RR_OLDVERGEKICK=1: as before 2026-12-21) */
+    if (tgt != g_playerRider || !g_playerRider || AiDriveRider(self)) return calm;
+    if (lv > 4) lv = 4;
+    if (!old && SelfByVerge(self) && AkRnd(100) < 50 + 11 * lv) { c = 0; why = 1; }   /* (the boot: room to get back onto the road - 50 .. 94 %, was 35 .. 83: user 2026-12-21 "make the
+                                                                     rider who is about to go onto the verge have a higher chance to kick their opponent to give them more room") */
+    else if (!old && lv >= 1 && PlayerByVerge(self) && SelfOnRoad(self) && AkRnd(100) < 10 + 5 * lv) { c = 0; why = 2; }   /* (10 .. 30 % at most, was 10 .. 42: user 2026-12-21 "reduce the
+                                                                     chance to kick the enemey onto the foot path abit please maybe cap it at 30%") */   /* (only from the road himself - user 2026-12-21) */   /* (the boot: the player into the roadside - before a retaliation's weapon, which
+                                                                     took 93 % of a level 5 rider's attacks first and left the kick ~3 %) */
+    else if (rr_RulesRetaliating(self) && I32(own, 0x1c8) != 0 && AkRnd(100) < 45 + 12 * lv) c = 1;   /* (his weapon, hitting back) */
+    else if (old && lv >= 1 && PlayerByVerge(self) && AkRnd(100) < 15 + 15 * lv) c = 0;        /* (as before: after the weapon) */
+    if (lg) { char m[160]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); int cur = I32(g_playerRider, 0x140);   /* (every choice, with where they were) */
+        wsprintfA(m, "aikick: rider %08x %s (rider lat %d, player lat %d, road %d..%d, self by verge %d, player by verge %d)", self, why == 1 ? "kicks for room off his verge" : why == 2 ? "kicks the player towards the verge" : c ? "swings his weapon" : "kicks",
+            I32(self, 0x28) >> 8, I32(g_playerRider, 0x28) >> 8, cur ? I32(cur, 0xe0) : 0, cur ? I32(cur, 0xe4) : 0, SelfByVerge(self), PlayerByVerge(self));
+        dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+    return c; }
+/* the duel test (RR_DUEL, rules.c DuelTick, every tick): the AI drive's player attacks the assassin ab as the keys would (player_control.c: the attack's class, a slot,
+   AiTargetUpdate) - when he is alongside within reach, not mid-swing, not staggered, 20 ticks after the last one, one tick in five: a weapon swing (a backhand if he is on
+   the left - the game's own side choice) or one time in five a kick; and the swing's blow resolved each tick it is out (the AI drive's own AiAttackTick may never run) */
+void rr_DuelPlayerAttack(int ab)
+{   static unsigned last; unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime); int p = g_playerRider, own, dz, dx;
+    int rr_ArsenalStaggered(int o);
+    if (!p || !ab || !(own = I32(p, 0x2fc))) return;
+    if ((char)RRF_RiderInLaneSlots(p)) { RRF_AiAttackResolve(p); return; }
+    dz = I32(ab, 0x1c) - I32(p, 0x1c); dx = (I32(ab, 0x28) - I32(p, 0x28)) >> 8;
+    if (dz < -260 || dz > 260 || dx < -0x48 || dx > 0x48 || t < last + 20 || rr_ArsenalStaggered(p) || AkRnd(5)) return;
+    last = t;
+    {   int pinned = AiNewVerge() && PlayerByVerge(ab), lv = (unsigned char)rec_playerRecord.g_playerLevel; if (lv > 4) lv = 4;   /* (pinned by his verge, the rival on the road side: the
+                                                                    defender's kick back towards the middle, as the riders' own - user 2026-12-21 "for the defender if they are on the edge of the road on
+                                                                    the far lane they should try kick their opponent to get back into the center") */
+        I32(own, 0x1d4) = (pinned ? AkRnd(100) < 50 + 11 * lv : AkRnd(5) == 0) ? 3 : I32(own, 0x1c8);
+        if (pinned) { static int lg = -1; char m[96]; void (__stdcall *dl)(const char *); if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_AIKICKLOG", e, sizeof e) > 0; }
+            dl = lg ? (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog") : 0;
+            if (dl) { wsprintfA(m, "aikick: the duel's player, pinned by his verge, %s", I32(own, 0x1d4) == 3 ? "kicks back for the middle" : "swings"); dl(m); } } }
+    { unsigned s = (unsigned)AiStateSlotAlloc(p); RRF_AiTargetUpdate(p, (int)s, 0); } }
 RR_REPLACE_FAST(AiAttackTick, rr_AiAttackTick, 4);
 void __fastcall rr_AiAttackTick(int self)
 {
@@ -682,7 +744,9 @@ void __fastcall rr_AiAttackTick(int self)
     if ((char)RRF_RiderInLaneSlots(self) == 0) {
         unsigned flag;
         int calm = (int)Random() % S8(edi, 0x1d0) != 0; if (AiDriveRider(self)) calm = 0;   /* (the AI drive: always the attack - the roll still made, the game's random sequence kept) */
+        { int rr_Duel(void); if (AiDriveRider(self) && rr_Duel()) calm = AkRnd(100) < 75; }   /* (the duel test, rules.c: the player mostly swings his weapon, now and then kicks) */
         { static int all = -1; if (all < 0) { char e[4]; all = GetEnvironmentVariableA("RR_AIATTACK", e, sizeof e) > 0 && e[0] == '1'; } if (all) calm = 0; }   /* (test switch RR_AIATTACK=1: every rider attacks whenever he may - block / parry checks, analysis\shop\guard_race.ps1) */
+        if (!RrCopRec(ebx) && !RrAssassinRec(ebx)) calm = AiChooseAgainstPlayer(self, calm);   /* (against the player: the weapon to hit back, the boot towards the verge) */
         if (calm || (RrCopRec(ebx)) || RrAssassinRec(ebx)) {   /* (an assassin: always the katana, never a kick - user 2026-12-20 "thats their weapon") */
             I32(I32(self, 0x2fc), 0x1d4) = I32(I32(self, 0x2fc), 0x1c8);
             flag = ((int)Random() % S8(edi, 0x1d1)) == 0;
@@ -769,6 +833,24 @@ void __fastcall rr_AiTargetUpdate(int a, int b, unsigned char kind)
 }
 
 int rr_ArsenalSteal(int a, int cls);   /* arsenal.c: may rider object a take weapon class cls (1 = it is taken) */
+int rr_DuelPair(int a, int b); void rr_DuelBlow(int a, int b, int out, int dmg);   /* rules.c: the duel test (RR_DUEL) */
+int rr_ArsenalStealRoll(int a, int orig);   /* arsenal.c: the steal's dice - orig = the game's 1-in-4 roll (every rider but the player in a Big Game) */
+/* A rider's celebration after a blow (anim slot 6, a quarter of the blows that land): up to level 3 at once, as the original; from level 4 only when the one he hit
+   - his target - actually comes off the bike within 8 s of the blow (user 2026-12-22: "after level 3 they should only celebrate until their rival target is actually
+   knocked off the bike not after they've landed a hit").  The blow is noted here (AiCelebLater) and rider.c rr_RiderApplyHit calls rr_AiCelebDown when someone comes off. */
+#define CELEB_N 16
+static struct { int atk, victim; unsigned from, until; } g_celeb[CELEB_N];
+static void AiCelebLater(int a, int b)
+{   unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime); int i, k = 0;
+    for (i = 0; i < CELEB_N; i++) if (g_celeb[i].atk == a || g_celeb[i].until < t || g_celeb[i].from > t) { k = i; break; } else if (g_celeb[i].until < g_celeb[k].until) k = i;
+    g_celeb[k].atk = a; g_celeb[k].victim = b; g_celeb[k].from = t; g_celeb[k].until = t + 240; }
+void rr_AiCelebDown(int r)   /* rider r comes off his bike: whoever hit him lately celebrates now, if still on his own bike */
+{   unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime); int i;
+    for (i = 0; i < CELEB_N; i++) if (g_celeb[i].victim == r && g_celeb[i].atk) {
+        int a = g_celeb[i].atk; g_celeb[i].atk = g_celeb[i].victim = 0;
+        if (g_celeb[i].from > t || g_celeb[i].until < t || a == r || *(int *)(a + 0x2f4) != 0) continue;
+        AnimSlotWithFallback(*(int *)(a + 0x2fc) + 0x70, 6); } }
+
 RR_REPLACE_FAST(AiAttackResolve, rr_AiAttackResolve, 4);
 void __fastcall rr_AiAttackResolve(int a)
 {
@@ -778,6 +860,7 @@ void __fastcall rr_AiAttackResolve(int a)
     int pbAnim = pa + 0x70, pb, bAnim, state, guard = 0;
     char bHit;
     { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(a)) return; }   /* (parried: his blows go nowhere for a moment - arsenal.c) */
+    { void rr_ArsenalResolveBegin(void); rr_ArsenalResolveBegin(); }   /* (no block cut carried over from another blow) */
     if (!(*(unsigned *)(*(int *)(*(int *)(pa + 0x7c) + 0x10) + 4) & 0x600000) && *(char *)(pbAnim + 0x11) != 2) return;
     obj = (int *)AiStateSlotAlloc(a);
     b = *(int *)(b + 0x168);
@@ -800,7 +883,8 @@ void __fastcall rr_AiAttackResolve(int a)
     if (*(char *)(pb + 0x80) == 9) return;
     if (!(char)RidersAlongside(a, pb, (unsigned char)RiderInLaneSlotsB(a), *(int *)(pa + 0x1d4))) return;
     if (*(unsigned *)(pb + 0x1cc) < (*(unsigned *)&rec_featureAccum1.g_raceTime) && *(signed char *)(bAnim + 0x11) <= 1 && *(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 0 &&
-        (state = *(int *)(pb + 0x1d4)) != 0 && state != 3 && (char)RiderInLaneSlots(b) && !RrAssassinBike(a) && !RrAssassinBike(b) && ((unsigned char)Random_x() & 3) == 3 &&   /* (an assassin's katana is never taken, nor does he take another weapon: user 2026-12-20) */
+        (state = *(int *)(pb + 0x1d4)) != 0 && state != 3 && (char)RiderInLaneSlots(b) && !RrAssassinBike(a) && !RrAssassinBike(b) && rr_ArsenalStealRoll(a, ((unsigned char)Random_x() & 3) == 3) &&   /* (an assassin's katana is never taken, nor does he take another weapon: user 2026-12-20;
+                                                                         the player's chance: the Pickpocket's Glove's - arsenal.c, the game's roll still made) */
         rr_ArsenalSteal(a, *(int *)(pb + 0x1c8))) {   /* (the player in a Big Game: not a weapon he owns, not a third one - arsenal.c) */
         *(int *)(*(int *)(a + 0x2fc) + 0x1c8) = *(int *)(pb + 0x1c8);
         *(int *)(*(int *)(a + 0x2fc) + 0x1d4) = *(int *)(pb + 0x1c8);
@@ -816,20 +900,29 @@ void __fastcall rr_AiAttackResolve(int a)
     { int rr_PlayerGhostRiders(void); if (b == g_playerRider && rr_PlayerGhostRiders()) return; }   /* (the AI drive: the player is never hit) */
     if (b == g_playerRider && (*(unsigned *)(*(int *)(b + 0x2fc) + 0x1d0) < (*(unsigned *)&rec_featureAccum1.g_raceTime) || *(int *)(pa + 0x1d4) == 3)) {
         int rr_ArsenalDefend(int a, int b);   /* (the player's block key: a blow blocked - cut - or parried - nothing lands: arsenal.c) */
-        if ((guard = rr_ArsenalDefend(a, b)) == 2) return;
+        if ((guard = rr_ArsenalDefend(a, b)) == 2) { int rr_ArsenalLastByAtk(void); rr_DuelBlow(a, b, rr_ArsenalLastByAtk() ? 3 : 2, 0); return; }
+    } else if (a == g_playerRider && b && (*(unsigned *)(*(int *)(b + 0x2fc) + 0x1d0) < (*(unsigned *)&rec_featureAccum1.g_raceTime) || *(int *)(pa + 0x1d4) == 3)) {
+        int rr_ArsenalAiDefend(int a, int b, int kick);   /* (the player's blow or kick on a rider: he may block it, more often the higher the level: arsenal.c) */
+        guard = rr_ArsenalAiDefend(a, b, *(int *)(pa + 0x1d4) == 3);
     }
+    if (guard == 1) rr_DuelBlow(a, b, 1, 0);   /* (the duel test's count, rules.c) */
     bHit = (char)RiderInLaneSlotsB(a);
     if (*(unsigned *)(*(int *)(b + 0x2fc) + 0x1d0) < (*(unsigned *)&rec_featureAccum1.g_raceTime)) {
         int r;
         { void rr_ArsenalHit(int a, int b); rr_ArsenalHit(a, b); }   /* (a hit that lands: the bounty, backhand boost, charms - arsenal.c) */
         { void rr_ArsenalBlood(int a, int b); rr_ArsenalBlood(a, b); }   /* (and blood out of b's far side, carried back by the wind: the shim - drawing only) */
-        RiderHitBonus(a, b);
-        { int rr_ArsenalLethal(int a, int b); if (b == g_playerRider && *(int *)(pa + 0x1d4) == 1 && rr_ArsenalLethal(a, b)) RiderCollide(b, 0x2000000, 1, 2); }   /* (an assassin's katana without arm guards: thrown off, as by a crash - arsenal.c) */
+        {   extern int rr_duelDmg; int dl = rr_DuelPair(a, b);   /* (the duel test: both invulnerable - rider.c spares the meter, the loss counted) */
+            rr_duelDmg = 0;
+            RiderHitBonus(a, b);
+            if (dl) rr_DuelBlow(a, b, guard ? 1 : 0, rr_duelDmg); }
+        { int rr_ArsenalLethal(int a, int b); if (b == g_playerRider && *(int *)(pa + 0x1d4) == 1 && rr_ArsenalLethal(a, b)) { if (rr_DuelPair(a, b)) rr_DuelBlow(a, b, 4, 0); else RiderCollide(b, 0x2000000, 1, 2); } }   /* (an assassin's
+                                                                    katana without arm guards: thrown off, as by a crash - arsenal.c; not in the duel test) */
         RiderVectorAccumulate(b, a, 2);
         RiderVectorAccumulate(a, b, 4);
         r = Random_x() % (6 - (*(unsigned char *)&rec_playerRecord.g_playerLevel));
         if (r == 0) AnimSlotWithFallback(pbAnim, *(signed char *)(pa + 0x80));
-        else if (a != g_playerRider && ((unsigned char)Random_x() & 3) == 2) AnimSlotWithFallback(pbAnim, 6);
+        else if (a != g_playerRider && ((unsigned char)Random_x() & 3) == 2) {   /* (his celebration, slot 6: at level 4-5 only once b is off his bike - AiCelebLater) */
+            if ((*(unsigned char *)&rec_playerRecord.g_playerLevel) <= 3) AnimSlotWithFallback(pbAnim, 6); else AiCelebLater(a, b); }
         *(unsigned *)(*(int *)(b + 0x2fc) + 0x1d0) = (*(unsigned *)&rec_featureAccum1.g_raceTime) + (5 - (*(unsigned char *)&rec_playerRecord.g_playerLevel)) * 6;
         if ((char)RiderInLaneSlotsAB(a)) { *(int *)(b + 0xec) -= 300; *(int *)(a + 0xec) += 300; }
         { int rr_ArsenalBlockShove(int v), sv = (bHit == 0 ? 0xffffe890 : 0) + 3000; *(int *)(b + 0x288) += guard ? rr_ArsenalBlockShove(sv) : sv; }   /* (blocked: the shove cut too) */
@@ -943,6 +1036,13 @@ void __fastcall rr_AiCatchUpSteer(int p)
             }
             I32(st, 0x198) = I32(other, 0x1c) + 0x3c0;
             I32(st, 0x194) = I32(other, 0x28) - fall;
+            {   int cur = I32(p, 0x140), g = I32(I32(st, 0x168), 0x140);   /* (user 2026-12-21 "they shouldnt follow onto the footpath after them. Their opponent will either crash or try
+                                                                    their best to get back on the road"): the player off the road (past his piece's edge) - the chaser keeps to the road, 60 in from its
+                                                                    edge; RR_OLDVERGEKICK=1 after him, as before */
+                if (AiNewVerge() && I32(st, 0x168) == g_playerRider && cur && g) { int px = I32(g_playerRider, 0x28), lo = I32(cur, 0xe0), hi = I32(cur, 0xe4);
+                    if (hi - lo > 240 && (px > I32(g, 0xe4) << 8 || px < I32(g, 0xe0) << 8)) {
+                        if (I32(st, 0x194) > (hi - 60) << 8) I32(st, 0x194) = (hi - 60) << 8;
+                        if (I32(st, 0x194) < (lo + 60) << 8) I32(st, 0x194) = (lo + 60) << 8; } } }
         } else {
             AiSteerBackToLane(p);
         }

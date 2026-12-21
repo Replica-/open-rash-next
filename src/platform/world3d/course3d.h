@@ -4614,12 +4614,17 @@ static void C3_LongSpan(C3Course *c, int h, int j, double gx2, double gh2, doubl
         C3_WireSpanP(c, h, pa, ga, ha, ta, oa, p, x, g, top, off);
         pa = p; ga = x; ha = g; ta = top; oa = off; }
     C3_WireSpanP(c, h, pa, ga, ha, ta, oa, k + 0.5, gx, gh, top, off); }
+static int g_c3PoleCross;   /* (C3_PoleWires: stop at a cross street) */
 static void C3_PoleWires(C3Course *c, int k, int h, double gx, double gh, int t, int ax, int ay, int mirror, float unit, RxAssets *ra)
 {   int j, i, mv2; double top, off[4];
     {   static int off0 = -1; if (off0 < 0) off0 = getenv("RR_NOWIRES") != NULL; if (off0) return; }
     C3_PoleTop(ra, t, ax, ay, mirror, unit, &top, off);
+    {   static int oldx = -1; if (oldx < 0) oldx = getenv("RR_OLDPOLECROSS") != NULL;   /* (no span over a cross street - user 2026-12-22 "on the city the power poles should not cross
+                                                                                         intersections": the wires hung across it and a long span's own poles stood in it - the search
+                                                                                         back stops at one, a pole on one is strung to nothing; RR_OLDPOLECROSS=1 as before) */
+        if (!oldx && C3_IsCross(c, k, h)) return; g_c3PoleCross = !oldx; }
     for (j = k - 1; j >= 0 && j >= k - C3_WIREBACK; j--) {
-        const RoadPiece *pj = &c->piece[j]; const RoadSection *sj; int a1, a2, tq; if (h && pj->layout != 2) return; sj = h ? &pj->halfB : &pj->halfA;
+        const RoadPiece *pj = &c->piece[j]; const RoadSection *sj; int a1, a2, tq; if (h && pj->layout != 2) return; if (g_c3PoleCross && C3_IsCross(c, j, h)) { if (getenv("RR_WIRELOG")) LOG("world3d: wire from pole %d%c stopped at cross street %d", k, h ? 'B' : 'A', j); return; } sj = h ? &pj->halfB : &pj->halfA;
         for (i = 0; i < sj->spriteN && i < 2; i++) { double gx2, gh2, top2, off2[4];   /* (a section sprite) */
             tq = RX_NarrTex(ra, j, h, sj->sprite[i].code, 4, 1, &a1, &a2); if (!C3_IsPole(ra, tq)) continue;
             gx2 = C3_SpriteX(sj, sj->sprite[i].x); mv2 = C3_PoleOffBeach(c, ra, j, h, sj, 0, tq, &gx2);   /* (where it stands: off a beach as C3_Sprites puts it) */

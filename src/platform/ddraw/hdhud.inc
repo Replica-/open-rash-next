@@ -31,7 +31,9 @@ static RECT g_hhDst0; static float g_hhNd[2][4], g_hhNdShow[2][4], g_hhNdSc; sta
 static struct { int on, l, t, r, b, gang, rep; } g_hhRiv;
 static struct { int on, pad, top, h, x0, y0, w2, h2; } g_hhStrip;   /* the wide frame's HUD strip shrink (rrddraw.c RR_HudEnd): frame pixels of the HUD as drawn -> as shown */
 __declspec(dllexport) void __stdcall RR_HudRival(int l, int t, int r, int b, int gang, int rep)
-{ g_hhRiv.l=l; g_hhRiv.t=t; g_hhRiv.r=r; g_hhRiv.b=b; g_hhRiv.gang=gang; g_hhRiv.rep=rep; g_hhRiv.on=gang>=1 && gang<=8;
+{ const char *e=getenv("RR_HUDREPTEST");   /* (test switch RR_HUDREPTEST=<rep>: every named rider in gang 1 with that standing - pictures of the label outside a Big Game) */
+  if(e){ if(gang<1||gang>8) gang=1; rep=atoi(e); }
+  g_hhRiv.l=l; g_hhRiv.t=t; g_hhRiv.r=r; g_hhRiv.b=b; g_hhRiv.gang=gang; g_hhRiv.rep=rep; g_hhRiv.on=gang>=1 && gang<=8;
 }
 static void HhLight(float *mul, float *night);   /* weather.inc: the light on the dash */
 /* the HUD's lettering, drawn here instead of the game's 640 x 480 GDI text (user, 2026-12-20: "replace the fonts on the hud ... to make them nicer"): src\ui\hud.c hands each
@@ -76,10 +78,13 @@ static void HhRivalDraw(void)   /* GpuDrawExtras (frame pixels) */
     if((t=HudPic(k,&gw,&gh))!=NULL && gw>0 && gh>0){ f=sz/(float)(gw>gh?gw:gh); r.w=gw*f; r.h=gh*f; r.x=x; r.y=y-r.h/2;
         { float m=mul[0]+(1-mul[0])*night; SDL_SetTextureColorMod(t,(Uint8)(255*m),(Uint8)(255*(mul[1]+(1-mul[1])*night)),(Uint8)(255*(mul[2]+(1-mul[2])*night))); }
         SDL_SetTextureAlphaMod(t,255); SDL_RenderTexture(g_ren,t,NULL,&r); x+=r.w+hgt*0.35f; }
-    if(g_hhRiv.rep!=0x7fff){   /* Hostile at -25 or worse (his gang hunts the player - race\rules.c), Friendly at +25 or better; green / red, the number with it */
-        int rp=g_hhRiv.rep; const char *w=rp<=-25?"HOSTILE":rp>=25?"FRIENDLY":"NEUTRAL"; char b[48]; float wd;
-        SDL_Color c=g_hhNameEnd.on?g_hhNameEnd.c0:(SDL_Color){235,235,240,255}; int fp=g_hhNameEnd.on?(int)g_hhNameEnd.h:(int)(hgt*1.55f);   /* (the name's own font and colour: the name carries the standing's colour - user 2026-12-21) */
-        _snprintf(b,sizeof b,"%s %+d",w,rp); b[sizeof b-1]=0;
+    if(g_hhRiv.rep!=0x7fff){   /* the standing with his gang (-10 .. +10, race\rules.c): just the number, coloured - green good, red bad, stronger further from 0, grey at 0 (user
+                                  2026-12-21: "instead of doing neutral, enemy, friend ... +1 or -5 / Colour code it"; the colours as ui\menu_widgets.c RepCol), in the name's own font and size */
+        int rp=g_hhRiv.rep, kk=rp<0?-rp:rp; char b[48]; float wd; SDL_Color c; int fp=g_hhNameEnd.on?(int)g_hhNameEnd.h:(int)(hgt*1.55f);
+        if(kk>10) kk=10;
+        if(!rp){ c.r=200; c.g=200; c.b=205; } else if(rp>0){ c.r=(Uint8)(190-10*kk); c.g=(Uint8)(215+3*kk); c.b=(Uint8)(170-9*kk); } else { c.r=(Uint8)(245+kk); c.g=(Uint8)(175-11*kk); c.b=(Uint8)(160-10*kk); }
+        c.a=255; { float m0=mul[0]+(1-mul[0])*night, m1=mul[1]+(1-mul[1])*night, m2=mul[2]+(1-mul[2])*night; c.r=(Uint8)(c.r*m0); c.g=(Uint8)(c.g*m1); c.b=(Uint8)(c.b*m2); }   /* (lit like the rest of the dash's lettering) */
+        if(rp) _snprintf(b,sizeof b,"%+d",rp); else _snprintf(b,sizeof b,"0"); b[sizeof b-1]=0;
         HudTextTex(b,fp,RR_FONT_BAHN_SEMI,&gw,&gh);
         wd=HudText(x,y-gh*0.5f,b,fp,RR_FONT_BAHN_SEMI,c,0); (void)wd; } }
 static void HhSceneBegin(void){ g_hhSeen=0; g_hhNdOk[0]=g_hhNdOk[1]=0; g_hhRiv.on=0; g_hhTxN=0; g_hhStrip.on=0; }   /* RR_GpuSceneBegin: a new frame */

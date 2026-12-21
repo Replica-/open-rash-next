@@ -343,6 +343,7 @@ unsigned __stdcall rr_HudDraw(void)
                 static void (__stdcall *hr)(int, int, int, int, int, int); static int lk;
                 if (!lk) { HMODULE m = GetModuleHandleA("rrddraw.dll"); lk = 1; hr = m ? (void (__stdcall *)(int, int, int, int, int, int))GetProcAddress(m, "RR_HudRival") : 0; }
                 if (hr && g_nearestObj) { int rr_HudRivalGang(int bike, int *rep); int rep, g = rr_HudRivalGang(I32(g_nearestObj, 0x1c4), &rep);
+                    { char e[4]; if (!g && GetEnvironmentVariableA("RR_HUDREPTEST", e, sizeof e) > 0) g = 1; }   /* (test switch RR_HUDREPTEST: the label on any name - the shim sets the standing) */
                     if (g) { RECT nr = *LR(0x20); SIZE sz; UINT f = (UINT)LI(0x1c); int l, len = (int)strlen(&g_hudRiderName);
                         OffsetRect(&nr, ORGX, ORGY); sz.cx = sz.cy = 0; GetTextExtentPoint32A(dc, &g_hudRiderName, len, &sz);
                         l = (f & DT_CENTER) ? (nr.left + nr.right - sz.cx) / 2 : (f & DT_RIGHT) ? nr.right - sz.cx : nr.left;

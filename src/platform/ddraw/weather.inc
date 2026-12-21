@@ -608,7 +608,9 @@ static SDL_Texture *g_ppTex; static char g_ppKey[96]; static SDL_FRect g_ppRect;
    paused race (user, 2026-12-14: "remove all the in-game bike gameplay options please and put the system / video / keys options instead" - the time of day /
    weather / fog / weapon rows are gone; their video.ini values still apply): SYSTEM = Sound Mix, VIDEO = Video Options, KEYS = Configure Input
    (race_session.c rr_PromptKey opens them: RR_PauseKey / RR_PauseMouse answer 4 + row) */
-enum { WX_NROW = 3, WX_PW = 900, WX_BY = 66 + WX_NROW * 58 + 12, WX_BH = 56, WX_B0 = 50, WX_B1 = 470, WX_BW = 380, WX_PH = WX_BY + WX_BH + 64 };   /* (screen rows, then the buttons) */
+enum { WX_NROW = 3, WX_PW = 900, WX_BY = 66 + WX_NROW * 58 + 12, WX_BH = 56, WX_B0 = 50, WX_B1 = 470, WX_BW = 380, WX_KY = WX_BY + WX_BH + 22, WX_KH = 42 + 8 * 30 + 8,
+       WX_PH = WX_KY + WX_KH + 64 };   /* (screen rows, then the buttons, then the controls preview - inputcfg.inc IcControlsPreview) */
+static int IcControlsPreview(HDC dc, int x, int y, int w, HFONT fTitle, HFONT fRow);   /* (inputcfg.inc) */
 static void WxText(HDC dc, int x, int y, const char *t, COLORREF c, UINT al) { SetTextColor(dc, c); SetTextAlign(dc, al); TextOutA(dc, x, y, t, (int)strlen(t)); SetTextAlign(dc, TA_LEFT | TA_TOP); }
 static void WxPanelMake(void)
 {   enum { W = WX_PW, H = WX_PH }; BITMAPINFO bi; void *bits = NULL; HDC dc; HBITMAP bm; HGDIOBJ ob, of; HFONT ft, fr, fh; int i, r; DWORD *px;
@@ -633,6 +635,9 @@ static void WxPanelMake(void)
         int x = r ? WX_B1 : WX_B0, on = g_wxSel == WX_NROW && g_wxBtn == r, hot = g_wxHot == 40 + r; COLORREF c = on ? RGB(255, 235, 80) : RGB(225, 225, 240);
         IcBox(dc, x, WX_BY, WX_BW, WX_BH, on ? (r ? RGB(120, 30, 20) : RGB(30, 90, 40)) : hot ? RGB(60, 60, 95) : RGB(36, 36, 62), on ? c : RGB(110, 110, 150), 16);
         SelectObject(dc, fr); WxText(dc, x + WX_BW / 2, WX_BY + 9, r ? "EXIT RACE" : "CLOSE", c, TA_CENTER | TA_TOP); }
+    {   HFONT fk = CreateFontA(24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, RrFont(RR_FONT_ARIAL));   /* the controls preview (user 2026-12-22) */
+        IcBox(dc, 16, WX_KY - 8, W - 32, WX_KH, RGB(24, 24, 46), RGB(70, 70, 105), 16);
+        IcControlsPreview(dc, 24, WX_KY, W - 48, ft, fk); DeleteObject(fk); }
     SelectObject(dc, fh); WxText(dc, W / 2, H - 38, "Up / Down choose  -  Enter or a click opens it  -  Esc exits the race", RGB(150, 150, 175), TA_CENTER | TA_TOP);
     SelectObject(dc, of); DeleteObject(ft); DeleteObject(fr); DeleteObject(fh); GdiFlush();
     for (i = 0; i < W * H; i++) px[i] = (px[i] & 0xFFFFFFu) == 0xFF00FFu ? 0 : (px[i] & 0xFFFFFFu) | 0xF0000000u;

@@ -26,6 +26,7 @@ int RrRankAt(int i);
 char *RrKindParams(int kind);
 char *RrRecord(int slot);
 int RrSlotColour(int slot);
+int RrPlayerColourRow(void);           /* the player's colour row: his character's (1..8) - its gang never races, so the row is his and his wingmen's alone */
 int rr_GangOf(int slot);               /* the gang of a slot: its leader's character 1..8 (0 = police, assassins) - the gang's colour row is the leader's slot number */
 const char *rr_GangName(int leader);   /* a gang's name (leader 1..8) */
 int RrSlotBike(int kind, int level);

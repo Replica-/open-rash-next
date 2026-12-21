@@ -174,7 +174,7 @@ static void IcDrawPad(HDC dc,int ox,int oy,int sel,DWORD now)
 #define IC_C0 128   /* the 1st binding's column (from IC_LX); the 2nd IC_CW further */
 #define IC_CW 76
 static const char *IcBindName(int tab,int row,int col,char *b)   /* a binding, short (the list's columns) */
-{   static const char *const sh[PI_N]={ "A","B","X","Y","LB","RB","LT","RT","D-pad Up","D-pad Down","D-pad Left","D-pad Right","LS Up","LS Down","LS Left","LS Right","RS Up","RS Down","RS Left","RS Right","LS click","RS click","Start","Back" };
+{   static const char *const sh[PI_N]={ "A","B","X","Y","LB","RB","LT","RT","D-pad Up","D-pad Down","D-pad Left","D-pad Right","LS Up","LS Down","LS Left","LS Right","RS Up","RS Down","RS Left","RS Right","LS click","RS click","Start","Back","L4","R4" };
     if(tab==1){ int p=col?g_padAct2[row]:g_padAct[row]; strcpy(b,p>=0?sh[p]:"-"); return b; }
     {   int vk=col?g_icAltVk[row]:IcActVk(row); if(!vk){ strcpy(b,"-"); return b; } IcVkName(vk,b);
         if(!strcmp(b,"Left Arrow")) strcpy(b,"Left"); else if(!strcmp(b,"Right Arrow")) strcpy(b,"Right"); else if(!strcmp(b,"Up Arrow")) strcpy(b,"Up"); else if(!strcmp(b,"Down Arrow")) strcpy(b,"Down"); return b; } }
@@ -289,8 +289,24 @@ __declspec(dllexport) int __stdcall RR_ItemKey(int k){ if(!g_ctlIniRead) CtlLoad
 static void IcHudLabel(int r, char *b, int n)
 {   static DWORD lastT; static int pad; DWORD now=GetTickCount(); char k[40];
     if(now-lastT>1000){ int on[PI_N]; lastT=now; pad=CtlPadRead(on); }
-    if(pad && r>=0 && r<IC_ROWS && (g_padAct[r]>=0 || g_padAct2[r]>=0)){ int p=g_padAct[r]>=0?g_padAct[r]:g_padAct2[r]; static const char *const sh[PI_N]={ "A","B","X","Y","LB","RB","LT","RT","D-UP","D-DOWN","D-LEFT","D-RIGHT","LS-UP","LS-DOWN","LS-LEFT","LS-RIGHT","RS-UP","RS-DOWN","RS-LEFT","RS-RIGHT","LS","RS","START","BACK" }; lstrcpynA(b,sh[p],n); return; }
+    if(pad && r>=0 && r<IC_ROWS && (g_padAct[r]>=0 || g_padAct2[r]>=0)){ int p=g_padAct[r]>=0?g_padAct[r]:g_padAct2[r]; static const char *const sh[PI_N]={ "A","B","X","Y","LB","RB","LT","RT","D-UP","D-DOWN","D-LEFT","D-RIGHT","LS-UP","LS-DOWN","LS-LEFT","LS-RIGHT","RS-UP","RS-DOWN","RS-LEFT","RS-RIGHT","LS","RS","START","BACK","L4","R4" }; lstrcpynA(b,sh[p],n); return; }
     IcVkName(IcActVk(r),k); CharUpperA(k); lstrcpynA(b,k,n); }
+
+/* the pause panel's controls preview (weather.inc WxPanelMake; user 2026-12-22 "When pushing escape show a preview of the controller settings"): every action of Configure Input,
+   two columns of 8 - its name, the key set for it, the pad input (the first set, else the second) - drawn with GDI at (x, y), w wide; returns the height used */
+static int IcControlsPreview(HDC dc, int x, int y, int w, HFONT fTitle, HFONT fRow)
+{   static const char *const sh[PI_N]={ "A","B","X","Y","LB","RB","LT","RT","D-UP","D-DOWN","D-LEFT","D-RIGHT","LS-UP","LS-DOWN","LS-LEFT","LS-RIGHT","RS-UP","RS-DOWN","RS-LEFT","RS-RIGHT","LS","RS","START","BACK","L4","R4" };
+    int r, cw = w / 2, RH = 30; HGDIOBJ of = SelectObject(dc, fTitle);
+    SetTextColor(dc, RGB(255,96,40)); SetTextAlign(dc, TA_LEFT|TA_TOP); TextOutA(dc, x + 12, y, "CONTROLS", 8);
+    SelectObject(dc, fRow);
+    for(r=0;r<2;r++){ int cx = x + r*cw; SetTextColor(dc, RGB(130,130,160)); SetTextAlign(dc, TA_RIGHT|TA_TOP); TextOutA(dc, cx + cw - 132, y + 10, "KEY", 3); TextOutA(dc, cx + cw - 16, y + 10, "PAD", 3); }
+    for(r=0;r<IC_ROWS;r++){ int cx = x + (r/8)*cw, ry = y + 42 + (r%8)*RH, p = g_padAct[r]>=0 ? g_padAct[r] : g_padAct2[r]; char k[40]; const char *ps = p>=0 && p<PI_N ? sh[p] : "-";
+        if(IcActVk(r)) { IcVkName(IcActVk(r), k); CharUpperA(k); } else lstrcpyA(k, "-");
+        SetTextAlign(dc, TA_LEFT|TA_TOP); SetTextColor(dc, RGB(215,215,230)); TextOutA(dc, cx + 16, ry, g_icLabel[r], lstrlenA(g_icLabel[r]));
+        SetTextAlign(dc, TA_RIGHT|TA_TOP); SetTextColor(dc, RGB(255,255,255)); TextOutA(dc, cx + cw - 132, ry, k, lstrlenA(k));
+        SetTextColor(dc, RGB(150,200,255)); TextOutA(dc, cx + cw - 16, ry, ps, lstrlenA(ps)); }
+    SetTextAlign(dc, TA_LEFT|TA_TOP); SelectObject(dc, of);
+    return 42 + 8*RH; }
 
 /* test hook: RR_TEST_INPUTCFG=1 opens the screen once, 4 s after the start of the time clock, with a built-in table when the game did not give us one */
 static void IcTestHook(void)

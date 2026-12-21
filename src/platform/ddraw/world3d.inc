@@ -1643,7 +1643,8 @@ static void W3SceneBegin(void) { g_w3ns = 0; }
    in (RrGpuQuad.depth; the segment's near edge, so a sprite never sinks into the road under it), in the game's order, depth-tested against the world:
    whatever stands in front of them in 3D (a building on a curve) hides them ---- */
 typedef struct W3Spr { float x[4], y[4], u[4], v[4]; SDL_Texture *t; unsigned rgba; float depth, objDepth; double dObj;
-                       int kind; float yaw, lat; unsigned id; const GpuTex *tx; char name[8]; unsigned oflags; float xdrop; } W3Spr;   /* kind .. oflags: RrGpuQuad.objKind .. objFlags */
+                       int kind; float yaw, lat; unsigned id; const GpuTex *tx; char name[8]; unsigned oflags; float xdrop; SDL_Texture *mk; } W3Spr;   /* kind .. oflags: RrGpuQuad.objKind .. objFlags;
+                                                                    mk: a masked overlay's mask (hdrider.inc HrOccluder: drawn only where its alpha is set - vertex alpha 226, render3d.h) */
 static W3Spr *g_w3s; static int g_w3scap;
 static int g_w3NoShadow;   /* test switch RR_W3NOSHADOW=1: the game's own rider shadows (W3Sprites) */
 static int W3IsGameShadow(const W3Spr *s)   /* a polygon of the game's own shadow under a bike: queued by its shadow pass (RrGpuQuad.objFlags RRQ_SHADOW, rider_sprites.c) -
@@ -1690,7 +1691,7 @@ static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx)
     if (g_w3ns == g_w3scap) { int nc = g_w3scap ? g_w3scap * 2 : 1024; W3Spr *n = (W3Spr *)realloc(g_w3s, sizeof(W3Spr) * nc); if (!n) return 0; g_w3s = n; g_w3scap = nc; }
     s = &g_w3s[g_w3ns++];
     for (k = 0; k < 4; k++) { s->x[k] = q->x[k]; s->y[k] = q->y[k]; s->u[k] = tx ? q->u[k] / tx->w : 0; s->v[k] = tx ? q->v[k] / tx->h : 0; }
-    s->t = tx ? tx->lv[0] : NULL; s->depth = q->depth; s->objDepth = q->objDepth; s->rgba = 0xffffffffu;
+    s->t = tx ? tx->lv[0] : NULL; s->depth = q->depth; s->objDepth = q->objDepth; s->rgba = 0xffffffffu; s->mk = NULL;
     s->kind = q->objDepth >= 0 ? q->objKind : RRO_NONE; s->yaw = q->objYaw; s->lat = q->objLat; s->id = q->objId; s->tx = tx; memcpy(s->name, q->name, sizeof s->name); s->oflags = q->objFlags; s->xdrop = g_hrXDrop; g_hrXDrop = 0;
     if (s->kind == RRO_PLAYER) WpSeePlayer(tx);   /* (weapons.inc: test log) */    if (!tx) { PALETTEENTRY c; memset(&c, 0, sizeof c); if (g_primary && g_primary->pal) c = g_primary->pal->e[q->colour & 255];
         s->rgba = 0xff000000u | ((unsigned)c.peBlue << 16) | ((unsigned)c.peGreen << 8) | c.peRed; }
@@ -2741,7 +2742,7 @@ static void W3Place(int w, int h, const float *m, double vp)
         for (j = 0; j < g_w3ns; j++) if (g_w3s[j].objDepth == g_w3s[i].objDepth && D[j] < dm) dm = D[j];
         g_w3s[i].dObj = dm; } }
 static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, const float *m, double vp, const R3Frame *wf)
-{   static R3Vert *v; static R3Batch *b; static int cap; float *P = g_w3P; double *D = g_w3D; R3Frame f; int i, k, nb = 0, nv = 0, last = -2;
+{   static R3Vert *v; static R3Batch *b; static int *bm, bmCap; static int cap; float *P = g_w3P; double *D = g_w3D; R3Frame f; int i, k, nb = 0, nv = 0, last = -2, lastMk = -1;
     const double zn = W3_ZN, zf = W3Far();
     if (!g_w3ns || g_w3Pcap < g_w3ns) return;
     if (getenv("RR_W3LOGS")) { static int n; if ((++n % 500) == 0) { int j, c = 0;   /* test switch: the objects' depths */
@@ -2761,6 +2762,8 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
                 s->tx ? s->tx->w : 0, s->tx ? s->tx->h : 0, s->rgba, s->x[0], s->y[0], s->x[1], s->y[1], s->x[2], s->y[2], s->x[3], s->y[3]); } } }
     if (cap < g_w3ns) { cap = g_w3ns * 2; v = (R3Vert *)realloc(v, sizeof(R3Vert) * (12 * cap + W3_HALOV + 6 * W3_SHXTRA)); b = (R3Batch *)realloc(b, sizeof(R3Batch) * (2 * cap + 4 + W3_SHXTRA));   /* (W3_SHXTRA: the player's shadow bridges) */
         if (!v || !b) { cap = 0; return; } }
+    if (bmCap < 2 * cap + 4 + W3_SHXTRA) { bmCap = 2 * cap + 4 + W3_SHXTRA; free(bm); bm = (int *)malloc(sizeof(int) * bmCap); if (!bm) bmCap = 0; }   /* (per batch: a masked overlay's mask, -1 none) */
+    if (bm) memset(bm, 0xff, sizeof(int) * bmCap);
     if (!g_w3NoShadow) {   /* the riders' shadows (batch alpha 4, first: the bikes are drawn over them) - each of a bike's polygons laid on the road away
                               from the sun (weather.inc WxSunShadow: its bearing, length per unit of height, darkness): every point of the picture moved
                               along the ground by its height over the bike's foot x the length */
@@ -2822,7 +2825,9 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
         z = R3_Depth(d, zn, zf);   /* the depth buffer's value at distance d (reversed depth, render3d.h R3_Persp) */
         if (s->t) tex = R3_External(&g_w3r, (ID3D11Texture2D *)SDL_GetPointerProperty(SDL_GetTextureProperties(s->t), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, NULL));
         if (s->t && tex < 0) continue;
-        if (tex != last || !nb) { b[nb].first = nv; b[nb].count = 0; b[nb].tex = tex; b[nb].alpha = 0; nb++; last = tex; }
+        {   int mk = s->mk ? R3_External(&g_w3r, (ID3D11Texture2D *)SDL_GetPointerProperty(SDL_GetTextureProperties(s->mk), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, NULL)) : -1;
+            if (s->mk && mk < 0) continue;   /* (a masked overlay without its mask: not drawn - it would cover the weapon everywhere) */
+            if (tex != last || mk != lastMk || !nb) { b[nb].first = nv; b[nb].count = 0; b[nb].tex = tex; b[nb].alpha = 0; if (bm && nb < bmCap) bm[nb] = mk; nb++; last = tex; lastMk = mk; } }
         for (k = 0; k < 6; k++) { R3Vert *o = &v[nv++]; int c = o6[k];
             o->x = (float)(px[c] / w * 2.0 - 1.0); o->y = (float)(1.0 - py[c] / h * 2.0); o->z = (float)z;
             o->u = s->u[c]; o->v = s->v[c]; o->rgba = s->rgba;
@@ -2896,7 +2901,7 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
     memcpy(f.eye, wf->eye, sizeof f.eye); memcpy(f.right, wf->right, sizeof f.right);
     f.nLights = wf->nLights; memcpy(f.light, wf->light, sizeof f.light); memcpy(f.lightCol, wf->lightCol, sizeof f.lightCol); memcpy(f.spot, wf->spot, sizeof f.spot); f.nSpots = wf->nSpots;
     f.target = target; f.w = tw; f.h = th; f.keepDepth = 1;
-    f.dyn = v; f.nDyn = nv; f.dynBatches = b; f.nDynBatches = nb;
+    f.dyn = v; f.nDyn = nv; f.dynBatches = b; f.nDynBatches = nb; f.dynMasks = bm;
     R3_Render(&g_w3r, &f);
     R3_ExternalClear(&g_w3r); }
 
@@ -3427,8 +3432,9 @@ static W3React g_rcReact[4]; static LONG g_rcN;
 static double W3Ms(void) { static LARGE_INTEGER f; LARGE_INTEGER c; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return c.QuadPart * 1000.0 / f.QuadPart; }
 __declspec(dllexport) void __stdcall RR_ParryFx(unsigned obj, unsigned by, int kind)   /* (kind + 0x10 the attacker on the left, 0x20 on the right: race\arsenal.c GuardFx) */
 {   LONG i = InterlockedIncrement(&g_pfN) - 1; W3React *r = &g_rcReact[(g_rcN++) & 3];
-    if (i < 4) { g_pfObj[i] = obj; g_pfBy[i] = by; g_pfKind[i] = kind & 3; }
-    r->obj = obj; r->by = by; r->kind = kind & 3; r->side = (kind & 0x10) ? -1 : (kind & 0x20) ? 1 : 0; r->t0 = W3Ms(); }
+    if (i < 4) { g_pfObj[i] = obj; g_pfBy[i] = by; g_pfKind[i] = kind & 0x73; }
+    r->obj = obj; r->by = by; r->kind = (kind & 3) == 2 && (kind & 0x40) ? 3 : kind & 3; r->side = (kind & 0x10) ? -1 : (kind & 0x20) ? 1 : 0; r->t0 = W3Ms(); }   /* (kind 3: a parry
+                                                                    made with an attack - + 0x40: arsenal.c GuardFx; the parrier keeps his swing, hdrider.inc HrGuardPose) */
 typedef struct W3Spark { float x, y, vx, vy, life, max, size, r, g, b; int flash; } W3Spark;
 #define W3_SPKN 600
 static W3Spark g_spk[W3_SPKN];
@@ -3440,19 +3446,44 @@ static int W3SprBox(unsigned id, float *x0, float *y0, float *x1, float *y1)   /
     return f && *x1 > *x0 && *y1 > *y0; }
 static void W3ParrySpawn(double vp)
 {   static unsigned s = 0x9a77; int h, n = g_pfN > 4 ? 4 : (int)g_pfN, k; (void)vp;
-    for (h = 0; h < n; h++) { float x0, y0, x1, y1, a0, b0, a1, b1, bw, cx, cy, side = 1; int par = g_pfKind[h] == 2, ns = par ? 110 : 30; W3Spark *e;
+    static unsigned swId; static float swKeep; static double swT;   /* (the player's shadow width at its narrowest of late: a swing's shadow is drawn twice as wide - every frame) */
+    {   int j; double now = W3Ms();
+        for (j = 0; j < g_w3ns; j++) if (g_w3s[j].kind == RRO_PLAYER && W3IsGameShadow(&g_w3s[j])) { float a = 1e9f, b = -1e9f; int k2;
+            for (k2 = 0; k2 < 4; k2++) { float X = g_w3P[8 * j + k2]; if (X < a) a = X; if (X > b) b = X; }
+            if (b - a > 4 && (g_w3s[j].id != swId || b - a < swKeep || now - swT > 1500)) { swId = g_w3s[j].id; swKeep = b - a; swT = now; }
+            break; } }
+    for (h = 0; h < n; h++) { float x0, y0, x1, y1, a0, b0, a1, b1, bw, cx, cy, side = 1; int par = (g_pfKind[h] & 3) == 2, ns = par ? 110 : 45, j; W3Spark *e;
         if (!W3SprBox(g_pfObj[h], &x0, &y0, &x1, &y1)) continue;
-        if (W3SprBox(g_pfBy[h], &a0, &b0, &a1, &b1)) side = (a0 + a1) < (x0 + x1) ? -1.0f : 1.0f;   /* (towards the attacker) */
-        bw = x1 - x0; cx = (x0 + x1) * 0.5f + side * 0.30f * bw; cy = y0 + (y1 - y0) * 0.30f;
+        for (j = 0; j < g_w3ns; j++) if (g_w3s[j].id == g_pfObj[h] && W3IsGameShadow(&g_w3s[j])) {   /* (placed by the bike's shadow: the rider's tile carries much empty
+                                                                    canvas in some poses - a swing's is ~2.5x the riding one - while the shadow is the bike's width under him in all of them; the
+                                                                    rider ~2.6 shadow widths tall above its middle) */
+            float sx0 = 1e9f, sx1 = -1e9f, sy = 0; int k2;
+            for (k2 = 0; k2 < 4; k2++) { float X = g_w3P[8 * j + k2]; if (X < sx0) sx0 = X; if (X > sx1) sx1 = X; sy += g_w3P[8 * j + 4 + k2] * 0.25f; }
+            if (sx1 - sx0 > 4) { float sw = sx1 - sx0, mx = (sx0 + sx1) * 0.5f;
+                if (g_pfObj[h] == swId && swKeep > 4 && sw > swKeep * 1.15f) sw = swKeep;   /* (a swing: the riding shadow's width, about the same middle) */
+                x0 = mx - sw * 0.5f; x1 = mx + sw * 0.5f; y1 = sy + 0.18f * sw; y0 = sy - 2.6f * sw; }
+            break; }
+        if (g_pfKind[h] & 0x30) side = (g_pfKind[h] & 0x10) ? -1.0f : 1.0f;   /* (towards the attacker: the game's side - the riders' lateral places - as the guard pose and tilt take
+                                                                                 it; an attacker off the screen left the screen box's guess on the wrong side) */
+        else if (W3SprBox(g_pfBy[h], &a0, &b0, &a1, &b1)) side = (a0 + a1) < (x0 + x1) ? -1.0f : 1.0f;
+        /* (user 2026-12-21: "when a block occurs can you make the spark fly towards the blocker. when a successful parry occurs make the sparks bigger and fly opposite of the rider
+           doing the parry ... move the effect abit higher up mid where the weapon is"): where the weapons meet - up by the helmet, mid-blade, on the attacker's side; a block's
+           sparks fly back over the blocker (the blow driven into him), a parry's - bigger - away from him, at the attacker (the blow turned back) */
+        bw = x1 - x0; if (bw > (y1 - y0) * 0.62f) bw = (y1 - y0) * 0.62f;   /* (a swing's picture is wide - the arm and weapon out: sized and placed by the rider, not the reach) */
+        cx = (x0 + x1) * 0.5f + side * 0.24f * bw; cy = y0 + (y1 - y0) * 0.09f;   /* (up a little more, twice: user 2026-12-21 "by 5 units or so", "move the sparks up abit more") */
+        if (g_pfKind[h] & 0x40) { cx = (x0 + x1) * 0.5f + side * 1.05f * bw; cy = y0 + (y1 - y0) * 0.30f; }   /* (a parry made with an attack: on the swing's point of impact - the arm
+                                                                    and blade out level at shoulder height, the clash out along the blade towards the attacker) */
+        { static int lg = -1; if (lg < 0) lg = getenv("RR_GUARDLOG") != NULL; if (lg) LOG("parryfx kind %x box %.0f,%.0f-%.0f,%.0f bw %.0f at %.0f,%.0f side %.0f kept %.0f", g_pfKind[h], x0, y0, x1, y1, bw, cx, cy, side, swKeep); }
+        {   float dir = par ? side : -side;
         if (g_spkN < W3_SPKN) { e = &g_spk[g_spkN++]; memset(e, 0, sizeof *e);   /* the flash */
-            e->x = cx; e->y = cy; e->max = e->life = par ? 0.16f : 0.09f; e->size = bw * (par ? 0.75f : 0.40f); e->flash = 1; e->r = 1.0f; e->g = 0.95f; e->b = 0.80f; }
-        for (k = 0; k < ns && g_spkN < W3_SPKN; k++) { float u = GfRnd(&s), w = GfRnd(&s), t = -1.1f + 2.6f * GfRnd(&s), sp;   /* (a fan out from the guard, mostly up and out) */
+            e->x = cx; e->y = cy; e->max = e->life = par ? 0.20f : 0.09f; e->size = bw * (par ? 0.95f : 0.40f); e->flash = 1; e->r = 1.0f; e->g = 0.95f; e->b = 0.80f; }
+        for (k = 0; k < ns && g_spkN < W3_SPKN; k++) { float u = GfRnd(&s), w = GfRnd(&s), t = par ? -0.7f + 1.6f * GfRnd(&s) : -0.9f + 2.0f * GfRnd(&s), sp;   /* (a fan from where they met, level-ish and up) */
             e = &g_spk[g_spkN++]; memset(e, 0, sizeof *e);
-            sp = bw * (par ? (u < 0.18f ? 9.0f + 6.0f * GfRnd(&s) : 2.5f + 4.0f * GfRnd(&s)) : 1.5f + 2.5f * GfRnd(&s));   /* (screen widths of the bike a second; a parry: some ricochet off far) */
+            sp = bw * (par ? (u < 0.25f ? 9.0f + 6.0f * GfRnd(&s) : 3.0f + 4.5f * GfRnd(&s)) : 1.6f + 2.4f * GfRnd(&s));   /* (screen widths of the bike a second; a parry: some ricochet off far) */
             e->x = cx + (GfRnd(&s) - 0.5f) * bw * 0.06f; e->y = cy + (GfRnd(&s) - 0.5f) * bw * 0.06f;
-            e->vx = side * cosf(t) * sp; e->vy = -sinf(t) * sp;
-            e->max = e->life = (par ? 0.28f : 0.16f) + 0.30f * GfRnd(&s); e->size = bw * ((par && u < 0.18f) ? 0.030f : 0.020f) * (0.8f + 0.5f * GfRnd(&s));
-            e->r = 1.0f; e->g = 0.78f + 0.22f * w; e->b = 0.30f + 0.65f * w * w; } }   /* (white-hot to orange) */
+            e->vx = dir * cosf(t) * sp; e->vy = -sinf(t) * sp;
+            e->max = e->life = (par ? 0.32f : 0.16f) + 0.30f * GfRnd(&s); e->size = bw * (par ? (u < 0.25f ? 0.052f : 0.036f) : 0.025f) * (0.8f + 0.5f * GfRnd(&s));
+            e->r = 1.0f; e->g = 0.78f + 0.22f * w; e->b = 0.30f + 0.65f * w * w; } } }   /* (white-hot to orange) */
     g_pfN = 0; }
 static void W3ScreenSparks(float dt)
 {   static SDL_Vertex v[W3_SPKN * 4]; static int ix[W3_SPKN * 6]; int i, n = 0; float gh = (float)(g_gpuClip[3] - g_gpuClip[1]), grav = gh * 2.4f;
@@ -4013,7 +4044,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     if (getenv("RR_W3PARRYTEST")) { static int fc; int j, o = -1; if (++fc % 45 == 0) { for (j = 0; j < g_w3ns; j++) if (g_w3s[j].kind == RRO_PLAYER) o = j;   /* test switch RR_W3PARRYTEST=1: a parry at the player every 45 frames (blocked every other) */
             if (o >= 0) { for (j = 0; j < g_w3ns; j++) if (g_w3s[j].kind == RRO_RIDER && g_w3s[j].id != g_w3s[o].id) break; RR_ParryFx(g_w3s[o].id, j < g_w3ns ? g_w3s[j].id : 0, (fc / 45) & 1 ? 2 : 1); } } }
     if (g_blHitN) W3BloodSpawn(vp, &f);   /* blood from riders hit this frame */
-    if (g_pfN) W3ParrySpawn(vp);   /* sparks off a blocked / parried blow */
+    W3ParrySpawn(vp);   /* sparks off a blocked / parried blow (every frame: it keeps the player's riding box) */
     W3Splash(&f, vp, w);   /* rain: water from the tyres in puddles; dirt / grass off the tarmac */
     W3Flares(vp);   /* the finish's flares and sparklers (above) */
     W3FallMist(vp);   /* mist where the waterfalls crash down (above) */

@@ -118,7 +118,9 @@ static HFONT s_lmFont;
 void rr_LevelModsDraw(void)
 {
     static const char *const agg[5] = { "Low", "Moderate", "High", "Very high", "Ruthless" };
-    int lv = rec_playerRecord.g_playerLevel, i, dx, dy, nt = 3, hit = -1; HDC dc = 0; HGDIOBJ old; char t[6][64]; RECT rc = { 300, 262, 636, 362 };
+    int lv = rec_playerRecord.g_playerLevel, i, dx, dy, nt = 3, hit = -1, gl = -1, ng = 0, gang[8]; HDC dc = 0; HGDIOBJ old; char t[8][64]; RECT rc = { 300, 262, 636, 362 };
+    const int GS = 22, GW = 50;   /* (a gang's symbol and its number: one cell of the "out for you" line) */
+    int rr_RepShown(void), rr_Rep(int c); void rr_DrawGangSymbol(HDC dc, int leader, int x, int y, int size);
     if (lv < 0) lv = 0; if (lv > 4) lv = 4;
     if (!g_surfaceA || ((MsGetDCFn)(*(void ***)g_surfaceA)[0x44 / 4])(g_surfaceA, &dc) != 0 || !dc) return;
     wsprintfA(t[0], "Riders: %d", rr_LevelRiders(lv));
@@ -134,20 +136,31 @@ void rr_LevelModsDraw(void)
            race\rules.c rr_AssassinThreat; one line more, in red */
         int rr_AssassinThreat(void); char * __fastcall rr_CharacterNameOf(unsigned char slot); int who = rr_AssassinThreat();
         if (who) { wsprintfA(t[nt], "%s has a price on your head", rr_CharacterNameOf((unsigned char)who)); hit = nt++; rc.top -= 25; } }
+    if (rr_RepShown()) {   /* the gangs out for the player (user 2026-12-22 "show the aggression level of the opponents on the race select screen along side the other modifiers"): every
+                              leader at -3 or worse - his riders and he hunt the player in the race (race\rules.c) - his symbol and the reputation, one line, in red */
+        int c; for (c = 1; c <= 8; c++) if (c != (unsigned char)rec_playerRecord.g_playerCharacter && rr_Rep(c) <= -3) gang[ng++] = c;
+        if (ng) { lstrcpyA(t[nt], "Out for you:"); gl = nt++; rc.top -= 25; } }
     if (!s_lmFont) s_lmFont = CreateFontA(-21, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, "Arial");   /* (about the
                                                                      description's size; the shim's sharp text draws it again at the window's scale) */
     SetBkMode(dc, TRANSPARENT); old = SelectObject(dc, s_lmFont); SetTextAlign(dc, TA_RIGHT | TA_TOP);
     {   /* a dark translucent panel behind the lines (user 2026-12-21 "why is the text of time of day in the bulletin board black"): the weather and time lines are pale blue, but
            they fall on the board's light paper where only their black outline showed */
         int wmax = 0; SIZE sz; RECT pb; HDC md = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1);
-        for (i = 0; i < nt; i++) { GetTextExtentPoint32A(dc, t[i], lstrlenA(t[i]), &sz); if (sz.cx > wmax) wmax = sz.cx; }
+        for (i = 0; i < nt; i++) { GetTextExtentPoint32A(dc, t[i], lstrlenA(t[i]), &sz); if (i == gl) sz.cx += 6 + ng * GW; if (sz.cx > wmax) wmax = sz.cx; }
         pb.left = rc.right - 8 - wmax - 12; pb.right = rc.right - 2; pb.top = rc.top + 22 - 4; pb.bottom = rc.top + 22 + nt * 25 + 2;
         if (md && bm) { BLENDFUNCTION bf = { AC_SRC_OVER, 0, 150, 0 }; HGDIOBJ ob = SelectObject(md, bm); SetPixel(md, 0, 0, RGB(10, 8, 20));
             AlphaBlend(dc, pb.left, pb.top, pb.right - pb.left, pb.bottom - pb.top, md, 0, 0, 1, 1, bf); SelectObject(md, ob); }
         if (bm) DeleteObject(bm); if (md) DeleteDC(md); }
     for (i = 0; i < nt; i++) { int y = rc.top + 22 + i * 25, x = rc.right - 8;
+        if (i == gl) { int j; x -= 6 + ng * GW;   /* (the symbols right of the words, each with its number) */
+            SetTextAlign(dc, TA_LEFT | TA_TOP);
+            for (j = 0; j < ng; j++) { char vb[8]; int sx = x + 6 + j * GW, v = rr_Rep(gang[j]);
+                rr_DrawGangSymbol(dc, gang[j], sx, y, GS); wsprintfA(vb, "%d", v);
+                SetTextColor(dc, 0); for (dy = -1; dy <= 2; dy++) for (dx = -1; dx <= 2; dx++) if (dx || dy) TextOutA(dc, sx + GS + 2 + dx, y + dy, vb, lstrlenA(vb));
+                SetTextColor(dc, RGB(255, 95, 75)); TextOutA(dc, sx + GS + 2, y, vb, lstrlenA(vb)); }
+            SetTextAlign(dc, TA_RIGHT | TA_TOP); }
         SetTextColor(dc, 0); for (dy = -1; dy <= 2; dy++) for (dx = -1; dx <= 2; dx++) if (dx || dy) TextOutA(dc, x + dx, y + dy, t[i], lstrlenA(t[i]));   /* (a black outline, heavier down-right) */
-        SetTextColor(dc, i == hit ? RGB(255, 70, 60) : i == 1 ? RGB(255, 210, 120) : i >= 3 ? RGB(170, 220, 255) : RGB(255, 255, 255)); TextOutA(dc, x, y, t[i], lstrlenA(t[i])); }
+        SetTextColor(dc, i == hit || i == gl ? RGB(255, 70, 60) : i == 1 ? RGB(255, 210, 120) : i >= 3 ? RGB(170, 220, 255) : RGB(255, 255, 255)); TextOutA(dc, x, y, t[i], lstrlenA(t[i])); }
     SetTextAlign(dc, TA_LEFT | TA_TOP); SelectObject(dc, old);
     ((MsReleaseDCFn)(*(void ***)g_surfaceA)[0x68 / 4])(g_surfaceA, dc);
     WindowInvalidate(0, (int)g_surfaceA, (int)&rc);

@@ -32,11 +32,12 @@ static int g_hrNWork;               /* worker threads (HrWorker): the CPU's thre
 #define HR_LOADED 96                /* pictures held decoded, ~0.6 MB each (a 32-bit process: the least recently used is dropped, read again when needed) */
 #define HR_RIDERS 128
 #define HR_FOOTREF (-26.9)          /* (HrQuad: the upright pose's tyre this many road units from the road line W3OrigAt gives) */
-typedef struct HrPic { int w, h, ox, oy; DWORD *px; BYTE *lab; int bad; unsigned used; int foot; float lean; float wpa[8]; int busy; } HrPic;   /* (lean: how far the lowest row of the picture lies from the tile's middle, in sprite pixels - the leaning poses' tyre is out to one side: HrFootFind) */   /* (wpa: where the stop sign hangs on the back - weapons.inc WpBackDraw / WpBackSign) */   /* (foot: 1 + the lowest opaque row of px under its middle - the tyre; 0 not known) */   /* w, h, ox, oy in sprite pixels; px / lab: 4w x 4h */
+typedef struct HrPic { int w, h, ox, oy; DWORD *px; BYTE *lab; int bad; unsigned used; int foot; float lean; float wpa[8]; int busy;
+    BYTE *mkb; float bka[6]; SDL_Texture *mkt; } HrPic;   /* (mkb: the pose's mask, 2w x 2h bytes, and mkt its texture; bka: the back's place - HrMaskBuild, weapons.inc WpBackAnchor / WpHandMask) */   /* (lean: how far the lowest row of the picture lies from the tile's middle, in sprite pixels - the leaning poses' tyre is out to one side: HrFootFind) */   /* (wpa: where the stop sign hangs on the back - weapons.inc WpBackDraw / WpBackSign) */   /* (foot: 1 + the lowest opaque row of px under its middle - the tyre; 0 not known) */   /* w, h, ox, oy in sprite pixels; px / lab: 4w x 4h */
 static int RcPartPick(int part, unsigned *rgb);   /* ridercol.inc */
 typedef struct HrMid { short a, b, n; HrPic pic[3]; } HrMid;
 typedef struct HrTex { GpuTex t; DWORD key; unsigned keep; } HrTex;   /* (keep: 1 + the race (g_w3texGen) it is the player's in - HrKeep) */
-typedef struct HrRider { unsigned id; int cur, prev; unsigned start, seen; } HrRider;
+typedef struct HrRider { unsigned id; int cur, prev; unsigned start, seen; int ok; } HrRider;   /* (ok: + 1 the last pose drawn from a picture - HrQuad's fallback for a computer rider) */
 static char g_hrDir[MAX_PATH]; static int g_hrState;   /* 0 = not looked yet, 1 = installed, -1 = not */
 static HrPic g_hrSpr[HR_SPR]; static float g_hrYref[HR_PARTS];
 static HrMid g_hrMid[HR_MIDS]; static int g_hrNMid;
@@ -96,6 +97,30 @@ static void HrFootFind(HrPic *p)
         for (yy = H - 1; yy >= 0 && !wr; yy--) for (xx = 0; xx < W; xx++) if ((p->px[yy * W + xx] >> 24) > 128) { wr = yy + 1; break; }
         if (wr >= 3) for (yy = wr - 3; yy < wr; yy++) for (xx = 0; xx < W; xx++) if ((p->px[yy * W + xx] >> 24) > 128) { sx2 += xx; nc++; }
         p->lean = nc ? (float)(fabs(sx2 / nc - W / 2.0) / 4.0) : 0; } }
+/* the part map's rim (user note 2026-12-22 track 1 piece 59 "theres some random bits of pink on the riders uniform"): along the silhouette the maps leave a pixel or two
+   as 0 (keep) where the art is still its own red suit / blue helmet - repainted white, those showed as pink edging at the shoulders and knees.  A coloured keep pixel (its
+   channels > 50 apart) goes to the part 4 around it whose mean colour is nearest its own (the bike, 5, one of them: a red speck by the green fairing is suit, a green one
+   bike), if that is helmet / jacket / stripes / trousers and within 90 and those parts are 40 % of the opaque pixels around; two passes, so a patch fills in from its edge.  analysis\shop\lab_strays2.py: 91,000 such pixels
+   near the suit after the first try (a 60 % share of the parts around - the bike beside a knee kept it under), 36,000 left with this, mostly the bike's own edge */
+static void HrLabRim(const DWORD *px, BYTE *lab, int W, int H)
+{   int x, y, i, j, pass; BYTE *o;
+    if (getenv("RR_NOLABRIM")) return;   /* (test switch RR_NOLABRIM=1: the maps as they are - before / after pictures) */
+    if (!(o = (BYTE *)malloc((size_t)W * H))) return;
+    for (pass = 0; pass < 2; pass++) { memcpy(o, lab, (size_t)W * H);
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) { DWORD s = px[y * W + x]; int r = (s >> 16) & 255, g = (s >> 8) & 255, b = s & 255, mx, mn, cnt[6] = { 0 }, sr[6] = { 0 }, sg[6] = { 0 }, sb[6] = { 0 }, best = 0; float bd = 90.0f * 90.0f;
+        if (o[y * W + x] || !(s >> 24)) continue;
+        mx = r > g ? (r > b ? r : b) : (g > b ? g : b); mn = r < g ? (r < b ? r : b) : (g < b ? g : b); if (mx - mn <= 50) continue;
+        int op = 0;
+        for (j = -4; j <= 4; j++) for (i = -4; i <= 4; i++) { int xx = x + i, yy = y + j, k; DWORD t;
+            if (xx < 0 || yy < 0 || xx >= W || yy >= H || !((t = px[yy * W + xx]) >> 24)) continue;
+            op++; k = o[yy * W + xx]; if (k < 1 || k > 5) continue;
+            cnt[k]++; sr[k] += (t >> 16) & 255; sg[k] += (t >> 8) & 255; sb[k] += t & 255; }
+        for (i = 1; i <= 5; i++) if (cnt[i] >= 3) { float dr = r - (float)sr[i] / cnt[i], dg = g - (float)sg[i] / cnt[i], db = b - (float)sb[i] / cnt[i], d = dr * dr + dg * dg + db * db;
+            if (d < bd) { bd = d; best = i; } }
+        if (best >= 1 && best <= 4 && 10 * (cnt[1] + cnt[2] + cnt[3] + cnt[4]) >= 4 * op) lab[y * W + x] = (BYTE)best; } }   /* (and mostly among the rider's parts: the bike's
+                                                                    amber indicators by the knees, as near in colour to the art's orange suit, went white with it - user 2026-12-22 "you broke the
+                                                                    yellow indicator light"; analysis\shop\rim_changes.py RIMSHARE=0.4 shows what changes) */
+    free(o); }
 static int HrLoad(HrPic *p, const char *pic, const char *lab)   /* (worker) 1 = loaded (a missing / wrong file is not tried again) */
 {   char a[MAX_PATH + 32], b[MAX_PATH + 32]; DWORD *l; int i, n;
     if (p->px) { p->used = ++g_hrClock; return 1; }
@@ -107,6 +132,7 @@ static int HrLoad(HrPic *p, const char *pic, const char *lab)   /* (worker) 1 = 
     if (!(p->px = HdLoad(a, p->w, p->h))) { p->bad = 1; return 0; }
     if (!(l = HdLoad(b, p->w, p->h)) || !(p->lab = (BYTE *)malloc((size_t)16 * p->w * p->h))) { free(l); free(p->px); p->px = NULL; p->bad = 1; return 0; }
     for (i = 0, n = 16 * p->w * p->h; i < n; i++) { int v = ((l[i] & 255) + 20) / 40; p->lab[i] = (BYTE)(v < HR_PARTS ? v : 0); }
+    HrLabRim(p->px, p->lab, 4 * p->w, 4 * p->h);
     free(l); if (!p->foot) HrFootFind(p); p->used = ++g_hrClock; g_hrLoaded[g_hrNLoaded++] = p;
     return 1; }
 static HrMid *HrMidFor(int a, int b)
@@ -232,10 +258,7 @@ static void HrCacheRootInit(void)
     {   char dll[MAX_PATH], txt[MAX_PATH + 16]; HMODULE me = NULL;
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)HrCacheRootInit, &me);
         GetModuleFileNameA(me, dll, sizeof dll); _snprintf(txt, sizeof txt - 1, "%s\\hdrider.txt", g_hrDir); txt[sizeof txt - 1] = 0;
-        g_hrStamp = 1u ^ HrFileStamp(dll) ^ (HrFileStamp(txt) * 31u);
-        {   /* the weapon pictures (data\mod\shop: painted into the swings and onto the back) - a picture redrawn makes the cache's pictures with it stale (2026-12-20: the curved katana) */
-            WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA("mod\\shop\\*.png", &fd); unsigned k = 0;
-            if (h != INVALID_HANDLE_VALUE) { do { char p[MAX_PATH]; _snprintf(p, sizeof p - 1, "mod\\shop\\%s", fd.cFileName); p[sizeof p - 1] = 0; g_hrStamp ^= HrFileStamp(p) * (2u * ++k + 37u); } while (FindNextFileA(h, &fd)); FindClose(h); } } } }
+        g_hrStamp = 1u ^ HrFileStamp(dll) ^ (HrFileStamp(txt) * 31u); } }   /* (the weapon pictures are no longer in them: drawn live, weapons.inc) */
 static void HrCacheDrop(const char *set)   /* <cache>\<set>: its files this cache wrote, and the folder */
 {   char dir[MAX_PATH + 64], path[MAX_PATH + 80], fp[2 * MAX_PATH + 64]; WIN32_FIND_DATAA fd; HANDLE h;
     if (!g_hrCacheRoot[0] || strlen(set) != 8) return;
@@ -273,8 +296,8 @@ static DWORD WINAPI HrWorker(void *arg)
             if (!ok) { InterlockedExchange(&j->state, 4); continue; } }
         px = HrPaint(j->p, j->c);
         if (!px) { EnterCriticalSection(&g_hrCs); j->p->busy--; LeaveCriticalSection(&g_hrCs); InterlockedExchange(&j->state, 4); continue; }
-        if (j->wpn & 0xffff) WpClubSwap(px, w, h, j->spr, j->wpn & 0xffff);   /* (the player's weapon on the club, as GpuTexFor does on the tile) */
-        if (j->wpn >> 16) WpBackDraw(px, j->p->lab, w, h, j->wpn >> 16, j->p->wpa);   /* (the weapon on the back: weapons.inc) */
+        if (j->wpn) WpClubCut(px, w, h, j->spr);   /* (a swing with a weapon of its own: the game's club taken out - the weapon is drawn live, weapons.inc WpSwingLive) */
+        if (j->spr >= 0 && WpChainPose(j->spr)) WpWhipCut(px, j->p->lab, w, h, j->spr);   /* (a chain pose: the painted whip out - drawn live, WpWhipLive) */
         EnterCriticalSection(&g_hrCs); j->p->busy--; LeaveCriticalSection(&g_hrCs);   /* (its pixels no longer read) */
         if (j->cname[0]) HrCacheWrite(j->cname, j->key, px, w, h); }
         for (j->nl = 0; j->nl < HR_LV; ) { DWORD *nx; int nw, nh; j->lv[j->nl] = px; j->lw[j->nl] = w; j->lh[j->nl] = h; j->nl++;
@@ -339,9 +362,9 @@ static GpuTex *HrTexPeek(HrPic *p, int spr, DWORD key)   /* picture p's texture 
 static GpuTex *HrSpriteTex(int spr, DWORD key, const unsigned *c, int wpn, int prio)
 {   char a[16], b[16]; if (spr < 0 || spr >= HR_SPR) return NULL; sprintf(a, "s%03d", spr); sprintf(b, "l%03d", spr);
     return HrTexGet(&g_hrSpr[spr], a, b, spr, key, c, wpn, prio); }
-static GpuTex *HrMidTex(HrMid *m, int k, DWORD key, const unsigned *c, int prio, int bk)   /* (bk: the weapon on the back << 16) */
+static GpuTex *HrMidTex(HrMid *m, int k, DWORD key, const unsigned *c, int prio)
 {   char a[32], b[32]; sprintf(a, "m%03d_%03d_%d", m->a, m->b, k); sprintf(b, "n%03d_%03d_%d", m->a, m->b, k);
-    return HrTexGet(&m->pic[k], a, b, m->b, key, c, bk, prio); }
+    return HrTexGet(&m->pic[k], a, b, m->b, key, c, 0, prio); }
 static DWORD HrKey(const unsigned *c, int pid, int wpn)
 {   DWORD key = 2166136261u; int k; for (k = 1; k < HR_PARTS; k++) key = (key ^ c[k]) * 16777619u; key = (key ^ (DWORD)pid) * 16777619u; return (key ^ (DWORD)(wpn > 0 ? wpn : 0)) * 16777619u; }
 
@@ -361,6 +384,7 @@ static const DWORD *HrPreview(int spr, int row, int *w, int *h)
     if (!(p.px = HdLoad(a, p.w, p.h))) return NULL;
     if (!(l = HdLoad(b, p.w, p.h)) || !(p.lab = (BYTE *)malloc((size_t)16 * p.w * p.h))) { free(l); free(p.px); return NULL; }
     for (i = 0, n = 16 * p.w * p.h; i < n; i++) { int v = ((l[i] & 255) + 20) / 40; p.lab[i] = (BYTE)(v < HR_PARTS ? v : 0); }
+    HrLabRim(p.px, p.lab, 4 * p.w, 4 * p.h);
     free(l);
     i = next; next = (next + 1) % 8; free(kept[i].px);
     kept[i].spr = spr; kept[i].key = key; kept[i].px = HrPaint(&p, c);
@@ -378,57 +402,34 @@ static HrRider *HrRiderOf(const RrGpuQuad *q, int *changed)
     r->seen = g_gpuFrame;
     return r; }
 /* while a pose is held, the worker gets the poses that usually follow it ready (the in-between sets from it: their pictures and B's) */
-static void HrPrefetch(int cur, const unsigned *c, int bk)   /* (bk: the weapon on the back << 16 - none on a club pose) */
-{   int i, k; for (i = 0; i < g_hrNMid; i++) { HrMid *m = &g_hrMid[i]; int bb = WpClubSprite(m->b) || WpChainPose(m->b) || !WpRidingPose(m->b) ? 0 : bk; if (m->a != cur) continue;
-        for (k = 0; k < m->n; k++) HrMidTex(m, k, HrKey(c, 1000 + i * 4 + k, bk), c, 0, bk);
-        HrSpriteTex(m->b, HrKey(c, m->b, bb), c, bb, 0); } }
+static void HrPrefetch(int cur, const unsigned *c)
+{   int i, k; for (i = 0; i < g_hrNMid; i++) { HrMid *m = &g_hrMid[i]; if (m->a != cur) continue;
+        for (k = 0; k < m->n; k++) HrMidTex(m, k, HrKey(c, 1000 + i * 4 + k, 0), c, 0);
+        HrSpriteTex(m->b, HrKey(c, m->b, 0), c, 0, 0); } }
 
 /* the player's whole set made while the race loads (user, 2026-12-19: "Prefetch everything during loading you should easily have enough ram and gpu ram for
    steamdeck", "Try not to throw away any pose ... everything should be pre fetched and done during loading"): every pose and in-between picture in the player's
-   colours, and with every weapon he can show this race - each club picture on the swings (owned, the shop's / Video Options' choice, and the Billy Club / Bike
-   Chain he can steal: race\arsenal.c rr_ArsenalSteal), each weapon on the back on the riding poses and their in-betweens both ways round (mirrored: HrQuad) -
-   ~2500 pictures, ~1.9 GB of textures.  Painted by the g_hrNWork workers (or read from the disk cache: HrCacheRead) and uploaded here while the game waits,
-   kept for the race (HrKeep).  Called when the game gives the player's colour row (ridercol.inc RR_RiderRow, race\rider.c RaceSpawnRiders - after the course's load:
-   the loading screen's last stage "Rider pictures"); again at the race's first picture of the player if his colours there are not the ones made.  The time is the race clock's pause
-   (g_pausedQpc).  Test switches RR_HRNOPRELOAD=1: off; RR_HRPRELOADMS=<ms>: the longest wait (default 120000) */
+   colours, and the swing poses once more with the game's club cut out (a weapon of his own in the hand: drawn live, weapons.inc WpSwingLive) - the weapons are no
+   longer painted in (user, 2026-12-22 "they should all be live drawn overlays"), one picture a pose whatever he carries.  Painted by the g_hrNWork workers (or read
+   from the disk cache: HrCacheRead) and uploaded here while the game waits, kept for the race (HrKeep).  Called when the game gives the player's colour row (ridercol.inc
+   RR_RiderRow, race\rider.c RaceSpawnRiders - after the course's load: the loading screen's last stage "Rider pictures"); again at the race's first picture of the player
+   if his colours there are not the ones made.  The time is the race clock's pause (g_pausedQpc).  Test switches RR_HRNOPRELOAD=1: off; RR_HRPRELOADMS=<ms>: the longest
+   wait (default 120000) */
 static int g_hrGameRow = -1;   /* the player's colour row as the game gave it at this race's start (ridercol.inc RR_RiderRow, race\rider.c RaceSpawnRiders) */
 static int g_hrPreGen = -1; static DWORD g_hrPreCol; static int g_hrPreFresh;   /* (fresh: that set was all painted now, none read from the disk) */
 typedef struct HrPre { short spr, mid; int wpn; DWORD key; } HrPre;
-static int HrPlayerWeapons(int *pic, int *back)   /* the club pictures (pic[0] = 0, the plain set) and the weapons on the back the player can show this race; returns how many pics (back: -1 ended) */
-{   int cand[RRA_N + 4], nc = 0, np = 1, nb = 0, i, k; pic[0] = 0;
-    WpList(); WpBackLoad();
-    if (WpBigGame()) { for (i = 1; i < RRA_N; i++) if (RraOwns(&g_ars->s, i)) cand[nc++] = i; }
-    cand[nc++] = 1; cand[nc++] = 4;   /* (the rivals' club and chain: stolen in Big Game, carried in a plain race) */
-    for (k = 0; k < nc; k++) { int w = cand[k], pc, dup = 0;
-        if (w <= 0 || w >= RRA_N) continue;
-        for (i = 0; i < nb; i++) dup |= back[i] == w;
-        if (!dup && g_wpBack[w].px) back[nb++] = w;
-        pc = WpBigGame() ? (g_rraWeapons[w].cls == 1 ? g_rraWeapons[w].pic : 0) : 0;
-        if (pc > 0 && (WpIsNun(pc) || WpIsSign(pc))) pc |= (WP_NPH + 1) << 8;   /* (as WpPlayerPic) */
-        for (dup = 0, i = 0; i < np; i++) dup |= pic[i] == pc;
-        if (!dup && pc > 0) pic[np++] = pc; }
-    {   int pc = WpPicture(), dup = 0; if (pc > 0 && (WpIsNun(pc) || WpIsSign(pc))) pc |= (WP_NPH + 1) << 8;   /* (the one he has now, a plain race's Video Options choice too) */
-        for (i = 0; i < np; i++) dup |= pic[i] == pc; if (!dup && pc > 0) pic[np++] = pc;
-        if (!WpBigGame() && WpChoice() > 0) { int bw = WpBackOfPic(WpChoice()); for (dup = 0, i = 0; i < nb; i++) dup |= back[i] == bw; if (!dup && bw > 0 && bw < WP_BACK_N && g_wpBack[bw].px) back[nb++] = bw; } }   /* (the
-                                                                     chosen weapon on his back: weapons.inc WpBackOf) */
-    back[nb] = -1; return np; }
 static void HrPreload(const unsigned *c, int screen)
-{   HrPre *L; char *done; int n = 0, cap, i, k, left, made = 0, lim, pic[RRA_N + 4], back[RRA_N + 4], np, nb, b, mr; LARGE_INTEGER q0, q1, fq; MSG msg; const char *e; char nm[48];
+{   HrPre *L; char *done; int n = 0, cap, i, k, left, made = 0, lim, ncut = 0; LARGE_INTEGER q0, q1, fq; MSG msg; const char *e; char nm[48];
     g_hrPreGen = g_w3texGen; g_hrPreCol = HrKey(c, 0, 0);
     if (getenv("RR_HRNOPRELOAD") || !HrWanted()) return;
     lim = (e = getenv("RR_HRPRELOADMS")) != NULL ? atoi(e) : 120000;
-    np = HrPlayerWeapons(pic, back); for (nb = 0; back[nb] >= 0; nb++) {}
-    cap = (HR_SPR + 4 * g_hrNMid) * (np + 2 * nb + 1);
+    cap = 2 * HR_SPR + 4 * g_hrNMid;
     if (!(L = (HrPre *)malloc(sizeof(HrPre) * cap)) || !(done = (char *)calloc(cap, 1))) { free(L); return; }
     for (i = 0; i < HR_SPR; i++) if (g_hrSpr[i].w > 0 && !g_hrSpr[i].bad) {
-        if (WpClubSprite(i)) { for (k = 0; k < np; k++) { L[n].spr = (short)i; L[n].mid = -1; L[n].wpn = pic[k]; L[n].key = HrKey(c, i, pic[k]); n++; } }
-        else { L[n].spr = (short)i; L[n].mid = -1; L[n].wpn = 0; L[n].key = HrKey(c, i, 0); n++;
-            if (WpRidingPose(i) && !WpChainPose(i)) for (b = 0; b < nb; b++) for (mr = 0; mr < 2; mr++) { int w = (back[b] | (mr ? 0x80 : 0)) << 16;
-                L[n].spr = (short)i; L[n].mid = -1; L[n].wpn = w; L[n].key = HrKey(c, i, w); n++; } } }
-    for (i = 0; i < g_hrNMid; i++) for (k = 0; k < g_hrMid[i].n; k++) if (g_hrMid[i].pic[k].w > 0 && !g_hrMid[i].pic[k].bad) { int bb = g_hrMid[i].b;
-        L[n].spr = (short)i; L[n].mid = (short)k; L[n].wpn = 0; L[n].key = HrKey(c, 1000 + i * 4 + k, 0); n++;
-        if (WpRidingPose(bb) && !WpClubSprite(bb) && !WpChainPose(bb)) for (b = 0; b < nb; b++) for (mr = 0; mr < 2; mr++) { int w = (back[b] | (mr ? 0x80 : 0)) << 16;
-            L[n].spr = (short)i; L[n].mid = (short)k; L[n].wpn = w; L[n].key = HrKey(c, 1000 + i * 4 + k, w); n++; } }
+        L[n].spr = (short)i; L[n].mid = -1; L[n].wpn = 0; L[n].key = HrKey(c, i, 0); n++;
+        if (WpClubSprite(i)) { L[n].spr = (short)i; L[n].mid = -1; L[n].wpn = 1; L[n].key = HrKey(c, i, 1); n++; ncut++; } }   /* (the club cut out) */
+    for (i = 0; i < g_hrNMid; i++) for (k = 0; k < g_hrMid[i].n; k++) if (g_hrMid[i].pic[k].w > 0 && !g_hrMid[i].pic[k].bad) {
+        L[n].spr = (short)i; L[n].mid = (short)k; L[n].wpn = 0; L[n].key = HrKey(c, 1000 + i * 4 + k, 0); n++; }
     HrCacheInit(g_hrPreCol); g_hrCacheHits = g_hrCacheWrites = g_hrCacheKb = 0;
     QueryPerformanceCounter(&q0); QueryPerformanceFrequency(&fq);
     if (screen) LsStep(970, "Rider pictures");
@@ -436,7 +437,7 @@ static void HrPreload(const unsigned *c, int screen)
         for (i = 0; i < n; i++) if (!done[i]) { GpuTex *t; const HrPre *x = &L[i];
             if (x->mid < 0) _snprintf(nm, sizeof nm - 1, "s%03d_%08lx.hrc", x->spr, (unsigned long)x->key); else _snprintf(nm, sizeof nm - 1, "m%03d_%d_%08lx.hrc", x->spr, x->mid, (unsigned long)x->key);
             nm[sizeof nm - 1] = 0; g_hrAskName = nm;
-            t = x->mid < 0 ? HrSpriteTex(x->spr, x->key, c, x->wpn, 1) : HrMidTex(&g_hrMid[x->spr], x->mid, x->key, c, 1, x->wpn);
+            t = x->mid < 0 ? HrSpriteTex(x->spr, x->key, c, x->wpn, 1) : HrMidTex(&g_hrMid[x->spr], x->mid, x->key, c, 1);
             g_hrAskName = NULL;
             if (t) { HrKeep(t); done[i] = 1; left--; made++; got = 1; }
             else if (x->mid < 0 ? g_hrSpr[x->spr].bad : g_hrMid[x->spr].pic[x->mid].bad) { done[i] = 1; left--; } }
@@ -446,13 +447,91 @@ static void HrPreload(const unsigned *c, int screen)
         PeekMessageA(&msg, NULL, 0, 0, PM_NOREMOVE);   /* (the window answers: no "not responding") */
         if (!got) Sleep(1); }
     QueryPerformanceCounter(&q1); if (!screen) g_pausedQpc += q1.QuadPart - q0.QuadPart;
-    LOG("hdrider: preloaded %d of %d player pictures (%d club pictures, %d weapons on the back) in %.0f ms, %d workers; disk cache %s: %ld read, %ld written (%ld MB)",
-        made, n, np - 1, nb, (q1.QuadPart - q0.QuadPart) * 1000.0 / fq.QuadPart, g_hrNWork, g_hrCacheDir[0] ? g_hrCacheDir : "off", (long)g_hrCacheHits, (long)g_hrCacheWrites, (long)(g_hrCacheKb / 1024));
+    LOG("hdrider: preloaded %d of %d player pictures (%d swings with the club cut out) in %.0f ms, %d workers; disk cache %s: %ld read, %ld written (%ld MB)",
+        made, n, ncut, (q1.QuadPart - q0.QuadPart) * 1000.0 / fq.QuadPart, g_hrNWork, g_hrCacheDir[0] ? g_hrCacheDir : "off", (long)g_hrCacheHits, (long)g_hrCacheWrites, (long)(g_hrCacheKb / 1024));
     g_hrPreFresh = g_hrCacheDir[0] && !g_hrCacheHits && g_hrCacheWrites > 0;
     free(L); free(done); }
+/* ---- the poses' masks (user, 2026-12-22: the weapons "should all be live drawn overlays"): a weapon is a quad over the rider each frame and his picture is drawn again
+   over it where he is in front of it (weapons.inc WpOccluder) - the swings: his fist and arm (WpHandMask, from the grip alone); the riding poses and their in-betweens:
+   his helmet, his bike, below the jacket anything but clothes (WpBackMask, from the part map; with WpBackAnchor: where the weapon on the back hangs, and the stop sign).
+   A pose's mask is the same in every rider's colours: one set for the whole field, 2x the sprite's size (half the picture's), ~90 MB of textures.  Made once from the
+   pictures (both PNGs of a riding pose: ~1 s on 6 threads) and kept in <cache>\masks.hrm (stamped as the pictures' cache: new pictures or a new build = made again),
+   read and uploaded at every race load (HrMasksLoad, before the player's pictures).  File: HRM_MAGIC, the stamp, the count; per picture its id (sprite, or 1000 +
+   in-between set x 4 + k), kind, mask w, h, has-mask, bka[6], wpa[8], then the mask's bits (row by row, (w x h + 7) / 8 bytes) */
+#define HRM_MAGIC 0x314d5248u   /* "HRM1" */
+typedef struct HrMaskJob { HrPic *p; int kind, spr, id; char pic[24], lab[24]; } HrMaskJob;
+static HrMaskJob *g_hmJ; static int g_hmN, g_hrMasksDone; static volatile LONG g_hmNext;
+static int HrMaskKind(int spr) { return WpClubSprite(spr) ? 1 : (WpRidingPose(spr) && !WpChainPose(spr)) ? 2 : 0; }   /* 1 a swing (the fist), 2 a riding pose (the back), 0 none */
+static void HrMaskOne(HrMaskJob *j)   /* (a mask thread) */
+{   HrPic *p = j->p; int mw = 2 * p->w, mh = 2 * p->h; BYTE *mk;
+    p->bka[2] = 0; p->wpa[7] = 0;
+    if (mw <= 0 || mh <= 0 || !(mk = (BYTE *)calloc((size_t)mw * mh, 1))) return;
+    if (j->kind == 1) { if (!WpHandMask(j->spr, mw, mh, mk)) { free(mk); mk = NULL; } }
+    else { char a[MAX_PATH + 32], b[MAX_PATH + 32]; DWORD *px, *l; int W = 0, H = 0, Wl = 0, Hl = 0, i, n; BYTE *lab = NULL;
+        _snprintf(a, sizeof a - 1, "%s\\%s.png", g_hrDir, j->pic); a[sizeof a - 1] = 0; _snprintf(b, sizeof b - 1, "%s\\%s.png", g_hrDir, j->lab); b[sizeof b - 1] = 0;
+        px = HdDecode(a, &W, &H); l = HdDecode(b, &Wl, &Hl);
+        if (!px || !l || W != 4 * p->w || H != 4 * p->h || Wl != W || Hl != H || !(lab = (BYTE *)malloc((size_t)W * H))) { free(px); free(l); free(mk); return; }
+        for (i = 0, n = W * H; i < n; i++) { int v = ((l[i] & 255) + 20) / 40; lab[i] = (BYTE)(v < HR_PARTS ? v : 0); }
+        free(l);
+        if (WpBackAnchor(px, lab, W, H, p->bka, p->wpa)) WpBackMask(px, lab, W, H, (int)p->bka[5], mw, mh, mk); else { p->bka[2] = 0; free(mk); mk = NULL; }
+        free(px); free(lab); }
+    p->mkb = mk; }
+static DWORD WINAPI HrMaskThread(void *arg) { LONG i; (void)arg; while ((i = InterlockedIncrement(&g_hmNext) - 1) < g_hmN) HrMaskOne(&g_hmJ[i]); return 0; }
+static int HrMaskFile(char *path, size_t n) { if (!g_hrCacheRoot[0]) return 0; _snprintf(path, n - 1, "%s\\masks.hrm", g_hrCacheRoot); path[n - 1] = 0; return 1; }
+static int HrMaskRead(void)
+{   char path[MAX_PATH + 32]; FILE *f; DWORD hd[3]; int i, ok = 1;
+    if (!HrMaskFile(path, sizeof path) || !(f = fopen(path, "rb"))) return 0;
+    if (fread(hd, 4, 3, f) != 3 || hd[0] != HRM_MAGIC || hd[1] != g_hrStamp || hd[2] != (DWORD)g_hmN) { fclose(f); return 0; }
+    for (i = 0; i < g_hmN && ok; i++) { HrMaskJob *j = &g_hmJ[i]; int e[5]; float a[14]; int mw = 2 * j->p->w, mh = 2 * j->p->h, nb = (mw * mh + 7) / 8, x; BYTE *bits;
+        if (fread(e, 4, 5, f) != 5 || e[0] != j->id || e[1] != j->kind || e[2] != mw || e[3] != mh || fread(a, 4, 14, f) != 14) { ok = 0; break; }
+        memcpy(j->p->bka, a, sizeof j->p->bka); memcpy(j->p->wpa, a + 6, sizeof j->p->wpa);
+        if (!e[4]) continue;
+        if (!(bits = (BYTE *)malloc(nb)) || (int)fread(bits, 1, nb, f) != nb || !(j->p->mkb = (BYTE *)malloc((size_t)mw * mh))) { free(bits); ok = 0; break; }
+        for (x = 0; x < mw * mh; x++) j->p->mkb[x] = (BYTE)((bits[x >> 3] >> (x & 7)) & 1);
+        free(bits); }
+    fclose(f);
+    if (!ok) for (i = 0; i < g_hmN; i++) { free(g_hmJ[i].p->mkb); g_hmJ[i].p->mkb = NULL; }
+    return ok; }
+static void HrMaskWrite(void)
+{   char path[MAX_PATH + 32]; FILE *f; DWORD hd[3] = { 0, 0, 0 }, mg = HRM_MAGIC; int i, ok;
+    if (!HrMaskFile(path, sizeof path) || !(f = fopen(path, "wb"))) return;
+    hd[1] = g_hrStamp; hd[2] = (DWORD)g_hmN; ok = fwrite(hd, 4, 3, f) == 3;   /* (the magic written last: a file cut short is never read) */
+    for (i = 0; i < g_hmN && ok; i++) { HrMaskJob *j = &g_hmJ[i]; int mw = 2 * j->p->w, mh = 2 * j->p->h, nb = (mw * mh + 7) / 8, e[5], x; float a[14]; BYTE *bits = NULL;
+        e[0] = j->id; e[1] = j->kind; e[2] = mw; e[3] = mh; e[4] = j->p->mkb != NULL; memcpy(a, j->p->bka, sizeof j->p->bka); memcpy(a + 6, j->p->wpa, sizeof j->p->wpa);
+        ok = fwrite(e, 4, 5, f) == 5 && fwrite(a, 4, 14, f) == 14;
+        if (ok && e[4]) { if (!(bits = (BYTE *)calloc(nb, 1))) { ok = 0; break; }
+            for (x = 0; x < mw * mh; x++) if (j->p->mkb[x]) bits[x >> 3] |= (BYTE)(1 << (x & 7));
+            ok = (int)fwrite(bits, 1, nb, f) == nb; free(bits); } }
+    ok = ok && fflush(f) == 0 && fseek(f, 0, SEEK_SET) == 0 && fwrite(&mg, 4, 1, f) == 1;
+    ok = (fclose(f) == 0) && ok;
+    if (!ok) { LOG("hdrider: masks: cannot write %s", path); DeleteFileA(path); } }
+static void HrMasksLoad(void)   /* (game thread, the race load: before the player's pictures) */
+{   int i, k, n = 0, made = 0, up = 0; DWORD t0 = GetTickCount();
+    if (g_hrMasksDone || !HrWanted()) return;
+    g_hrMasksDone = 1;
+    if (!(g_hmJ = (HrMaskJob *)calloc(HR_SPR + 3 * (size_t)g_hrNMid, sizeof(HrMaskJob)))) return;
+    for (i = 0; i < HR_SPR; i++) { int kd = g_hrSpr[i].w > 0 ? HrMaskKind(i) : 0; HrMaskJob *j = &g_hmJ[n];
+        if (!kd) continue;
+        j->p = &g_hrSpr[i]; j->kind = kd; j->spr = i; j->id = i; sprintf(j->pic, "s%03d", i); sprintf(j->lab, "l%03d", i); n++; }
+    for (i = 0; i < g_hrNMid; i++) if (HrMaskKind(g_hrMid[i].b) == 2) for (k = 0; k < g_hrMid[i].n; k++) { HrMaskJob *j = &g_hmJ[n];   /* (the in-betweens: riding ones only - none into a swing with a weapon of his own) */
+        if (g_hrMid[i].pic[k].w <= 0) continue;
+        j->p = &g_hrMid[i].pic[k]; j->kind = 2; j->spr = g_hrMid[i].b; j->id = 1000 + i * 4 + k;
+        sprintf(j->pic, "m%03d_%03d_%d", g_hrMid[i].a, g_hrMid[i].b, k); sprintf(j->lab, "n%03d_%03d_%d", g_hrMid[i].a, g_hrMid[i].b, k); n++; }
+    g_hmN = n; HrCacheRootInit();
+    if (!HrMaskRead()) { HANDLE th[6]; int nt = 0; SYSTEM_INFO si; GetSystemInfo(&si); nt = (int)si.dwNumberOfProcessors - 1; if (nt < 1) nt = 1; if (nt > 6) nt = 6;
+        g_hmNext = 0; for (i = 0; i < nt; i++) th[i] = CreateThread(NULL, 0, HrMaskThread, NULL, 0, NULL);
+        for (i = 0; i < nt; i++) if (th[i]) { WaitForSingleObject(th[i], INFINITE); CloseHandle(th[i]); } else HrMaskThread(NULL);
+        made = 1; HrMaskWrite(); }
+    for (i = 0; i < g_hmN; i++) { HrPic *p = g_hmJ[i].p; int mw = 2 * p->w, mh = 2 * p->h, x; DWORD *px;   /* the textures (white, the mask in alpha) */
+        if (!p->mkb || p->mkt) continue;
+        if ((px = (DWORD *)malloc((size_t)mw * mh * 4)) != NULL) { for (x = 0; x < mw * mh; x++) px[x] = p->mkb[x] ? 0xffffffffu : 0x00ffffffu; p->mkt = GpuUpload(px, mw, mh); free(px); up += p->mkt != NULL; }
+        free(p->mkb); p->mkb = NULL; }
+    LOG("hdrider: %d pose masks (%s), %d textures, in %lu ms", g_hmN, made ? "made now" : "from the cache", up, (unsigned long)(GetTickCount() - t0));
+    free(g_hmJ); g_hmJ = NULL; }
 static void HrLoadPreload(void)   /* ridercol.inc RR_RiderRow: the race set up (its course loaded, the riders being placed - the player's colour row known) - his
                                       pictures next, behind the loading screen */
 {   unsigned c[HR_PARTS]; int p, row;
+    HrMasksLoad();   /* (the weapons' masks: every rider's, whatever the preload) */
     if (!HrWanted() || getenv("RR_HRNOPRELOAD")) return;
     HrCacheRootInit(); row = g_hrGameRow >= 0 ? g_hrGameRow : HrCacheRow(-1); HrCacheRow(row);
     memset(c, 0, sizeof c); for (p = 1; p < HR_PARTS; p++) c[p] = HrPlayerColour(row, p);
@@ -480,30 +559,38 @@ static int HrReactOf(unsigned id, int *role, int *kind, int *side, double *ms)
     *role = g_rcReact[best].obj == id ? 0 : 1; *kind = g_rcReact[best].kind; *side = g_rcReact[best].side; *ms = bt; return 1; }
 /* the weapon guard's picture (HR_BLK + 0..4) at ms into the reaction: hit - the arm knocked level, up beside the visor (held: a parry longer), back down level, the guard */
 static int HrBlockFrame(int kind, double ms)
-{   double hold = kind == 2 ? 300 : 180;
+{   double hold = 180;
+    if (kind >= 2) return ms < 230 ? 4 : 0;   /* (a parry: no blow taken - the arm straight out level at the attacker, upright, and back to the guard: user 2026-12-21 "the parry
+                                                  animation should probably not be exactly same as a block ... deflecting the impact back to the opponent", "remove ... that first initial
+                                                  reaction frame. it should look like the player held their ground not pushed back") */
     return ms < 50 ? 1 : ms < hold ? 2 : ms < hold + 70 ? 3 : ms < hold + 140 ? 4 : 0; }
 /* the bike's tilt (degrees, + clockwise on the screen - the top to the right) at ms into the reaction: both riders thrown apart - the one hit leans away from the blow (a
-   block 7 degrees, a parry 4), the attacker away from him (a block 5, a parry - thrown off - 10); up in 70 ms, held, gone by ~0.5 s */
+   block 7 degrees; a parry: 3 INTO it, he deflects), the attacker away from him (a block 5, a parry - thrown off - 13, held longer); up in 70 ms, held, gone by ~0.5 s */
 static float HrReactTilt(int role, int kind, int side, double ms)
-{   double amp = role == 0 ? (kind == 2 ? 4 : 7) : (kind == 2 ? 10 : 5), hold = kind == 2 && role ? 220 : 160, f;
+{   double amp = role == 0 ? (kind >= 2 ? 3 : 7) : 5, hold = 160, f;   /* (kind 3: a parry made with an attack - as a parry; the parried attacker 5 degrees held 160 ms as a
+                                                                    block's - 13 held 300 was too much with the shove's own lean: user 2026-12-21 "the parry is too extreme ... the bike angle") */
     if (!side) return 0;
     f = ms < 70 ? ms / 70 : ms < hold ? 1 : ms < hold + 300 ? 1 - (ms - hold) / 300 : 0; f = f * f * (3 - 2 * f);
+    if (role == 0 && kind >= 2) return (float)(amp * f * side);   /* (a parry: the parrier leans into it, towards the attacker - he pushes, he is not pushed) */
     return (float)(amp * f * (role == 0 ? -side : side)); }
 static int HrGuardPose(const RrGpuQuad *q)
-{   static int test = -2; int side, s = q->riderSprite, role, kind, rs; double ms;
+{   static int test = -2; int side, s = q->riderSprite, role = 1, kind = 0, rs = 0, re; double ms = 1e9;
     if (test == -2) { const char *e = getenv("RR_GUARDPOSE"); test = e && *e ? atoi(e) : 0; }
     if (q->objKind != RRO_PLAYER || !g_w3On || !HrInstalled() || g_hrSpr[HR_GUARD_L].w <= 0 || g_hrSpr[HR_GUARD_R].w <= 0) return -1;
-    if (!test && (!g_cmHaveProg || (!g_cmProg.guarding && !(HrReactOf(q->objId, &role, &kind, &rs, &ms) && role == 0 && ms < 500)))) return -1;   /* (the key let go during the
-                                                                    reaction: it plays out) */
+    re = HrReactOf(q->objId, &role, &kind, &rs, &ms) && role == 0 && ms < 500;
+    if (re && kind == 3 && !(g_cmHaveProg && g_cmProg.guarding)) return -1;   /* (a parry made with an attack: his own swing frames play on - user 2026-12-21 "the weapon parry should
+                                                                                  just be like a normal attack frames") */
+    if (!test && (!g_cmHaveProg || (!g_cmProg.guarding && !re))) return -1;   /* (the key let go during the reaction: it plays out) */
     if (s < 0 || s >= HR_GUARD_L || !WpRidingPose(s) || WpClubSprite(s) || WpChainPose(s)) return -1;
-    side = test ? test : g_cmProg.guardSide;
+    side = test ? test : re && rs ? rs : g_cmProg.guardSide;   /* (a blow turned: the guard on the attacker's side - the sparks' side, world3d.inc W3ParrySpawn) */
     return (side < 0) != (HrMirrored(q) != 0) ? HR_GUARD_L : HR_GUARD_R; }
 
 static volatile int g_hrReactShot;   /* (test switch RR_REACTSHOT: this frame saved - rrddraw.c) */
 /* RR_GpuQuad: a rider tile in an HD Rider race - drawn here (1), else the normal way (0) */
 static int HrQuad(const RrGpuQuad *q)
-{   const HrPic *p; GpuTex *tx = NULL; RrGpuQuad q2; unsigned c[HR_PARTS]; int k, wpn, ch, j, bk, gs, ps, guardW = 0, gr, blk = -1, role, rkind, rside; HrRider *r; HrMid *m; HrPic gp; double rms;
+{   const HrPic *p; GpuTex *tx = NULL; RrGpuQuad q2; unsigned c[HR_PARTS]; int k, wpn, lw, cut, dspr, pi, ch, j, bk, gs, ps, guardW = 0, gr, blk = -1, role, rkind, rside; HrRider *r; HrMid *m; HrPic gp; double rms;
     if (q->riderSprite < 0 || q->riderSprite >= HR_SPR || q->objDepth < 0) return 0;
+    if (!g_hrMasksDone && HrOn()) HrMasksLoad();   /* (made at the race load - HrLoadPreload; here only if that did not run) */
     gs = HrGuardPose(q);   /* (the guard pose: drawn here even with HD Rider off) */
     gr = gs == HR_GUARD_R;   /* (the mirrored picture) */
     if (gs < 0 && !HrOn()) return 0;
@@ -514,14 +601,16 @@ static int HrQuad(const RrGpuQuad *q)
                                                                     whose colours, and the frame saved: rrddraw.c) */
         if (lg < 0) lg = getenv("RR_SHOT_BIKEALONE") != NULL;
         if (lg) { if (m++ < 40) LOG("bikealone frame %lu spr %d kind %d row %d player %d", (unsigned long)g_gpuFrame, q->riderSprite, q->objKind, q->riderRow, pl); if (pl) g_hrAloneShot = 1; } }
-    wpn = (gs < 0 && q->objKind == RRO_PLAYER && WpClubSprite(q->riderSprite)) ? WpPlayerPic(q->riderSprite) : WpRiderPic(q);   /* (a computer rider: an assassin's katana, weapons.inc) */
-    bk = WpBackOf(q) << 16;   /* the weapon on the back (weapons.inc): job / key bits 16.. */
-    if (bk) { int a, b2, mir = 0;   /* the tile drawn mirrored (a lean the other way): the weapon painted mirrored on a picture of its own (+ 0x80), so that on the screen it is
-                                       the same way round - user, 2026-12-04 "the weapon on the back is inverse when turning. it should not be mirrored with the biker sprite" */
+    lw = (gs < 0 && q->objKind == RRO_PLAYER && WpClubSprite(q->riderSprite)) ? WpPlayerPic(q->riderSprite) : WpRiderPic(q);   /* the weapon in his hand on a swing (weapons.inc; a computer
+                                                                    rider: an assassin's katana) - drawn live over his picture (WpSwingLive; the nunchucks and the stop sign: their own, below) */
+    if (lw < 0) lw = 0;
+    wpn = lw > 0;   /* the picture: with the game's club cut out (WpClubCut) - one picture whatever the weapon (user, 2026-12-22 "they should all be live drawn overlays") */
+    bk = WpBackOf(q) << 16;   /* the weapon on the back (weapons.inc: drawn live, WpBackLive) - not in the picture */
+    if (bk) { int a, b2, mir = 0;   /* the tile drawn mirrored (a lean the other way): the weapon turned so that on the screen it is the same way round (+ 0x80) - user, 2026-12-04 "the
+                                       weapon on the back is inverse when turning. it should not be mirrored with the biker sprite" */
         for (a = 0; a < 4 && !mir; a++) for (b2 = a + 1; b2 < 4; b2++) if (fabsf(q->v[a] - q->v[b2]) < 0.5f && fabsf(q->u[a] - q->u[b2]) > 0.5f) { mir = (q->u[b2] - q->u[a]) * (q->x[b2] - q->x[a]) < 0; break; }
         if (mir) bk |= 0x80 << 16;
         { static int lg = -1; static unsigned char seen[HR_SPR][2]; if (lg < 0) lg = getenv("RR_BACKLOG") != NULL; if (lg && !seen[q->riderSprite][mir]) { seen[q->riderSprite][mir] = 1; LOG("backwpn frame %lu kind %d spr %d wpn %d mirrored %d x %.0f", (unsigned long)g_gpuFrame, q->objKind, q->riderSprite, (bk >> 16) & 0x7f, mir, q->x[0]); } } }   /* (test switch RR_BACKLOG=1) */
-    if (wpn < 0) wpn = 0;
     { static int old = -1; if (old < 0) old = getenv("RR_OLDGUARDWPN") != NULL;   /* (test switch RR_OLDGUARDWPN=1: the weapon stays on his back in the guard, as before) */
         if (gs >= 0 && bk && !old) { guardW = (bk >> 16) & 0x7f; bk = 0; }
         { static int lg = -1, n; if (lg < 0) lg = getenv("RR_GUARDLOG") != NULL; if (lg && gs >= 0 && n++ < 20) LOG("guardpose frame %lu gs %d spr %d back %d", (unsigned long)g_gpuFrame, gs, q->riderSprite, guardW); } }   /* the guard: the weapon off his back, into his raised fist (weapons.inc WpGuardWeapon) */
@@ -532,19 +621,15 @@ static int HrQuad(const RrGpuQuad *q)
         if (ok && !old) { blk = HrReactOf(q->objId, &role, &rkind, &rside, &rms) && role == 0 ? HrBlockFrame(rkind, rms) : 0;
             gs = ps = HR_BLK + blk + (gr ? HR_BLK_N : 0);
             { static int lg = -1, last = -1; if (lg < 0) lg = getenv("RR_GUARDLOG") != NULL; if (lg && blk != last) { last = blk; LOG("blockframe frame %lu pic %d (%d)", (unsigned long)g_gpuFrame, gs, blk); } } } }
-    if (gs < 0 && (wpn & 0xff) > 0) { int ks = WpKatSlot(q->riderSprite); if (ks >= 0 && ks < HR_SPR && g_hrSpr[ks].w > 0) ps = ks; }   /* (a swing with any weapon of its own: the pose on
-                                                                    its bigger canvas - the weapon has room past the tile, weapons.inc WP_KATSLOT; first the assassins' katana only,
-                                                                    then every weapon - user, 2026-12-20 "the hammer clearly looks cut off can you remove the length restrictions for all weapons") */
-    wpn |= bk;
     HrColours(q, c); r = HrRiderOf(q, &ch);
     if (q->objKind == RRO_PLAYER && (g_hrPreGen != g_w3texGen || g_hrPreCol != HrKey(c, 0, 0))) { int t, l;
         for (t = 0; t < HR_TEX; t++) if (g_hrTex[t].keep == (unsigned)g_w3texGen + 1) {   /* (the set made at the load in other colours: freed - the textures and their slots) */
             for (l = 0; l < g_hrTex[t].t.nl; l++) if (g_hrTex[t].t.lv[l]) SDL_DestroyTexture(g_hrTex[t].t.lv[l]); memset(&g_hrTex[t], 0, sizeof g_hrTex[t]); }
         HrCacheRootInit(); if (g_hrPreFresh && g_hrPreGen == g_w3texGen) { char set[16]; _snprintf(set, sizeof set - 1, "%08lx", (unsigned long)g_hrPreCol); set[sizeof set - 1] = 0; HrCacheDrop(set); }   /* (the load's guess, just written: no use) */ HrCacheRow(q->riderRow >= 0 ? q->riderRow : 0); HrPreload(c, 0); }   /* (not made at the load,
                                                                     or in other colours - his row: remembered for the next load) */
-    j = (int)(g_gpuFrame - r->start);
-    if (gs < 0 && !(wpn & 0xffff) && r->prev != r->cur && (m = HrMidFor(r->prev, r->cur)) != NULL && j < m->n) {   /* an in-between (not ready: B itself; none into the guard) */
-        tx = HrMidTex(m, j, HrKey(c, 1000 + (int)(m - g_hrMid) * 4 + j, bk), c, 1, bk); p = &m->pic[j]; }
+    j = (int)(g_gpuFrame - r->start); cut = wpn; dspr = ps;   /* (cut, dspr: whether the picture drawn has the club cut out, and which pose it is - the live weapon's) */
+    if (gs < 0 && !wpn && r->prev != r->cur && (m = HrMidFor(r->prev, r->cur)) != NULL && j < m->n) {   /* an in-between (not ready: B itself; none into the guard) */
+        tx = HrMidTex(m, j, HrKey(c, 1000 + (int)(m - g_hrMid) * 4 + j, 0), c, 1); p = &m->pic[j]; if (tx) dspr = -1; }
     if (!tx) { tx = HrSpriteTex(ps, HrKey(c, ps, wpn), c, wpn, 1); p = &g_hrSpr[ps]; }
     static unsigned waited[HR_SPR];   /* (when it last waited for that pose: never twice within 60 scenes - a texture table with no slot free would wait every frame) */
     if (!tx && q->objKind == RRO_PLAYER && !g_hrSpr[ps].bad && (!waited[ps] || g_gpuFrame - waited[ps] > 60) && (waited[ps] = g_gpuFrame | 1)) {   /* the player's pose not made yet: waited for (~12 ms, once a pose a race) - the game's tile is in the
@@ -553,22 +638,35 @@ static int HrQuad(const RrGpuQuad *q)
         DWORD t0 = GetTickCount(); DWORD key = HrKey(c, ps, wpn);
         while (!tx && GetTickCount() - t0 < 80) { Sleep(1); tx = HrSpriteTex(ps, key, c, wpn, 1); if (g_hrSpr[ps].bad) break; }
         if (g_pfOn > 0) LOG("hdrider: waited %lu ms for the player's pose %d (%s)", (unsigned long)(GetTickCount() - t0), ps, tx ? "made" : "not ready"); }   /* (RR_PROFILE / RR_FRAMELOG: frame pacing) */
-    if (gs < 0 && (ch || (g_gpuFrame & 15) == 0)) HrPrefetch(q->riderSprite, c, bk);
+    if (gs < 0 && (ch || (g_gpuFrame & 15) == 0)) HrPrefetch(q->riderSprite, c);
     static int oldKat = -1; if (oldKat < 0) oldKat = getenv("RR_OLDKAT") != NULL;   /* (test switch RR_OLDKAT=1: as before - not asked for ahead, not kept) */
-    if (q->objKind == RRO_RIDER && q->riderRow == 15 && !oldKat) { int k2;   /* an assassin: his 8 katana swing pictures asked for / kept, every scene he is drawn - a swing is a few frames and
-                                                                     comes seconds apart: the picture was not made in time, or had gone to another rider after 120 scenes unused, and the game's
-                                                                     club tile was drawn instead (user, 2026-12-20 "after awhile it reverts back to a club") */
-        for (k2 = 0; k2 < 8; k2++) { int ks = WP_KATSLOT + k2; if (ks < HR_SPR && g_hrSpr[ks].w > 0) HrSpriteTex(ks, HrKey(c, ks, WP_KATANA), c, WP_KATANA, 0); } }
-    if (!tx && bk && (tx = HrTexPeek(&g_hrSpr[ps], ps, HrKey(c, ps, wpn & 0xffff))) != NULL) p = &g_hrSpr[ps];   /* (a weapon just
-                                                                              taken or lost: the pose without it while the new one is made) */
+    if (q->objKind == RRO_RIDER && q->riderRow == 15 && !oldKat) { int k2;   /* an assassin: his 8 swing pictures with the club cut out asked for / kept, every scene he is drawn - a swing is a few
+                                                                     frames and comes seconds apart: the picture was not made in time, or had gone to another rider after 120 scenes unused, and the
+                                                                     game's club tile was drawn instead (user, 2026-12-20 "after awhile it reverts back to a club") */
+        for (k2 = 0; k2 < 8; k2++) { int ks = g_wpKatBase[k2]; if (g_hrSpr[ks].w > 0) HrSpriteTex(ks, HrKey(c, ks, 1), c, 1, 0); } }
     if (!tx && q->objKind == RRO_RIDER && q->riderRow == 15 && WpClubSprite(q->riderSprite)) { static int lg = -1; if (lg < 0) lg = getenv("RR_KATLOG") != NULL;
         if (lg) LOG("katana: scene %lu an assassin's swing %d drawn as the game's club (picture not ready)", (unsigned long)g_gpuFrame, q->riderSprite); }   /* (test switch RR_KATLOG=1) */
+    {   static int old = -1; if (old < 0) old = getenv("RR_OLDHRFALLBACK") != NULL;   /* a computer rider's pose not made yet (or its texture gone to another rider): his last pose that is,
+                                                                    in his own colours - the game's tile is in the original palette's, his colours flashed to another scheme (user 2026-12-21 "the rider
+                                                                    opponent sometimes colours are not correct they go back to another palette"); RR_OLDHRFALLBACK=1: the game's tile, as before */
+        static unsigned nMiss, nSaved, nSame, nSize, nPeek; static int lg = -1; if (lg < 0) lg = getenv("RR_HRMISSLOG") != NULL;
+        if (tx && r && q->objKind == RRO_RIDER && gs < 0) r->ok = ps + 1;
+        if (!tx && q->objKind == RRO_RIDER && gs < 0 && !old) { int cand[3], n = 0, i2; nMiss++;   /* (his last pose drawn from a picture, the one before, the upright riding pose 3) */
+            int rs = q->riderSprite; if (r && r->ok > 0) cand[n++] = r->ok - 1; if (r) cand[n++] = r->prev; cand[n++] = 3;
+            if (wpn && g_hrSpr[rs].w > 0 && (tx = HrTexPeek(&g_hrSpr[rs], rs, HrKey(c, rs, 0))) != NULL) { p = &g_hrSpr[rs]; cut = 0; dspr = rs; nSaved++; }   /* (first his own pose with the game's
+                                                                    club - the cut one is the one most often not made yet: no weapon of his own over it then) */
+            for (i2 = 0; i2 < n && !tx; i2++) { int pv = cand[i2], kk;
+                if (pv < 0 || pv >= HR_SPR || pv == ps || g_hrSpr[pv].w <= 0) continue;
+                for (kk = 0; kk < 2 && !tx; kk++) if ((tx = HrTexPeek(&g_hrSpr[pv], pv, HrKey(c, pv, kk ? 0 : wpn))) != NULL) { cut = kk ? 0 : wpn; dspr = pv; }
+                if (tx) {   /* (on its own canvas size: centred across the tile, its tyre on the tile's bottom - as the guard
+                                                                    picture; most poses' tiles differ in size) */
+                    gp = g_hrSpr[pv]; gp.ox = (gp.w - q->w) / 2; gp.oy = gp.h - q->h; p = &gp; nSaved++; if (i2) nSize++; } }
+            if (!tx) nPeek++; nSame = 0;
+            if (lg && (nMiss & 63) == 1) LOG("hrmiss: %u computer-rider tiles not ready, %u drawn with another pose of his (%u of them not his last drawn one), %u still the game's tile%s", nMiss, nSaved, nSize, nPeek, nSame ? "" : ""); } }
     if (!tx) return 0;   /* (not ready yet: the game's tile this frame) */
     if (q->objKind == RRO_PLAYER) HrKeep(tx);
     if (gs >= 0 && p == &g_hrSpr[gs]) {   /* the guard picture on a canvas over the game's tile: centred across it, its bottom (the tyre) on the tile's */
         gp = *p; gp.ox = (gp.w - q->w) / 2; gp.oy = gp.h - q->h; p = &gp; }
-    else if (gs < 0 && ps != q->riderSprite && p == &g_hrSpr[ps]) {   /* a katana canvas: the pose WP_KATPAD bigger on every side, centred on the tile */
-        gp = *p; gp.ox = (gp.w - q->w) / 2; gp.oy = (gp.h - q->h) / 2; p = &gp; }
     q2 = *q;
     if (p->ox || p->oy || p->w != q->w || p->h != q->h) {   /* an in-between on its canvas: the quad extended over it (bilinear in the tile's texel coordinates) */
         float uL = q->u[0], uR = q->u[0], vT = q->v[0], vB = q->v[0], du, dv;
@@ -617,6 +715,11 @@ static int HrQuad(const RrGpuQuad *q)
         if (a != 0) for (k = 0; k < 4; k++) { float dx = q2.x[k] - cx, dy = q2.y[k] - by; q2.x[k] = cx + dx * cs - dy * sn; q2.y[k] = by + dx * sn + dy * cs; }
         { static int lg = -1, n; if (lg < 0) lg = getenv("RR_GUARDLOG") != NULL; if (lg && n++ < 200) LOG("blocktilt frame %lu id %08x role %d kind %d side %d ms %.0f tilt %.1f", (unsigned long)g_gpuFrame, q->objId, role, rkind, rside, rms, a / 0.0174533f); } }
     if (!W3Sprite(&q2, tx)) return 0;
+    pi = g_w3ns - 1;
+    if (!(q->objFlags & RRQ_SHADOW)) {   /* the weapons, live over his picture (weapons.inc): in his hand on a swing (the picture has the club cut out), on his back - each with the pose's mask */
+        if (cut && dspr >= 0 && (lw & 0xff) > 0 && !(lw & 0xff00)) WpSwingLive(pi, dspr, p->w, p->h, lw, p->mkt);   /* (the nunchucks / the stop sign: their own, below) */
+        if (bk) WpBackLive(pi, p->w, p->h, (bk >> 16) & 0xff, p->bka, p->mkt);
+        if (dspr >= 0 && WpChainPose(dspr)) WpWhipLive(pi, (unsigned)(size_t)q->objId ^ 0x5a17u, dspr); }   /* (the chain's whip, live: weapons.inc) */
     if (guardW && p && !(q->objFlags & RRQ_SHADOW)) {   /* (the weapon in the guard's fist - the weapon guard's: where each picture has the fist, the weapon's angle in it) */
         static const float fist[HR_BLK_N][4] = {   /* fist x, y (sprite pixels, the left-hand picture), the weapon's angle, the body's lean (analysis\rider_hd\block: the pictures' gloves; the angles
                                                       the user's - 120, 80, 40: WpGuardWeapon's, turned with the lean) */
@@ -626,7 +729,6 @@ static int HrQuad(const RrGpuQuad *q)
         else { static float tilt = -999; if (tilt == -999) { const char *e = getenv("RR_GUARDTILT"); tilt = e && *e ? (float)atof(e) : WPG_TILT * 57.29578f; }   /* (test switch RR_GUARDTILT=<degrees>:
                                                                      the old guard's weapon, up from across - 0 level, 90 straight up) */
             WpGuardWeapon(gr, guardW, p->w, p->h, g_wpgFist[0], g_wpgFist[1], sh ? 90 : tilt, sh); } }
-    if ((wpn & 0xff00) && !(q->objFlags & RRQ_SHADOW)) WpNunOverlay(q->riderSprite, q->w, q->h);   /* (the nunchucks: drawn live over him, weapons.inc) */
+    if ((lw & 0xff00) && !(q->objFlags & RRQ_SHADOW)) WpNunOverlay(q->riderSprite, q->w, q->h);   /* (the nunchucks: drawn live over him, weapons.inc) */
     if (q->objKind == RRO_PLAYER && !(q->objFlags & RRQ_SHADOW)) WpTaserOverlay(q->riderSprite);   /* (the taser in the arm-out punch frames, and its bolt - weapons.inc) */
-    if (((bk >> 16) & 0x7f) == RRA_SHIELD && !(q->objFlags & RRQ_SHADOW)) WpBackSign(p->wpa, p->h);   /* (the stop sign on his back: over him, as big as in his hand) */
     return 1; }

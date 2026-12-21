@@ -140,63 +140,88 @@ static const struct { int spr, sw, sh; float gx, gy, tx, ty; } g_wpClub[] = {
 static const int g_wpKatBase[8] = { 140, 141, 142, 143, 159, 160, 161, 162 };
 static int WpKatSlot(int spr) { int k; for (k = 0; k < 8; k++) if (g_wpKatBase[k] == spr) return WP_KATSLOT + k; return -1; }
 static int WpClubSprite(int spr) { int i; for (i = 0; i < (int)(sizeof g_wpClub / sizeof g_wpClub[0]); i++) if (g_wpClub[i].spr == spr) return 1; return 0; }
-/* the player's swing picture px (w x h ARGB, alpha 0 = see-through): the club taken out (every pixel within 2 of its line) and weapon wpn's picture
-   drawn along the same line - upright picture, grip at the bottom, its length the club's + 8 % - 3 x 3 samples a pixel, opaque where half covered */
-static void WpClubSwapIn(DWORD *px, int w, int h, const WpImg *m, int nph, int x0, int y0, int x1, int y1, float gx, float gy, float ax, float ay, float nx, float ny, float L, float Lw, float Lt, float bk, float sx);
-static void WpClubSwap(DWORD *px, int w, int h, int spr, int wpn)
-{   int i, x, y, x0, x1, y0, y1, nph = (wpn >> 8) - 1; float sx, sy, gx, gy, tx, ty, ax, ay, L, Lw, nx, ny, pad, bk, Lt, bx, by; const WpImg *m;
-    wpn &= 255;   /* (bits 8..: the nunchucks' angle + 1) */
-    WpList(); if (wpn <= 0 || wpn >= g_wpN || !(m = &g_wp[wpn])->px || m->w <= 0 || m->h <= 0) return;
-    {   int cp = 0;   /* (hdrider.inc HR_KAT0 + k: swing pose WP_KATCANVAS[k] on a canvas WP_KATPAD sprite pixels bigger each side - the assassins' longer blade) */
-        if (spr >= WP_KATSLOT && spr < WP_KATSLOT + 8) { spr = g_wpKatBase[spr - WP_KATSLOT]; cp = WP_KATPAD; }
-        for (i = 0; i < (int)(sizeof g_wpClub / sizeof g_wpClub[0]) && g_wpClub[i].spr != spr; i++) {}
-        if (i == (int)(sizeof g_wpClub / sizeof g_wpClub[0])) return;
-        sx = (float)w / (g_wpClub[i].sw + 2 * cp); sy = (float)h / (g_wpClub[i].sh + 2 * cp);   /* (the tile at another size than the sprite) */
-        gx = (g_wpClub[i].gx + cp) * sx + 0.5f; gy = (g_wpClub[i].gy + cp) * sy + 0.5f; tx = (g_wpClub[i].tx + cp) * sx + 0.5f; ty = (g_wpClub[i].ty + cp) * sy + 0.5f; }
-    ax = tx - gx; ay = ty - gy; L = sqrtf(ax * ax + ay * ay); if (L < 4) return;
-    ax /= L; ay /= L; nx = -ay; ny = ax; Lw = L * (m->len > 0 ? m->len : 1.08f);
-    bk = m->back; Lt = Lw * (1 + bk);   /* (the picture: from bk * Lw behind the grip to Lw ahead of it - a pool cue held a third of the way up) */
-    tx = gx + ax * Lw; ty = gy + ay * Lw; bx = gx - ax * Lw * bk; by = gy - ay * Lw * bk;
-    pad = Lt * m->w / m->h * 0.5f + 3;
-    x0 = (int)floorf((bx < tx ? bx : tx) - pad); x1 = (int)ceilf((bx > tx ? bx : tx) + pad); y0 = (int)floorf((by < ty ? by : ty) - pad); y1 = (int)ceilf((by > ty ? by : ty) + pad);
-    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > w - 1) x1 = w - 1; if (y1 > h - 1) y1 = h - 1;
-    {   /* the fist over the handle (user, 2026-12-20 "place the weapons better into the hands" / "the glove should cover the handle"): the picture's own pixels within
-           4.5 sprite pixels of the grip, and all of them behind the grip (the arm over the weapon's butt), kept here and put back over the weapon below - all but the old
-           club's pale grey, so brown gloves (142) count too - so the hand closes around the handle instead of the weapon lying over the hand */
-        float hr = 4.5f * sx; int hx0 = x0, hy0 = y0, hx1 = x1, hy1 = y1, hw, hh; DWORD *hand;
-        hw = hx1 - hx0 + 1; hh = hy1 - hy0 + 1;
-        hand = (nph < 0 && hw > 0 && hh > 0) ? (DWORD *)malloc((size_t)hw * hh * 4) : NULL;
-        if (hand) for (y = 0; y < hh; y++) memcpy(hand + y * hw, px + (size_t)(hy0 + y) * w + hx0, (size_t)hw * 4);
-        WpClubSwapIn(px, w, h, m, nph, x0, y0, x1, y1, gx, gy, ax, ay, nx, ny, L, Lw, Lt, bk, sx);
-        if (hand) { for (y = 0; y < hh; y++) for (x = 0; x < hw; x++) { DWORD c = hand[y * hw + x]; float dx = hx0 + x + 0.5f - gx, dy = hy0 + y + 0.5f - gy;
-                int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-                if ((c >> 24) >= 128 && !(r * 0.299f + g * 0.587f + b * 0.114f >= 100 && mx - mn < 60) && (dx * dx + dy * dy <= hr * hr || dx * ax + dy * ay < 0))
-                    px[(size_t)(hy0 + y) * w + hx0 + x] = c; }
-            free(hand); } }
-}
-static void WpClubSwapIn(DWORD *px, int w, int h, const WpImg *m, int nph, int x0, int y0, int x1, int y1, float gx, float gy, float ax, float ay, float nx, float ny, float L, float Lw, float Lt, float bk, float sx)
-{   int x, y, e = (int)(5.0f * sx) + 1, cx0 = x0 - e, cy0 = y0 - e, cx1 = x1 + e, cy1 = y1 + e;
-    if (cx0 < 0) cx0 = 0; if (cy0 < 0) cy0 = 0; if (cx1 > w - 1) cx1 = w - 1; if (cy1 > h - 1) cy1 = h - 1;
-    for (y = nph >= 0 ? 0 : cy0; y <= (nph >= 0 ? h - 1 : cy1); y++) for (x = nph >= 0 ? 0 : cx0; x <= (nph >= 0 ? w - 1 : cx1); x++) {   /* the club out */
+/* the swings' weapons are drawn live (user, 2026-12-22 "can you avoid painting it directly please it makes no sense they should all be live drawn overlays"): the picture
+   only has the game's own club taken out (WpClubCut, the worker) and every weapon is a quad of its own over it each frame (WpSwingLive), with the rider's picture drawn
+   again over the weapon where his fist / arm is (hdrider.inc HrOccluder - the pose's mask): one picture per pose and colours, whatever the weapon.  The grip and the
+   club's line come from g_wpClub (sprite pixels); a picture at another size (the 4x HD one) is scaled */
+static int WpClubLine(int spr, int w, int h, float *gx, float *gy, float *ax, float *ay, float *L, float *sx)   /* the club of swing sprite spr on a w x h picture: grip, unit direction to the tip, length; 0 = not a swing */
+{   int i; float sy, tx, ty;
+    for (i = 0; i < (int)(sizeof g_wpClub / sizeof g_wpClub[0]) && g_wpClub[i].spr != spr; i++) {}
+    if (i == (int)(sizeof g_wpClub / sizeof g_wpClub[0])) return 0;
+    *sx = (float)w / g_wpClub[i].sw; sy = (float)h / g_wpClub[i].sh;   /* (the tile at another size than the sprite) */
+    *gx = g_wpClub[i].gx * *sx + 0.5f; *gy = g_wpClub[i].gy * sy + 0.5f; tx = g_wpClub[i].tx * *sx + 0.5f; ty = g_wpClub[i].ty * sy + 0.5f;
+    *ax = tx - *gx; *ay = ty - *gy; *L = sqrtf(*ax * *ax + *ay * *ay); if (*L < 4) return 0;
+    *ax /= *L; *ay /= *L; return 1; }
+/* the swing picture px (w x h ARGB, alpha 0 = see-through) of sprite spr with the game's own club taken out: every pixel within 2.6 sprite pixels of its line from the
+   grip on, and its pale edges - then the fist put back (user, 2026-12-20 "the glove should cover the handle"): the picture's own pixels within 4.5 sprite pixels of the
+   grip and behind it, all but the old club's pale grey (brown gloves count too) */
+static void WpClubCut(DWORD *px, int w, int h, int spr)
+{   int x, y; float gx, gy, ax, ay, nx, ny, L, sx, hr; DWORD *hand;
+    if (!WpClubLine(spr, w, h, &gx, &gy, &ax, &ay, &L, &sx)) return;
+    nx = -ay; ny = ax; hr = 4.5f * sx;
+    hand = (DWORD *)malloc((size_t)w * h * 4); if (hand) memcpy(hand, px, (size_t)w * h * 4);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {   /* the club out (from the hand on out to the picture's edge, a little wider) */
         float dx = x + 0.5f - gx, dy = y + 0.5f - gy, t = dx * ax + dy * ay, s = dx * nx + dy * ny; DWORD c = px[y * w + x];
-        if (t > -1.0f && (t < L * 1.2f + 2.0f * sx || nph >= 0) && fabsf(s) <= 2.6f * sx) { px[y * w + x] = 0; continue; }
-        if (t > 3.0f * sx && (t < L * 1.25f + 3.0f * sx || nph >= 0) && fabsf(s) <= 5.0f * sx) {   /* the club's pale edges just outside that band (user, 2026-12-20 "yes please
+        if (t > -1.0f && fabsf(s) <= 2.6f * sx) { px[y * w + x] = 0; continue; }
+        if (t > 3.0f * sx && fabsf(s) <= 5.0f * sx) {   /* the club's pale edges just outside that band (user, 2026-12-20 "yes please
                 clean them up": thin strips of the picture's own club were left beside the cut on 142, 143, 159..162 - analysis\rider_hd\scripts\cut_diag.py): light grey
                 pixels and half see-through ones, from 3 sprite px past the grip on - the dark jacket / glove / helmet stay */
             int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
             if ((c >> 24) < 200 || (r * 0.299f + g * 0.587f + b * 0.114f >= 70 && mx - mn < 70)) px[y * w + x] = 0; } }   /* (the nunchucks - nothing over the line: from the hand on out
             to the picture's edge, a little wider - the HD picture's pipe ran on past the sprite's tip and its pale edges showed, user 2026-12-04 "i dont think the pipe was
             completely culled if you look carefully you can see the pipe still") */   /* (past the tip a little: the club's last faint pixels showed past the nunchucks) */   /* (sx: an HD rider's 4x picture, hdrider.inc) */
-    if (nph >= 0) return;   /* (the nunchucks: the club out only - WpNunOverlay draws them over the picture, live) */
-    for (y = y0; y <= y1; y++) for (x = x0; x <= x1; x++) {   /* the weapon in */
-        int k, n = 0; float r = 0, g = 0, b = 0;
-        for (k = 0; k < 9; k++) {
-            float dx = x + (k % 3 + 0.5f) / 3 - gx, dy = y + (k / 3 + 0.5f) / 3 - gy, t = ((dx * ax + dy * ay) / Lw + bk) / (1 + bk), s = (dx * nx + dy * ny) / Lt * m->h;
-            int u = (int)floorf(s + m->w * 0.5f), v = (int)floorf((1 - t) * m->h); DWORD c;
-            if (u < 0 || u >= m->w || v < 0 || v >= m->h) continue;
-            c = m->px[v * m->w + u]; if ((c >> 24) < 128) continue;
-            r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; n++; }
-        if (n >= 5) px[y * w + x] = 0xff000000u | ((DWORD)(r / n) << 16) | ((DWORD)(g / n) << 8) | (DWORD)(b / n); } }
+    if (hand) { for (y = 0; y < h; y++) for (x = 0; x < w; x++) { DWORD c = hand[y * w + x]; float dx = x + 0.5f - gx, dy = y + 0.5f - gy;   /* the fist back */
+            int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            if ((c >> 24) >= 128 && !(r * 0.299f + g * 0.587f + b * 0.114f >= 100 && mx - mn < 60) && (dx * dx + dy * dy <= hr * hr || dx * ax + dy * ay < 0)) px[y * w + x] = c; }
+        free(hand); } }
+/* the pose mask of a swing (hdrider.inc HrMaskBuild, mw x mh at mw / (4 x the sprite's width) of the HD picture): where the rider is drawn again over his weapon - within
+   4.5 sprite pixels of the grip and everything behind it (the arm over the weapon's butt).  The picture itself has the club cut out, so only his fist and arm show there */
+static int WpHandMask(int spr, int mw, int mh, BYTE *mask)
+{   int x, y; float gx, gy, ax, ay, L, sx, hr;
+    if (!WpClubLine(spr, mw, mh, &gx, &gy, &ax, &ay, &L, &sx)) return 0;
+    hr = 4.5f * sx;
+    for (y = 0; y < mh; y++) for (x = 0; x < mw; x++) { float dx = x + 0.5f - gx, dy = y + 0.5f - gy; mask[y * mw + x] = (BYTE)(dx * dx + dy * dy <= hr * hr || dx * ax + dy * ay < 0); }
+    return 1; }
+/* one weapon picture's texture (the live quads; made once) */
+static SDL_Texture *WpTex(const WpImg *m)
+{   static struct { const DWORD *px; SDL_Texture *t; } c[64]; static int n; int i;
+    if (!m || !m->px || m->w <= 0 || m->h <= 0) return NULL;
+    for (i = 0; i < n; i++) if (c[i].px == m->px) return c[i].t;
+    if (n >= 64) return NULL;
+    {   DWORD *px = (DWORD *)malloc((size_t)m->w * m->h * 4), *nx; int w = m->w, h = m->h, nw, nh;   /* (halved while over 256 tall: about the most it is drawn at - one level, no mips) */
+        if (!px) return NULL; memcpy(px, m->px, (size_t)w * h * 4);
+        while (h > 256 && (nx = GpuHalve(px, w, h, &nw, &nh)) != NULL) { free(px); px = nx; w = nw; h = nh; }
+        c[n].px = m->px; c[n].t = GpuUpload(px, w, h); free(px); }
+    return c[n++].t; }
+/* queue a copy of g_w3s[pi] (a rider's picture: its object, depth, kind - one depth for all an object's polygons, their order decides: world3d.inc W3Sprites) */
+static W3Spr *WpQueueLike(int pi)
+{   if (pi < 0 || pi >= g_w3ns) return NULL;
+    if (g_w3ns == g_w3scap) { int nc = g_w3scap ? g_w3scap * 2 : 1024; W3Spr *nw = (W3Spr *)realloc(g_w3s, sizeof(W3Spr) * nc); if (!nw) return NULL; g_w3s = nw; g_w3scap = nc; }
+    g_w3s[g_w3ns] = g_w3s[pi]; return &g_w3s[g_w3ns++]; }
+/* a live weapon quad over the rider's picture g_w3s[pi]: picture t with its corners (top left, top right, bottom right, bottom left) at the points X, Y of the picture
+   (0..1 across its canvas: the picture's own texture coordinates - a mirrored tile maps them mirrored, as a weapon painted on it was); rgba: its colour (ABGR, alpha 255) */
+static int WpLiveQuad(int pi, SDL_Texture *t, const float *X, const float *Y, unsigned rgba)
+{   W3Spr *s; int k; float sx[4], sy[4];
+    if (!t || pi < 0 || pi >= g_w3ns) return 0;
+    for (k = 0; k < 4; k++) if (!W3TexToScreen(g_w3s[pi].u, g_w3s[pi].v, g_w3s[pi].x, g_w3s[pi].y, X[k], Y[k], &sx[k], &sy[k])) return 0;
+    if (!(s = WpQueueLike(pi))) return 0;
+    for (k = 0; k < 4; k++) { s->x[k] = sx[k]; s->y[k] = sy[k]; s->u[k] = (k == 1 || k == 2) ? 1.0f : 0.0f; s->v[k] = k >= 2 ? 1.0f : 0.0f; }
+    s->t = t; s->tx = NULL; s->mk = NULL; s->id = 0; s->rgba = rgba;   /* (tx NULL: no shadow, no lamp of its own - world3d.inc) */
+    return 1; }
+/* the rider's picture g_w3s[pi] again, over the weapon just queued, only where mask mk (the pose's: hdrider.inc HrOccluder) says he is in front - vertex alpha 226 */
+static void WpOccluder(int pi, SDL_Texture *mk)
+{   W3Spr *s; if (!mk || !(s = WpQueueLike(pi))) return;
+    s->mk = mk; s->tx = NULL; s->id = 0; s->rgba = 0xe2ffffffu; }
+/* the weapon wpn (WpList's picture number) in the swing pose spr of the picture g_w3s[pi] (canvas pw x ph sprite pixels), the fist over it (mask mk, NULL none): along the
+   game's club line from the grip, its length the club's x len (0: 1.08), back the part behind the grip - as it was painted (upright picture, grip at the bottom) */
+static void WpSwingLive(int pi, int spr, int pw, int ph, int wpn, SDL_Texture *mk)
+{   const WpImg *m; float gx, gy, ax, ay, L, sx, Lw, bk, hw, nx, ny, X[4], Y[4]; int k, W = 4 * pw, H = 4 * ph;
+    WpList(); wpn &= 255; if (wpn <= 0 || wpn >= g_wpN || !(m = &g_wp[wpn])->px || m->w <= 0 || m->h <= 0) return;
+    if (!WpClubLine(spr, W, H, &gx, &gy, &ax, &ay, &L, &sx)) return;
+    Lw = L * (m->len > 0 ? m->len : 1.08f); bk = m->back; hw = Lw * (1 + bk) * m->w / m->h * 0.5f; nx = -ay; ny = ax;
+    for (k = 0; k < 4; k++) { float a = k < 2 ? Lw : -Lw * bk, s = (k == 0 || k == 3) ? -hw : hw;   /* (0 tip left, 1 tip right, 2 butt right, 3 butt left: the picture's u across, v from the tip) */
+        X[k] = (gx + ax * a + nx * s) / W; Y[k] = (gy + ay * a + ny * s) / H; }
+    if (WpLiveQuad(pi, WpTex(m), X, Y, 0xffffffffu)) WpOccluder(pi, mk); }
 
 /* ---- the nunchucks (user, 2026-12-04 "animate actual nun chucks please like one stick tied to a chain that has another stick on it waves around
    dynamically"): the stick in the hand along the club's line, a short chain from its end and the free stick swinging on it.  The free stick is a
@@ -284,7 +309,7 @@ static void WpNunQuad(const W3Spr *like, float x0, float y0, float x1, float y1,
     s = &g_w3s[g_w3ns++]; *s = *like;
     s->x[0] = x0 + nx; s->y[0] = y0 + ny; s->x[1] = x1 + nx; s->y[1] = y1 + ny; s->x[2] = x1 - nx; s->y[2] = y1 - ny; s->x[3] = x0 - nx; s->y[3] = y0 - ny;
     for (k = 0; k < 4; k++) { s->u[k] = 0; s->v[k] = 0; }
-    s->t = NULL; s->tx = NULL; s->id = 0; s->oflags = 0; s->rgba = 0xff000000u | ((unsigned)B << 16) | ((unsigned)G << 8) | (unsigned)R; }
+    s->t = NULL; s->tx = NULL; s->mk = NULL; s->id = 0; s->oflags = 0; s->rgba = 0xff000000u | ((unsigned)B << 16) | ((unsigned)G << 8) | (unsigned)R; }
 static void WpNunStick(const W3Spr *like, float x0, float y0, float x1, float y1, float r)   /* a stick: black lacquer, a lit edge, steel caps at both ends */
 {   float dx = x1 - x0, dy = y1 - y0, d = sqrtf(dx * dx + dy * dy), nx, ny;
     if (d < 1e-3f) return;
@@ -299,6 +324,7 @@ static int WpIsSign(int wpn) { WpList(); wpn &= 255; return wpn > 0 && wpn < g_w
 /* (user, 2026-12-04 "can you double the size of the stop sign please"): at twice the size the stop sign no longer fits in the swing sprite's tile (64 pixels
    wide: it was cut off at the tile's edges), so like the nunchucks the picture only has the club taken out and the sign is drawn over the rider: one quad of
    its own texture, centred on the grip along the club's line (WpNunOverlay below) */
+static int g_wpSignFront;   /* WpBackSign: the sign on his back stays over him (the swap below would hide it behind his picture - it is in his middle) */
 static void WpSignQuad(const W3Spr *like, const WpImg *m, float gx, float gy, float ax, float ay, float L)
 {   static SDL_Texture *tex; static const DWORD *made; W3Spr *s; float Lw = L * m->len, hw = Lw * m->w / m->h, nx = -ay, ny = ax; int k;
     if (made != m->px) { if (tex) SDL_DestroyTexture(tex); tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, m->w, m->h); made = m->px;
@@ -308,13 +334,13 @@ static void WpSignQuad(const W3Spr *like, const WpImg *m, float gx, float gy, fl
     s = &g_w3s[g_w3ns++]; *s = *like;
     for (k = 0; k < 4; k++) { float t = (k == 0 || k == 1) ? 1.0f : -1.0f, w = (k == 0 || k == 3) ? -1.0f : 1.0f;   /* (0 top left, 1 top right, 2 bottom right, 3 bottom left: the top towards the club's tip) */
         s->x[k] = gx + ax * Lw * t + nx * hw * w; s->y[k] = gy + ay * Lw * t + ny * hw * w; s->u[k] = w < 0 ? 0.0f : 1.0f; s->v[k] = t > 0 ? 0.0f : 1.0f; }
-    s->t = tex; s->tx = NULL; s->id = 0; s->oflags = 0;
+    s->t = tex; s->tx = NULL; s->mk = NULL; s->rgba = 0xffffffffu; s->id = 0; s->oflags = 0;
     {   /* the club held behind him (the follow-through down his back, the wind-up over the shoulder): the sign is behind the rider, not pasted over his back
            (user, 2026-12-05 "the shield was all messed up") - the grip within the middle of his picture; out at his side (the strike) it stays in front.
            (One depth for the rider's polygons: the order in g_w3s decides - the sign goes before his picture) */
         float x0 = like->x[0], x1 = like->x[0]; int q;
         for (q = 1; q < 4; q++) { if (like->x[q] < x0) x0 = like->x[q]; if (like->x[q] > x1) x1 = like->x[q]; }
-        if (g_w3ns >= 2 && gx > x0 + (x1 - x0) * 0.22f && gx < x1 - (x1 - x0) * 0.22f) { W3Spr t = g_w3s[g_w3ns - 1]; g_w3s[g_w3ns - 1] = g_w3s[g_w3ns - 2]; g_w3s[g_w3ns - 2] = t; } } }
+        if (g_w3ns >= 2 && !g_wpSignFront && gx > x0 + (x1 - x0) * 0.22f && gx < x1 - (x1 - x0) * 0.22f) { W3Spr t = g_w3s[g_w3ns - 1]; g_w3s[g_w3ns - 1] = g_w3s[g_w3ns - 2]; g_w3s[g_w3ns - 2] = t; } } }
 static void WpNunOverlay(int spr, int w, int h)
 {   int i, k, sign; float umin, umax, vmin, vmax, gx, gy, tx, ty, L, ang, r; W3Spr like; const float *U, *V;
     if (g_w3ns < 1 || w <= 0 || h <= 0) return;
@@ -415,6 +441,55 @@ static void WpBackLoad(void)   /* (the main thread: the worker only looks at the
    2026-12-06 "chain is still on back while waving the chain"), and the whip drawn as a chain - steel links, dark and bright by turns, a dark rim a pixel
    out, as the game's own sprite has it (user, 2026-12-06 "replace the attack chain please with something that looks more like the sprite") */
 static int WpChainPose(int spr) { return (spr >= 81 && spr <= 89) || (spr >= 100 && spr <= 117); }
+/* ---- the chain whip, live (user, 2026-12-22 "it should be like a whip motion when attacking"): the HD pack paints the whip into each chain pose; its path (whip.inc,
+   generated by analysis\shop\whip_find.py: 13 points from the glove to the tip) is cut out of the picture when it is painted (WpWhipCut, a picture worker) and a live
+   chain is drawn in its place (WpWhipLive): a Verlet chain per rider, pinned at his glove, pulled towards the pose's painted shape - hard near the glove, softly towards
+   the tip - with each link kept at the shape's length from the one before.  A new pose moves the shape and the chain follows it from the glove out: the tip trails and
+   snaps round - the whip's crack */
+static int WpWhipIdx(int spr) { int i; for (i = 0; i < (int)(sizeof g_whipPath / sizeof g_whipPath[0]); i++) if (g_whipPath[i].spr == spr) return i; return -1; }
+static void WpWhipCut(DWORD *px, const BYTE *lab, int W, int H, int spr)   /* (a picture worker) the painted whip of chain pose spr out of px (W x H, its part map lab): grey within R of its path */
+{   int i = WpWhipIdx(spr), k, x, y; const float R = 7.0f;
+    if (i < 0 || !px || !lab) return;
+    for (k = 0; k < WHIP_NP - 1; k++) { float ax = g_whipPath[i].p[k][0] * W, ay = g_whipPath[i].p[k][1] * H, bx = g_whipPath[i].p[k + 1][0] * W, by = g_whipPath[i].p[k + 1][1] * H, dx = bx - ax, dy = by - ay, dd = dx * dx + dy * dy;
+        int x0 = (int)((ax < bx ? ax : bx) - R), x1 = (int)((ax > bx ? ax : bx) + R) + 1, y0 = (int)((ay < by ? ay : by) - R), y1 = (int)((ay > by ? ay : by) + R) + 1;
+        if (k == WHIP_NP - 2) { x0 -= 4; x1 += 4; y0 -= 4; y1 += 4; }   /* (a little past the tip) */
+        if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > W) x1 = W; if (y1 > H) y1 = H;
+        for (y = y0; y < y1; y++) for (x = x0; x < x1; x++) { DWORD c = px[y * W + x]; int r, g, b, mx, mn; float t, ex, ey;
+            if (!(c >> 24) || lab[y * W + x] != 0) continue;
+            t = dd > 0 ? ((x - ax) * dx + (y - ay) * dy) / dd : 0; if (t < 0) t = 0; if (t > 1) t = 1;
+            ex = x - (ax + dx * t); ey = y - (ay + dy * t); if (ex * ex + ey * ey > R * R * (k == WHIP_NP - 2 ? 1.6f : 1.0f)) continue;
+            r = (c >> 16) & 255; g = (c >> 8) & 255; b = c & 255; mx = r > g ? (r > b ? r : b) : (g > b ? g : b); mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            if (mx - mn < 55 && mx > 45) px[y * W + x] = 0; } } }
+#define WHIP_SIMS 16
+static struct { unsigned key, frame; float p[WHIP_NP][2], o[WHIP_NP][2]; } g_whipSim[WHIP_SIMS];
+static void WpWhipLive(int pi, unsigned key, int spr)   /* the chain whip of chain pose spr over the picture g_w3s[pi] (rider key: his own chain's motion) */
+{   int i = WpWhipIdx(spr), k, s = -1, it, init = 0; unsigned old = 0xffffffffu; W3Spr like; float T[WHIP_NP][2], rest[WHIP_NP], sx0, sy0, sc, r;
+    if (i < 0 || pi < 0 || pi >= g_w3ns) return;
+    like = g_w3s[pi];
+    for (k = 0; k < WHIP_NP; k++) if (!W3TexToScreen(like.u, like.v, like.x, like.y, g_whipPath[i].p[k][0], g_whipPath[i].p[k][1], &T[k][0], &T[k][1])) return;
+    if (!W3TexToScreen(like.u, like.v, like.x, like.y, g_whipPath[i].p[0][0], g_whipPath[i].p[0][1] + 0.01f, &sx0, &sy0)) return;
+    sc = sqrtf((sx0 - T[0][0]) * (sx0 - T[0][0]) + (sy0 - T[0][1]) * (sy0 - T[0][1])) / 0.01f;   /* (screen pixels the picture's height) */
+    if (sc < 1) return;
+    for (k = 0; k < WHIP_SIMS; k++) { if (g_whipSim[k].key == key) { s = k; break; } if (g_gpuFrame - g_whipSim[k].frame < old || !g_whipSim[k].key) { old = g_whipSim[k].key ? g_gpuFrame - g_whipSim[k].frame : 0; if (s < 0 || !g_whipSim[k].key) s = k; } }
+    if (g_whipSim[s].key != key) { g_whipSim[s].key = key; init = 1; }
+    else if (g_gpuFrame - g_whipSim[s].frame > 8) init = 1;   /* (a new swing after a while: from the pose's shape) */
+    else { float dx = g_whipSim[s].p[0][0] - T[0][0], dy = g_whipSim[s].p[0][1] - T[0][1]; if (dx * dx + dy * dy > 0.04f * sc * sc) init = 1; }   /* (a jump: the camera) */
+    if (init) { memcpy(g_whipSim[s].p, T, sizeof T); memcpy(g_whipSim[s].o, T, sizeof T); g_whipSim[s].frame = g_gpuFrame; }
+    for (k = 1; k < WHIP_NP; k++) rest[k] = sqrtf((T[k][0] - T[k - 1][0]) * (T[k][0] - T[k - 1][0]) + (T[k][1] - T[k - 1][1]) * (T[k][1] - T[k - 1][1]));
+    while (g_whipSim[s].frame != g_gpuFrame) {   /* one step a frame (a frame's catch-up: at most 8) */
+        float (*p)[2] = g_whipSim[s].p, (*o)[2] = g_whipSim[s].o;
+        g_whipSim[s].frame++;
+        p[0][0] = o[0][0] = T[0][0]; p[0][1] = o[0][1] = T[0][1];   /* (the glove: pinned) */
+        for (k = 1; k < WHIP_NP; k++) { float f = (float)k / (WHIP_NP - 1), kf = 0.42f * powf(1 - f, 1.4f) + 0.05f, vx = (p[k][0] - o[k][0]) * 0.86f, vy = (p[k][1] - o[k][1]) * 0.86f;
+            o[k][0] = p[k][0]; o[k][1] = p[k][1]; p[k][0] += vx + (T[k][0] - p[k][0]) * kf; p[k][1] += vy + (T[k][1] - p[k][1]) * kf; }   /* (inertia, then the pull to the pose's shape) */
+        for (it = 0; it < 3; it++) for (k = 1; k < WHIP_NP; k++) { float dx = p[k][0] - p[k - 1][0], dy = p[k][1] - p[k - 1][1], d = sqrtf(dx * dx + dy * dy);   /* (the links: each its length from the one before) */
+            if (d > 1e-4f) { float m = rest[k] / d; p[k][0] = p[k - 1][0] + dx * m; p[k][1] = p[k - 1][1] + dy * m; } } }
+    r = 0.0062f * sc;   /* (a link's half width: the painted whip's ~3 picture pixels) */
+    for (k = 0; k < WHIP_NP - 1; k++) { int h; float (*p)[2] = g_whipSim[s].p;   /* two links a segment: face on (bright, its hole dark) and edge on by turns - as the nunchucks' chain */
+        for (h = 0; h < 2; h++) { float ax = p[k][0] + (p[k + 1][0] - p[k][0]) * h * 0.5f, ay = p[k][1] + (p[k + 1][1] - p[k][1]) * h * 0.5f, bx = p[k][0] + (p[k + 1][0] - p[k][0]) * (h + 1) * 0.5f,
+                by = p[k][1] + (p[k + 1][1] - p[k][1]) * (h + 1) * 0.5f, mx = (ax + bx) * 0.5f, my = (ay + by) * 0.5f, ex = (bx - ax) * 0.62f, ey = (by - ay) * 0.62f;
+            if (!h) { WpNunQuad(&like, mx - ex, my - ey, mx + ex, my + ey, r, 196, 199, 207); WpNunQuad(&like, mx - ex * 0.55f, my - ey * 0.55f, mx + ex * 0.55f, my + ey * 0.55f, r * 0.38f, 40, 40, 45); }
+            else WpNunQuad(&like, mx - ex, my - ey, mx + ex, my + ey, r * 0.42f, 146, 149, 158); } } }
 /* the poses with the rider on his bike (HiBob 0..232 and 252..255); the rest (241..247, 256..: thrown off, tumbling, lying, standing, walking, running back,
    picking the bike up, the bike alone) carry no weapon on the back (user, 2026-12-13 "when the biker falls off the bike dont show the weapon on them. it
    should only be on their back while they are riding") */
@@ -435,66 +510,79 @@ static int WpBackOf(const RrGpuQuad *q)   /* the weapon on rider q's back: an ar
     return w > 0 && w < WP_BACK_N && g_wpBack[w].px ? w : 0; }
 static int WpRiderPic(const RrGpuQuad *q)   /* a computer rider's picture over his club on a swing (0 = the game's own): an assassin's katana */
 {   return q->objKind == RRO_RIDER && q->riderRow == 15 && WpClubSprite(q->riderSprite) ? WP_KATANA : 0; }
-/* picture m painted on a 4x rider picture px (W x H, part map lab): from (gx, gy) along (ax, ay) for Lw (its top there), Ww wide across (nx, ny); behind the
-   helmet and the bike, and under the jacket's end (bot) only over clothes */
-static void WpBackPaint(DWORD *px, const BYTE *lab, int W, int H, const WpImg *m, float gx, float gy, float ax, float ay, float nx, float ny, float Lw, float Ww, int bot)
-{   int x, y, k, x0, x1, y0, y1;
-    x0 = (int)floorf((gx < gx + ax * Lw ? gx : gx + ax * Lw) - Ww - 2); x1 = (int)ceilf((gx > gx + ax * Lw ? gx : gx + ax * Lw) + Ww + 2);
-    y0 = (int)floorf((gy < gy + ay * Lw ? gy : gy + ay * Lw) - Ww - 2); y1 = (int)ceilf((gy > gy + ay * Lw ? gy : gy + ay * Lw) + Ww + 2);   /* (either way up) */
-    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > W - 1) x1 = W - 1; if (y1 > H - 1) y1 = H - 1;
-    for (y = y0; y <= y1; y++) for (x = x0; x <= x1; x++) { int l = lab[y * W + x], cnt = 0; float r = 0, g = 0, b = 0; DWORD o = px[y * W + x];
-        if ((o >> 24) && (l == 1 || l == 5 || (y > bot && l != 2 && l != 3 && l != 4))) continue;   /* (behind the helmet; the bike - and below the jacket anything but clothes - in front of it) */
-        for (k = 0; k < 4; k++) { float dx = x + (k & 1 ? 0.75f : 0.25f) - gx, dy = y + (k & 2 ? 0.75f : 0.25f) - gy, t = (dx * ax + dy * ay) / Lw, s = (dx * nx + dy * ny) / Ww;
-            int u = (int)floorf((s + 0.5f) * m->w), v = (int)floorf((1 - t) * m->h); DWORD c;
-            if (u < 0 || u >= m->w || v < 0 || v >= m->h) continue;
-            c = m->px[v * m->w + u]; if ((c >> 24) < 128) continue;
-            r += ((c >> 16) & 255) * 0.88f; g += ((c >> 8) & 255) * 0.88f; b += (c & 255) * 0.88f; cnt++; }
-        if (cnt >= 2) px[y * W + x] = 0xff000000u | ((DWORD)(r / cnt) << 16) | ((DWORD)(g / cnt) << 8) | (DWORD)(b / cnt); } }
-/* the weapon on the back of a 4x rider picture px (W x H ARGB) with its part map lab (0 keep, 1 helmet, 2 jacket, 3 stripes, 4 trousers, 5 bike); the stop sign
-   is not painted (anc: where it hangs - WpBackSign) */
-static void WpBackDraw(DWORD *px, const BYTE *lab, int W, int H, int back, float *anc)
-{   const WpImg *m; int x, y, n = 0, top = -1, bot = -1, hbot = -1, htop = -1, k, mir = back & 0x80; double sx = 0; float cx, th, tw, gx, gy, ax, ay, nx, ny, Lw, Ww, S;
-    back &= 0x7f;   /* (+ 0x80: the picture is drawn mirrored - the weapon painted mirrored here, the same way round on the screen: hdrider.inc HrQuad) */
-    if (!lab || back <= 0 || back >= WP_BACK_N || !(m = &g_wpBack[back])->px || m->w <= 0 || m->h <= 0) return;
+/* the weapon on a rider's back, live (user, 2026-12-22 "can you avoid painting it directly please it makes no sense they should all be live drawn overlays" - it was
+   painted onto every riding picture: a picture per pose, colours and weapon): where it hangs is the pose's own (WpBackAnchor, worked out once with the pose's mask -
+   hdrider.inc HrMaskBuild), the weapon is a quad over the rider each frame (WpBackLive) and the rider's picture is drawn again over it where his helmet, his bike or
+   anything below the jacket but clothes is (the mask, WpBackMask) - as it was painted: behind the helmet and the bike, over the jacket */
+/* the back of a 4x rider picture px (W x H ARGB) with its part map lab (0 keep, 1 helmet, 2 jacket, 3 stripes, 4 trousers, 5 bike), in 4x pixels: a[0] the back's middle x,
+   a[1] its top (under the helmet), a[2] its height, a[3] its width, a[4] the rider from the helmet's top to the jacket's end (the weapon's scale), a[5] the jacket's last
+   row; 0 = no back.  anc: where the stop sign hangs (WpBackSign: the collar, his middle, in fractions of the picture) */
+static int WpBackAnchor(const DWORD *px, const BYTE *lab, int W, int H, float *a, float *anc)
+{   int x, y, n = 0, top = -1, bot = -1, hbot = -1, htop = -1; double sx = 0; float cx, th, tw, S;
+    if (anc) anc[7] = 0;
+    if (!lab || !px) return 0;
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) { int l = lab[y * W + x]; if (!(px[y * W + x] >> 24)) continue;
         if (l == 1) { if (htop < 0) htop = y; hbot = y; }
         if (l == 2 || l == 3) { if (top < 0) top = y; bot = y; } }
-    if (top < 0 || bot - top < 24) return;
+    if (top < 0 || bot - top < 24) return 0;
     if (hbot > top && hbot < bot) top = hbot;   /* (the back: from under the helmet to the jacket's end) */
     for (y = top; y <= bot; y++) for (x = 0; x < W; x++) { int l = lab[y * W + x]; if ((l == 2 || l == 3) && (px[y * W + x] >> 24)) { sx += x; n++; } }
-    th = (float)(bot - top); if (n < 200 || th < 24) return;
+    th = (float)(bot - top); if (n < 200 || th < 24) return 0;
     cx = (float)(sx / n); tw = n / th;
     if (tw > th * 1.2f) tw = th * 1.2f;   /* (arms out: the back is not that wide) */
-    S = htop >= 0 && htop < top ? (float)(bot - htop) : th * 1.5f;   /* (the rider from the helmet's top to the jacket's end: the weapon's scale) */
-    /* the strap: from the left shoulder down to the right hip, over the jacket (and the trousers: a rider leaning forward shows them under the jacket) */
-    for (k = 0; k < 1; k++) {
-        float s0x = cx - 0.40f * tw, s0y = top + 0.05f * th, s1x = cx + 0.40f * tw, s1y = top + 1.25f * th, dx = s1x - s0x, dy = s1y - s0y, dl = sqrtf(dx * dx + dy * dy), r = S * 0.028f;
-        int yb = (int)s1y + 2; if (yb > H - 1) yb = H - 1;
-        if (r < 2) r = 2;
-        if (anc) {   /* the stop sign: drawn over the rider at the size it has in the hand (user, 2026-12-04 "why does the stop sign size change
-               dramatically when its attacking vs when its on the rider back. it should be the same size" - painted here it was held to the picture's width, half
-               that): where it hangs (the collar, his middle), in fractions of the picture - WpBackSign draws it.  The pose's alone, whatever the weapon (the pictures
-               are shared by all the riders: another's club on the same pose cleared it) */
-            anc[0] = cx / W; anc[1] = (float)top / H; anc[7] = 1; }
-        break;   /* (no strap at all: first not with the stop sign - user, 2026-12-04 "forget the strap it looks odd" - then on no rider, user 2026-12-04 "can you
-                    remove the strap from the bikers please"; the painting below is kept, unused) */
-        for (y = top; y <= yb; y++) for (x = 0; x < W; x++) { int l = lab[y * W + x]; float t, d, e; DWORD c; int sh;
-            if (!(l == 2 || l == 3 || l == 4) || !(px[y * W + x] >> 24)) continue;
-            t = ((x - s0x) * dx + (y - s0y) * dy) / (dl * dl); if (t < 0 || t > 1) continue;
-            d = ((x - s0x) * -dy + (y - s0y) * dx) / dl; if (fabsf(d) > r) continue;
-            e = d / r; sh = (int)(62 + 26 * (1 - e * e) - (fabsf(e) > 0.8f ? 18 : 0));
-            if (t > 0.46f && t < 0.54f && fabsf(e) < 0.9f) { c = 0xff000000u | ((DWORD)(150 + sh) << 16) | ((DWORD)(140 + sh) << 8) | (DWORD)(110 + sh / 2); }   /* (the buckle) */
-            else c = 0xff000000u | ((DWORD)(sh + 30) << 16) | ((DWORD)(sh + 8) << 8) | (DWORD)(sh - 10 > 0 ? sh - 10 : 0);
-            px[y * W + x] = c; } }
-    /* the weapon: grip end over the right shoulder, the striking end down to the left hip */
-    Lw = S * (back == RRA_SHIELD ? 0.70f : back == RRA_NUNCHUCKS ? 0.60f : back == 4 ? 0.55f : 0.95f); Ww = Lw * m->w / m->h;   /* (4, the bike chain: a coil over the back, smaller -
-                                                                    user, 2026-12-06 "chain is too big, reduce it please") */   /* (the shield: a sheet over most of the back; the nunchucks: their sticks
-                                                                    as long as in the hand - WpNunSim's NUN_STICK) */
+    S = htop >= 0 && htop < top ? (float)(bot - htop) : th * 1.5f;
+    a[0] = cx; a[1] = (float)top; a[2] = th; a[3] = tw; a[4] = S; a[5] = (float)bot;
+    if (anc) { anc[0] = cx / W; anc[1] = (float)top / H; anc[7] = 1; }   /* (the stop sign: drawn over the rider at the size it has in the hand - user, 2026-12-04) */
+    return 1; }
+/* the back's mask (mw x mh, a whole fraction of the 4x picture): where the rider stays in front of the weapon on his back - his helmet, his bike, and below the jacket's end
+   (bot, 4x rows) anything but clothes; set where half the picture's pixels there are */
+static void WpBackMask(const DWORD *px, const BYTE *lab, int W, int H, int bot, int mw, int mh, BYTE *mask)
+{   int x, y, i, j, fx = W / mw, fy = H / mh;
+    if (fx < 1) fx = 1; if (fy < 1) fy = 1;
+    for (y = 0; y < mh; y++) for (x = 0; x < mw; x++) { int c = 0;
+        for (j = 0; j < fy; j++) for (i = 0; i < fx; i++) { int X = x * fx + i, Y = y * fy + j, l; if (X >= W || Y >= H) continue; l = lab[Y * W + X];
+            if ((px[Y * W + X] >> 24) && (l == 1 || l == 5 || (Y > bot && l != 2 && l != 3 && l != 4))) c++; }
+        mask[y * mw + x] = (BYTE)(2 * c >= fx * fy); } }
+/* the weapon back (an arsenal number, + 0x80: the tile is drawn mirrored) on the back of the picture g_w3s[pi] (canvas pw x ph sprite pixels; a: WpBackAnchor's), the rider
+   over it where mask mk says: the grip up over his right shoulder, the striking end down to his left hip (mirrored: the same way round on the screen); the stop sign is
+   not drawn here (WpBackSign) */
+static void WpBackLive(int pi, int pw, int ph, int back, const float *a, SDL_Texture *mk)
+{   const WpImg *m; int mir = back & 0x80, W = 4 * pw, H = 4 * ph, k; float cx, top, th, tw, S, Lw, Ww, ax, ay, nx, ny, gx, gy, X[4], Y[4];
+    back &= 0x7f;
+    if (!a || a[2] <= 0 || back <= 0 || back >= WP_BACK_N || back == RRA_TASER || !(m = &g_wpBack[back])->px || m->w <= 0 || m->h <= 0) return;
+    cx = a[0]; top = a[1]; th = a[2]; tw = a[3]; S = a[4];
+    Lw = S * (back == RRA_NUNCHUCKS ? 0.60f : back == 4 ? 0.55f : 0.80f); Ww = Lw * m->w / m->h;   /* (0.80 of the rider from the helmet's top to the jacket's end - was 0.95: user, 2026-12-22
+                                                                    "make the weapon on the back abit smaller please it seems too long"; 4, the bike chain: a coil over the back, smaller - user, 2026-12-06 "chain is
+                                                                    too big, reduce it please"; the nunchucks: their sticks as long as in the hand - WpNunSim's NUN_STICK) */
+    if (back == 1 || back == 6) { Lw *= 0.80f; Ww *= 0.80f; }   /* (the metal bat: 20 % shorter on the back only - user, 2026-12-22) */
+    if (back == RRA_HAMMER) { Lw *= 1.20f; Ww *= 1.20f; }   /* (the claw hammer: 20 % longer on the back - user, 2026-12-22) */
+    if (back == RRA_SHIELD) { Lw *= 0.70f; Ww *= 0.70f; }   /* (the stop sign: on his back like the rest now, behind his helmet and arms - user, 2026-12-22 "the stop sign should be angled on
+                                                                    the back, seems to be in front of the sprite not behind it"; it was hung over him, WpBackSign) */
     if (Ww > tw * 0.9f) { Lw *= tw * 0.9f / Ww; Ww = tw * 0.9f; }   /* (a wide picture: smaller - a sledgehammer's head is the wide part) */
-    ax = mir ? 0.42f : -0.42f; ay = 0.907f; nx = mir ? ay : -ay; ny = mir ? -ax : ax;   /* (grip -> tip: down and to the left; mirrored: to the right, the picture flipped across) */
-    gx = cx + (mir ? -0.05f : 0.05f) * tw - ax * Lw * 0.5f; gy = top + 0.30f * th - ay * Lw * 0.5f;   /* (the middle high on the back: the grip up past the right shoulder) */
-    if (back == RRA_SHIELD) return;   /* (the shield, a stop sign: drawn over him - WpBackSign) */
-    WpBackPaint(px, lab, W, H, m, gx, gy, ax, ay, nx, ny, Lw, Ww, bot); }
+    ax = mir ? 0.64f : -0.64f; ay = 0.768f; nx = mir ? ay : -ay; ny = mir ? -ax : ax;   /* (grip -> tip: down and to the left, 40 degrees off upright - was 25: user, 2026-12-22 "angle the
+                                                                    weapon abit more please its obscured by the bike; move the weapon up abit too"; mirrored: to the right, the picture flipped across) */
+    if (back == 4) {   /* the bike chain: one strand of links slung over his right shoulder and down across his back to the left hip, sagging a little (user, 2026-12-22 "the bike chain
+                          should be a single chain over the shoulder please" - it was the shop picture's coil) */
+        W3Spr like = g_w3s[pi]; float px[17], py[17], L2 = S * 0.95f, ok = 1, sx0, sy0, sc; int n = 16, i;
+        float x0 = cx + (mir ? -0.28f : 0.28f) * th, y0 = top + 0.02f * th;   /* (over the right shoulder - placed from the back's height: tw, the jacket's mean width, is narrow) */
+        float x1 = cx + (mir ? 0.30f : -0.30f) * th, y1 = top + 0.62f * th, dx, dy, d, ox, oy;   /* (the left side of the waist: on the jacket, above the seat - flatter, user 2026-12-22 "angle the chain on the back abit more") */
+        dx = x1 - x0; dy = y1 - y0; d = sqrtf(dx * dx + dy * dy); if (d > L2) { x1 = x0 + dx * L2 / d; y1 = y0 + dy * L2 / d; dx = x1 - x0; dy = y1 - y0; d = L2; }
+        if (d < 1) return;
+        ox = dy / d; oy = -dx / d; if (oy < 0) { ox = -ox; oy = -oy; }   /* (the sag: downward) */
+        for (i = 0; i <= n && ok; i++) { float t = (float)i / n, sg = 0.07f * d * sinf(3.14159265f * t);
+            ok = W3TexToScreen(like.u, like.v, like.x, like.y, (x0 + dx * t + ox * sg) / W, (y0 + dy * t + oy * sg) / H, &px[i], &py[i]); }
+        if (!ok || !W3TexToScreen(like.u, like.v, like.x, like.y, (x0 + 1) / W, y0 / H, &sx0, &sy0)) return;
+        { static int lg = -1; if (lg < 0) lg = getenv("RR_CHAINLOG") != NULL; if (lg) LOG("chain back: W %d H %d cx %.1f top %.1f th %.1f tw %.1f S %.1f -> 4x %.1f,%.1f .. %.1f,%.1f screen %.1f,%.1f .. %.1f,%.1f", W, H, cx, top, th, tw, S, x0, y0, x1, y1, px[0], py[0], px[n], py[n]); }
+        sc = sqrtf((sx0 - px[0]) * (sx0 - px[0]) + (sy0 - py[0]) * (sy0 - py[0]));   /* (screen pixels a 4x picture pixel) */
+        for (i = 0; i < n; i++) { float mx = (px[i] + px[i + 1]) * 0.5f, my = (py[i] + py[i + 1]) * 0.5f, ex = (px[i + 1] - px[i]) * 0.62f, ey = (py[i + 1] - py[i]) * 0.62f;   /* (links: face on and
+                                                                    edge on by turns, as the nunchucks' chain - in the jacket's shade) */
+            if (!(i & 1)) { WpNunQuad(&like, mx - ex, my - ey, mx + ex, my + ey, 4.5f * sc, 176, 179, 187); WpNunQuad(&like, mx - ex * 0.55f, my - ey * 0.55f, mx + ex * 0.55f, my + ey * 0.55f, 1.7f * sc, 40, 40, 45); }
+            else WpNunQuad(&like, mx - ex, my - ey, mx + ex, my + ey, 1.8f * sc, 132, 135, 143); }
+        WpOccluder(pi, mk); return; }
+    gx = cx + (mir ? -0.05f : 0.05f) * tw - ax * Lw * 0.5f; gy = top + 0.18f * th - ay * Lw * 0.5f;   /* (the middle high on the back - 0.18 of it down, was 0.30: the grip up past the right shoulder) */
+    for (k = 0; k < 4; k++) { float t = k < 2 ? Lw : 0, s = (k == 0 || k == 3) ? -Ww * 0.5f : Ww * 0.5f;   /* (0 tip left, 1 tip right, 2 grip right, 3 grip left: u across, v from the tip) */
+        X[k] = (gx + ax * t + nx * s) / W; Y[k] = (gy + ay * t + ny * s) / H; }
+    if (WpLiveQuad(pi, WpTex(m), X, Y, 0xffe0e0e0u)) WpOccluder(pi, mk); }   /* (0.88 of its colours, as painted: in the jacket's shade) */
 /* the stop sign on the player's back (hdrider.inc, right after his picture went into the 3D pass: g_w3s[g_w3ns - 1]; anc from WpBackDraw, ph: the picture's
    height in sprite pixels): hung upright from his collar, as big as in his hand (WpSignQuad: there half its length is the club's x len - the club ~37.5 sprite
    pixels in every swing pose) */
@@ -534,7 +622,7 @@ static void WpGuardWeapon(int right, int back, int pw, int ph, float fx, float f
     s = &g_w3s[g_w3ns++]; *s = like;
     for (k = 0; k < 4; k++) { int tip = k == 0 || k == 1; float w = (k == 0 || k == 3) ? -1.0f : 1.0f, a = tip ? Lw : -Lw * bk;   /* (0 tip left, 1 tip right, 2 butt right, 3 butt left) */
         s->x[k] = gx + ax * a + nx * hw * w; s->y[k] = gy + ay * a + ny * hw * w; s->u[k] = (w < 0) != flip ? 0.0f : 1.0f; s->v[k] = tip ? 0.0f : 1.0f; }
-    s->t = tex[back].t; s->tx = NULL; s->id = 0; s->oflags = 0;
+    s->t = tex[back].t; s->tx = NULL; s->mk = NULL; s->rgba = 0xffffffffu; s->id = 0; s->oflags = 0;
     if (front) s->dObj -= 6;   /* (a hair nearer than his picture, as WpBackSign's: at his own depth his quad, drawn first, hid it) */
     if (!front) { W3Spr t = g_w3s[g_w3ns - 1]; g_w3s[g_w3ns - 1] = g_w3s[g_w3ns - 2]; g_w3s[g_w3ns - 2] = t; } }   /* (behind his picture: the glove over the handle, as WpSignQuad's held behind) */
 static void WpBackSign(const float *anc, int ph)
@@ -549,5 +637,5 @@ static void WpBackSign(const float *anc, int ph)
     sc = sqrtf((bx - Tx) * (bx - Tx) + (by - Ty) * (by - Ty)) / (0.1f * ph); if (sc <= 0) return;   /* (screen pixels a sprite pixel) */
     if (lg) LOG("wpback: #%d top %.1f,%.1f sc %.3f uv %.3f..%.3f", g_w3ns, Tx, Ty, sc, like.u[0], like.u[2]);
     D = 2 * g_wp[p].len * 37.5f * sc;
-    WpSignQuad(&like, &g_wp[p], Tx, Ty + D * 0.5f, 0.70710678f, -0.70710678f, D * 0.5f / g_wp[p].len); }   /* (no strap: user, 2026-12-04 "forget the strap it looks odd";
+    g_wpSignFront = 1; WpSignQuad(&like, &g_wp[p], Tx, Ty + D * 0.5f, 0.70710678f, -0.70710678f, D * 0.5f / g_wp[p].len); g_wpSignFront = 0; }   /* (no strap: user, 2026-12-04 "forget the strap it looks odd";
         turned 45 degrees on his back, its top to the right - user, 2026-12-04 "when the sign is resting on the back of the rider can you just rotate it by 45 degrees") */

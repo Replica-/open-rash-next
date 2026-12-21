@@ -111,7 +111,8 @@ void rr_ArsenalSet(const RrArsenalSave *s)
     g_arsenal.s.dmgLv[RRA_RETIRED] = g_arsenal.s.reachLv[RRA_RETIRED] = g_arsenal.s.backLv[RRA_RETIRED] = g_arsenal.s.wear[RRA_RETIRED] = 0;
     if (g_arsenal.s.equipped == RRA_RETIRED) g_arsenal.s.equipped = 0;
     g_arsenal.s.armGuards = g_arsenal.s.armGuards ? 1 : 0;
-    g_arsenal.s.charms &= (1 << RRC_N) - 1;
+    g_arsenal.s.charms &= (1 << RRC_N) - 1 | 0xc0;   /* (bits 6-7: the Pickpocket's Glove's upgrades - RraThief) */
+    if (!(g_arsenal.s.charms >> RRC_THIEF & 1) || (g_arsenal.s.charms >> 6 & 3) > RRA_THIEF_MAX - 1) g_arsenal.s.charms &= ~0xc0;
     if (g_arsenal.s.bountyChar > 8) g_arsenal.s.bountyChar = 0;
     if (g_arsenal.s.bribes > RRA_BRIBE_MAX) g_arsenal.s.bribes = RRA_BRIBE_MAX;
     if (g_arsenal.s.koBy > 8) g_arsenal.s.koBy = 0;
@@ -171,15 +172,19 @@ static unsigned g_guardDownT; /* race time the block key went down (+1; 0 = up) 
 static unsigned g_guardFxT;   /* race time of the last blow blocked / parried (+1; 0 = none): the HUD, the effects' pace */
 static int g_guardFxKind;     /* 1 blocked, 2 parried */
 static int g_guardCut;        /* the hit being resolved now was blocked: rr_ArsenalStrength cuts it */
-static unsigned g_guardHitT[8];   /* race times (+1) of the blows blocked lately (RRA_GUARD_WINDOW: the guard break) */
-static unsigned g_guardBrokenT;   /* race time the broken guard holds again (0 = not broken) */
+static unsigned g_guardBrokenT;   /* race time the block's reaction is over and the guard blocks again (RRA_BLOCK_LOCK after a block; 0 = free) */
+static int g_guardLockBy;         /* the rider whose blow (or kick) was blocked last */
 static int g_guardSide;           /* the nearest rival: -1 on the left, 1 on the right (the guard pose) */
+static unsigned g_atkDownT;       /* race time (+1) of the last attack press that may parry (0 = none: used, or mashed - arsenal_api.h RRA_ATKPARRY_LOCK) */
+static unsigned g_atkLastT;       /* race time (+1) of the last attack press of any kind */
+static int g_atkPrev;             /* the attack keys held last tick */
+static int g_ripObj, g_ripLastObj; static unsigned g_ripEndT;
+static int g_aiCutObj;            /* the rider whose block cut the hit being resolved (rr_ArsenalStrength; rr_ArsenalAiDefend) */   /* the rider parried last and the race time his opening closes (the follow-up: RRA_RIPOSTE_PCT damage) */
 static void GuardReset(void);
-static void GuardTick(void);
+static void GuardTick(void); static int BlockRaise(void);
+static unsigned g_parryT; static int g_parrySide, g_parryObj; int rr_ArsenalStaggered(int o);   /* (the last parry: race time + 1, the attacker's side -1 left / 1 right - GuardTick's RR_PARRYLOG) */
 static int GuardCutPct(void);
 static int GuardBroken(void);
-static int GuardHits(void);
-static int GuardHitsMax(void);
 int rr_ArsenalDefend(int a, int b);
 void rr_ArsenalHit(int a, int b);
 int rr_ArsenalSteal(int a, int cls);
@@ -258,10 +263,9 @@ void rr_ArsenalHud(RrCourseProgress *p)
     p->wpnIdx = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0;
     {   unsigned t = RaceT();
         p->blockKey = g_arsenal.blockKey ? (unsigned char)g_arsenal.blockKey : 'B';
-        p->guarding = g_guardHeld && !GuardBroken();
+        p->guarding = g_guardHeld;
         p->guardSide = g_guardSide;
-        p->guardHits = GuardHits(); p->guardHitsMax = GuardHitsMax();
-        p->guardBroken = GuardBroken() ? (int)(g_guardBrokenT - t) : 0;
+        p->guardHits = 0; p->guardHitsMax = 0; p->guardBroken = 0;   /* (no guard break any more: 2026-12-21) */
         p->guardAge = g_guardFxT && t + 1 >= g_guardFxT ? (int)(t + 1 - g_guardFxT) : -1; p->guardKind = g_guardFxKind;
         p->wpnAge = BigGame() && g_wpnEvT && t + 1 >= g_wpnEvT ? (int)(t + 1 - g_wpnEvT) : -1; p->wpnEvent = g_wpnEv; }
     {   int w = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0;
@@ -324,7 +328,8 @@ static void RaceBegin(void)
     GuardReset();
     {   /* test switch RR_ARS_WEAPON=<w>: the player owns and carries weapon w from this race on */
         char e[8];
-        if (BigGame() && GetEnvironmentVariableA("RR_ARS_WEAPON", e, sizeof e) > 0) { int w = 0, i; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) w = w * 10 + e[i] - '0'; if (w > 0 && w < RRA_N) { g_arsenal.s.owned |= (unsigned short)(1 << w); g_arsenal.s.equipped = (unsigned char)w; } }
+        if (BigGame() && GetEnvironmentVariableA("RR_ARS_WEAPON", e, sizeof e) > 0) { int w = 0, i; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) w = w * 10 + e[i] - '0'; if (w >= 0 && w < RRA_N) { g_arsenal.s.owned |= (unsigned short)(1 << w); g_arsenal.s.equipped = (unsigned char)w; } }   /* (0: bare knuckles) */
+        if (BigGame() && GetEnvironmentVariableA("RR_ARS_ARMGUARDS", e, sizeof e) > 0) g_arsenal.s.armGuards = (unsigned char)(e[0] == '1');   /* (test switch RR_ARS_ARMGUARDS=1 / 0: arm guards worn or not from this race on) */
     }
     {   /* test switch RR_ARS_ITEMS=<medikits>,<adrenaline>,<nitro packs>,<jail cards>,<scanners>: the player holds those from this race on */
         char e[32], *q = e; int v[5] = { -1, -1, -1, -1, -1 }, i;
@@ -411,6 +416,9 @@ int rr_ArsenalStrength(int a, int b, int cls, int t)
     int RrWingBike(int b);
     int w;
     if (g_guardCut && b == g_playerRider) t = Pct(t, GuardCutPct());   /* (a blow blocked: rr_ArsenalDefend) */
+    else if (g_guardCut && b && b == g_aiCutObj) t = Pct(t, RRA_BLOCK_PCT);   /* (a blow of the player's an opponent blocked: rr_ArsenalAiDefend) */
+    if (a == g_playerRider && b && b == g_ripObj && RaceT() < g_ripEndT) {   /* the follow-up on a rider just parried: double damage, once */
+        char m[64]; t = Pct(t, RRA_RIPOSTE_PCT); g_ripObj = 0; sprintf(m, "race: follow-up on a parried rider: %d%% damage", RRA_RIPOSTE_PCT); ArsLog(m); }
     if (!BigGame()) return t;
     if (a == g_playerRider) {
         if (cls == 3) t = Pct(t, 100 + 30 * g_arsenal.s.bootDmg);
@@ -475,18 +483,14 @@ int rr_ArsenalReach(int a, int cls, int limit)
 #define STAG_N 16
 static struct { int obj; unsigned until; } g_stag[STAG_N];
 static void GuardReset(void) { g_guardHeld = 0; g_guardDownT = 0; g_guardFxT = 0; g_guardFxKind = 0; g_guardCut = 0; memset(g_stag, 0, sizeof g_stag);
-    memset(g_guardHitT, 0, sizeof g_guardHitT); g_guardBrokenT = 0; g_guardSide = -1; }
+    g_guardBrokenT = 0; g_guardLockBy = 0; g_guardSide = -1; g_atkDownT = g_atkLastT = 0; g_atkPrev = 0; g_ripObj = 0; g_ripEndT = 0; }
+/* a parry can be had: not with the wrench (arsenal_api.h), and bare-handed (weapon class 0) only in arm guards (user 2026-12-21) */
+static int CanParry(void)
+{   int own = g_playerRider ? I32(g_playerRider, 0x2fc) : 0;
+    if (BigGame() && g_arsenal.s.equipped == RRA_WRENCH && !RraBroken(&g_arsenal.s, RRA_WRENCH)) return 0;
+    return (own && I32(own, 0x1c8) != 0) || g_arsenal.s.armGuards; }
 static int GuardShield(void) { return BigGame() && g_arsenal.s.equipped == RRA_SHIELD && !RraBroken(&g_arsenal.s, RRA_SHIELD); }
-static int GuardBroken(void) { return g_guardBrokenT && RaceT() < g_guardBrokenT; }
-static int GuardHitsMax(void) { return GuardShield() ? RRA_GUARD_HITS_SHIELD : RRA_GUARD_HITS; }
-/* the blows blocked within the last RRA_GUARD_WINDOW ticks */
-static int GuardHits(void)
-{
-    unsigned t = RaceT();
-    int i, n = 0;
-    for (i = 0; i < 8; i++) if (g_guardHitT[i] && t + 1 - g_guardHitT[i] < RRA_GUARD_WINDOW) n++;
-    return n;
-}
+static int GuardBroken(void) { return g_guardBrokenT && RaceT() < g_guardBrokenT; }   /* (the block's reaction still playing: RRA_BLOCK_LOCK) */
 /* every racing frame of the player: the block key (test switch RR_GUARD=1: a fresh press every tick - every blow parried; 2: held - every blow blocked) */
 static void GuardTick(void)
 {
@@ -497,12 +501,74 @@ static void GuardTick(void)
     if (test < 0) { char e[4]; test = GetEnvironmentVariableA("RR_GUARD", e, sizeof e) > 0 ? e[0] - '0' : 0; }
     if (g_arsenal.blockKey && GetKeyboardState(keys)) down = (keys[(unsigned char)g_arsenal.blockKey] & 0x80) != 0;
     if (test == 1 || test == 2) down = 1;
+    if (test >= 3 && test <= 5) { unsigned p = t % 60; down = p >= (test == 3 ? 48u : test == 4 ? 60u - (unsigned)BlockRaise() : 59u) || p <= 12; }   /* (5: pressed a tick before - the guard
+                                                                    not up yet, the blow lands: RraBlockRaise) */   /* (RR_GUARD=3 / 4: idle, the guard up 12 / 2 ticks before each RR_GUARDTEST
+                                                                                                    blow and down after it - a block / a parry from an idle rider: analysis films) */
+    {   /* the duel test (RR_DUEL, rules.c): the AI drive blocks and parries the assassin - as each of his swings comes (frame 1, the tick it lands known: + 0x14) one roll:
+           35 % the guard up now (a block), 35 % pressed just as it lands (a block parry - or a tick or two late / early), 30 % nothing; the player's own swings count as
+           presses for the attack-parry (the AI drive has no keys) */
+        int rr_Duel(void), rr_DuelOpponent(void), opp = rr_Duel() ? rr_DuelOpponent() : 0; static unsigned gFrom, gTo, seen; static int pm = -1; static unsigned rs = 0x51d3a7u;
+        if (rr_Duel() && g_playerRider && opp && I32(opp, 0x2fc)) { int s = I32(opp, 0x2fc) + 0x70, md = *(unsigned char *)(s + 0x10), fr = *(char *)(s + 0x11), e = I32(s, 0x14), ps, pmd;
+            if (md >= 10 && md <= 27 && fr == 1 && e > (int)t && seen != (unsigned)e) { int r; seen = (unsigned)e; rs = rs * 1103515245u + 12345u; r = (int)((rs >> 8) % 100u);
+                if (r < 35) { gFrom = t; gTo = (unsigned)e + 8; }
+                else if (r < 70) { int off = (int)((rs >> 16) % 5u) - 2; gFrom = (unsigned)(e + 1 - BlockRaise() + off); gTo = (unsigned)e + 8; } }
+            if (t >= gFrom && t <= gTo) down = 1;
+            ps = I32(g_playerRider, 0x2fc) + 0x70; pmd = *(unsigned char *)(ps + 0x10);
+            if (pmd != pm && pmd >= 10 && pmd <= 25) { g_atkDownT = t + 1; g_atkLastT = t + 1; }
+            pm = pmd; } }
+    {   static int old = -1; int i; if (old < 0) { char e[4]; old = GetEnvironmentVariableA("RR_OLDSTAGLEAN", e, sizeof e) > 0; }   /* a staggered rider's lean (+ 0x288) eased back a sixth
+                                                                    a tick: he skips his steering while staggered - what straightens it - and the parry's shove held him heeled over the whole stagger, 7000 ..
+                                                                    11776 for 30+ ticks (user 2026-12-21 "the person who is parried goes leaning opposite direction of their opponent its a really dramatic hard
+                                                                    lean"); RR_OLDSTAGLEAN=1: as before */
+        if (!old) for (i = 0; i < STAG_N; i++) if (g_stag[i].obj && t < g_stag[i].until && g_stag[i].obj != g_playerRider) { int o = g_stag[i].obj, cap = I32(o, 0x29c) / 5;
+            I32(o, 0x288) -= I32(o, 0x288) / 6;
+            if (cap > 0 && I32(o, 0x288) > cap) I32(o, 0x288) = cap; if (cap > 0 && I32(o, 0x288) < -cap) I32(o, 0x288) = -cap; } }   /* (and never past a fifth of his full lean while
+                                                                    staggered: the lean pictures follow + 0x288 - he was drawn at nearly full lean, about to tip over (user 2026-12-21 "the left biker looks like he
+                                                                    is about to tip over the pose / angle looks way too extreme")) */
+    {   static int lg = -1; if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_PARRYLOG", e, sizeof e) > 0; }   /* (test switch RR_PARRYLOG=1: the parrier's place and sideways speed for
+                                                                    20 ticks after each parry - does he go off sideways) */
+        if (lg && g_parryT && g_playerRider && t + 1 - g_parryT <= 30) { char m[200]; int o = g_parryObj; sprintf(m, "parry+%u: player lat %d, sideways %d, steer %d | parried lat %d, sideways %d, steer %d, staggered %d (on the %s)", t + 1 - g_parryT,
+            I32(g_playerRider, 0x28) >> 8, I32(g_playerRider, 0x288), I32(g_playerRider, 0x240), o ? I32(o, 0x28) >> 8 : 0, o ? I32(o, 0x288) : 0, o ? I32(o, 0x240) : 0, o ? rr_ArsenalStaggered(o) : 0, g_parrySide < 0 ? "left" : "right"); ArsLog(m); } }
     if (BigGame() && g_arsenal.s.equipped == RRA_WRENCH && !RraBroken(&g_arsenal.s, RRA_WRENCH)) down = 0;   /* (the wrench: no block, no parry - arsenal_api.h) */
+    {   static int old = -1; if (old < 0) { char e[4]; old = GetEnvironmentVariableA("RR_OLDGUARDMIDATK", e, sizeof e) > 0; }   /* no guard while his own swing or kick plays (animation modes 10..27):
+                                                                    the guard came up mid-kick, its picture over the kick, and the kick landed after (user 2026-12-21 "Was the kick animation interrupted by
+                                                                    the parry?"); RR_OLDGUARDMIDATK=1: as before */
+        if (!old && down && test != 1 && test != 2 && g_playerRider && I32(g_playerRider, 0x2fc)) { int md = *(unsigned char *)(I32(g_playerRider, 0x2fc) + 0x70 + 0x10); if (md >= 10 && md <= 27) down = 0; } }
     if (!down) g_guardDownT = 0;
-    else if (!g_guardHeld || test == 1) g_guardDownT = t + 1;
+    else if (test == 1) g_guardDownT = t + 1 - (unsigned)BlockRaise();   /* (every tick a press made just as the guard comes up: every blow parried) */
+    else if (!g_guardHeld) g_guardDownT = t + 1;
     g_guardHeld = down;
     g_guardCut = 0;
-    if (g_guardBrokenT && t >= g_guardBrokenT) { g_guardBrokenT = 0; ArsLog("race: guard holds again"); }
+    {   /* the attack-parry's press: a fresh press of swing / backhand (the Stop Sign's swing is a backhand by now), not a key held; a press within
+           RRA_ATKPARRY_LOCK ticks of the one before does not count (mashing).  Test switch RR_ATKPARRY=1: a press 2 ticks before each RR_GUARDTEST blow,
+           and every other one mashed (a press 5 ticks before it as well) - those must not parry */
+        static int at = -1; unsigned *in = (unsigned *)&rec_featureAccum1.g_inputBits; int k;
+        if (at < 0) { char e[4]; at = GetEnvironmentVariableA("RR_ATKPARRY", e, sizeof e) > 0 && e[0] == '1'; }
+        static int sw = -1; if (sw < 0) { char e[4]; sw = GetEnvironmentVariableA("RR_ATKSWING", e, sizeof e) > 0 && e[0] == '1'; }
+        if (at && t > 90) { unsigned p = t % 60, pp = (t / 60) & 1 ? 38u : 41u; if (p == pp && !sw) *in |= 0x20;   /* (the swing pressed so it is out on the blow - a katana's swing is out
+                                                                    19 ticks after the press: even periods on the blow, odd ones 3 ticks off - a miss; with RR_ATKSWING the press is taken here and the
+                                                                    swing started below, not by the key as well - two starts a tick apart) */
+            if (p == pp && sw) { g_atkDownT = t + 1; g_atkLastT = t + 1; }
+            if (sw && p == pp && g_playerRider && I32(g_playerRider, 0x2fc)) {   /* (test switch RR_ATKSWING=1, with RR_ATKPARRY) */   /* (and the swing itself drawn - in an AI drive the AI has the bike's attacks: started as the AI starts one, the
+                                                                              weapon in hand and the swing towards the nearest rider - ai.c AiAttackTick) */
+                int i, best = 0, bd = 0x7fffffff, own = I32(g_playerRider, 0x2fc); unsigned int __fastcall AnimModeWithFallback(int a1, int a2);
+                for (i = 1; i < RrFieldN(); i++) { int o = RrRiderAt(i), d; if (!o || o == g_playerRider) continue; d = I32(o, 0x1c) - I32(g_playerRider, 0x1c); if (d < 0) d = -d; if (d < bd) { bd = d; best = o; } }
+                if (best) { I32(own, 0x1d4) = I32(own, 0x1c8); AnimModeWithFallback(own + 0x70, I32(g_playerRider, 0x28) < I32(best, 0x28) ? 17 : 16); } }   /* (the club swing's two
+                                                                    animations, towards the right / left - logged: modes 17 / 16; ai.c AiTargetUpdate itself, run on the player, left the AI's rival
+                                                                    pointer on his record and his own blow then jumped through it) */
+            static int nhit; if ((p == 10 || p == 12) && nhit < 4 && (p == 10 ? g_ripObj : g_ripLastObj) && ++nhit) {   /* (and the follow-up: a hit of the player's on the rider parried - p 10 his
+                    opening, p 12 a plain hit to compare; the first two parries only: hit after hit straight through RiderHitBonus, outside the game's own blow, crashed a long race) */
+                int v = p == 10 ? g_ripObj : g_ripLastObj, r = I32(I32(v, 0x2fc), 0x1e0), h0 = I32(r, 0x38), h1; char m[80];
+                void __fastcall rr_RiderHitBonus(int a, int b);   /* (ai.c: the hit's damage) */
+                g_ripLastObj = v; rr_RiderHitBonus(g_playerRider, v); h1 = I32(r, 0x38);
+                sprintf(m, "race: RR_ATKPARRY test hit (%s): health %d -> %d", p == 10 ? "the opening" : "plain", h0, h1); ArsLog(m); } }
+        {   static int lg = -1, pm = -1, pf = -1; if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_SWINGLOG", e, sizeof e) > 0; }
+            if (lg && g_playerRider) { int s = I32(g_playerRider, 0x2fc) + 0x70, en = I32(s, 0xc), md = *(unsigned char *)(s + 0x10), fr = *(char *)(s + 0x11);
+                if (md != pm || fr != pf) { char m[120]; sprintf(m, "swing t=%u: player mode %d frame %d hold %d (class %d)", t, md, fr, en ? *(char *)(en + 0xc) : -1, I32(I32(g_playerRider, 0x2fc), 0x1d4)); ArsLog(m); pm = md; pf = fr; } } }
+        k = (*in & 0xa0) != 0;
+        if (k && !g_atkPrev) { g_atkDownT = g_atkLastT && t + 1 - g_atkLastT < RRA_ATKPARRY_LOCK ? 0 : t + 1; g_atkLastT = t + 1; }
+        g_atkPrev = k; }
+    if (g_guardBrokenT && t >= g_guardBrokenT) g_guardBrokenT = 0;   /* (the block's reaction over: the guard blocks again) */
     if (down && g_playerRider) {   /* the guard pose's side: the nearest rival's (by distance along the road), as GuardFx pans */
         int i, best = 0, bd = 0x7fffffff;
         for (i = 1; i < RrFieldN(); i++) { int o = RrRiderAt(i), d; if (!o || o == g_playerRider) continue;
@@ -535,7 +601,7 @@ static void GuardTick(void)
     }
 }
 /* player_control.c: the block key is held - the player does not start a swing */
-int rr_ArsenalGuarding(void) { return g_guardHeld && !GuardBroken(); }   /* (a broken guard: he may swing) */
+int rr_ArsenalGuarding(void) { return g_guardHeld; }
 /* ai.c: rider object o is staggered by a parry (no swing, no steering) */
 int rr_ArsenalStaggered(int o)
 {
@@ -562,25 +628,65 @@ static void GuardFx(int a, int b, int kind)
     if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"), d = GetModuleHandleA("rrdsound.dll"); init = 1;
         fx = m ? (void (__stdcall *)(unsigned, unsigned, int))GetProcAddress(m, "RR_ParryFx") : 0;
         snd = d ? (void (__stdcall *)(float, float, int))GetProcAddress(d, "RR_Clang") : 0; }
-    if (fx) fx((unsigned)I32(b, 0x2fc), (unsigned)I32(a, 0x2fc), kind | (I32(a, 0x28) < I32(b, 0x28) ? 0x10 : 0x20));   /* (the 3D pass knows the riders by their records: RrGpuQuad.objId;
-                                                                    + 0x10 the attacker on the left, 0x20 on the right - the block reaction: hdrider.inc HrReactOf) */
+    if (fx) fx((unsigned)I32(b, 0x2fc), (unsigned)I32(a, 0x2fc), (kind & 3) | (kind & 4 ? 0x40 : 0) | (I32(a, 0x28) < I32(b, 0x28) ? 0x10 : 0x20));   /* (the 3D pass knows the riders by their
+                                                                    records: RrGpuQuad.objId; + 0x10 the attacker on the left, 0x20 on the right - the block reaction: hdrider.inc HrReactOf;
+                                                                    + 0x40 a parry made with an attack - kind + 4 here) */
+    kind &= 3;
     if (snd) snd(kind == 2 ? 1.0f : 0.7f, I32(a, 0x28) < I32(b, 0x28) ? 0.3f : 0.7f, kind);
 }
 /* ai.c rr_AiAttackResolve, a blow of rider object a about to land on rider object b: 0 = it lands, 1 = blocked (it lands cut: rr_ArsenalStrength, the
    shove), 2 = parried (nothing lands; a staggered, shoved away, slowed) */
+/* the guard's raise time (race ticks) with what the player carries (user 2026-12-21: "all weapons have a block speed, unarmed is the fastest block, larger weapons have a
+   slower block speed"): a Big Game's weapon by the table (arsenal_api.h RraBlockRaise), elsewhere by the weapon class */
+static int g_lastByAtk;
+static int BlockRaise(void)
+{   int own = g_playerRider ? I32(g_playerRider, 0x2fc) : 0, cls = own ? I32(own, 0x1c8) : 0;
+    if (BigGame()) return RraBlockRaise(RraBroken(&g_arsenal.s, g_arsenal.s.equipped) ? 0 : g_arsenal.s.equipped);
+    return cls == 0 ? 1 : cls == 2 ? 2 : 3; }
+/* the attack-parry's timing (user 2026-12-21: "the weapon parry can only happen if the weapon is extended frame. the parry window for the weapon parry is tiny and can only
+   occur if the weapon attack frames match in milisecond timing ... also slower weapons are easier to parry"): the player's swing (animation modes 10..25, his record + 0x70)
+   reaches its extended frame - frame 2, the frame the game lands a blow on (ai.c rr_AiAttackResolve) - within RraAtkParryWin of the tick rider object a's blow lands: by the
+   blow's class, a punch the very tick (33 ms), a club or chain one either side, a kick (the slowest) two; an assassin's katana the very tick */
+static int AtkParryTiming(int a, int b, unsigned t)
+{   int own = I32(b, 0x2fc), s = own + 0x70, en = I32(s, 0xc), md = *(unsigned char *)(s + 0x10), fr = *(char *)(s + 0x11), e, w, cls = I32(I32(a, 0x2fc), 0x1d4), d;
+    int RrAssassinBike(int b);
+    if (md < 10 || md > 25 || !en) return 0;   /* (not swinging - a kick is the boot, no parry) */
+    en = I32(I32(s, 8), md * 4) + fr * 0x14;   /* (this frame's step - + 0xc still names the step before until render\anim_script.c runs again) */
+    if (fr == 2) e = I32(s, 0x14) - rr_ArsenalSwingHold(s, (int)*(char *)(en + 0xc)) + 1;   /* (out now: since when - + 1, the tick it is first seen) */
+    else if (fr == 1) e = I32(s, 0x14) + 1;   /* (still coming: when) */
+    else return 0;
+    w = RrAssassinBike(a) ? 0 : RraAtkParryWin(cls);
+    d = (int)t - e; if (d < 0) d = -d;
+    {   char m[160]; sprintf(m, "race: attack-parry timing: swing out %+d ticks from the blow (window %d, attacker class %d)%s", e - (int)t, w, cls, d <= w ? "" : " - missed"); ArsLog(m); }
+    return d <= w; }
 int rr_ArsenalDefend(int a, int b)
 {
     unsigned t = RaceT();
-    int shield, kind;
+    int shield, kind, byAtk = 0;
     char m[96];
     g_guardCut = 0;
-    if (!a || b != g_playerRider || !g_guardHeld || GuardBroken()) return 0;   /* (a broken guard: the blow lands whole) */
+    if (!a || b != g_playerRider) return 0;
+    {   static int lg = -1; if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_SWINGLOG", e, sizeof e) > 0; }   /* (test switch RR_SWINGLOG=1: both riders' animation at each blow) */
+        if (lg) { int sa = I32(a, 0x2fc) + 0x70, sb = I32(b, 0x2fc) + 0x70, ea = I32(sa, 0xc), eb = I32(sb, 0xc); char m[160];
+            sprintf(m, "swing t=%u: attacker mode %d frame %d hold %d ends %d | player mode %d frame %d hold %d ends %d | atkDown %u", t, *(unsigned char *)(sa + 0x10), *(char *)(sa + 0x11), ea ? *(char *)(ea + 0xc) : -1,
+                I32(sa, 0x14) - (int)t, *(unsigned char *)(sb + 0x10), *(char *)(sb + 0x11), eb ? *(char *)(eb + 0xc) : -1, I32(sb, 0x14) - (int)t, g_atkDownT); ArsLog(m); } }
     shield = GuardShield();
-    kind = g_guardDownT && t + 1 - g_guardDownT <= (unsigned)(shield ? RRA_PARRY_SHIELD : RRA_PARRY_TICKS) ? 2 : 1;
+    if (g_atkDownT && t + 1 - g_atkDownT <= 60 && CanParry() && AtkParryTiming(a, b, t)) { kind = 2; byAtk = 1; g_atkDownT = 0; }   /* the attack-parry: the swing out as the blow lands */
+    else if (!g_guardHeld) return 0;
+    else if (g_guardDownT && t + 1 - g_guardDownT < (unsigned)BlockRaise()) return 0;   /* (the guard still coming up: the blow lands whole - arsenal_api.h RraBlockRaise) */
+    else if (GuardBroken() && !(a == g_guardLockBy && t + 1 - g_guardFxT <= 2)) return 0;   /* (the block's reaction still playing: no block, no parry - the blow lands whole; a kick
+                                                                                            blocked goes on being blocked, its shove comes every tick) */
+    else {
+        kind = g_guardDownT && t + 1 - g_guardDownT < (unsigned)(BlockRaise() + (shield ? RRA_PARRY_SHIELD : RRA_PARRY_TICKS)) ? 2 : 1;   /* (the parry: the first ticks the guard is up) */
+        if (kind == 2 && !CanParry()) { kind = 1; ArsLog("race: no parry bare-handed without arm guards - blocked"); }
+    }
     if (kind == 2) {
+        g_ripObj = a; g_ripEndT = t + RRA_RIPOSTE_TICKS;   /* (his opening: the player's next hit on him within 2 s does double) */
         int own = I32(a, 0x2fc), lim = I32(a, 0x29c), bo = I32(b, 0x2fc);
         Stagger(a, t + (shield ? RRA_STAGGER_SHIELD : RRA_STAGGER_TICKS));
-        I32(a, 0x288) += I32(a, 0x28) < I32(b, 0x28) ? -9000 : 9000;   /* (thrown off sideways, away from the player) */
+        I32(a, 0x288) += (I32(a, 0x28) < I32(b, 0x28) ? -1 : 1) * (lim > 0 ? lim / 5 : 2400);   /* (a fifth of his full lean - GuardTick keeps him under it while staggered; 7000 drew him nearly
+                                                                             tipping over: user 2026-12-21) */   /* (was 16000 - its lean too heavy: user 2026-12-21 "the parry is too extreme i think the bike angle") */   /* (thrown off sideways, away from the player - a mini kick: user 2026-12-21 "when an opponent is parried
+                                                                             deflected back like a mini kick"; a kick shoves 8000 a tick, this once) */
         if (I32(a, 0x288) > lim) I32(a, 0x288) = lim;
         if (I32(a, 0x288) < -lim) I32(a, 0x288) = -lim;
         I32(a, 0xec) -= I32(a, 0xec) / 6;   /* (and out of his stride) */
@@ -589,27 +695,59 @@ int rr_ArsenalDefend(int a, int b)
         g_guardDownT = 0;   /* (one parry a press: held on, the key blocks) */
     } else g_guardCut = 1;
     if (kind == 2 || !g_guardFxT || t + 1 - g_guardFxT >= 6) {   /* (a kick's shove comes every tick: one clank for it, one blow) */
-        GuardFx(a, b, kind);
+        GuardFx(a, b, kind | (byAtk ? 4 : 0));
         Wear(kind == 2 ? RraWearPerHit(g_arsenal.s.equipped) : (RraWearPerHit(g_arsenal.s.equipped) + 1) / 2);   /* (the weapon took the blow) */
-        sprintf(m, "race: %s a blow (rider %d, class %d)%s", kind == 2 ? "parried" : "blocked", *(signed char *)(a + 0x328), I32(I32(a, 0x2fc), 0x1d4), shield ? " with the shield" : "");
+        sprintf(m, "race: %s a blow (rider %d, class %d)%s%s", kind == 2 ? "parried" : "blocked", *(signed char *)(a + 0x328), I32(I32(a, 0x2fc), 0x1d4), shield && !byAtk ? " with the shield" : "", byAtk ? " with an attack" : "");
         ArsLog(m);
-        if (kind == 1) {   /* the block count: RRA_GUARD_HITS blows blocked within RRA_GUARD_WINDOW break the guard (parries do not count) */
-            int i, old = 0;
-            for (i = 1; i < 8; i++) if (g_guardHitT[i] < g_guardHitT[old]) old = i;
-            g_guardHitT[old] = t + 1;
-            if (GuardHits() >= GuardHitsMax()) {
-                g_guardBrokenT = t + RRA_GUARD_BROKEN; memset(g_guardHitT, 0, sizeof g_guardHitT);
-                sprintf(m, "race: guard broken (%d blows blocked within %d s)", GuardHitsMax(), RRA_GUARD_WINDOW / 30); ArsLog(m);
-            }
-        }
+        if (kind == 1) { g_guardBrokenT = t + RRA_BLOCK_LOCK; g_guardLockBy = a; }   /* (while the block's reaction plays, no block again: user 2026-12-21 "while the block animation is
+                                                                                          going you cant block again. forget the guard break idea") */
     }
-    g_guardFxT = t + 1; g_guardFxKind = kind;
+    g_guardFxT = t + 1; g_guardFxKind = kind; g_lastByAtk = byAtk; if (kind == 2) { g_parryT = t + 1; g_parryObj = a; g_parrySide = I32(a, 0x28) < I32(b, 0x28) ? -1 : 1; }
     return kind;
 }
+int rr_ArsenalLastByAtk(void) { return g_lastByAtk; }   /* (ai.c: the last parry was made with an attack - the duel test's count) */
+/* the opponents' block (user 2026-12-21: "can the opponents use block more often to defend themselves from attacks? but they can only do so a few times in a row. as the
+   skill level of the opponent gets higher they should block more often"): a blow of the player's on a rider is blocked - cut to RRA_BLOCK_PCT, the shove too, sparks and
+   clank as the player's block - with a chance that grows with the level (AIB_PCT); while his block's reaction plays (RRA_BLOCK_LOCK) he cannot block again - as the
+   player (the guard break is gone: user 2026-12-21 "while the block animation is going you cant block again. forget the guard break idea").
+   A block (and, less often, a blow that lands) makes him retaliate: race\rules.c rr_RulesRetaliate.  Own random sequence: the game's Random() is left as it was.
+   Test switch RR_AIBLOCK=<pct>: that chance at every level; RR_AIBLOCK=0: never */
+#define AIB_PCT(lv)  (12 + 10 * (lv))     /* level 0..4: 12 .. 52 % */
+static struct { int obj; unsigned lockT; } g_aib[32];
+static unsigned g_aibRs = 0x6b43a9b5u;
+static int AibRnd(int n) { g_aibRs = g_aibRs * 1103515245u + 12345u; return (int)((g_aibRs >> 8) % (unsigned)n); }
+static int Lv(void) { int l = (unsigned char)rec_playerRecord.g_playerLevel; return l < 0 ? 0 : l > 4 ? 4 : l; }
+static void GuardFx(int a, int b, int kind);
+/* ai.c rr_AiAttackResolve, before each blow is resolved */
+void rr_ArsenalResolveBegin(void) { g_aiCutObj = 0; g_guardCut = 0; }
+/* ai.c rr_AiAttackResolve: the player's blow (rider object a) about to land on rider object b - 1 = he blocks it (it lands cut) */
+int rr_ArsenalAiDefend(int a, int b, int kick)
+{
+    static int test = -2; unsigned t = RaceT(); int i, slot = -1, lv = Lv(), pct; char m[96];
+    static int kObj, kRes; static unsigned kT;   /* (a kick shoves every tick: one decision a kick - the same rider within 8 ticks keeps it) */
+    void rr_RulesRetaliate(int bike, int strong);
+    if (test == -2) { char e[8]; test = -1; if (GetEnvironmentVariableA("RR_AIBLOCK", e, sizeof e) > 0) { char *q = e; test = 0; while (*q >= '0' && *q <= '9') test = test * 10 + *q++ - '0'; } }
+    if (!a || a != g_playerRider || !b || b == g_playerRider) return 0;
+    if (kick && b == kObj && t + 1 - kT <= 8) { kT = t + 1; if (kRes) { g_guardCut = 1; g_aiCutObj = b; } return kRes; }
+    kObj = kick ? b : 0; kT = t + 1; kRes = 0;
+    for (i = 0; i < 32; i++) if (g_aib[i].obj == b) { slot = i; break; }
+    if (slot < 0) { for (i = 0; i < 32 && g_aib[i].obj; i++) {} slot = i < 32 ? i : (int)(t % 32); memset(&g_aib[slot], 0, sizeof g_aib[slot]); g_aib[slot].obj = b; }
+    pct = test >= 0 ? test : AIB_PCT(lv);
+    if ((g_aib[slot].lockT && t < g_aib[slot].lockT) || AibRnd(100) >= pct) {   /* (his last block's reaction still playing: it lands) */
+        if (AibRnd(100) < 15 + 10 * lv) rr_RulesRetaliate(b, 0);   /* (a blow that lands: now and then he hits back) */
+        return 0; }
+    g_aib[slot].lockT = t + RRA_BLOCK_LOCK;
+    g_guardCut = 1; g_aiCutObj = b;
+    GuardFx(a, b, 1);
+    sprintf(m, "race: rider %d blocked the player's blow (level %d)", *(signed char *)(b + 0x328), lv + 1); ArsLog(m);
+    rr_RulesRetaliate(b, 1);
+    kRes = 1;
+    return 1;
+}
 static int GuardCutPct(void) { return GuardShield() ? RRA_BLOCK_SHIELD : RRA_BLOCK_PCT; }
-int rr_ArsenalBlockShove(int v) { return g_guardCut ? Pct(v, GuardCutPct()) : v; }
+int rr_ArsenalBlockShove(int v) { return g_guardCut ? Pct(v, g_aiCutObj ? RRA_BLOCK_PCT : GuardCutPct()) : v; }
 /* ai.c rr_AiAttackResolve: a kick's shove at the player through a block (cut harder than a blow's: RRA_BLOCK_KICK_PCT) */
-int rr_ArsenalBlockKick(int v) { return g_guardCut ? Pct(v, GuardShield() ? RRA_BLOCK_KICK_SHIELD : RRA_BLOCK_KICK_PCT) : v; }
+int rr_ArsenalBlockKick(int v) { return g_guardCut ? Pct(v, g_aiCutObj ? RRA_BLOCK_KICK_PCT : GuardShield() ? RRA_BLOCK_KICK_SHIELD : RRA_BLOCK_KICK_PCT) : v; }
 
 /* ai.c rr_AiAttackResolve, any blow that lands (rider object a on b, every rider): blood out of b's far side (the shim, world3d.inc RR_HitBlow - drawing only) */
 void rr_ArsenalBlood(int a, int b)
@@ -632,6 +770,10 @@ void rr_ArsenalHit(int a, int b)
     if (own && g_arsenal.s.equipped == RRA_TASER && !RraBroken(&g_arsenal.s, RRA_TASER) && Carried(I32(own, 0x1d4)) > 0) {   /* the taser (user 2026-12-20): whoever it touches locks up - no swing, no steering */
         Stagger(b, RaceT() + (b == g_playerRider ? 45 - 15 * g_arsenal.s.pad2[2] : 45));   /* (bike armour: a third shorter a level) */ I32(b, 0xec) -= I32(b, 0xec) / 5; ArsLog("race: taser hit - rider staggered");
     }
+    if (own && g_arsenal.s.equipped == RRA_HAMMER && !RraBroken(&g_arsenal.s, RRA_HAMMER) && Carried(I32(own, 0x1d4)) > 0) {   /* the claw hammer: a chance to stagger (arsenal_api.h) */
+        static unsigned rs = 0x2b5f1a3du; rs = rs * 1103515245u + 12345u;   /* (its own dice, not rand(): races stay repeatable) */
+        if ((int)((rs >> 8) % 100u) < RRA_HAMMER_STAGGER_PCT) { Stagger(b, RaceT() + RRA_HAMMER_STAGGER_T); ArsLog("race: claw hammer hit - rider staggered"); }
+    }
     {   /* a backhand (input bit 0x80: the attack to the other side) that lands: a burst of speed from the carried weapon's backhand upgrade and
            the Rabbit's Foot charm */
         int w = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0, boost = 0;
@@ -652,6 +794,20 @@ void rr_ArsenalHit(int a, int b)
 }
 /* ai.c rr_AiAttackResolve: rider object a (bare-handed) is about to take weapon class cls off a rival mid-swing - 1 = it is taken.  The player in
    a Big Game keeps what he takes (worn: a stolen weapon has seen some use), but not one he owns already nor a third (RRA_MAXOWN) */
+/* the steal's dice for rider object a (ai.c rr_AiAttackResolve: a bare-handed blow on an armed rider): every rider but the player in a Big Game keeps the game's own roll
+   (orig, 1 in 4); the player takes nothing without the Pickpocket's Glove, with it RRA_THIEF_PCT of its level (own random sequence).  Test switch RR_ARS_THIEF=<0..3>:
+   the glove's level for this run */
+int rr_ArsenalStealRoll(int a, int orig)
+{
+    static unsigned rs = 0x51c7e3a9u; static int tst = -2; int lv, r; char m[80];
+    if (a != g_playerRider || !BigGame()) return orig;
+    if (tst == -2) { char e[4]; tst = GetEnvironmentVariableA("RR_ARS_THIEF", e, sizeof e) > 0 && e[0] >= '0' && e[0] <= '3' ? e[0] - '0' : -1; }
+    lv = tst >= 0 ? tst : RraThief(&g_arsenal.s);
+    if (!lv) return 0;
+    rs = rs * 1103515245u + 12345u; r = (int)((rs >> 8) % 100u) < RRA_THIEF_PCT(lv);
+    sprintf(m, "race: Pickpocket's Glove %d: %s", lv, r ? "a grab" : "no grab"); ArsLog(m);
+    return r;
+}
 int rr_ArsenalSteal(int a, int cls)
 {
     int w = cls == 1 ? 1 : cls == 2 ? 4 : -1;   /* (the rivals' club is the Billy Club, their chain the Bike Chain) */
@@ -659,7 +815,7 @@ int rr_ArsenalSteal(int a, int cls)
     if (a != g_playerRider || !BigGame()) return 1;
     if (w < 0) return 0;
     if (RraOwns(&g_arsenal.s, w)) { WpnEvent(3, w); return 0; }
-    if (RraOwnedCount(&g_arsenal.s) >= RRA_MAXOWN) { WpnEvent(4, w); return 0; }
+    if (!RraRoomFor(&g_arsenal.s, w)) { WpnEvent(4, w); return 0; }
     g_arsenal.s.owned |= (unsigned short)(1 << w);
     g_arsenal.s.wear[w] = (unsigned char)(RRA_STOLEN_WEAR + RaceT() % 31);   /* (not rand(): races stay repeatable) */
     g_arsenal.s.dmgLv[w] = g_arsenal.s.reachLv[w] = g_arsenal.s.backLv[w] = 0;
@@ -754,13 +910,13 @@ static void RaceEndMain(void)
         rec_playerRecord.g_playerCash += g_arsenal.s.bountyReward;
         sprintf(g_note, "You put %s on the pavement.  %s slips you %s.", tg, by, Money(m1, g_arsenal.s.bountyReward));
         strcpy(g_noteTitle, "Bounty collected");
-        rr_RepAdd(g_arsenal.s.bountyBy, 15, "bounty done");
+        rr_RepAdd(g_arsenal.s.bountyBy, 2, "bounty done");   /* (the -10 .. +10 scale since 2026-12-21: race\rules.c) */
     } else {
         int pay = g_arsenal.s.bountyPenalty < rec_playerRecord.g_playerCash ? g_arsenal.s.bountyPenalty : rec_playerRecord.g_playerCash;
         rec_playerRecord.g_playerCash -= pay;
         sprintf(g_note, "%s is still standing.  %s wanted %s for the failed job and takes %s.", tg, by, Money(m1, g_arsenal.s.bountyPenalty), Money(m2, pay));
         strcpy(g_noteTitle, "Bounty failed");
-        rr_RepAdd(g_arsenal.s.bountyBy, -10, "bounty failed");
+        rr_RepAdd(g_arsenal.s.bountyBy, -1, "bounty failed");
     }
     ArsLog(g_note);
     g_arsenal.s.bountyChar = 0; g_arsenal.s.bountyBy = 0; g_arsenal.s.bountyReward = g_arsenal.s.bountyPenalty = 0;
@@ -810,7 +966,11 @@ static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
 {
     char e[16], m1[24], m2[24];
     int kinds[5], nk = 0, k, forced = 0, cash = rec_playerRecord.g_playerCash, w, i, lvl = (unsigned char)rec_playerRecord.g_playerLevel;
-    int cand[RRA_N], nc, charm[RRC_N], nch;
+    int cand[RRA_N], nc, charm[RRC_N], nch, rr_RepShown(void), rr_Rep(int c);
+    int top = rr_RepShown() && rr_Rep(by) >= 10;   /* (the reputation with him at its +10 top: a deal can't raise it - he gives a bit more cash instead, user 2026-12-22 "for the offers
+                                                      if you have max reputation it just gives abit more cash": a bounty / knockout pays 25 % more, a sale is 15 % cheaper) */
+#define TOPPAY(p) (top ? ((p) * 5 / 4 + 25) / 50 * 50 : (p))
+#define TOPSALE(p) (top ? (p) * 85 / 100 / 10 * 10 : (p))
     if (GetEnvironmentVariableA("RR_SCHMOOZE_OFFER", e, sizeof e) > 0) forced = e[0] == 'b' ? 1 : e[0] == 'w' ? 2 : e[0] == 'u' ? 3 : e[0] == 'c' ? 4 : e[0] == 'k' ? 5 : 0;
     if (!g_arsenal.s.bountyChar) kinds[nk++] = 1;
     /* (user 2026-12-20: "the offers shouldn't offer weapons - only expendables the player hasn't maxed out on": kind 6, a spare of a supply the player is not full of) */
@@ -826,13 +986,13 @@ static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
         if (!n) return 0;
         t = c[rand() % n];
         *what = t;
-        *price = 500 + lvl * 600 + rand() % 5 * 50;   /* (cash offers rise with the level reached) */
+        *price = TOPPAY(500 + lvl * 600 + rand() % 5 * 50);   /* (cash offers rise with the level reached) */
         *extra = *price / 2;
         sprintf(text, "Knock %s off the bike next race and %s is yours.  Blow it, you owe me %s.", rr_CharacterNameOf((unsigned char)t), Money(m1, *price), Money(m2, *extra));
     } else if (k == 5) {   /* knock off N riders next race - never the one asking (user, 2026-12-20 "bounty for knocking off X amount of players per course - but you have to avoid knocking
                               the person who is requesting it otherwise its forfeit") */
         *what = 1 + lvl / 2 + rand() % 2;
-        *price = 250 * *what + lvl * 400 + rand() % 4 * 50;
+        *price = TOPPAY(250 * *what + lvl * 400 + rand() % 4 * 50);
         {   int ea = 0, eb = 0, qa, qb, pc = (unsigned char)rec_playerRecord.g_playerCharacter, t;
             rr_SchmoozeInfo(by, &ea, &eb, &qa, &qb);
             t = ea >= 1 && ea <= 8 && ea != by && ea != pc ? ea : eb >= 1 && eb <= 8 && eb != by && eb != pc ? eb : 0;
@@ -842,27 +1002,29 @@ static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
     } else if (k == 6) {
         w = cand[rand() % nc];
         *what = w;
-        *price = SupPrice(w) * (60 + rand() % 4 * 5) / 100 / 10 * 10;
+        *price = TOPSALE(SupPrice(w) * (60 + rand() % 4 * 5) / 100 / 10 * 10);
         sprintf(text, "Got a spare %s that fell off a truck.  %s, cash.  Hurt Hardware wants %s.", SupName(w), Money(m1, *price), Money(m2, SupPrice(w)));
     } else if (k == 2) {
         w = cand[rand() % nc];
         *what = w;
-        *price = g_rraWeapons[w].price * (55 + rand() % 3 * 5) / 100 / 10 * 10;
+        *price = TOPSALE(g_rraWeapons[w].price * (55 + rand() % 3 * 5) / 100 / 10 * 10);
         sprintf(text, "Got a %s that fell off a truck.  %s, cash.  Hurt Hardware wants %s.", g_rraWeapons[w].name, Money(m1, *price), Money(m2, g_rraWeapons[w].price));
     } else if (k == 4) {
         int c = charm[rand() % nch];
         *what = c;
-        *price = g_rraCharms[c].price * (50 + rand() % 3 * 5) / 100 / 10 * 10;
+        *price = TOPSALE(g_rraCharms[c].price * (50 + rand() % 3 * 5) / 100 / 10 * 10);
         sprintf(text, "This %s brought me luck.  Yours for %s.", g_rraCharms[c].name, Money(m1, *price));
     } else {
-        int dmg = g_arsenal.s.dmgLv[w] < RRA_MAXLV && (g_arsenal.s.reachLv[w] >= RRA_MAXLV || rand() % 2);
-        int lv = dmg ? g_arsenal.s.dmgLv[w] : g_arsenal.s.reachLv[w];
-        *what = dmg ? 0 : 1;
-        *price = RraUpgradeCost(w, lv) / 2 / 10 * 10;
+        int lv = g_arsenal.s.dmgLv[w];   /* (damage only: no reach upgrades - user 2026-12-21) */
+        if (lv >= RRA_MAXLV) return 0;
+        *what = 0;
+        *price = TOPSALE(RraUpgradeCost(w, lv) / 2 / 10 * 10);
         if (*price > cash) return 0;
-        sprintf(text, dmg ? "I can weight that %s of yours so it hits harder.  %s." : "I can stretch that %s of yours for more reach.  %s.", g_rraWeapons[w].name, Money(m1, *price));
+        sprintf(text, "I can weight that %s of yours so it hits harder.  %s.", g_rraWeapons[w].name, Money(m1, *price));
     }
     return k;
+#undef TOPPAY
+#undef TOPSALE
 }
 
 /* a kept offer whose subject is gone (another rider's deal took the bounty, the weapon / charm is owned now, the upgrade is maxed) */
@@ -873,7 +1035,7 @@ static int OfferStale(const OfferT *o)
     case 1: return g_arsenal.s.bountyChar != 0;
     case 5: return g_arsenal.s.koBy != 0;
     case 6: return SupHave(o->what) >= SupMax(o->what);
-    case 2: return RraOwns(&g_arsenal.s, o->what) || RraOwnedCount(&g_arsenal.s) >= RRA_MAXOWN;
+    case 2: return RraOwns(&g_arsenal.s, o->what) || !RraRoomFor(&g_arsenal.s, o->what);
     case 4: return (g_arsenal.s.charms >> o->what & 1) != 0;
     case 3: return w <= 0 || (o->what == 0 ? g_arsenal.s.dmgLv[w] : g_arsenal.s.reachLv[w]) >= RRA_MAXLV;
     }
@@ -955,10 +1117,10 @@ static void Impact(int yes, int *c1, int *d1, int *c2, int *d2)
     *c1 = *c2 = *d1 = *d2 = 0;
     if (!g_offer.kind || g_schmoozeChar < 1 || g_schmoozeChar > 8) return;
     *c1 = g_schmoozeChar;
-    if (yes) { *d1 = g_offer.kind == 1 || g_offer.kind == 5 ? 4 : 2; if (g_offer.kind == 1) { *c2 = g_offer.what; *d2 = -4; } }
+    if (yes) { *d1 = 1; if (g_offer.kind == 1) { *c2 = g_offer.what; *d2 = -1; } }   /* (+1 / -1 on the -10 .. +10 scale since 2026-12-21; was +4 / +2 / -4 of 100) */
     else *d1 = 0;   /* (turning an offer down costs nothing - user 2026-12-20: "there is no reputation for not taking offers") */
 }
-int rr_RepShown(void);
+int rr_RepShown(void), rr_Rep(int c);
 /* ui\menu_widgets.c (under the standing): "Yes: Axle +4, Jon -4   No: Axle -1" for the open offer; 0 = none */
 int rr_ArsenalOfferImpact(char *out, int n)
 {
@@ -970,6 +1132,7 @@ int rr_ArsenalOfferImpact(char *out, int n)
         nm = rr_CharacterNameOf((unsigned char)a);
         if (!da && !db) sprintf(t, "%s: no change", i ? "Yes" : "No");
         else if (db) { char n2[24]; lstrcpynA(n2, rr_CharacterNameOf((unsigned char)b), sizeof n2); sprintf(t, "%s: %s %+d, %s %+d", i ? "Yes" : "No", nm, da, n2, db); }
+        else if (da > 0 && rr_Rep(a) >= 10) sprintf(t, "%s: %s at max - a better deal", i ? "Yes" : "No", nm);   /* (MakeOffer: the price is the reward) */
         else sprintf(t, "%s: %s %+d", i ? "Yes" : "No", nm, da);
         lstrcpynA(out + lstrlenA(out), t, n - lstrlenA(out)); if (i) lstrcpynA(out + lstrlenA(out), "     ", n - lstrlenA(out));
     }

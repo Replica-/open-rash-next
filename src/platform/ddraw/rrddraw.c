@@ -172,6 +172,7 @@ static void LsStep(int permille, const char *what);   /* loadscreen.inc: the rac
 static RrViewer *g_vw; static int g_vwHold; static float g_vwVp[16]; static SDL_FRect g_vwRect; static int g_vwHaveVp;
 static int ViewerOn(void); static double ViewerPiece(void); static void ViewerCamera(float *eye, float *fwd, float *proj, int tw, int th); static void ViewerOverlay(void); static int ViewerSpeed(void);
 #include "gpuscene.inc"
+#include "whip.inc"   /* the chain poses' whip paths (generated: analysis\shop\whip_find.py) - weapons.inc WpWhipCut / WpWhipLive */
 #include "riderlamps.inc"   /* the riders' tail lamps, hardcoded per HiBob sprite (generated: analysis\tools\rider_lamps.ps1 -EmitC) */
 #include "world3d.inc"   /* true-3D world of GPU races (after gpuscene.inc: uses its state) */
 #include "menuwide.inc"   /* widescreen side strips of the menu pictures */
@@ -662,6 +663,7 @@ HRESULT WINAPI DirectDrawCreate(GUID *guid, LPDIRECTDRAW *out, IUnknown *outer)
 #include "campaign.inc"
 #include "crashlog.inc"
 #include "steps.inc"
+#include "setup.inc"   /* first-run setup: the original game files and the HD assets copied into the game folder */
 /* The DLL is loaded (static import) before the game's WinMain runs: start the shim hooks here, before the game runs. */
 BOOL WINAPI DllMain(HINSTANCE inst,DWORD why,LPVOID rsv)
 {   if(why==DLL_PROCESS_DETACH){ RegIsolateDone(); return TRUE; }

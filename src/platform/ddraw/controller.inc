@@ -33,21 +33,26 @@ static const char *const g_icIni[IC_ROWS] = { "ACCELERATE","BRAKE","TURN_LEFT","
 static const int g_icOwnDef[IC_ROWS - IC_GAME_ROWS] = { 'B', 'U', 'I', 'H', 'J' };
 static int g_icOwnVk[IC_ROWS - IC_GAME_ROWS] = { 'B', 'U', 'I', 'H', 'J' };   /* the shim's rows' keyboard keys */
 /* pad inputs (what the player presses on the controller) */
-enum { PI_A, PI_B, PI_X, PI_Y, PI_LB, PI_RB, PI_LT, PI_RT, PI_DU, PI_DD, PI_DL, PI_DR, PI_SU, PI_SD, PI_SL, PI_SR, PI_RSU, PI_RSD, PI_RSL, PI_RSR, PI_LS, PI_RS, PI_START, PI_BACK, PI_N };
+/* (PI_L4 / PI_R4: the back paddles - the Steam Deck's L4 / R4, an Elite / DualSense Edge pad's first pair - which XInput does not report: read through SDL3, CtlPaddles) */
+enum { PI_A, PI_B, PI_X, PI_Y, PI_LB, PI_RB, PI_LT, PI_RT, PI_DU, PI_DD, PI_DL, PI_DR, PI_SU, PI_SD, PI_SL, PI_SR, PI_RSU, PI_RSD, PI_RSL, PI_RSR, PI_LS, PI_RS, PI_START, PI_BACK, PI_L4, PI_R4, PI_N };
 static const char *const g_piName[PI_N] = { "A","B","X","Y","LB","RB","LT","RT","D-pad Up","D-pad Down","D-pad Left","D-pad Right","Left stick Up","Left stick Down","Left stick Left","Left stick Right",
-                                           "Right stick Up","Right stick Down","Right stick Left","Right stick Right","Left stick click","Right stick click","Start","Back" };
+                                           "Right stick Up","Right stick Down","Right stick Left","Right stick Right","Left stick click","Right stick click","Start","Back","L4 (back left)","R4 (back right)" };
 static const char *const g_piIni[PI_N] = { "A","B","X","Y","LB","RB","LT","RT","DPAD_UP","DPAD_DOWN","DPAD_LEFT","DPAD_RIGHT","STICK_UP","STICK_DOWN","STICK_LEFT","STICK_RIGHT",
-                                          "RSTICK_UP","RSTICK_DOWN","RSTICK_LEFT","RSTICK_RIGHT","LS","RS","START","BACK" };
-static const int g_padActDef[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS, PI_RS, PI_RSU, PI_RSR, PI_RSL, PI_RSD };   /* (the items on the right
-                                                                     stick since 2026-12-16 - the D-pad drives: g_padAct2Def) */   /* (Block: the right stick click; the D-pad: Up use item, Right next item, Left medikit, Down adrenaline) */   /* defaults: RT / LT = gas / brake, left stick = steer, LB / RB = lean left / right, Y = nitro, X = punch (swing), B = kick, A = backhand, left stick click = dismount */
-static int g_padAct[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_Y, PI_X, PI_B, PI_A, PI_LS, PI_RS, PI_RSU, PI_RSR, PI_RSL, PI_RSD };   /* action row -> pad input (-1 = none), edited on the Configure Input screen */
-static const int g_padAct2Def[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_DU, -1, -1, -1, -1, -1, -1, -1, -1, -1 };   /* each action's second pad input: the D-pad brakes, steers, boosts */
-static int g_padAct2[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_DU, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+                                          "RSTICK_UP","RSTICK_DOWN","RSTICK_LEFT","RSTICK_RIGHT","LS","RS","START","BACK","L4","R4" };
+/* (user 2026-12-21: "replace the controller button default nitro with the parry/block action": Y = Parry / Block (the right stick click its second), nitro on the
+   D-pad Up; a controller.ini from before (VERSION < 3) with the old Y = nitro / right stick click = block is moved over - CtlLoadIni).  Then (same day, "map the
+   nitro buttons to the r4 l4 buttons by default"): nitro = R4, its second L4 (VERSION < 4 with nitro on the D-pad Up alone: moved over); a pad without back
+   paddles (no SDL gamepad reports them - CtlPaddles) keeps nitro on the D-pad Up while nitro is bound only to paddles and the D-pad Up to nothing else */
+static const int g_padActDef[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_R4, PI_X, PI_B, PI_A, PI_LS, PI_Y, PI_RSU, PI_RSR, PI_RSL, PI_RSD };   /* (the items on the right
+                                                                     stick since 2026-12-16 - the D-pad drives: g_padAct2Def) */   /* (Block: the right stick click; the D-pad: Up use item, Right next item, Left medikit, Down adrenaline) */   /* defaults: RT / LT = gas / brake, left stick = steer, LB / RB = lean left / right, Y = parry / block (was nitro until 2026-12-21; nitro now D-pad Up), X = punch (swing), B = kick, A = backhand, left stick click = dismount */
+static int g_padAct[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_R4, PI_X, PI_B, PI_A, PI_LS, PI_Y, PI_RSU, PI_RSR, PI_RSL, PI_RSD };   /* action row -> pad input (-1 = none), edited on the Configure Input screen */
+static const int g_padAct2Def[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_L4, -1, -1, -1, -1, PI_RS, -1, -1, -1, -1 };   /* each action's second pad input: the D-pad brakes, steers; nitro L4; Block also the right stick click */
+static int g_padAct2[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_L4, -1, -1, -1, -1, PI_RS, -1, -1, -1, -1 };
 static int g_icAltVk[IC_ROWS];   /* each action's second keyboard key (0 none): held in a race, the action's first key is typed */
 static int CtlPadUser(int pi, int *col)   /* the action row holding pad input pi (its column in *col), -1 none */
 {   int r; if(pi<0) return -1; for(r=0;r<IC_ROWS;r++){ if(g_padAct[r]==pi){ if(col) *col=0; return r; } if(g_padAct2[r]==pi){ if(col) *col=1; return r; } } return -1; }
 static const int g_cbToPi[CB_N] = { PI_DU, PI_DD, PI_DL, PI_DR, PI_START, PI_BACK, PI_LS, PI_RS, PI_LB, PI_RB, PI_A, PI_B, PI_X, PI_Y, PI_LT, PI_RT, PI_SU, PI_SD, PI_SL, PI_SR };
-static const WORD g_piMask[PI_N] = { 0x1000,0x2000,0x4000,0x8000,0x0100,0x0200,0,0,0x0001,0x0002,0x0004,0x0008,0,0,0,0,0,0,0,0,0x0040,0x0080,0x0010,0x0020 };
+static const WORD g_piMask[PI_N] = { 0x1000,0x2000,0x4000,0x8000,0x0100,0x0200,0,0,0x0001,0x0002,0x0004,0x0008,0,0,0,0,0,0,0,0,0x0040,0x0080,0x0010,0x0020,0,0 };
 static int IcActVk(int row);                 /* inputcfg.inc: the keyboard key the player has set for that action (0 = none) */
 static volatile int g_icPadCapture;          /* set while the Configure Input screen waits for a pad button: the pad must not type keys then */
 static int g_icPersist = 1;                  /* tests (headless / scripted) never write the registry or controller.ini */
@@ -87,14 +92,22 @@ static void CtlLoadIni(void)
         for(r=0;r<IC_ROWS;r++){ pi=g_padAct2Def[r]; g_padAct2[r]=(pi>=0 && CtlPadUser(pi,NULL)<0)?pi:-1; }
         if(!g_ctlVk[8]) g_ctlVk[8]=9; if(!g_ctlVk[9]) g_ctlVk[9]=9;
         LOG("controller: controller.ini from before version 2 - the D-pad now steers / brakes / boosts"); }
+    if(ver<3 && g_padAct[6]==PI_Y){   /* (from before 2026-12-21: Y was nitro) Y = Parry / Block now, nitro on the D-pad Up, Block's old right stick click its second input */
+        int oldBlk=g_padAct[IC_BLOCK];
+        g_padAct[IC_BLOCK]=PI_Y; g_padAct2[IC_BLOCK]=(oldBlk>=0 && oldBlk!=PI_Y)?oldBlk:-1;
+        g_padAct[6]=PI_DU; if(g_padAct2[6]==PI_DU) g_padAct2[6]=-1;
+        LOG("controller: controller.ini from before version 3 - Y is Parry / Block now, nitro on the D-pad Up"); }
+    if(ver<4 && g_padAct[6]==PI_DU && g_padAct2[6]<0 && CtlPadUser(PI_R4,NULL)<0 && CtlPadUser(PI_L4,NULL)<0){   /* (nitro on the D-pad Up alone: R4 / L4 now - the D-pad Up still boosts on a pad without paddles) */
+        g_padAct[6]=PI_R4; g_padAct2[6]=PI_L4;
+        LOG("controller: controller.ini from before version 4 - nitro on R4 / L4"); }
 }
 static void CtlSaveIni(void)
 {   FILE *f; int i;
     if(!g_icPersist) return;
     f=fopen("controller.ini","w"); if(!f) return;
     fputs("# Game controller mapping, written by the Configure Input screen (Restroom). Delete a line to get its default back.\n",f);
-    fputs("VERSION=2\n",f);
-    fputs("# Race actions: ACTION=INPUT, ACTION_2=its second INPUT   (INPUT: A B X Y LB RB LT RT LS RS START BACK DPAD_UP/DOWN/LEFT/RIGHT STICK_UP/DOWN/LEFT/RIGHT RSTICK_UP/DOWN/LEFT/RIGHT NONE)\n",f);
+    fputs("VERSION=4\n",f);
+    fputs("# Race actions: ACTION=INPUT, ACTION_2=its second INPUT   (INPUT: A B X Y LB RB LT RT LS RS START BACK L4 R4 DPAD_UP/DOWN/LEFT/RIGHT STICK_UP/DOWN/LEFT/RIGHT RSTICK_UP/DOWN/LEFT/RIGHT NONE)\n",f);
     for(i=0;i<IC_ROWS;i++) fprintf(f,"%s=%s\n%s_2=%s\n",g_icIni[i],g_padAct[i]>=0?g_piIni[g_padAct[i]]:"NONE",g_icIni[i],g_padAct2[i]>=0?g_piIni[g_padAct2[i]]:"NONE");
     fputs("# Each action's second keyboard key (decimal virtual-key code, 0 = none)\n",f);
     for(i=0;i<IC_ROWS;i++) fprintf(f,"ALTKEY_%s=%d\n",g_icIni[i],g_icAltVk[i]);
@@ -112,10 +125,33 @@ static CtlGetState CtlXInput(void)
 {   HMODULE x; if(g_ctlGetTried) return g_ctlGet; g_ctlGetTried=1;
     x=LoadLibraryA("xinput1_4.dll"); if(!x) x=LoadLibraryA("xinput1_3.dll"); if(!x) x=LoadLibraryA("xinput9_1_0.dll"); if(!x){ LOG("controller: no XInput"); return 0; }
     g_ctlGet=(CtlGetState)GetProcAddress(x,"XInputGetState"); if(g_ctlGet) LOG("controller: XInput ready"); return g_ctlGet; }
+/* ---- the back paddles (L4 / R4) through SDL3: XInput has none.  Only the controller thread (CtlThread) calls SDL here - the gamepad subsystem with its
+   events off (the game window's SDL_PollEvent must not get a gamepad event stream) and SDL_UpdateGamepads by hand; the first gamepad that reports a right
+   paddle is used, looked for again every 2 s while there is none.  CtlPadRead takes the cached bits (it is also called on the game thread: inputcfg.inc) ---- */
+static volatile LONG g_padPaddleBits;    /* 1 L4 held, 2 R4 held */
+static volatile int g_padHasPaddles;     /* a gamepad with back paddles is open */
+static void CtlPaddles(DWORD now)
+{   static int state; static SDL_Gamepad *gp; static DWORD lastScan; LONG bits=0;
+    if(state<0) return;
+    if(!state){ if(!SDL_InitSubSystem(SDL_INIT_GAMEPAD)){ LOG("controller: no SDL gamepads (%s) - no back paddles", SDL_GetError()); state=-1; return; }
+        SDL_SetJoystickEventsEnabled(false); SDL_SetGamepadEventsEnabled(false); state=1; lastScan=now-5000; }
+    SDL_UpdateGamepads();
+    if(gp && !SDL_GamepadConnected(gp)){ SDL_CloseGamepad(gp); gp=NULL; LOG("controller: the pad with back paddles is gone"); }
+    if(!gp && now-lastScan>2000){ int n=0, i; SDL_JoystickID *ids=SDL_GetGamepads(&n); static int lastN=-1; lastScan=now;
+        for(i=0;ids && i<n && !gp;i++){ SDL_Gamepad *g=SDL_OpenGamepad(ids[i]); int has; if(!g) continue;
+            has=SDL_GamepadHasButton(g,SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1) || SDL_GamepadHasButton(g,SDL_GAMEPAD_BUTTON_LEFT_PADDLE1);
+            if(n!=lastN) LOG("controller: SDL gamepad %d of %d \"%s\" (type %d): back paddles %s", i+1, n, SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "?", (int)SDL_GetGamepadType(g), has ? "yes" : "no");
+            if(has) gp=g; else SDL_CloseGamepad(g); }
+        if(n!=lastN && !n) LOG("controller: SDL sees no gamepad - no back paddles");
+        lastN=n; if(ids) SDL_free(ids); }
+    if(gp){ if(SDL_GetGamepadButton(gp,SDL_GAMEPAD_BUTTON_LEFT_PADDLE1)) bits|=1; if(SDL_GetGamepadButton(gp,SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1)) bits|=2; }
+    {   static LONG prev; if(bits!=prev && g_log) LOG("controller: back paddles L4 %d R4 %d", (int)(bits&1), (int)((bits>>1)&1)); prev=bits; }
+    g_padHasPaddles=gp!=NULL; InterlockedExchange(&g_padPaddleBits,bits); }
 /* which pad inputs are held on any connected pad: on[PI_N] (sticks with hysteresis: press > 50 %, release < 30 %); returns 1 when a pad is connected */
 static int CtlPadRead(int *on)
 {   static int stick[8]; CtlGetState get=CtlXInput(); int pad, any=0, i;
     for(i=0;i<PI_N;i++) on[i]=0;
+    { LONG b=g_padPaddleBits; if(b&1) on[PI_L4]=1; if(b&2) on[PI_R4]=1; }
     if(!get) return 0;
     for(pad=0;pad<4;pad++)
     {   CtlState st; int k; if(get((DWORD)pad,&st)!=0) continue; any=1;
@@ -135,6 +171,7 @@ static DWORD WINAPI CtlThread(LPVOID unused)
     for(;;)
     {   BYTE want[256]; int on[PI_N], vk, race; DWORD now;
         memset(want,0,sizeof want); Sleep(8); now=GetTickCount(); race=CtlInRace();
+        CtlPaddles(now);
         if(g_log){ static DWORD lastLog; if(now-lastLog>5000){ int tmp[PI_N], pads=CtlPadRead(tmp), held=0, i; HWND fg=GetForegroundWindow(); DWORD pid=0; lastLog=now; for(i=0;i<PI_N;i++) held+=tmp[i]; if(fg) GetWindowThreadProcessId(fg,&pid);   /* (RR_LOG: what the pad thread sees - the Steam Deck: user, "steam deck controls didnt work") */
             LOG("controller: pad %s, %d inputs held, foreground %p (process %lu, ours %lu, game window %p) -> %s", pads ? "connected" : "none", held, (void*)fg, (unsigned long)pid, (unsigned long)GetCurrentProcessId(), (void*)g_hwnd, RrOurFocus() ? "reading" : "ignored (not focused)"); } }
         if(g_hwnd && RrOurFocus() && !g_icPadCapture)
@@ -142,6 +179,8 @@ static DWORD WINAPI CtlThread(LPVOID unused)
             if(race)
             {   int r;
                 for(r=0;r<IC_ROWS;r++){ int p=g_padAct[r], p2=g_padAct2[r]; if((p>=0 && on[p]) || (p2>=0 && on[p2])){ int v=IcActVk(r); if(v) want[v]=1; } }   /* (either of its inputs) */
+                if(!g_padHasPaddles && on[PI_DU] && CtlPadUser(PI_DU,NULL)<0){   /* (no back paddles: nitro bound only to them boosts on the D-pad Up) */
+                    int p=g_padAct[6], p2=g_padAct2[6]; if((p==PI_L4||p==PI_R4||p<0) && (p2==PI_L4||p2==PI_R4||p2<0) && (p>=0||p2>=0)){ int v=IcActVk(6); if(v) want[v]=1; } }
                 if(on[PI_START]||on[PI_BACK]) want[27]=1;
             }
             if(race){ int r; for(r=0;r<IC_ROWS;r++){ int a2=g_icAltVk[r]; if(a2 && (GetAsyncKeyState(a2)&0x8000)){ int v=IcActVk(r); if(v && v!=a2) want[v]=1; } } }   /* an action's second key held: its first key */
@@ -158,6 +197,6 @@ static DWORD WINAPI CtlThread(LPVOID unused)
 static void StartController(void)
 {   char *e=getenv("RR_CONTROLLER"); static int started;
     if(started) return; if(e && !_stricmp(e,"off")) return;
-    if(getenv("RR_HEADLESS") || getenv("RR_SCRIPT")) return;   /* tests: never */
+    if((getenv("RR_HEADLESS") || getenv("RR_SCRIPT")) && !getenv("RR_PADTEST")) return;   /* tests: never (test switch RR_PADTEST=1: the pad thread in a quiet run too - it reads, but types nothing while the game is not in front) */
     started=1; CtlLoadIni(); CreateThread(NULL,0,CtlThread,NULL,0,NULL);
 }
