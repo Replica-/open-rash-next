@@ -129,9 +129,10 @@ typedef struct RrArsenalSave {
     int koReward;                           /* dollars */
 } RrArsenalSave;
 /* wingmen: gang members riding in the player's colours, never ahead of him, never against him, defending him when he is attacked - how many a level allows (1,1,2,2,3 for
-   levels 1-5) and what the next one costs (dear: 2500 + 1500 per level reached, times the number it will make) */
+   levels 1-5) and what the next one costs (doubling: 2,500, 5,000, 10,000) */
 static __inline int RraWingMax(int lvl) { static const int m[5] = { 1, 1, 2, 2, 3 }; return m[lvl < 0 ? 0 : lvl > 4 ? 4 : lvl]; }
-static __inline int RraWingPrice(int lvl, int have) { return (2500 + 1500 * (lvl < 0 ? 0 : lvl > 4 ? 4 : lvl)) * (have + 1); }
+static __inline int RraWingPrice(int lvl, int have) { (void)lvl; return 2500 << (have < 0 ? 0 : have > 2 ? 2 : have); }   /* ($2,500 / $5,000 / $10,000 at any level: user 2026-12-22 "make it cost at
+                                                                     most $10,000 for the 3rd one"; was (2500 + 1500 a level) times the count: 2,500 / 11,000 / 25,500 as levels came) */
 #define RRA_BRIBE_PRICE 1200                /* a police bribe - "they can be quite expensive" (user, 2026-12-20) */
 #define RRA_BRIBE_MAX   3
 #define RRA_BRIBE_TICKS 3600                /* race ticks (30 a second): 2 minutes with no police after a bribe */

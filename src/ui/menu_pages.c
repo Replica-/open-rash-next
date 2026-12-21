@@ -180,6 +180,22 @@ static int PitMode(unsigned row)
     return mode;
 }
 
+/* the prize for finishing place `idx` (0 = 1st): the original's table times the level - but 1st, 2nd and 3rd (the places that qualify) pay 30 % less on a course already
+   qualified on at this level (user 2026-12-22 "if you qualified for the race coming in position 1,2,3 the prize money for those positions should be cut by 30% only if you race
+   the same races again").  Whether it is a repeat: the won-tracks mask as it was when the race began (rr_PrizeRaceBegin, from race\rules.c - the game marks the course in it
+   before the results page pays).  RR_OLDPRIZES=1: the original's prizes always */
+static unsigned char g_prizeMask0; static int g_prizeMaskSet;
+void rr_PrizeRaceBegin(void)   /* (test switch RR_TEST_QUALMASK=<mask>: those courses count as qualified on for the prize) */
+{   char e[8]; g_prizeMask0 = (unsigned char)rec_playerRecord.g_tracksWonMask; g_prizeMaskSet = 1;
+    if (GetEnvironmentVariableA("RR_TEST_QUALMASK", e, sizeof e) > 0) { int v = 0, i; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) v = v * 10 + e[i] - '0'; g_prizeMask0 |= (unsigned char)v; } }
+static int PrizeRepeat(void)
+{   int t = (&rec_playerRecord.g_playerBike)[1]; char e[4];
+    if (!g_prizeMaskSet || t < 1 || t > 5 || GetEnvironmentVariableA("RR_OLDPRIZES", e, sizeof e) > 0) return 0;
+    return g_prizeMask0 >> (t - 1) & 1; }
+static int PrizeOf(int idx)
+{   int p = I32(&(*(int *)&rec_menuScreen.tbl_prizes), idx * 0x4c) * ((*(unsigned char *)&rec_playerRecord.g_playerLevel) + 1);
+    return idx >= 0 && idx < 3 && PrizeRepeat() ? p * 7 / 10 : p; }
+
 RR_REPLACE_FAST(PrizeRecordSet, rr_PrizeRecordSet, 24);
 void __fastcall rr_PrizeRecordSet(int icon, char *name, int a3, int idx, unsigned int key, char a6)
 {
@@ -223,7 +239,7 @@ void __fastcall rr_ResultLineText(char *dst, int index, char *name, int arg)
     int len = 0;
     if (name == NULL) name = &g_editTextRec.s_dash;
     while (s[len] != '\0') len++;
-    sprintf(dst, &s_pct2d_pct4d_pct_s_pcts, index + 1, I32(&tbl_prizes_as_char, index * 0x4c) * ((*(unsigned char *)&rec_playerRecord.g_playerLevel) + 1), len, name, arg);
+    sprintf(dst, &s_pct2d_pct4d_pct_s_pcts, index + 1, PrizeOf(index), len, name, arg);
 }
 
 /* ---- formatting ---- */
@@ -279,7 +295,9 @@ int __cdecl rr_LevelPageOpen(void)
     cur = (sel < n) ? sel : 3;
     if (cur < n) {
         if (n == 4 && sel > 3) I32(g_configBlock, 0x28c) = (int)&(*(char *)&rec_slotCount.tbl_slotTexts) + sel * 0x40;
-        if (g_gameMode == 2) g_playerCash_as_int += I32(&(*(int *)&rec_menuScreen.tbl_prizes), sel * 0x4c) * ((*(unsigned char *)&rec_playerRecord.g_playerLevel) + 1);
+        if (g_gameMode == 2) { g_playerCash_as_int += PrizeOf(sel);
+            { char b[96]; void (__stdcall *dl)(const char *) = (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog");
+              if (dl) { wsprintfA(b, "prize: place %d, course %d %s, $%d", sel + 1, (&rec_playerRecord.g_playerBike)[1], PrizeRepeat() ? "already qualified (top 3 -30%)" : "first time", PrizeOf(sel)); dl(b); } } }
     } else {
         cur = 0;
     }

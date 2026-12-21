@@ -294,9 +294,11 @@ int rr_AssassinThreat(void)
     return worst <= REP_ASSASSIN ? who : 0;
 }
 /* arsenal.c RaceBegin (the player's first race frame) */
+void rr_PrizeRaceBegin(void);   /* ui\menu_pages.c: the courses qualified on before this race (a repeat's top 3 pays 30 % less) */
 void rr_RulesRaceBegin(void)
 {
     int i, c, worst = 0; char e[64], b[120];
+    rr_PrizeRaceBegin();
     g_inRace = BigGame(); g_rqN = 0; memset(g_annoy, 0, sizeof g_annoy); memset(g_annoyLeader, 0, sizeof g_annoyLeader);
     memset(g_charBike, 0, sizeof g_charBike); memset(g_lastHit, 0, sizeof g_lastHit); memset(g_lastHitBike, 0, sizeof g_lastHitBike); memset(g_hunt, 0, sizeof g_hunt);
     g_immuneUntil = 0; g_koCount = g_koForfeit = 0; g_assOn = 0; g_assChar = 0; g_assNextDist = 0; g_msgT = 0; g_assDropAt[0] = g_assDropAt[1] = 0; g_grudgeBeat = 0;
