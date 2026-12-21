@@ -74,7 +74,7 @@ static void WpList(void)
     {   /* 3..7: Hurt Hardware's second counter (user, 2026-12-04), the shop's own pictures (data\mod\shop, upright: grip at the bottom); a slot is kept
            when its file is missing (the game's club is drawn then) so the numbers stay */
         static const struct { const char *key; float len, back; } k2[7] = {
-            { "pool_cue", 1.10f, 0.55f }, { "baseball_bat", 1.12f, 0.06f }, { "nunchucks", 1.05f, 0.30f }, { "shield", 0.62f, 1.0f }, { "sledgehammer", 1.15f, 0.10f },
+            { "taser", 0.60f, 0.14f }, { "metal_bat", 1.12f, 0.06f }, { "nunchucks", 1.05f, 0.30f }, { "shield", 0.62f, 1.0f }, { "sledgehammer", 1.15f, 0.10f },
             { "wrench", 0.95f, 0.08f }, { "katana", 1.6f, 0.084f } };   /* (8: the wrench, user 2026-12-20; 9 WP_KATANA: the assassins' - 1.6 x the club from the hand, the short handle
                                                                      behind it ("The handle needs to be shorter and the blade longer please its way too short", user 2026-12-20 - the picture reshaped by
                                                                      analysis\shop\katana_reshape.py, drawn on the bigger canvases WP_KATSLOT; preview: rider_hd\scripts\katana_pose.py <root> <out> 1.6 0.084) */   /* (the shield - a stop sign: held at its middle) */
@@ -109,7 +109,8 @@ static const char *WpName(int i) { WpList(); return i >= 0 && i < g_wpN ? g_wp[i
 /* the player's weapon as chosen in the Esc pause (WEAPON): 0 = the game decides (Original); any other choice gives the player the game's weapon 1 - the
    pipe - whose pictures are then drawn as the chosen object (race\player_control.c rr_PlayerControlTick sets it when this changes and at a race start) */
 static int WpChoice(void) { static int t = -2; if (t == -2) { const char *e = getenv("RR_WEAPON"); t = e ? atoi(e) : -1; } return t >= 0 ? t : g_vid.weapon; }   /* (test switch RR_WEAPON=<n>: that one) */
-__declspec(dllexport) int __stdcall RR_PlayerWeapon(void) { return WpChoice() > 0 ? 1 : 0; }
+__declspec(dllexport) int __stdcall RR_PlayerWeapon(void) { const char *e = getenv("RR_WEAPON"); if (e && atoi(e) == 0 && *e == '0') return -1; return WpChoice() > 0 ? 1 : 0; }   /* (-1: bare
+                                                                     fists - the Course Editor's race option "Fists" is RR_WEAPON=0: arsenal.c gives the class 0) */
 /* a Big Game: the player's weapons (src\race\arsenal.c, bound at start-up) decide instead - the carried one's class and picture; the Esc pause row
    WEAPON goes through the weapons the player owns (the game gives the player the new one's class when it changes) */
 static RrArsenal *g_ars;
@@ -341,6 +342,49 @@ static void WpNunOverlay(int spr, int w, int h)
         else WpNunQuad(&like, mx - ex, my - ey, mx + ex, my + ey, 0.012f * L, 150, 153, 162); }
     {   float ux = cosf(g_nun.beta), uy = sinf(g_nun.beta);
         WpNunStick(&like, gx - ux * 0.06f * L, gy - uy * 0.06f * L, g_nun.p[0][0], g_nun.p[0][1], r); } }   /* the held stick, on top */
+/* ---- the taser (user 2026-12-21: "the pose where the arm is extended ... shoot out taser bolts half the screen length"): the taser is class 0, the punch
+   (arsenal_api.h) - in the punch's arm-out frames (HiBob 178 / 197: the arm to the left of the picture, 193: to the right; 176 / 177 / 191 / 192 / 195 / 196
+   the wind-up and the recovery) a taser in the fist and a jagged bolt leaping out half the screen's width, drawn live over his picture (hdrider.inc) ---- */
+static int WpTaserPose(int spr, float *fx, float *fy)   /* 1 = arm out (the hand's place on the picture in fx, fy), 2 = another punch frame, 0 = not a punch */
+{   if (spr == 178) { *fx = 0.075f; *fy = 0.205f; return 1; }
+    if (spr == 197) { *fx = 0.085f; *fy = 0.220f; return 1; }
+    if (spr == 193) { *fx = 0.915f; *fy = 0.212f; return 1; }
+    return (spr >= 176 && spr <= 177) || (spr >= 191 && spr <= 192) || (spr >= 195 && spr <= 196) ? 2 : 0; }
+static int WpTaserOut(void)   /* the player has the taser in hand (a Big Game, not broken) */
+{   return g_cmHaveProg && g_cmProg.taser >= 0; }
+static void WpTaserOverlay(int spr)
+{   float fx, fy, umin, umax, vmin, vmax, hx, hy, bx, by, dir, len, th; W3Spr like; const float *U, *V; int k, n, age;
+    unsigned seed;
+    if (g_w3ns < 1 || !WpTaserOut() || WpTaserPose(spr, &fx, &fy) != 1) return;
+    age = g_cmProg.taserAge; if (!(g_cmProg.taser > 0 || (age >= 0 && age < 45))) return;   /* (empty: a plain punch - but the shot that emptied it still shows) */
+    {   static int n = -1; static unsigned long last;   /* (test switch RR_TASERDUMP=<n> + RR_DUMP_GPU: the first n arm-out frames read back as gpu801.bmp ...) */
+        if (n < 0) { const char *e = getenv("RR_TASERDUMP"); n = e ? atoi(e) : 0; }
+        if (n > 0 && (unsigned long)g_gpuFrame > last + 20) { g_gpuReq = 800 + n; n--; last = (unsigned long)g_gpuFrame; } }
+    like = g_w3s[g_w3ns - 1]; U = like.u; V = like.v;
+    umin = umax = U[0]; vmin = vmax = V[0];
+    for (k = 1; k < 4; k++) { if (U[k] < umin) umin = U[k]; if (U[k] > umax) umax = U[k]; if (V[k] < vmin) vmin = V[k]; if (V[k] > vmax) vmax = V[k]; }
+    if (!W3TexToScreen(U, V, like.x, like.y, umin + (umax - umin) * fx, vmin + (vmax - vmin) * fy, &hx, &hy)) return;
+    if (!W3TexToScreen(U, V, like.x, like.y, umin + (umax - umin) * 0.5f, vmin + (vmax - vmin) * fy, &bx, &by)) return;
+    dir = hx < bx ? -1.0f : 1.0f;   /* (out from the body, whichever way the picture is turned) */
+    th = fabsf(hx - bx) * 0.105f; if (th < 3) th = 3;   /* (the stun gun: a dark body in the fist, its two prongs ahead) */
+    WpNunQuad(&like, hx - dir * th * 0.9f, hy, hx + dir * th * 2.2f, hy, th * 0.62f, 28, 28, 34);
+    WpNunQuad(&like, hx - dir * th * 0.6f, hy - th * 0.18f, hx + dir * th * 1.8f, hy - th * 0.18f, th * 0.14f, 235, 200, 40);
+    WpNunQuad(&like, hx + dir * th * 2.2f, hy - th * 0.38f, hx + dir * th * 3.4f, hy - th * 0.38f, th * 0.10f, 190, 195, 205);
+    WpNunQuad(&like, hx + dir * th * 2.2f, hy + th * 0.38f, hx + dir * th * 3.4f, hy + th * 0.38f, th * 0.10f, 190, 195, 205);
+    if (!(g_cmProg.taserAge >= 0 && g_cmProg.taserAge < 45) && g_cmProg.taser <= 0) return;
+    len = 215.0f;   /* (user 2026-12-21: "reduce the width of it by 50 % and dont do lightning, just do sparks at the ends of it. it should have two taser bolts" - 430 -> 215) */
+    seed = (unsigned)g_gpuFrame * 2654435761u + (unsigned)spr;
+    for (n = 0; n < 2; n++) {   /* two bolts (the two probes of a stun gun): straight wires, spreading a little, a bright probe and a burst of sparks at the end of each */
+        float px = hx + dir * th * 3.4f, py = hy, ex = px + dir * (len - th * 3.4f), ey = py + (n ? 14.0f : -14.0f); int i;
+        WpNunQuad(&like, px, py, ex, ey, 1.9f, 60, 110, 255);   /* (the wire: a thin blue glow over a white core) */
+        WpNunQuad(&like, px, py, ex, ey, 0.8f, 235, 245, 255);
+        WpNunQuad(&like, ex - dir * 7, ey - (n ? 0.45f : -0.45f) * 7, ex, ey, 3.0f, 255, 250, 200);   /* (the probe) */
+        for (i = 0; i < 9; i++) {   /* the sparks: short rays out of the end, new ones every frame */
+            float a, l, c, s;
+            seed = seed * 1664525u + 1013904223u; a = (float)((seed >> 8) & 0xffff) * (6.2831853f / 65536.0f);
+            seed = seed * 1664525u + 1013904223u; l = 5.0f + (float)((seed >> 8) & 0xff) * (16.0f / 255.0f);
+            c = cosf(a); s = sinf(a);
+            WpNunQuad(&like, ex + c * 3.0f, ey + s * 3.0f, ex + c * l, ey + s * l, 1.1f, i & 1 ? 255 : 150, i & 1 ? 235 : 200, i & 1 ? 120 : 255); } } }
 /* the player's weapon picture for sprite spr (gpuscene.inc / hdrider.inc): WpPicture; the nunchucks: the club taken out only (WpNunOverlay draws them) */
 static int WpPlayerPic(int spr)
 {   int w = WpPicture();
@@ -357,7 +401,7 @@ static int WpPlayerPic(int spr)
 #define WP_BACK_N (RRA_N + 1)
 static WpImg g_wpBack[WP_BACK_N]; static int g_wpBackLoaded;
 static void WpBackLoad(void)   /* (the main thread: the worker only looks at them) */
-{   static const char *key[WP_BACK_N] = { NULL, "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield", "wrench", "katana" };
+{   static const char *key[WP_BACK_N] = { NULL, "metal_bat", "claw_hammer", "tire_iron", "bike_chain", "taser", "metal_bat", "nunchucks", "sledgehammer", "shield", "wrench", "katana" };
     int i, y; if (g_wpBackLoaded) return; g_wpBackLoaded = 1;
     for (i = 1; i < WP_BACK_N; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wpBack[i];
         if (!key[i]) continue;
@@ -375,13 +419,18 @@ static int WpChainPose(int spr) { return (spr >= 81 && spr <= 89) || (spr >= 100
    picking the bike up, the bike alone) carry no weapon on the back (user, 2026-12-13 "when the biker falls off the bike dont show the weapon on them. it
    should only be on their back while they are riding") */
 static int WpRidingPose(int spr) { return (spr >= 0 && spr <= 232) || (spr >= 252 && spr <= 255) || spr == 326 || spr == 327; }   /* (326 / 327: hdrider.inc's guard poses) */
+static int WpBackOfPic(int pic)   /* the g_wpBack slot of WpList picture pic (1 hammer .. 9 the katana; a mod's own picture: the club) */
+{   static const int map[10] = { 0, 2, 3, 5, 6, 7, 9, 8, 10, WP_BACK_KATANA }; pic &= 255; return pic > 0 && pic < 10 ? map[pic] : 1; }
 static int WpBackOf(const RrGpuQuad *q)   /* the weapon on rider q's back: an arsenal weapon number (arsenal_api.h), 0 = none */
 {   int w;
     if (q->riderSprite < 0 || (q->objKind != RRO_PLAYER && q->objKind != RRO_RIDER) || WpClubSprite(q->riderSprite) || WpChainPose(q->riderSprite)
         || !WpRidingPose(q->riderSprite)) return 0;
     WpBackLoad();
+    if (q->objKind == RRO_PLAYER && WpBigGame() && g_ars->s.equipped == RRA_TASER) { float a, b; if (WpTaserPose(q->riderSprite, &a, &b)) return 0; }   /* (the taser is in his hand in a punch) */
     if (q->objKind == RRO_PLAYER && WpBigGame()) w = RraBroken(&g_ars->s, g_ars->s.equipped) ? 0 : g_ars->s.equipped;   /* (broken: nothing on the back) */
     else if (q->objKind == RRO_RIDER && q->riderRow == 15) w = WP_BACK_KATANA;   /* (an assassin - colour row 15, race\rankings.c: his katana) */
+    else if (q->objKind == RRO_PLAYER && WpChoice() > 0 && (size_t)q->objId >= 0x10000u && *(const int *)((size_t)q->objId + 0x1c8) == 1) w = WpBackOfPic(WpChoice());   /* (a plain race / the
+                                                                     Course Editor's race option: the chosen weapon - it was the class's billy club, a katana chosen showed a club on the back) */
     else { int cls; if ((size_t)q->objId < 0x10000u) return 0; cls = *(const int *)((size_t)q->objId + 0x1c8); w = cls == 1 ? 1 : cls == 2 ? 4 : 0; }
     return w > 0 && w < WP_BACK_N && g_wpBack[w].px ? w : 0; }
 static int WpRiderPic(const RrGpuQuad *q)   /* a computer rider's picture over his club on a swing (0 = the game's own): an assassin's katana */
@@ -449,6 +498,45 @@ static void WpBackDraw(DWORD *px, const BYTE *lab, int W, int H, int back, float
 /* the stop sign on the player's back (hdrider.inc, right after his picture went into the 3D pass: g_w3s[g_w3ns - 1]; anc from WpBackDraw, ph: the picture's
    height in sprite pixels): hung upright from his collar, as big as in his hand (WpSignQuad: there half its length is the club's x len - the club ~37.5 sprite
    pixels in every swing pose) */
+/* the weapon in the guard (user, 2026-12-20 "If the player has a weapon can you pick a pose that blocks with the weapon or put the weapon in the pose"): the guard pictures
+   (hdrider.inc HR_GUARD_L / _R: the arm up over the helmet) with the weapon carried held in the raised fist, across above the helmet and tilted up WPG_TILT - off his back
+   while he blocks.  One quad of the weapon's shop picture (g_wpBack: every weapon, the billy club and the chain too), as long as in a swing (the club ~37.5 sprite pixels x
+   its length), drawn just behind his picture so the glove closes over the handle; the side of the picture that faces up chosen so a curved blade bows upward.  Called right
+   after the guard picture went into the 3D pass (g_w3s[g_w3ns - 1], its canvas pw x ph sprite pixels); right: the mirrored picture (HR_GUARD_R, HR_BLK's second
+   half).  fx, fy: the fist on the left-hand picture (sprite pixels); ang: the weapon's angle in it, degrees up from level pointing across to the right, over the helmet
+   (90 straight up, more leans it out to the left - analysis\rider_hd\block\mock176.py's); front: drawn over his picture - the stop sign (user, 2026-12-20 "dont show the glove in front of the
+   stop sign") */
+#define WPG_TILT 0.26f                     /* radians (15 degrees): HR_GUARD_L's weapon, up from across (WpGuardWeapon's ang) */
+static const float g_wpgFist[2] = { 15.5f, 3.5f };   /* HR_GUARD_L's fist (sprite pixels: analysis\rider_hd\block\block_L.png at 4x, the glove's middle) */
+static const struct { float len, back; } g_wpgShape[WP_BACK_N] = {   /* g_wpBack's: the length (x the club's) and the part behind the fist (x the length) - weapons.inc WpList's where it has them */
+    { 0, 0 }, { 1.0f, 0.12f }, { 1.0f, 0.10f }, { 1.0f, 0.08f }, { 0.9f, 0.05f }, { 1.10f, 0.55f }, { 1.12f, 0.06f }, { 1.05f, 0.30f }, { 1.15f, 0.10f }, { 0.62f, 1.0f }, { 0.95f, 0.08f }, { 1.6f, 0.084f } };
+static void WpGuardWeapon(int right, int back, int pw, int ph, float fx, float fy, float ang, int front)
+{   static struct { const DWORD *px; SDL_Texture *t; } tex[WP_BACK_N]; const WpImg *m; W3Spr like, *s; float umin, umax, vmin, vmax, dx, dy, gx, gy, ex, ey, ax, ay, nx, ny, sc, Lw, bk, hw; int k, flip;
+    if (g_w3ns < 1 || back <= 0 || back >= WP_BACK_N || pw <= 0 || ph <= 0 || !(m = &g_wpBack[back])->px || m->w <= 0 || m->h <= 0) return;
+    if (tex[back].px != m->px) { if (tex[back].t) SDL_DestroyTexture(tex[back].t); tex[back].px = m->px;
+        tex[back].t = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, m->w, m->h);
+        if (tex[back].t) { SDL_UpdateTexture(tex[back].t, NULL, m->px, m->w * 4); SDL_SetTextureBlendMode(tex[back].t, SDL_BLENDMODE_BLEND); } }
+    if (!tex[back].t) return;
+    like = g_w3s[g_w3ns - 1];
+    umin = umax = like.u[0]; vmin = vmax = like.v[0];
+    for (k = 1; k < 4; k++) { if (like.u[k] < umin) umin = like.u[k]; if (like.u[k] > umax) umax = like.u[k]; if (like.v[k] < vmin) vmin = like.v[k]; if (like.v[k] > vmax) vmax = like.v[k]; }
+    if (right) fx = pw - fx;
+    ang *= 0.0174533f; dx = (right ? -10.0f : 10.0f) * cosf(ang); dy = -10.0f * sinf(ang);   /* (10 sprite pixels along the weapon, in the picture) */
+    if (!W3TexToScreen(like.u, like.v, like.x, like.y, umin + (umax - umin) * fx / pw, vmin + (vmax - vmin) * fy / ph, &gx, &gy)) return;
+    if (!W3TexToScreen(like.u, like.v, like.x, like.y, umin + (umax - umin) * (fx + dx) / pw, vmin + (vmax - vmin) * (fy + dy) / ph, &ex, &ey)) return;
+    ax = ex - gx; ay = ey - gy; sc = sqrtf(ax * ax + ay * ay);
+    { static int lg = -1, n; if (lg < 0) lg = getenv("RR_GUARDLOG") != NULL; if (lg && n++ < 30) LOG("guardwpn frame %lu back %d right %d pic %dx%d fist %.1f,%.1f dir %.1f,%.1f uv %.2f..%.2f %.2f..%.2f dObj %.1f", (unsigned long)g_gpuFrame, back, right, pw, ph, gx, gy, ax, ay, umin, umax, vmin, vmax, like.dObj); }   /* (test switch RR_GUARDLOG=1) */
+    if (sc < 0.5f) return;
+    ax /= sc; ay /= sc; sc /= 10.0f;   /* (screen pixels a sprite pixel) */
+    Lw = 37.5f * g_wpgShape[back].len * sc; bk = g_wpgShape[back].back; hw = Lw * (1 + bk) * m->w / m->h * 0.5f;
+    nx = -ay; ny = ax; flip = ny > 0 && back != RRA_SHIELD;   /* (the picture's right side - a katana's spine - up) */
+    if (g_w3ns == g_w3scap) { int nc = g_w3scap ? g_w3scap * 2 : 1024; W3Spr *nw = (W3Spr *)realloc(g_w3s, sizeof(W3Spr) * nc); if (!nw) return; g_w3s = nw; g_w3scap = nc; }
+    s = &g_w3s[g_w3ns++]; *s = like;
+    for (k = 0; k < 4; k++) { int tip = k == 0 || k == 1; float w = (k == 0 || k == 3) ? -1.0f : 1.0f, a = tip ? Lw : -Lw * bk;   /* (0 tip left, 1 tip right, 2 butt right, 3 butt left) */
+        s->x[k] = gx + ax * a + nx * hw * w; s->y[k] = gy + ay * a + ny * hw * w; s->u[k] = (w < 0) != flip ? 0.0f : 1.0f; s->v[k] = tip ? 0.0f : 1.0f; }
+    s->t = tex[back].t; s->tx = NULL; s->id = 0; s->oflags = 0;
+    if (front) s->dObj -= 6;   /* (a hair nearer than his picture, as WpBackSign's: at his own depth his quad, drawn first, hid it) */
+    if (!front) { W3Spr t = g_w3s[g_w3ns - 1]; g_w3s[g_w3ns - 1] = g_w3s[g_w3ns - 2]; g_w3s[g_w3ns - 2] = t; } }   /* (behind his picture: the glove over the handle, as WpSignQuad's held behind) */
 static void WpBackSign(const float *anc, int ph)
 {   W3Spr like; float Tx, Ty, bx, by, sc, D; int i, p = 0;
     static int lg = -1; if (lg < 0) lg = getenv("RR_SIGNLOG") != NULL;

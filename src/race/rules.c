@@ -53,6 +53,13 @@ int rr_Rule(int r)
 static int BigGame(void) { return g_gameMode == 2; }
 static unsigned RaceT(void) { return (*(unsigned *)&rec_featureAccum1.g_raceTime); }
 static int Level(void) { int l = rec_playerRecord.g_playerLevel; return l < 0 ? 0 : l > 4 ? 4 : l; }
+/* the Course Editor's race options (user, 2026-12-20 "in the editor allow me to toggle on certain options for the race eg. player weapons, assassins, cop levels" - courseedit.c
+   TestDriveFrom; any race, Big Game or not, nothing saved): RR_TD_ASSASSINS=1 = a pair of assassins from 10 s in whatever the reputations (lethal: the player has no arm guards),
+   RR_POLICE=<1..5> = the police as at that level whatever the race's (how often they come, the chance one hunts the player, the second police rider at 4-5) */
+static int EnvDigit(const char *n) { char e[4]; return GetEnvironmentVariableA(n, e, sizeof e) > 0 && e[0] >= '0' && e[0] <= '9' ? e[0] - '0' : -1; }
+int rr_TdAssassins(void) { static int v = -2; if (v == -2) v = EnvDigit("RR_TD_ASSASSINS") == 1; return v; }
+static int TdPolice(void) { static int v = -2; if (v == -2) { v = EnvDigit("RR_POLICE"); v = v >= 1 && v <= 5 ? v - 1 : -1; } return v; }
+int rr_PoliceLevel(void) { return TdPolice() >= 0 ? TdPolice() : Level(); }   /* (0..4 - rider_slots.c RrCop2Wanted) */
 static void Log(const char *t)
 {   static int on = -1; static void (__stdcall *dl)(const char *);
     if (on < 0) { char e[4]; HMODULE m = GetModuleHandleA("rrddraw.dll"); on = GetEnvironmentVariableA("RR_RULESLOG", e, sizeof e) > 0; dl = m ? (void (__stdcall *)(const char *))GetProcAddress(m, "RR_DbgLog") : 0; }
@@ -125,6 +132,9 @@ static int GangOfBike(int bike)
 {   int i; if (!bike || bike == g_playerRider || bike == g_copRider || bike == rr_cop2 || RrAssassinBike(bike)) return 0;
     for (i = 1; i < RrFieldN(); i++) if (RrRiderAt(i) == bike) return rr_GangOf(i);
     return 0; }
+/* ui\hud.c (user, 2026-12-20 note "put the symbol of the gang next to the player name please and the reputation with that gang Friendly or Hostile"): the gang (its leader 1..8,
+   0 none - the police, assassins, wingmen) of the rider whose name is on the dash, and the player's reputation with its leader (*rep; 0x7fff = not shown: no Big Game / no Reputation rule) */
+int rr_HudRivalGang(int bike, int *rep) { int g = GangOfBike(bike); *rep = g && RepOn() ? g_arsenal.s.rep[g - 1] : 0x7fff; return g; }
 static int Hunt(int bike) { int i; if (!bike) return -1; for (i = 0; i < HUNT_N; i++) if (g_hunt[i].bike == bike) return i; return -1; }
 static void HuntAdd(int bike, int kind, unsigned until, const char *why)
 {   int i = Hunt(bike); char b[120];
@@ -175,6 +185,9 @@ void rr_RulesRaceBegin(void)
         for (c = 1; c <= 8; c++) if (c != (unsigned char)rec_playerRecord.g_playerCharacter && g_arsenal.s.rep[c - 1] < worst) { worst = g_arsenal.s.rep[c - 1]; g_assChar = c; }
         if (worst <= -60) { g_assOn = 1; RrAssassinSetup(g_assChar); sprintf(b, "%s has put a price on your head", rr_CharacterNameOf((unsigned char)g_assChar)); Log(b); } }   /* (told on the
                                                                      track page, not in the race - user 2026-12-20: ui\menu_screen.c rr_LevelModsDraw, rr_AssassinThreat below) */
+    if (rr_TdAssassins() && !g_assOn) {   /* (the Course Editor's "Assassins": sent by the first character who is not the player) */
+        for (c = 1; c <= 8 && c == (unsigned char)rec_playerRecord.g_playerCharacter; c++) {}
+        g_assChar = c <= 8 ? c : 1; g_assOn = 1; RrAssassinSetup(g_assChar); Log("assassins: the Course Editor's race option"); }
     sprintf(b, "race begin: big game %d, rules %d%d%d%d%d%d%d, worst rep %d (character %d), assassins %d", BigGame(), rr_Rule(0), rr_Rule(1), rr_Rule(2), rr_Rule(3), rr_Rule(4), rr_Rule(5), rr_Rule(6), worst, g_assChar, g_assOn); Log(b);
 }
 
@@ -182,8 +195,8 @@ void rr_RulesRaceBegin(void)
 int rr_RulesCopDue(unsigned t, int *due)
 {
     static const unsigned iv[5] = { 0x1000, 0xd00, 0xa80, 0x800, 0x600 };
-    int lv = Level(); unsigned v;
-    if (!rr_Rule(RULE_POLICE)) return 0;
+    int lv = rr_PoliceLevel(); unsigned v;
+    if (!rr_Rule(RULE_POLICE) && TdPolice() < 0) return 0;
     if (g_immuneUntil && t < g_immuneUntil) { *due = 0; return 1; }   /* (a bribe: none comes) */
     v = iv[lv];
     { int rr_CourseEditRamp(void); int g = rr_CourseEditRamp(); if (g > 100) { unsigned r = 0x1000u * 100u / (unsigned)g; if (r > 0 && r < v) v = r; } }   /* (the City's downtown ramp, as before) */
@@ -194,8 +207,14 @@ int rr_RulesCopDue(unsigned t, int *due)
 void rr_RulesCopSpawned(int bike)
 {
     static const int pct[5] = { 15, 30, 50, 75, 95 };
-    if (!rr_Rule(RULE_POLICE) || !bike) return;
-    if (Rnd(100) < pct[Level()]) HuntAdd(bike, 1, 0, "the police");
+    int RrRiderAt(int i); int RrFieldN(void); int RrCopRec(int rec);
+    if ((!rr_Rule(RULE_POLICE) && TdPolice() < 0) || !bike) return;
+    {   /* (user 2026-12-21 "police should always chase the player if they are the only one they are near": no other rider within 14 pieces of the police rider - the chance is 100 %) */
+        int i, others = 0;
+        if (g_playerRider) for (i = 1; i < RrFieldN(); i++) { int o = RrRiderAt(i), d; if (!o || o == bike || o == g_playerRider || RrCopRec(I32(o, 0x2fc))) continue;
+            d = (I32(o, 0x1c) - I32(bike, 0x1c)) >> 8; if (d < 0) d = -d; if (d <= 14) others++; }
+        if (g_playerRider && !others && Gap(bike) >= -14 && Gap(bike) <= 14) { HuntAdd(bike, 1, 0, "the police - the player alone near"); return; } }
+    if (Rnd(100) < pct[rr_PoliceLevel()]) HuntAdd(bike, 1, 0, "the police");
 }
 int rr_RulesPoliceIgnore(void) { return g_immuneUntil && RaceT() < g_immuneUntil; }
 /* rider.c, a bust about to happen: 1 = a bribe was used instead */
@@ -245,6 +264,7 @@ void rr_HuntSpeed(int r, int ai)
         I32(r, 0xec) = v; return; }
     if (i < 0 || !g_playerRider || !PlayerUp() || I32(r, 0x2f4) != 0) return;
     if (g_hunt[i].kind == 1 && rr_RulesPoliceIgnore()) return;
+    if (g_hunt[i].kind == 3) { int AssPace(int b); if ((v = AssPace(r)) >= 0) { I32(r, 0xec) = v; return; } }   /* (an assassin near: below) */
     gap = Gap(r); pv = I32(g_playerRider, 0xec); v = I32(r, 0xec);
     if (gap > 2) { int want = pv + 2500; if (v < want) { v += 450; if (v > want) v = want; } }   /* (closing in from behind) */
     else if (gap >= -1) v = pv + (gap > 0 ? 250 : 0);                                         /* (alongside: the player's speed - "matching their speed") */
@@ -252,6 +272,22 @@ void rr_HuntSpeed(int r, int ai)
     I32(r, 0xec) = v;
 }
 
+/* an assassin's speed within 2 pieces of the player (-1 = not pacing: further back he closes in with rr_HuntEdgePct's edge).  The original's side by side
+   (AiChooseBehaviour: the rival picked with selection 3 -> state 3 AiAttackTick / state 4 AiCatchUpSteer - SteerApproachClamp steers him to a lane beside the
+   rival and brings his speed to the rival's) works on the rival's speed alone, and the cap it had here (the player's speed anywhere in the last piece) left him
+   up to a piece behind for good - user 2026-12-20 "always behind the player not matching speed".  Now his speed is the player's plus a pull on the road gap
+   itself (road units, 256 a piece): 5 speed a unit behind, 6 a unit ahead, at most +-1500 - he settles level with the player (|gap| < 0x40: RidersAlongside's
+   reach) wherever the player's speed goes; AiCatchUpSteer keeps the lane beside him */
+int AssPace(int b)
+{
+    int d, pv, want;
+    if (!g_playerRider || I32(b, 0x2f4) != 0) return -1;
+    d = I32(g_playerRider, 0x1c) - I32(b, 0x1c); pv = I32(g_playerRider, 0xec);
+    if (d > 0x200) return -1;
+    want = d > 0 ? d * 5 : d * 6; if (want > 1500) want = 1500; if (want < -1500) want = -1500;
+    want += pv;
+    return want < 0 ? 0 : want;
+}
 /* every race frame of the player (arsenal.c rr_ArsenalPlayerTick) */
 void rr_RulesTick(void)
 {
@@ -278,9 +314,9 @@ void rr_RulesTick(void)
                 pct = gap > 0 ? 8 + (-rep - 25) / 4 : 3 + (-rep - 25) / 8;
                 if (Rnd(100) < pct) { HuntAdd(b, 2, t + 1800, gap > 0 ? "a gang member, from behind" : "a gang member, waiting ahead");
                     if (!gangMsg || t < gangMsg || t - gangMsg > 900) { gangMsg = t + 1; sprintf(m, "THE %s ARE OUT FOR YOU", rr_GangName(L)); { char *p; for (p = m + 4; *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32; } Msg(m); } } } } }
-    if (g_assOn && rr_Rule(RULE_ASSASSIN) && PlayerUp() && !rr_assBike[0] && !rr_assBike[1]) {   /* assassins: a pair while the player leads, every 4-5 miles */
-        int lead = 1, dist = I32(I32(g_playerRider, 0x2fc), 0x1f8), now; char e[4];
-        now = GetEnvironmentVariableA("RR_ASSNOW", e, sizeof e) > 0;   /* (test switch: a pair 10 s in, wherever the player is) */
+    if (g_assOn && (rr_Rule(RULE_ASSASSIN) || rr_TdAssassins()) && PlayerUp() && !rr_assBike[0] && !rr_assBike[1]) {   /* assassins: a pair while the player leads, every 4-5 miles */
+        int lead = 1, dist = I32(I32(g_playerRider, 0x2fc), 0x1f8), now; char e[4] = "1";
+        now = GetEnvironmentVariableA("RR_ASSNOW", e, sizeof e) > 0 || rr_TdAssassins();   /* (test switch: a pair 10 s in, wherever the player is - the Course Editor's option too) */
         if (!now)
             for (i = 1; i < RrFieldN() && lead; i++) { int o = RrRiderAt(i); if (o && o != g_copRider && o != rr_cop2 && I32(o, 0x1c) > I32(g_playerRider, 0x1c)) lead = 0; }
         if (!g_assNextDist) g_assNextDist = dist - 85600 * 3 / 2;   /* (the first pair a mile and a half in) */
@@ -297,14 +333,12 @@ void rr_RulesTick(void)
             if (b && g_wingDropAt[i] && t >= g_wingDropAt[i]) { g_wingDropAt[i] = 0; rr_WingDrop(i); g_wingSpawnAt[i] = t + 450; Log("a wingman knocked off: back in 15 s"); }
             else if (b && (Gap(b) > 80 || Gap(b) < -30)) { rr_WingDrop(i); g_wingSpawnAt[i] = t + 150; Log("a wingman out of reach: dropped"); }
             else if (!b && t > 90 && t >= g_wingSpawnAt[i]) { if (rr_WingSpawn(i, -0x1000 - i * 0x400, lane[i])) { g_wingDropAt[i] = 0; Log("a wingman rides"); } else g_wingSpawnAt[i] = t + 150; } } }
-    if (PlayerUp()) for (i = 0; i < 2; i++) { int b = rr_assBike[i], gap, pv, cap;   /* the assassins' pace, every tick: rr_HuntSpeed runs only with the AI's speed control (every ~2 s) and
-                                                                     the throttle took them straight past the player - found 2026-12-20, they rode off ahead at 9000 against 7000 and never struck */
-        if (!b || I32(b, 0x2f4) != 0) continue;
-        gap = Gap(b); pv = I32(g_playerRider, 0xec);
-        if (gap > 1) continue;                                   /* (behind: closing in, rr_HuntEdgePct) */
-        cap = gap >= -1 ? pv + (gap > 0 ? 250 : 0) : pv - 1500;  /* (alongside: his speed; ahead: dropping back to him) */
-        if (cap < 0) cap = 0;
-        if (I32(b, 0xec) > cap) I32(b, 0xec) = cap; }
+    if (PlayerUp()) for (i = 0; i < 2; i++) { int b = rr_assBike[i], want = b ? AssPace(b) : -1;   /* the assassins' pace, every tick: rr_HuntSpeed runs only with the AI's speed control
+                                                                     (every ~2 s) and the throttle took them straight past the player - found 2026-12-20, they rode off ahead at 9000 against 7000 */
+        if (want >= 0) I32(b, 0xec) = want;
+        if (b && t % 30 == 0) { char m[128]; int pl = I32(I32(b, 0x2fc), 0x1d8);   /* (RR_RULESLOG: each assassin once a second - his road gap, lateral gap, speeds, AI state) */
+            sprintf(m, "assassin %d: %d units behind, lat %d, speed %d (player %d), state %d rival %d", i, I32(g_playerRider, 0x1c) - I32(b, 0x1c), (I32(b, 0x28) - I32(g_playerRider, 0x28)) >> 8,
+                I32(b, 0xec), I32(g_playerRider, 0xec), pl ? I32(pl, 0x160) : -1, pl ? I32(pl, 0x168) == g_playerRider : -1); Log(m); } }
     for (i = 0; i < 2; i++) { int b = rr_assBike[i];
         if (b && g_assDropAt[i] && t >= g_assDropAt[i]) { g_assDropAt[i] = 0; Log("an assassin knocked off: gone"); rr_AssassinDrop(i); }   /* (3 s after he came off) */
         else if (b && (Gap(b) > 70 || Gap(b) < -70)) { g_assDropAt[i] = 0; Log("an assassin left behind: dropped"); rr_AssassinDrop(i); } }   /* (out of reach) */

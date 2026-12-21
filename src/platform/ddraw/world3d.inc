@@ -38,6 +38,9 @@ static int g_w3edRec[128], g_w3nEd;   /* (the Course Editor's forks: first piece
 __declspec(dllexport) void __stdcall RR_SetForkPieces(int n, const int *rec) { int i; g_w3nEd = n < 0 ? 0 : n > 64 ? 64 : n; for (i = 0; i < 2 * g_w3nEd; i++) g_w3edRec[i] = rec[i]; }
 static int W3EdFork(int k)   /* piece k is on one of the Course Editor's forks */
 {   int i; if (!g_w3forkWant) return 0; for (i = 0; i < g_w3nEd; i++) if (k >= g_w3edRec[2 * i] && k < g_w3edRec[2 * i + 1]) return 1; return 0; }
+static void CdPrewarm(void);   /* (weather.inc) */
+__declspec(dllexport) int __stdcall RR_PrewarmOn(void) { return VidOnDeck() || getenv("RR_PREWARM") != NULL; }   /* (the game, src\assets\resource_cache.c: unpack the course's sprite sets at the load too) */
+static void HdPreload(void);   /* (hdtex.inc) */
 static int g_w3texGen;   /* +1 whenever the renderer's textures are dropped (race start): textures made later (car models) know they must be made again */
 static RrWorld3DCam g_w3cam; static int g_w3HaveCam;
 static SDL_Texture *g_w3tex; static int g_w3tw, g_w3th;
@@ -1195,8 +1198,8 @@ static R3Vert *W3ClipRect(R3Vert *o, float cx, float cy, float rx, float ry, int
         o->rgba = rgba; o->tex = wp[0]; o->ox = wp[1]; o->oy = wp[2]; o++; }
     return o; }
 /* the sprite whose tail lamp (riderlamps.inc) a picture has: HD Rider's guard poses 326 / 327 (hdrider.inc HR_GUARD_L / _R) are pose 85 redrawn, its size, the lamp
-   in the middle of the tail */
-static int W3LampSpr(int spr) { return spr == 326 || spr == 327 ? 85 : spr; }
+   in the middle of the tail; the weapon guard and its reaction 336..345 (HR_BLK) pose 176's */
+static int W3LampSpr(int spr) { return spr == 326 || spr == 327 ? 85 : spr >= 336 && spr <= 345 ? 176 : spr; }
 static int W3LampTex(int spr)   /* a rider sprite's tail lamp as a picture: its lamp pixels (riderlamps.inc) white, in its box + a clear 1-pixel rim (soft edges) */
 {   static int tex[RL_SPRITES], gen[RL_SPRITES]; const RlLamp *L;
     spr = W3LampSpr(spr);
@@ -1465,6 +1468,9 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
         g_w3Init = 1;
     } else { for (i = 0; i < g_w3r.ntex; i++) if (g_w3r.tex[i]) ID3D11ShaderResourceView_Release(g_w3r.tex[i]); g_w3r.ntex = 0; }
     g_w3texGen++;
+    if (VidOnDeck() || getenv("RR_PREWARM")) { int sp, core; unsigned t0 = GetTickCount();   /* (2026-12-21, "keep the Steam Deck at 60 fps, see what's causing the dips": every rider lamp's lens picture - 8x its pixels, five box blurs - was made the first time that rider pose showed, in the middle of the race, ~5 ms on the Deck; made here, in the loading screen, instead) */
+        for (sp = 0; sp < RL_SPRITES; sp++) if (g_rlLamp[sp].w) W3LampTex3D(sp, &core);
+        CdPrewarm(); LOG("world3d: %d rider lamp pictures and the countdown made at the load in %u ms", RL_SPRITES, (unsigned)(GetTickCount() - t0)); }
     if (getenv("RR_W3LOGROW")) for (i = 0; i < g_w3c.n; i++) {   /* RR_W3LOGROW=1: every piece's object row / roadside sprites (texture, lateral x) with its kind flags (0x20 = cross street) */
         const RoadSection *s = &g_w3c.piece[i].halfA; int ax, ay, t, j; char xs[96]; xs[0] = 0;
         for (j = 0; j < s->rowN && j < 8; j++) _snprintf(xs + strlen(xs), sizeof xs - strlen(xs) - 1, " %d", s->rowX[j]);
@@ -1483,6 +1489,10 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
     {   const char *b = strrchr(path, 0x5C), *b2 = strrchr(path, 0x2F); if (b2 > b) b = b2; b = b ? b + 1 : path;   /* t<track>_...: City (1) and Peninsula (3) are the towns */
         { static void HsCourse(int t); HsCourse(g_w3a.opt[3]); }   /* (the course's own horizon: hdsky.inc) */
         g_c3GroundTrack = b[0] == 0x74 && b[1] >= 0x31 && b[1] <= 0x35 ? b[1] - 0x30 : 0;   /* (its own ground pictures first: ground_art.h) */
+        {   int pre = VidOnDeck() || getenv("RR_PREWARM") != NULL; g_hdTrackHint = g_c3GroundTrack;
+            if (pre) HdPreload();
+            SlLoad(g_c3GroundTrack, pre);   /* (the course's sprite list: read - for RR_SPRITELIST to add to - and on a Deck its textures made now, mip chains and all: gpuscene.inc) */
+            g_hdTrackHint = 0; }   /* (the track's 4x pictures decoded now, in the loading screen, on four threads: the game's own track number is not set yet - hdtex.inc HdPreload) */
         W3GenFacades(b[0] == 0x74 && (b[1] == 0x31 || b[1] == 0x33)); W3RockTex(); W3GroundArt();
         g_w3hdTrack = b[0] == 0x74 && b[1] >= 0x31 && b[1] <= 0x35 ? b[1] - 0x30 : 0; }
     if (g_w3hdTrack == 1) for (i = 0; i < g_w3c.n; i++) {   /* the City's footpaths 10 % lower (user, 2026-11-15: "slightly too high"): the course's own copy, so the
@@ -1633,7 +1643,7 @@ static void W3SceneBegin(void) { g_w3ns = 0; }
    in (RrGpuQuad.depth; the segment's near edge, so a sprite never sinks into the road under it), in the game's order, depth-tested against the world:
    whatever stands in front of them in 3D (a building on a curve) hides them ---- */
 typedef struct W3Spr { float x[4], y[4], u[4], v[4]; SDL_Texture *t; unsigned rgba; float depth, objDepth; double dObj;
-                       int kind; float yaw, lat; unsigned id; const GpuTex *tx; char name[8]; unsigned oflags; } W3Spr;   /* kind .. oflags: RrGpuQuad.objKind .. objFlags */
+                       int kind; float yaw, lat; unsigned id; const GpuTex *tx; char name[8]; unsigned oflags; float xdrop; } W3Spr;   /* kind .. oflags: RrGpuQuad.objKind .. objFlags */
 static W3Spr *g_w3s; static int g_w3scap;
 static int g_w3NoShadow;   /* test switch RR_W3NOSHADOW=1: the game's own rider shadows (W3Sprites) */
 static int W3IsGameShadow(const W3Spr *s)   /* a polygon of the game's own shadow under a bike: queued by its shadow pass (RrGpuQuad.objFlags RRQ_SHADOW, rider_sprites.c) -
@@ -1681,7 +1691,7 @@ static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx)
     s = &g_w3s[g_w3ns++];
     for (k = 0; k < 4; k++) { s->x[k] = q->x[k]; s->y[k] = q->y[k]; s->u[k] = tx ? q->u[k] / tx->w : 0; s->v[k] = tx ? q->v[k] / tx->h : 0; }
     s->t = tx ? tx->lv[0] : NULL; s->depth = q->depth; s->objDepth = q->objDepth; s->rgba = 0xffffffffu;
-    s->kind = q->objDepth >= 0 ? q->objKind : RRO_NONE; s->yaw = q->objYaw; s->lat = q->objLat; s->id = q->objId; s->tx = tx; memcpy(s->name, q->name, sizeof s->name); s->oflags = q->objFlags;
+    s->kind = q->objDepth >= 0 ? q->objKind : RRO_NONE; s->yaw = q->objYaw; s->lat = q->objLat; s->id = q->objId; s->tx = tx; memcpy(s->name, q->name, sizeof s->name); s->oflags = q->objFlags; s->xdrop = g_hrXDrop; g_hrXDrop = 0;
     if (s->kind == RRO_PLAYER) WpSeePlayer(tx);   /* (weapons.inc: test log) */    if (!tx) { PALETTEENTRY c; memset(&c, 0, sizeof c); if (g_primary && g_primary->pal) c = g_primary->pal->e[q->colour & 255];
         s->rgba = 0xff000000u | ((unsigned)c.peBlue << 16) | ((unsigned)c.peGreen << 8) | c.peRed; }
     return 1; }
@@ -2763,7 +2773,7 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
             d = s->dObj > 30 ? s->dObj : 30;
             int air = 0, pass, npass;
             for (j = 0; j < g_w3ns; j++) if (g_w3s[j].id == s->id && !W3IsGameShadow(&g_w3s[j])) for (k = 0; k < 4; k++) {   /* the foot: the object's lowest point */
-                float q[3]; W3Unproj(wf, P[8 * j + k], P[8 * j + 4 + k], d, q); if (q[1] < foot) foot = q[1]; if (q[1] <= foot) { fx = q[0]; fz = q[2]; } }
+                float q[3]; W3Unproj(wf, P[8 * j + k], P[8 * j + 4 + k] - g_w3s[j].xdrop, d, q);   /* (xdrop: the bike lowered by hand - not the shadow's foot) */ if (q[1] < foot) foot = q[1]; if (q[1] <= foot) { fx = q[0]; fz = q[2]; } }
             {   /* the ground under the foot: a bike in the air (a jump off a crest) casts its shadow on the road below, not at its wheels' height (user, 2026-12-01 "when
                    the bike is in the air the shadow follows it") - its height over the ground also stretches the shadow away from the sun */
                 float gy; int kc = (int)((g_w3cam.viewPos - g_w3Piece0) >> 8) + (int)(d / g_w3c.L);
@@ -2785,7 +2795,7 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
                 npass = (s->kind == RRO_PLAYER && !air && ct > 0) ? 2 + W3_SHBRIDGE : 1;
             for (pass = 0; pass < npass; pass++) {
             float hmax = 1, hk[4], tb = npass > 1 ? (float)pass / (npass - 1) : 0;   /* (tb: 0 the sun's, 1 the contact one) */
-            for (k = 0; k < 4; k++) { W3Unproj(wf, P[8 * i + k], P[8 * i + 4 + k], d, wp[k]); hk[k] = wp[k][1] - foot; if (hk[k] < 0) hk[k] = 0; if (hk[k] > hmax) hmax = hk[k]; }
+            for (k = 0; k < 4; k++) { W3Unproj(wf, P[8 * i + k], P[8 * i + 4 + k] - s->xdrop, d, wp[k]); hk[k] = wp[k][1] - foot; if (hk[k] < 0) hk[k] = 0; if (hk[k] > hmax) hmax = hk[k]; }
             for (k = 0; k < 4; k++) { float hh = hk[k], r = ct * 0.01f * hmax * 0.5f * (1 - 2 * hh / hmax);   /* (r: the bottom edge as far beyond the tyre as the top comes
                                                        before it: the contact shadow's middle - the darkest - right at the tyre, its width the picture's: under the leaning body too) */
                 wp[k][0] += (sd[0] * hh * len) * (1 - tb) + fw[0] * r * tb; wp[k][2] += (sd[2] * hh * len) * (1 - tb) + fw[2] * r * tb;
@@ -3409,7 +3419,16 @@ static void W3BloodSpawn(double vp, const R3Frame *wf)
    was drawn far off him), a parry's many more, faster, some streaking far off (the ricochet), falling; drawn added as short streaks (W3ScreenSparks, from
    W3Blood).  Drawing only ---- */
 static volatile unsigned g_pfObj[4], g_pfBy[4]; static volatile int g_pfKind[4];
-__declspec(dllexport) void __stdcall RR_ParryFx(unsigned obj, unsigned by, int kind) { LONG i = InterlockedIncrement(&g_pfN) - 1; if (i < 4) { g_pfObj[i] = obj; g_pfBy[i] = by; g_pfKind[i] = kind; } }
+/* the block reaction (user, 2026-12-20 "when the block actually blocks something or parries occurs maybe you can animate it", "make it so the bike angles abit too to
+   react, when a block occurs it should angle both source and target attacked bike"): the last few blows turned - who was hit (obj), by whom, 1 blocked / 2 parried, the
+   attacker's side (-1 left, 1 right, 0 not known), when (W3Ms) - read by hdrider.inc HrReactOf */
+typedef struct W3React { unsigned obj, by; int kind, side; double t0; } W3React;
+static W3React g_rcReact[4]; static LONG g_rcN;
+static double W3Ms(void) { static LARGE_INTEGER f; LARGE_INTEGER c; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return c.QuadPart * 1000.0 / f.QuadPart; }
+__declspec(dllexport) void __stdcall RR_ParryFx(unsigned obj, unsigned by, int kind)   /* (kind + 0x10 the attacker on the left, 0x20 on the right: race\arsenal.c GuardFx) */
+{   LONG i = InterlockedIncrement(&g_pfN) - 1; W3React *r = &g_rcReact[(g_rcN++) & 3];
+    if (i < 4) { g_pfObj[i] = obj; g_pfBy[i] = by; g_pfKind[i] = kind & 3; }
+    r->obj = obj; r->by = by; r->kind = kind & 3; r->side = (kind & 0x10) ? -1 : (kind & 0x20) ? 1 : 0; r->t0 = W3Ms(); }
 typedef struct W3Spark { float x, y, vx, vy, life, max, size, r, g, b; int flash; } W3Spark;
 #define W3_SPKN 600
 static W3Spark g_spk[W3_SPKN];
@@ -3837,6 +3856,7 @@ static double W3RoadHeading(double vp)
     return (2 * f3 - 3 * f2 + 1) * th0 + (f3 - 2 * f2 + fr) * m0 + (-2 * f3 + 3 * f2) * th1 + (f3 - f2) * m1; }
 
 /* draw the world for frame size w x h into the window rect r (GpuCompose, after the background) */
+static struct { float x, y, sz; int hp, gang; } g_vrLab[20]; static int g_vrN;   /* the VR Goggles' labels of this frame (W3Draw) */
 static void W3Draw(int w, int h, const SDL_FRect *r)
 {   R3Frame f; float eye[3], fwd[3], up[3] = { 0, 1, 0 }, view[16], proj[16], sx, sy;
     double vp, p, u, roadY, fbU = 0; int tw, th, follow = W3CamFollow() && !g_vwHold, fbOk = 0;
@@ -4002,5 +4022,20 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     else g_tkInit = 0;
     { PF_T0(pfR); R3_Render(&g_w3r, &f); PF_ADD(PF_RENDER, pfR); }
     { static int ns = -1; if (ns < 0) ns = getenv("RR_W3NOSHADOW") != NULL; g_w3NoShadow = ns; }
-    if (!g_vwHold) { PF_T0(pfS); W3Sprites(t, w, h, tw, th, f.vp, vp, &f); PF_ADD(PF_SPRITES, pfS); } g_w3ns = 0;   /* the game's remaining polygons, depth-tested against the world */
-    SDL_RenderTexture(g_ren, g_w3tex, NULL, r); }
+    if (!g_vwHold) { PF_T0(pfS); W3Sprites(t, w, h, tw, th, f.vp, vp, &f); PF_ADD(PF_SPRITES, pfS); }   /* the game's remaining polygons, depth-tested against the world */
+    {   /* the VR Goggles charm (user 2026-12-20): where each listed rider is drawn this frame (picture space w x h) - labelled over his head after the world is on the screen */
+        int i; g_vrN = 0;
+        if (g_cmHaveProg && g_cmProg.vrN > 0) for (i = 0; i < g_cmProg.vrN && i < 20; i++) { float x0, y0, x1, y1;
+            if (W3SprBox(g_cmProg.vrId[i], &x0, &y0, &x1, &y1) && x1 > 0 && x0 < w && y1 > 0 && y0 < h) { g_vrLab[g_vrN].x = (x0 + x1) * 0.5f; g_vrLab[g_vrN].y = y0; g_vrLab[g_vrN].sz = x1 - x0; g_vrLab[g_vrN].hp = g_cmProg.vrHp[i]; g_vrLab[g_vrN].gang = g_cmProg.vrGang[i]; g_vrN++; } } }
+    g_w3ns = 0;
+    SDL_RenderTexture(g_ren, g_w3tex, NULL, r);
+    if (g_vrN > 0) {   /* (the labels: a symbol, a bar, the percent - sized by the rider's size on the screen) */
+        float k = r->w / (float)w; int i;
+        for (i = 0; i < g_vrN; i++) { float cx = r->x + g_vrLab[i].x * k, top = r->y + g_vrLab[i].y * k, bw = g_vrLab[i].sz * k * 0.9f, hp = g_vrLab[i].hp / 100.0f; SDL_FColor c; int gw, gh; SDL_Texture *gt = NULL;
+            if (bw < 30) bw = 30; if (bw > 110) bw = 110;
+            c = g_vrLab[i].hp > 50 ? (SDL_FColor){ 0.3f, 0.9f, 0.35f, 1 } : g_vrLab[i].hp > 20 ? (SDL_FColor){ 1, 0.8f, 0.2f, 1 } : (SDL_FColor){ 1, 0.25f, 0.2f, 1 };
+            ExQuad(cx - bw / 2 - 1.5f, top - 8, cx + bw / 2 + 1.5f, top - 8, 9, (SDL_FColor){ 0, 0, 0, 0.75f });
+            if (hp > 0) ExQuad(cx - bw / 2, top - 8, cx - bw / 2 + bw * hp, top - 8, 6, c);
+            if (g_vrLab[i].gang >= 1 && g_vrLab[i].gang <= 8) { char gk[16]; _snprintf(gk, sizeof gk, "gang_%d", g_vrLab[i].gang); gt = HudPic(gk, &gw, &gh); }
+            if (gt) { float sz = bw * 0.5f < 24 ? 24 : bw * 0.5f > 44 ? 44 : bw * 0.5f, f = sz / (float)(gw > gh ? gw : gh); SDL_FRect d; d.w = gw * f; d.h = gh * f; d.x = cx - d.w / 2; d.y = top - 16 - d.h;
+                SDL_SetTextureColorMod(gt, 255, 255, 255); SDL_SetTextureAlphaMod(gt, 255); SDL_RenderTexture(g_ren, gt, NULL, &d); } } } }

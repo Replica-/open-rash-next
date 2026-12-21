@@ -303,8 +303,10 @@ void __fastcall rr_ModelBlobFix(int blobAddr)
 RR_REPLACE_STD(GlobalGet2, rr_GlobalGet2, 0);   unsigned __stdcall rr_GlobalGet2(void) { return g_bankExtra; }
 
 RR_REPLACE_STD(BankOpen, rr_BankOpen, 0);
+void rr_ResKeepNewCourse(void); void rr_ResKeepPreload(void);   /* (resource_cache.c: the unpacked sprite sets kept for the race) */
 void __stdcall rr_BankOpen(void)
 {
+    rr_ResKeepNewCourse();
     g_bankHelper = RoadFileOpen();
     if (g_bankHelper != 0) BankLoad();
 }
@@ -318,4 +320,5 @@ void __stdcall rr_BankLoad(void)
         FrameResourceCopy(rec_waveSetIds.g_courseFile, (int)&g_bankRoot);
         ResourceTreeNode((int)g_bankRoot);
     }
+    rr_ResKeepPreload();
 }

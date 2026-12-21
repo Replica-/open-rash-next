@@ -35,8 +35,9 @@ static void WxSound(int kind, float v)
 static int WxEnv(const char *n, int v, int lo, int hi) { const char *e = getenv(n); if (e && *e) { v = atoi(e); if (v < lo) v = lo; if (v > hi) v = hi; } return v; }
 /* weather and time of day by level (user, 2026-12-20, rule RULE_WEATHER - Game Options "Weather by level"; off = the Esc pause's own settings as before):
      level 1  daylight, fixed                          level 2  a random time of day (shown: the day and the time)
-     level 3  random weather (not torrential) and time level 4  a random start, then time and weather change along the course
-     level 5  weather and time cycle the further into the course you go
+     level 3  random weather (not torrential) and time level 4  a random weather, the time changes along the course
+     level 5  a random weather, the time cycles the further into the course you go
+   one weather the whole run (user, 2026-12-20) - a rainy run at level 4 / 5 builds to torrential rain for one / two stretches of the course (LwPlan nb, LwWxAt)
    rolled again whenever a race ends, won or lost (GpuRaceEnd: LwRoll) and shown on the track page's level panel (RR_LevelWx, ui\menu_screen.c).  The course's
    snow (Sierra Nevada) beats rain: once it sets in, it snows (WxWeatherRaw).  Test switches: RR_TOD / RR_TOD_CLOCK / RR_WEATHER still win; RR_LWSEED=<n> the roll,
    RR_LWLEVEL=<1..5> the level it is made for */
@@ -48,7 +49,11 @@ static void LwRoll(void)
     else if (!g_lwRolled && s && *s) g_lwSeed = (unsigned)atoi(s) * 2246822519u + 7;   /* (repeatable tests: the first roll from the seed) */
     else g_lwSeed = g_lwSeed * 1664525u + 1013904223u + GetTickCount() * (s && *s ? 0u : 2654435761u);
     g_lwRolled = 1; }
-typedef struct LwPlan { int lv, nw, w[4], day; double t0, span; } LwPlan;
+/* one weather for the whole run (user, 2026-12-20: "the weather effect should be consistent across the entire run (with the exception of sierra nevada where snow always takes over
+   where its been flagged to do so). However, where the weather can be torrential it will transition to torrential for abit of the course periodically depending on the Level"):
+   w[0] the run's weather; at levels 4 and 5 a rainy run (rain, heavy rain) builds to torrential rain for nb stretches - centred at bc[k] (0..1 of the course), bl long, easing in
+   and out over a third of it each side (LwWxAt).  nw / w[1..] are no longer used (the old stretches of changing weather) */
+typedef struct LwPlan { int lv, nw, w[4], day; double t0, span; int nb; double bc[3], bl; } LwPlan;
 static int LwLevel(void) { const char *e = getenv("RR_LWLEVEL"); int l = e && *e ? atoi(e) - 1 : CpLevelNow(); return l < 0 ? 0 : l > 4 ? 4 : l; }
 static LwPlan LwMakeLv(int lv)
 {   LwPlan P; unsigned r; int i;
@@ -59,8 +64,12 @@ static LwPlan LwMakeLv(int lv)
     P.day = LW_R() % 7; P.nw = 1; P.t0 = 0.5;
     if (P.lv >= 1) P.t0 = (LW_R() % 1000) / 1000.0;
     if (P.lv == 2) P.w[0] = pool3[LW_R() % 6];
-    if (P.lv >= 3) { P.nw = P.lv == 3 ? 3 : 4; P.span = P.lv == 3 ? 0.3 : 0.85;
-        for (i = 0; i < P.nw; i++) { int w; do w = LW_R() % 6; while (i && w == P.w[i - 1]); P.w[i] = w; } }
+    if (P.lv >= 3) { static const int pool45[5] = { 0, 1, 2, 3, 4 };   /* (torrential: only as the rain's stretches below) */
+        P.span = P.lv == 3 ? 0.3 : 0.85; P.w[0] = pool45[LW_R() % 5];
+        if (P.w[0] == 1 || P.w[0] == 3) {   /* a rainy run: torrential stretches - level 4 one, level 5 two and longer, spread over the course */
+            P.nb = P.lv == 3 ? 1 : 2; P.bl = P.lv == 3 ? 0.08 : 0.11;
+            for (i = 0; i < P.nb; i++) { double lo = 0.12 + 0.78 * i / P.nb, hi = 0.12 + 0.78 * (i + 1) / P.nb - P.bl; P.bc[i] = lo + P.bl / 2 + (hi - lo > 0 ? (hi - lo) * (LW_R() % 1000) / 1000.0 : 0); } } }
+    (void)i;
 #undef LW_R
     return P; }
 static LwPlan LwMake(void) { return LwMakeLv(LwLevel()); }
@@ -70,18 +79,20 @@ static double LwProgress(void)   /* how far into the course the camera is, 0 .. 
 {   int s = g_w3c.start > 0 ? g_w3c.start : 0, f = g_w3c.finish > s ? g_w3c.finish : g_w3c.n; double p;
     if (!g_w3On || f <= s) return 0; p = (double)(g_pfPiece - s) / (double)(f - s); return p < 0 ? 0 : p > 1 ? 1 : p; }
 static double LwClock(void) { LwPlan P = LwMake(); double t = P.t0 + P.span * LwProgress(); return t - floor(t); }
-/* the weather along the course: the stretch it is in (i) and how far into the change to the next (t, 0 = all w[i]) */
+/* the weather here: *a the run's, *b what it is turning into (a torrential stretch: 5) and how far (*t, 0 = all *a) */
 static void LwWxAt(int *a, int *b, float *t)
-{   LwPlan P = LwMake(); double x = LwProgress() * (P.nw - 1); int i = (int)floor(x); float f, u;
-    if (i >= P.nw - 1) { *a = *b = P.w[P.nw - 1]; *t = 0; return; }
-    if (i < 0) i = 0; f = (float)(x - i); u = (f - 0.35f) / 0.3f; if (u < 0) u = 0; if (u > 1) u = 1;
-    *a = P.w[i]; *b = P.w[i + 1]; *t = u * u * (3 - 2 * u); }
+{   LwPlan P = LwMake(); double p = LwProgress(); int k; float u = 0;
+    *a = *b = P.w[0];
+    for (k = 0; k < P.nb; k++) { double d = fabs(p - P.bc[k]) / (P.bl / 2), e;   /* (0 in the middle of a torrential stretch, 1 at its ends) */
+        if (d >= 1) continue; e = d < 1.0 / 3 ? 1 : (1 - d) / (2.0 / 3); if ((float)e > u) u = (float)e; }
+    if (u > 0) { *b = 5; *t = u * u * (3 - 2 * u); } else *t = 0; }
 static int LwWeatherNow(void) { int a, b; float t; LwWxAt(&a, &b, &t); return t < 0.5f ? a : b; }
 static const char *const g_lwWxName[6] = { "Clear", "Rain", "Snow", "Heavy rain", "Heavy snow", "Torrential rain" };
 static void LwTimeText(double t, int day, char *o, size_t n)
-{   static const char *const dn[7] = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
-    int m = (int)(t * 24 * 60 + 0.5) % (24 * 60), h = m / 60, h12 = h % 12 ? h % 12 : 12;
-    _snprintf(o, n, "%s %d:%02d %s", dn[day % 7], h12, m % 60, h < 12 ? "am" : "pm"); o[n - 1] = 0; }
+{   /* (user 2026-12-21 "Time of day should just say Morning, noon, dusk, night etc": the part of the day, not the clock and weekday) */
+    int m = (int)(t * 24 * 60 + 0.5) % (24 * 60), h = m / 60; const char *p; (void)day;
+    p = h < 4 ? "Night" : h < 6 ? "Dawn" : h < 11 ? "Morning" : h < 14 ? "Noon" : h < 17 ? "Afternoon" : h < 20 ? "Dusk" : "Night";
+    _snprintf(o, n, "%s", p); o[n - 1] = 0; }
 /* the track page's level panel (src\ui\menu_screen.c rr_LevelModsDraw): line 0 the weather, line 1 the time; lv = the level shown (0..4); 0 = the rule is off */
 __declspec(dllexport) int __stdcall RR_LevelWx(int lv, char *wx, char *tm, int n)
 {   LwPlan P; char t[64]; const char *e = getenv("RR_LWLEVEL");
@@ -92,8 +103,8 @@ __declspec(dllexport) int __stdcall RR_LevelWx(int lv, char *wx, char *tm, int n
     case 0: _snprintf(wx, n, "Weather: Clear"); _snprintf(tm, n, "Time: Daylight"); break;
     case 1: _snprintf(wx, n, "Weather: Clear"); _snprintf(tm, n, "Time: %s", t); break;
     case 2: _snprintf(wx, n, "Weather: %s", g_lwWxName[P.w[0]]); _snprintf(tm, n, "Time: %s", t); break;
-    case 3: _snprintf(wx, n, "Weather: %s, changing", g_lwWxName[P.w[0]]); _snprintf(tm, n, "Start: %s", t); break;
-    default: _snprintf(wx, n, "Weather: cycles along the course"); _snprintf(tm, n, "Time: cycles from %s", t); break; }
+    case 3: _snprintf(wx, n, P.nb ? "Weather: %s, a torrential spell" : "Weather: %s", g_lwWxName[P.w[0]]); _snprintf(tm, n, "Time: %s", t); break;
+    default: _snprintf(wx, n, P.nb ? "Weather: %s, torrential spells" : "Weather: %s", g_lwWxName[P.w[0]]); _snprintf(tm, n, "Time: %s, then the day cycles", t); break; }
     wx[n - 1] = tm[n - 1] = 0; return 1; }
 static int WxTod(void) { return LwOnTime() ? 0 : WxEnv("RR_TOD", g_vid.tod, 0, 4); }
 /* the course's snow (user, 2026-11-26: "start snow at marker so then the snow gradually builds up to the max level" - the Course Editor's SNOW STARTS / FULL SNOW
@@ -206,6 +217,16 @@ static void WxCompute1(float dt)
     if (w->flash > 0) for (i = 0; i < 3; i++) { float b = w->flash * (WxTorrent() ? 0.35f : 1.0f);   /* (in the torrent's fog a flash only lights it up a little) */
         w->tint[i] += b * 0.9f; w->skyTop[i] = WxL(w->skyTop[i], 0.80f, b * 0.8f); w->skyHor[i] = WxL(w->skyHor[i], 0.90f, b * 0.8f); w->fog[i] = WxL(w->fog[i], 0.85f, b * 0.6f); }
 }
+/* the light on the dashboard (hdhud.inc; user, 2026-12-20: "make the hud be effected by the ingame lighting ... at night the speedometer is lit up so its visible and so is the
+   text"): mul = the colour the dash is drawn in (the world's tint, never darker than a dim floor, darker still in a tunnel), night 0..1 = how dark it is (the gauges' own
+   light and the lettering take over as it grows) */
+static void HhLight(float *mul, float *night)
+{   const WxState *w = &g_wx; float lum, n, sh = g_wxShelter; int i;
+    mul[0] = mul[1] = mul[2] = 1; *night = 0; if (!g_w3On || getenv("RR_HUDLIGHT0")) return;
+    for (i = 0; i < 3; i++) mul[i] = w->tint[i] > 1 ? 1 : w->tint[i];
+    lum = 0.30f * mul[0] + 0.59f * mul[1] + 0.11f * mul[2];
+    n = (0.78f - lum) / 0.48f; n = n < 0 ? 0 : n > 1 ? 1 : n; if (sh > n) n = sh; *night = n;
+    for (i = 0; i < 3; i++) { mul[i] *= 1 - 0.55f * sh; mul[i] = 0.17f + 0.83f * mul[i]; if (mul[i] > 1) mul[i] = 1; } }
 /* the weather's colours, fog, cover - on a course's snow (WxCourseSnow) between a clear day's and the snow's: up to 0.6 clear -> snow, then snow -> heavy snow */
 static void WxCompute(float dt)
 {   int base = WxWeatherSet(); float c = (g_wxForce < 0 && WxSnowBase(base)) ? WxCourseSnow() : 0, *o, *a2, *b2, t; WxState A, B; int i, n = (int)(sizeof(WxState) / sizeof(float));
@@ -705,6 +726,7 @@ static void CdMake(int k)   /* "1" "2" "3" "GO!": white, a thick dark outline, 2
         if (g_cdTex[k]) { SDL_UpdateTexture(g_cdTex[k], NULL, out, w * 4); SDL_SetTextureBlendMode(g_cdTex[k], SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(g_cdTex[k], SDL_SCALEMODE_LINEAR); g_cdW[k] = w; g_cdH[k] = h; }
         free(out); }
     free(m); SelectObject(dc, o); DeleteObject(f); DeleteDC(dc); }
+static void CdPrewarm(void) { int k; if (!RR_FancyCountdown()) return; for (k = 0; k < 4; k++) if (!g_cdTex[k]) CdMake(k); }   /* (2026-12-21, Steam Deck frame dips: the race load makes the four pictures - not the frame each first shows in, ~20 ms there) */
 /* the fancy start countdown (gpuscene.inc GpuCompose, over the HUD): each number punches in big, settles, then swells and fades - 3 red, 2 amber,
    1 yellow - then GO! in green, growing as it goes; a soft glow of its colour behind */
 static void CdDraw(int fw, int fh)

@@ -85,6 +85,11 @@ void __fastcall rr_PlayerControlTick(int self)
             if (bump) bump(sp / 16000.0f > 1 ? 1.0f : sp / 16000.0f); }
     }
     if (g_demoMode != 0 || rec_sndPlayerEngine.g_raceState != 1) {
+        {   /* the Course Editor's AI drive (the demo rider on the player's bike): the race options all the same - the weapon (RR_WEAPON) and the rules' tick (assassins,
+               police: race\rules.c), which ran only from below and never in demo mode (user, 2026-12-20 "the ai drive in the map editor doesnt listen to the settings eg.
+               weapon doesnt show up").  Not while fast-forwarded to a segment (the computer rides, nothing touches it) */
+            int rr_TestDriveKind(void); extern int rr_testSkipping; void rr_ArsenalPlayerTick(int self);
+            if (g_demoMode != 0 && rec_sndPlayerEngine.g_raceState == 1 && rr_TestDriveKind() == 2 && !rr_testSkipping) rr_ArsenalPlayerTick(self); }
         RRF_RiderCrashTick(self);
         if ((U8(ctl, 0xc0) & 0x10) && I32(ctl, 0xec) < 0x12c) RRF_RaceStateSet(0x7f, 0xb4);
         return;

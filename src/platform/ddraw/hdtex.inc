@@ -17,12 +17,14 @@ typedef struct HdEntry { int track; char name[9]; int w, h; DWORD hash; DWORD *p
 #define HD_CACHE 4096
 static HdEntry g_hdCache[HD_CACHE]; static int g_hdN;
 
-static DWORD *HdLoad(const char *path, int w, int h)
+/* a picture file decoded: ARGB, transparent texels given their neighbours' colour (below); *ow x *oh its size.  No game state, no LOG: the preload's worker threads run it */
+static DWORD *HdDecode(const char *path, int *ow, int *oh)
 {   SDL_Surface *s = SDL_LoadPNG(path), *c; DWORD *px = NULL; int y;
     if (!s) return NULL;
     c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s);
     if (!c) return NULL;
-    if (c->w == 4 * w && c->h == 4 * h && (px = (DWORD *)malloc((size_t)c->w * c->h * 4)) != NULL) {
+    *ow = c->w; *oh = c->h;
+    if ((px = (DWORD *)malloc((size_t)c->w * c->h * 4)) != NULL) {
         int x, pass, W = c->w, H = c->h;
         for (y = 0; y < H; y++) memcpy(px + (size_t)y * W, (const BYTE *)c->pixels + (size_t)y * c->pitch, (size_t)W * 4);
         for (pass = 0; pass < 3; pass++) {   /* transparent texels take their opaque neighbours' colour (no dark fringe when filtered) */
@@ -32,8 +34,44 @@ static DWORD *HdLoad(const char *path, int w, int h)
                 for (k = 0; k < 4; k++) { int xx = x + dx[k], yy = y + dy[k]; DWORD q; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; q = px[(size_t)yy * W + xx]; if (!(q & 0xFF000000u) && !(q & 0x00FFFFFFu)) continue; r += (q >> 16) & 255; g += (q >> 8) & 255; b += q & 255; n++; }
                 if (n) { r /= n; g /= n; b /= n; if (!(r | g | b)) b = 1; *p = ((DWORD)r << 16) | ((DWORD)g << 8) | (DWORD)b; changed = 1; } }
             if (!changed) break; }
-    } else if (c->w != 4 * w || c->h != 4 * h) LOG("hd texture: %s is %dx%d, expected %dx%d - not used", path, c->w, c->h, 4 * w, 4 * h);
+    }
     SDL_DestroySurface(c);
+    return px; }
+
+/* (2026-12-21, "keep the Steam Deck at 60 fps ... can you just preload during loading?": decoding a picture's PNG the first time the race showed it was a ~5 ms hitch on the game thread.
+   The race load decodes the track's own pictures - hd\t<track> and hd\cars\<car file> - on four worker threads (HdPreload, with the lamps); HdLoad then takes the decoded picture
+   from there, by its path, the first time it is asked for it) */
+typedef struct HdPre { char path[MAX_PATH]; DWORD *px; int W, H; } HdPre;
+static HdPre *g_hdPre; static int g_hdPreN; static volatile LONG g_hdPreNext;
+static DWORD WINAPI HdPreThread(LPVOID p) { int i; (void)p; while ((i = (int)InterlockedIncrement(&g_hdPreNext) - 1) < g_hdPreN) g_hdPre[i].px = HdDecode(g_hdPre[i].path, &g_hdPre[i].W, &g_hdPre[i].H); return 0; }
+static void HdPreAdd(const char *dir, int *cap)
+{   WIN32_FIND_DATAA fd; char pat[MAX_PATH]; HANDLE h;
+    if (!dir || !dir[0]) return;
+    _snprintf(pat, sizeof pat - 1, "%s\\*.png", dir); pat[sizeof pat - 1] = 0;
+    if ((h = FindFirstFileA(pat, &fd)) == INVALID_HANDLE_VALUE) return;
+    do { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (g_hdPreN >= *cap) { HdPre *q; *cap = *cap ? *cap * 2 : 512; if (!(q = (HdPre *)realloc(g_hdPre, sizeof(HdPre) * (size_t)*cap))) break; g_hdPre = q; }
+        _snprintf(g_hdPre[g_hdPreN].path, MAX_PATH - 1, "%s\\%s", dir, fd.cFileName); g_hdPre[g_hdPreN].path[MAX_PATH - 1] = 0; g_hdPre[g_hdPreN].px = NULL; g_hdPreN++;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h); }
+static const char *HdTrackDir(void); static const char *HdCarDir(int t);   /* (below) */
+static void HdPreload(void)
+{   int i, cap = 0, t = HdTrack(); HANDLE th[4]; DWORD t0 = GetTickCount(); unsigned long bytes = 0; int ok = 0;
+    for (i = 0; i < g_hdPreN; i++) free(g_hdPre[i].px);   /* (the last race's leftovers) */
+    g_hdPreN = 0; g_hdPreNext = 0; free(g_hdPre); g_hdPre = NULL;
+    if (!t || !HdTexOn()) { LOG("hd textures: no preload (track %d, HD textures %s)", t, HdTexOn() ? "on" : "off"); return; }
+    HdPreAdd(HdTrackDir(), &cap); HdPreAdd(HdCarDir(t), &cap);
+    if (!g_hdPreN) { LOG("hd textures: no preload, no pictures found for track %d (%s)", t, HdTrackDir()); return; }
+    for (i = 0; i < 4; i++) th[i] = CreateThread(NULL, 0, HdPreThread, NULL, 0, NULL);
+    for (i = 0; i < 4; i++) if (th[i]) { WaitForSingleObject(th[i], INFINITE); CloseHandle(th[i]); }
+    for (i = 0; i < g_hdPreN; i++) if (g_hdPre[i].px) { ok++; bytes += (unsigned long)g_hdPre[i].W * g_hdPre[i].H * 4; }
+    LOG("hd textures: %d of %d pictures of track %d decoded at the load (%lu MB) in %lu ms", ok, g_hdPreN, t, bytes >> 20, (unsigned long)(GetTickCount() - t0)); }
+static DWORD *HdLoad(const char *path, int w, int h)
+{   DWORD *px = NULL; int i, W = 0, H = 0;
+    for (i = 0; i < g_hdPreN; i++) if (g_hdPre[i].px && !_stricmp(g_hdPre[i].path, path)) { px = g_hdPre[i].px; W = g_hdPre[i].W; H = g_hdPre[i].H; g_hdPre[i].px = NULL; break; }   /* (decoded at the load) */
+    if (!px) px = HdDecode(path, &W, &H);
+    if (!px) return NULL;
+    if (W != 4 * w || H != 4 * h) { LOG("hd texture: %s is %dx%d, expected %dx%d - not used", path, W, H, 4 * w, 4 * h); free(px); return NULL; }
     return px; }
 
 /* hashes.txt of a picture folder: "<file> <hash>" per picture, hash = FNV-1a 32 of the ORIGINAL texture's w*h palette indices.  A track can hold

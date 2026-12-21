@@ -69,7 +69,7 @@ int RrCop2Wanted(void)
 {   static int sw = -2; char e[8];
     if (sw == -2) { sw = -1; if (GetEnvironmentVariableA("RR_COP2", e, sizeof e) > 0) sw = e[0] == '1'; }   /* (RR_COP2=0 never, =1 every level) */
     if (sw >= 0) return sw;
-    return rec_playerRecord.g_playerLevel >= 3; }
+    { int rr_PoliceLevel(void); return rr_PoliceLevel() >= 3; } }   /* (rules.c: the race's level, or the Course Editor's police level) */
 /* the character an extra slot borrows (1..14; the police slots: 15) */
 int RrSlotChar(int kind) { if (kind == RR_COP2KIND) return 15; if (kind >= RR_WINGKIND(0) && kind <= RR_WINGKIND(2)) { int c = (unsigned char)rec_playerRecord.g_playerCharacter; return c >= 1 && c <= 8 ? c : 1; } if (kind == RR_ASSKIND(0) || kind == RR_ASSKIND(1)) return rr_assChar; if (!RrExtended() || kind < 15) return kind; if (kind == rr_slots - 1) return 15; return 1 + (kind - 15) % 14; }
 int *RrRiders(void) { return RrExtended() ? g_riders : &rec_riders.tbl_riders; }

@@ -123,13 +123,13 @@ void rr_LevelModsDraw(void)
     if (!g_surfaceA || ((MsGetDCFn)(*(void ***)g_surfaceA)[0x44 / 4])(g_surfaceA, &dc) != 0 || !dc) return;
     wsprintfA(t[0], "Riders: %d", rr_LevelRiders(lv));
     wsprintfA(t[1], "Aggression: %s (+%d%%)", agg[lv], rr_LevelEdgePct(lv));
-    {   int rr_Rule(int r); static const int pct[5] = { 15, 30, 50, 75, 95 };   /* (Game Options > Police by level: race\rules.c - the chance one comes for you) */
-        if (rr_Rule(1)) wsprintfA(t[2], "Police at once: %d, after you %d%%", lv >= 3 ? 2 : 1, pct[lv]); else wsprintfA(t[2], "Police at once: %d", lv >= 3 ? 2 : 1); }
+    {   static const char *const pol[5] = { "Low", "Low", "Medium", "High", "High" };   /* (user 2026-12-21: "just name it Police: Low vs Medium vs High - remove the percentage"; race\rules.c: how often they come, how likely one is after you, 2 at once from level 4) */
+        wsprintfA(t[2], "Police: %s", pol[lv]); }
     {   /* weather and time of day by level (user, 2026-12-20 "Weather and time of day should be shown during level select as one of the difficulty modifiers"): the shim's
            roll for this level (platform\ddraw\weather.inc RR_LevelWx; nothing when Game Options > Weather by level is off) - two lines more, the panel taller */
         static int (__stdcall *lw)(int, char *, char *, int); static int looked;
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; lw = m ? (int (__stdcall *)(int, char *, char *, int))GetProcAddress(m, "RR_LevelWx") : 0; }
-        if (lw && lw(lv, t[3], t[4], 64)) { nt = 5; rc.top = 212; } }
+        if (lw && lw(lv, t[3], t[4], 64)) { nt = 5; rc.top = 196; } }
     {   /* a price on the player's head (user, 2026-12-20 "That someone is out to get you should appear in the level selection not in the game"): assassins in the next race -
            race\rules.c rr_AssassinThreat; one line more, in red */
         int rr_AssassinThreat(void); char * __fastcall rr_CharacterNameOf(unsigned char slot); int who = rr_AssassinThreat();
@@ -137,6 +137,14 @@ void rr_LevelModsDraw(void)
     if (!s_lmFont) s_lmFont = CreateFontA(-21, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, "Arial");   /* (about the
                                                                      description's size; the shim's sharp text draws it again at the window's scale) */
     SetBkMode(dc, TRANSPARENT); old = SelectObject(dc, s_lmFont); SetTextAlign(dc, TA_RIGHT | TA_TOP);
+    {   /* a dark translucent panel behind the lines (user 2026-12-21 "why is the text of time of day in the bulletin board black"): the weather and time lines are pale blue, but
+           they fall on the board's light paper where only their black outline showed */
+        int wmax = 0; SIZE sz; RECT pb; HDC md = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1);
+        for (i = 0; i < nt; i++) { GetTextExtentPoint32A(dc, t[i], lstrlenA(t[i]), &sz); if (sz.cx > wmax) wmax = sz.cx; }
+        pb.left = rc.right - 8 - wmax - 12; pb.right = rc.right - 2; pb.top = rc.top + 22 - 4; pb.bottom = rc.top + 22 + nt * 25 + 2;
+        if (md && bm) { BLENDFUNCTION bf = { AC_SRC_OVER, 0, 150, 0 }; HGDIOBJ ob = SelectObject(md, bm); SetPixel(md, 0, 0, RGB(10, 8, 20));
+            AlphaBlend(dc, pb.left, pb.top, pb.right - pb.left, pb.bottom - pb.top, md, 0, 0, 1, 1, bf); SelectObject(md, ob); }
+        if (bm) DeleteObject(bm); if (md) DeleteDC(md); }
     for (i = 0; i < nt; i++) { int y = rc.top + 22 + i * 25, x = rc.right - 8;
         SetTextColor(dc, 0); for (dy = -1; dy <= 2; dy++) for (dx = -1; dx <= 2; dx++) if (dx || dy) TextOutA(dc, x + dx, y + dy, t[i], lstrlenA(t[i]));   /* (a black outline, heavier down-right) */
         SetTextColor(dc, i == hit ? RGB(255, 70, 60) : i == 1 ? RGB(255, 210, 120) : i >= 3 ? RGB(170, 220, 255) : RGB(255, 255, 255)); TextOutA(dc, x, y, t[i], lstrlenA(t[i])); }

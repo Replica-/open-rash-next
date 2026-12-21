@@ -258,7 +258,7 @@ unsigned char tbl_bikePrices[64] = {
 Rec_startCash rec_startCash = {
     /* tbl_startCash */ 500,
     /* tbl_cash */ {
-        200,500,1000,400,750,800,600,500
+        600,600,800,400,400,600,600,800   /* (user 2026-12-21 "balance the starter cash values depending on the bike CC": by the bike each starts on - tbl_thrashBikes row c-1, level 0 - the smaller the engine the more cash: 250cc (Cydney, Mike) $800, 400cc (Axle, Bose, Rhonda, Jim) $600, 500cc (Jon, Pearl) $400) */
     }
 };
 struct L_tbl_gameModeMenu tbl_gameModeMenu = { { 0,0,0,0,10,0,0,0,2,0,0,0,0,0,0,0,164,1,0,0,160,0,0,0,60,0,0,0,3,1,0,0,1,3,0,0,4,0,0,0,1,0,0,0 }, 0, { 3,0,0,0,80,72,0,0,0,0,0,0,14,0,0,0,4,0,0,0,160,0,0,0,164,1,0,0,160,0,0,0,60,0,0,0,0,2,1,1,2,0,0,0,4,0,0,0,1,0,0,0 }, (unsigned)RRT_BigGameModePick, { 5,0,0,0,80,72,0,0,0,0,0,0,11,0,0,0,13,0,0,0,64,1,0,0,164,1,0,0,160,0,0,0,60,0,0,0,1,3,2,2,3,1,0,0,4,0,0,0,1,0,0,0 }, (unsigned)RRT_UnusedNetFlagsUpdate, { 14,0,0,0,80,72,0,0,0,0,0,0,16,0,0,0,6,0,0,0,224,1,0,0,164,1,0,0,160,0,0,0,60,0,0,0,2,0,3,3,0,2,0,0,4,128,0,0,1,0,0,0,0,0,0,0,7,0,0,0,80,72,0,0 } };

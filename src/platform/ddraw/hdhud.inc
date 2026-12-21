@@ -25,7 +25,64 @@ static void HhNoteOpen(const char *rel)
         CloseHandle(h); }
     AcquireSRWLockExclusive(&g_hhLk); free(g_hhIdxWant); g_hhIdxWant=px; g_hhHWant=px?rows:0; strcpy(g_hhWant,px?cand:""); ReleaseSRWLockExclusive(&g_hhLk); }
 static RECT g_hhDst0; static float g_hhNd[2][4], g_hhNdShow[2][4], g_hhNdSc; static int g_hhNdOk[2], g_hhNdHas[2];   /* the dashboard's place as blitted (before a shrink); the needles as the game drew them (frame pixels) */
-static void HhSceneBegin(void){ g_hhSeen=0; g_hhNdOk[0]=g_hhNdOk[1]=0; }   /* RR_GpuSceneBegin: a new frame */
+/* the rider named on the dash: his gang's symbol after the name, the player's standing with the gang beside it (user, 2026-12-20 note "put the symbol of the gang next to the
+   player name please and the reputation with that gang Friendly or Hostile") - src\ui\hud.c gives the name's place (frame pixels, before the wide frame's shrink of the dash),
+   the gang's leader (1..8: data\mod\shop\gang_<n>.png) and the reputation (-100..100; 0x7fff = not shown) each frame it draws the name */
+static struct { int on, l, t, r, b, gang, rep; } g_hhRiv;
+static struct { int on, pad, top, h, x0, y0, w2, h2; } g_hhStrip;   /* the wide frame's HUD strip shrink (rrddraw.c RR_HudEnd): frame pixels of the HUD as drawn -> as shown */
+__declspec(dllexport) void __stdcall RR_HudRival(int l, int t, int r, int b, int gang, int rep)
+{ g_hhRiv.l=l; g_hhRiv.t=t; g_hhRiv.r=r; g_hhRiv.b=b; g_hhRiv.gang=gang; g_hhRiv.rep=rep; g_hhRiv.on=gang>=1 && gang<=8;
+}
+static void HhLight(float *mul, float *night);   /* weather.inc: the light on the dash */
+/* the HUD's lettering, drawn here instead of the game's 640 x 480 GDI text (user, 2026-12-20: "replace the fonts on the hud ... to make them nicer"): src\ui\hud.c hands each
+   text (its place in the HUD's own pixels, GDI format flags, colour) over; drawn sharp at the frame's size in Barlow Condensed (data\fonts) over the dash, lit by its own
+   light (HhLight).  Only with the HD HUD on - otherwise RR_HudText says 0 and the game draws its own */
+typedef struct HhTxt { char s[48]; int l, t, r, b; unsigned fmt, col; int tag, hi; } HhTxt;
+static HhTxt g_hhTx[12]; static int g_hhTxN;
+static struct { int on; float r, cy, h; SDL_Color c0; } g_hhNameEnd;   /* where the rider's name ended as drawn (frame pixels): the gang symbol follows it; h = its font size, c0 = the colour it would have without the standing */
+__declspec(dllexport) int __stdcall RR_HudText(const char *s, int l, int t, int r, int b, unsigned fmt, unsigned col, int tag, int hires)
+{   HhTxt *q; if(!g_gpuOn || !s || !*s || g_hhTxN>=12 || !HhOn() || getenv("RR_HUDFONT0")) return 0;
+    q=&g_hhTx[g_hhTxN++]; lstrcpynA(q->s,s,sizeof q->s); q->l=l; q->t=t; q->r=r; q->b=b; q->fmt=fmt; q->col=col; q->tag=tag; q->hi=hires; return 1; }
+/* the HUD's pixels (a 640-column strip, its DC) -> frame pixels as the wide frame's shrink put them: x' = ox + x * sx, y' = oy + y * sy */
+static void HhHudMap(float *sx, float *ox, float *sy, float *oy)
+{   *sx=1; *ox=0; *sy=1; *oy=0;
+    if(g_hhStrip.on && g_hhStrip.h>0){ *sx=g_hhStrip.w2/640.0f; *ox=(float)g_hhStrip.x0; *sy=(float)g_hhStrip.h2/g_hhStrip.h; *oy=g_hhStrip.y0-g_hhStrip.top**sy; } }   /* (x: the HUD's own 640 columns - its DC starts at the strip) */
+static void HhTextDraw(void)   /* GpuDrawExtras (frame pixels) */
+{   float sx, ox, sy, oy, mul[3], night; int i; g_hhNameEnd.on=0;
+    if(!g_hhTxN) return;
+    HhHudMap(&sx,&ox,&sy,&oy); HhLight(mul,&night);
+    for(i=0;i<g_hhTxN;i++){ const HhTxt *q=&g_hhTx[i]; int px=(int)((q->hi?28:15)*sy+0.5f), tw, th, al=(q->fmt&DT_CENTER)?1:(q->fmt&DT_RIGHT)?2:0; float x, y, w, cell=(float)(q->hi?32:18);   /* (a size smaller: user 2026-12-21 "reduce the font size on the hud a bit") */
+        SDL_Color c, c0; float k; unsigned col=q->col;
+        c0.r=(Uint8)(col&255); c0.g=(Uint8)(col>>8&255); c0.b=(Uint8)(col>>16&255); c0.a=255;
+        if(q->tag==1 && g_hhRiv.on && g_hhRiv.rep!=0x7fff){ int rp=g_hhRiv.rep; col=rp<0?0x3746ffu:rp>0?0x64eb5au:0xd7cdcdu; }   /* (the rider's name in his standing with the player: red / green / grey - user 2026-12-21; the colour is 0xBBGGRR) */
+        c.r=(Uint8)(col&255); c.g=(Uint8)(col>>8&255); c.b=(Uint8)(col>>16&255); c.a=255;
+        k=night; c.r=(Uint8)(c.r*(mul[0]+(1-mul[0])*k)); c.g=(Uint8)(c.g*(mul[1]+(1-mul[1])*k)); c.b=(Uint8)(c.b*(mul[2]+(1-mul[2])*k));   /* (by day the light's colour, at night self-lit) */
+        c0.r=(Uint8)(c0.r*(mul[0]+(1-mul[0])*k)); c0.g=(Uint8)(c0.g*(mul[1]+(1-mul[1])*k)); c0.b=(Uint8)(c0.b*(mul[2]+(1-mul[2])*k));
+        if(!HudTextTex(q->s,px,RR_FONT_BAHN_SEMI,&tw,&th)) continue;
+        x=al==1?(q->l+q->r)*0.5f:al==2?(float)q->r:(float)q->l; x=x*sx+ox;
+        y=(q->t+cell*0.5f)*sy+oy-th*0.5f;
+        if(night>0.05f){ SDL_Color g=c; g.a=(Uint8)(70*night); { float d; for(d=-1.5f;d<=1.5f;d+=3) { HudText(x+d*sy,y,q->s,px,RR_FONT_BAHN_SEMI,g,al); HudText(x,y+d*sy,q->s,px,RR_FONT_BAHN_SEMI,g,al); } } }   /* (a soft glow) */
+        w=HudText(x,y,q->s,px,RR_FONT_BAHN_SEMI,c,al);
+        if(q->tag==1){ g_hhNameEnd.on=1; g_hhNameEnd.r=(al==1?x+w/2:al==2?x:x+w)-2; g_hhNameEnd.cy=y+th*0.5f; g_hhNameEnd.h=(float)px; g_hhNameEnd.c0=c0; } } }
+static void HhRivalDraw(void)   /* GpuDrawExtras (frame pixels) */
+{   float sx, ox, sy, oy, x, y, hgt, sz, f, mul[3], night; int gw, gh; char k[16]; SDL_Texture *t; SDL_FRect r;
+    if(!g_hhRiv.on) return;
+    HhHudMap(&sx,&ox,&sy,&oy); HhLight(mul,&night);
+    x=g_hhRiv.r*sx+ox; y=(g_hhRiv.t+g_hhRiv.b)*0.5f*sy+oy; hgt=(g_hhRiv.b-g_hhRiv.t)*sy; if(hgt<6) hgt=6;
+    hgt*=0.62f;   /* (the font's cell -> its letters' height) */
+    if(g_hhNameEnd.on){ x=g_hhNameEnd.r; y=g_hhNameEnd.cy; hgt=g_hhNameEnd.h*0.7f; }   /* (our own lettering: it ends where it ends) */
+    _snprintf(k,sizeof k,"gang_%d",g_hhRiv.gang); k[sizeof k-1]=0;
+    sz=hgt*1.9f; x+=hgt*0.4f;
+    if((t=HudPic(k,&gw,&gh))!=NULL && gw>0 && gh>0){ f=sz/(float)(gw>gh?gw:gh); r.w=gw*f; r.h=gh*f; r.x=x; r.y=y-r.h/2;
+        { float m=mul[0]+(1-mul[0])*night; SDL_SetTextureColorMod(t,(Uint8)(255*m),(Uint8)(255*(mul[1]+(1-mul[1])*night)),(Uint8)(255*(mul[2]+(1-mul[2])*night))); }
+        SDL_SetTextureAlphaMod(t,255); SDL_RenderTexture(g_ren,t,NULL,&r); x+=r.w+hgt*0.35f; }
+    if(g_hhRiv.rep!=0x7fff){   /* Hostile at -25 or worse (his gang hunts the player - race\rules.c), Friendly at +25 or better; green / red, the number with it */
+        int rp=g_hhRiv.rep; const char *w=rp<=-25?"HOSTILE":rp>=25?"FRIENDLY":"NEUTRAL"; char b[48]; float wd;
+        SDL_Color c=g_hhNameEnd.on?g_hhNameEnd.c0:(SDL_Color){235,235,240,255}; int fp=g_hhNameEnd.on?(int)g_hhNameEnd.h:(int)(hgt*1.55f);   /* (the name's own font and colour: the name carries the standing's colour - user 2026-12-21) */
+        _snprintf(b,sizeof b,"%s %+d",w,rp); b[sizeof b-1]=0;
+        HudTextTex(b,fp,RR_FONT_BAHN_SEMI,&gw,&gh);
+        wd=HudText(x,y-gh*0.5f,b,fp,RR_FONT_BAHN_SEMI,c,0); (void)wd; } }
+static void HhSceneBegin(void){ g_hhSeen=0; g_hhNdOk[0]=g_hhNdOk[1]=0; g_hhRiv.on=0; g_hhTxN=0; g_hhStrip.on=0; }   /* RR_GpuSceneBegin: a new frame */
 /* the game drew the speedometer (0) / tachometer (1) needle with LineTo on dc (src\ui\hud.c): kept to draw our own needle and leave the game's out */
 __declspec(dllexport) void __stdcall RR_HudNeedle(HDC dc, int which, int x0, int y0, int x1, int y1)
 {   POINT o; o.x=o.y=0; if(which<0 || which>1) return; if(dc) GetViewportOrgEx(dc,&o);
@@ -77,7 +134,19 @@ static void HhDraw(const Surf *s, const DWORD *lut)
     dw=g_hhDst.right-g_hhDst.left; dh=g_hhDst.bottom-g_hhDst.top;
     if(dw<=0 || dh<=0 || g_hhDst.left<0 || g_hhDst.top<0 || g_hhDst.right>s->w || g_hhDst.bottom>s->h) return;
     r.x=(float)g_hhDst.left; r.y=(float)g_hhDst.top; r.w=(float)dw; r.h=(float)dh;
-    SDL_RenderTexture(g_ren,g_hhTex,NULL,&r);
+    {   float mul[3], night; int k, i, j; HhLight(mul,&night);   /* the dash in the light it is in; the two dials lit from within as it gets dark (user, 2026-12-20) */
+        SDL_SetTextureColorMod(g_hhTex,(Uint8)(255*mul[0]),(Uint8)(255*mul[1]),(Uint8)(255*mul[2]));
+        SDL_RenderTexture(g_ren,g_hhTex,NULL,&r);
+        SDL_SetTextureColorMod(g_hhTex,255,255,255);
+        if(night>0.02f) for(k=0;k<2;k++) if(g_hhNdOk[k]){ float p[4], cx, cy, rad, dx, dy; SDL_Vertex v[26]; int idx[72], ni=0; HhMapNd(k,p);
+            cx=p[0]; cy=p[1]; dx=p[2]-p[0]; dy=p[3]-p[1]; rad=(float)sqrt(dx*dx+dy*dy)*1.32f;
+            cx-=rad*0.08f;   /* (the dial is an ellipse, wider than tall, its middle a little left of the needle's hub: the lit face covers the whole ring - the numerals sat out on the dark rim, user 2026-12-21 "the speedometer text isnt positioned properly") */
+            v[0].position.x=cx; v[0].position.y=cy; v[0].tex_coord.x=(cx-r.x)/r.w; v[0].tex_coord.y=(cy-r.y)/r.h;
+            for(i=0;i<24;i++){ float a=i*(6.2831853f/24), px=cx+rad*1.36f*(float)cos(a), py=cy+rad*1.04f*(float)sin(a); j=i+1;
+                v[j].position.x=px; v[j].position.y=py; v[j].tex_coord.x=(px-r.x)/r.w; v[j].tex_coord.y=(py-r.y)/r.h; }
+            for(i=0;i<25;i++){ v[i].color.r=1.0f; v[i].color.g=0.96f; v[i].color.b=0.86f; v[i].color.a=0.97f*night; }
+            for(i=1;i<=24;i++){ idx[ni++]=0; idx[ni++]=i; idx[ni++]=i<24?i+1:1; }
+            SDL_RenderGeometry(g_ren,g_hhTex,v,25,idx,ni); } }
     if(!(ov=(DWORD*)malloc((size_t)dw*dh*4))) return;
     {   float nd[2][4], sc=(float)dw/(g_hhDst0.right-g_hhDst0.left), rr=2.6f*sc; int k, has[2];   /* the game's needles (3-pixel pen) stay out: ours are drawn instead */
         static int *col, colN; float bb[2][4];   /* (2026-12-02, fps: the column's divide and the needle test per pixel - now a column table, and the test only inside each needle's box grown by rr) */

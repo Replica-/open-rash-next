@@ -812,6 +812,48 @@ int rr_ObstacleDamage(int rider)
     else d = abs(I32(rider, 0xec)) >> 10;   /* (the thing hit stands still: the speed of the hit is the bike's own, +0xec (0 .. ~16000) - the original's +0x184.. are the two
                                                bodies' velocity difference, only set in a collision between them: read here they were ~0, every hit the least) */
     return d < 1 ? 1 : d; }
+/* a rider knocked off the bike (the thrown figure is the bike-side object, kind 8, of a rider in crash mode +0x2f4 == 1: RiderApplyHit lifts it 0x4b00 and gives it the bike's speed)
+   used to land and slide.  Now its first touchdown bounces it (user 2026-12-21): it goes back up to 30 % of the height it fell from, and its speed (forward +0xec, sideways +0xf0,
+   the figure's and the rider's) is cut by 30 %.  Once per fall; the second touchdown slides as before.  Height here is the lift +0x20 (y' = (y + vy - c) * 100 / 99, vy' = vy + gravity
+   +0x11c, c = rec[3] the ground-following speed - it varies with the road's slope, so the bounce is driven here by its own upward speed over the road, not by +0xf4, until it lands
+   again).  Test switch RR_FALLBOUNCE=0: no bounce.
+   Called with the object, the step, `over` (the lift this tick would give), `lim`, c and where to put the lift; 1 = handled this tick (bouncing: the caller takes *lift) */
+static int rr_FallBounce(int r, int step, int over, int lim, int c, int *lift)
+{
+    static struct { int r, done, peak, active, w, g, ticks, p0, v0, x0; } fb[16]; static int on = -1, n, lg0 = -1;
+    int own = I32(r, 0x1c4), i, g, u;
+    if (on < 0) { char e[8]; on = !(GetEnvironmentVariableA("RR_FALLBOUNCE", e, sizeof e) > 0 && e[0] == '0'); }
+    if (lg0 < 0) lg0 = GetEnvironmentVariableA("RR_FALLLOG", (char[4]){0}, 4) > 0;
+    for (i = 0; i < n && fb[i].r != r; i++) ;
+    if (i == n) { if (n < 16) n++; else i = 0; fb[i].r = r; fb[i].done = 0; fb[i].peak = 0; fb[i].active = 0; fb[i].ticks = 0; }
+    if (!own || I32(own, 0x2f4) != 1) {   /* (not knocked off: the next fall starts afresh) */
+        if (fb[i].ticks && lg0) { char m[200]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "fall: END obj %x crash ticks %d bounced %d start piece %d speed %d lat %d", r, fb[i].ticks, fb[i].done, fb[i].p0, fb[i].v0, fb[i].x0); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }   /* (test log: how long the rider was down) */
+        fb[i].ticks = 0; fb[i].done = 0; fb[i].peak = 0; fb[i].active = 0; return 0; }
+    if (fb[i].ticks++ == 0) { fb[i].p0 = I32(r, 0x1c) >> 8; fb[i].v0 = I32(r, 0xec); fb[i].x0 = I32(r, 0x28) >> 8; }   /* (where and how fast the fall began: test log) */
+    if (!on) return 0;
+    if (fb[i].active) {   /* the bounce flight: height over the road y += w, w -= gravity; down again = on the ground, from the next tick the engine's own */
+        int y = I32(r, 0x20) + fb[i].w * step;
+        fb[i].w -= fb[i].g * step;
+        if (y <= 0) { y = 0; fb[i].active = 0; I32(r, 0xf4) = c; }
+        else I32(r, 0xf4) = c + fb[i].w;
+        *lift = y; return 1; }
+    if (I32(r, 0x20) > fb[i].peak) fb[i].peak = I32(r, 0x20);
+    if (fb[i].done || fb[i].peak < 4 * lim || over > lim) return 0;   /* (only when it comes down out of the air) */
+    fb[i].done = 1;
+    g = -I32(r, 0x11c); if (g < 1) g = I32(r, 0x1b4) > 0 ? I32(r, 0x1b4) : 74;
+    {   /* the rise A = 30 % of the peak: sum of (u - g k) for k = 0.. ~ u u / 2g + u / 2 = A -> u = (sqrt(g g + 8 g A) - g) / 2, integer: no C maths library here */
+        unsigned long long v = (unsigned long long)g * g + 8ull * g * ((unsigned)fb[i].peak * 3u / 10u), lo = 0, hi = 1u << 22;
+        while (lo < hi) { unsigned long long mid = (lo + hi + 1) / 2; if (mid * mid <= v) lo = mid; else hi = mid - 1; }
+        u = ((int)lo - g) / 2 + 1; if (u < 1) u = 1; }
+    fb[i].active = 1; fb[i].w = u; fb[i].g = g;
+    I32(r, 0xf4) = c + u;
+    I32(r, 0xec) = I32(r, 0xec) * 7 / 10; I32(r, 0xf0) = I32(r, 0xf0) * 7 / 10;
+    I32(own, 0xec) = I32(own, 0xec) * 7 / 10; I32(own, 0xf0) = I32(own, 0xf0) * 7 / 10;
+    *lift = 0;
+    { static int lg = -1; if (lg < 0) lg = GetEnvironmentVariableA("RR_FALLLOG", (char[4]){0}, 4) > 0;
+      if (lg) { char m[160]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "fall: BOUNCE obj %x peak %d up %d speed now %d", r, fb[i].peak, u, I32(r, 0xec)); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); } }
+    return 1;
+}
 RR_REPLACE_FAST(RiderPitchSmooth, rr_RiderPitchSmooth, 4);
 void __fastcall rr_RiderPitchSmooth(int r)
 {
@@ -841,6 +883,7 @@ void __fastcall rr_RiderPitchSmooth(int r)
     top = I32(r, 0x34);
     I32(r, 0xf4) = (int)rec[0];
     lim = (step * 4 - 3) * I32(r, 0x16c);
+    if (kind == 8 && rr_FallBounce(r, step, over, lim, (int)rec[3], &lift)) { I32(r, 0x160) = 0; I32(r, 0x11c) = -I32(r, 0x1b4); goto pitch; }   /* (a thrown rider's first touchdown and its bounce flight: rr_FallBounce) */
     if (lim < over) {
         /* landing */
         if (kind == 4)
@@ -946,6 +989,11 @@ pitch:
     if (0x2000 < v) I32(r, 0xfc) = 0x2000;
     else if (v < -0x2000) I32(r, 0xfc) = (int)0xffffe000;
     I32(r, 0x100) = I32(r, 0xfc) - lift;
+    {   static int lg = -1; if (lg < 0) lg = GetEnvironmentVariableA("RR_FALLLOG", (char[4]){0}, 4) > 0;   /* test switch RR_FALLLOG=1: every crashed rider's (and its bike's) height, vertical / forward speed, ground, each tick */
+        if (lg) { int own = kind == 8 ? I32(r, 0x1c4) : r; if (own && I32(own, 0x2f4) == 1) { char m[320]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll");
+            wsprintfA(m, "fall: obj %x kind %d own %x y %d vy %d gy %d vz %d vx %d ground %d over %d lim %d ht38 %d top34 %d c12c %d b4 %d b8 %d step %d d160 %d", r, (int)kind, own, I32(r, 0x20), I32(r, 0xf4), I32(r, 0x11c), I32(r, 0xec), I32(r, 0xf0), ground, over, lim,
+                I32(r, 0x38), I32(r, 0x34), I32(r, 300), I32(r, 0x1b4), I32(r, 0x1b8), step, I32(r, 0x160));
+            dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); } } }
 }
 
 /* the Course Editor's AI drive (RR_TESTDRIVE=ai): when the demo rider has made no headway (under 2 pieces) for 5 seconds of race time, it hops 12 pieces on, to the middle of

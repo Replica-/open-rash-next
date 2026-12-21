@@ -103,8 +103,13 @@ void rr_ArsenalSet(const RrArsenalSave *s)
     if (g_arsenal.s.adrenaline > RRA_ADREN_MAX) g_arsenal.s.adrenaline = RRA_ADREN_MAX;
     if (g_arsenal.s.scanners > RRA_SCAN_MAX) g_arsenal.s.scanners = RRA_SCAN_MAX;
     if (g_arsenal.s.jailCards > RRA_JAIL_MAX) g_arsenal.s.jailCards = RRA_JAIL_MAX;
-    if (g_arsenal.s.insurance > 3) g_arsenal.s.insurance = 0;
-    g_arsenal.s.vest = g_arsenal.s.vest ? 1 : 0;
+    g_arsenal.s.gearBits &= 0x7c;   /* (bits 0-1 were the insurance plan: gone, user 2026-12-20) */
+    if (g_arsenal.s.scanners) g_arsenal.s.scanners = 1;   /* (the police scanner is a once-off purchase now) */
+    if (g_arsenal.s.pad2[2] > RRA_BARM_MAX) g_arsenal.s.pad2[2] = RRA_BARM_MAX;
+    if (g_arsenal.s.vest > 2) g_arsenal.s.vest = 2;   /* (0 none, 1 leather, 2 armoured vest) */
+    g_arsenal.s.owned &= (unsigned short)~(1 << RRA_RETIRED);   /* (the wooden bat is gone) */
+    g_arsenal.s.dmgLv[RRA_RETIRED] = g_arsenal.s.reachLv[RRA_RETIRED] = g_arsenal.s.backLv[RRA_RETIRED] = g_arsenal.s.wear[RRA_RETIRED] = 0;
+    if (g_arsenal.s.equipped == RRA_RETIRED) g_arsenal.s.equipped = 0;
     g_arsenal.s.armGuards = g_arsenal.s.armGuards ? 1 : 0;
     g_arsenal.s.charms &= (1 << RRC_N) - 1;
     if (g_arsenal.s.bountyChar > 8) g_arsenal.s.bountyChar = 0;
@@ -155,6 +160,7 @@ static int GuardKey(int skip1, int skip2)
 }
 static unsigned g_adrUntil;   /* race time the adrenaline shot wears off (0 = none) */
 static int g_scanOn;          /* a police scanner works in this race */
+static int g_ascanOn;         /* the assassin scanner works in this race (user 2026-12-20) */
 static unsigned g_healT;      /* race time of the last medikit (+1): "+HEALTH" on the HUD */
 static unsigned g_wpnEvT;     /* race time of the last weapon event (+1; 0 = none): the HUD */
 static int g_wpnEv, g_wpnEvW; /* the event (RrCourseProgress.wpnEvent: 1 broke, 2 stolen, 3 / 4 not taken) and its weapon */
@@ -228,6 +234,9 @@ static void Supplies(int self)
     if (e[2] && !(g_itemSel == 0 ? UseMedikit(rec) : UseAdrenaline())) g_itemNoT = RaceT() + 1;
     if (g_itemSel == 0 ? !g_arsenal.s.medikits && g_arsenal.s.adrenaline : !g_arsenal.s.adrenaline && !Adrenal() && g_arsenal.s.medikits) g_itemSel ^= 1;   /* (none left: onto the other) */
 }
+/* the taser's charges left this race (user 2026-12-21: "at most 5 charges, you can buy more max charges" - arsenal_api.h RRA_TASER_CHARGES; a shot uses one) */
+static int g_taserCh; static unsigned g_taserShotT;
+int rr_ArsenalGuarding(void);
 /* render\gpu_scene.c (every race frame): the item HUD - what the player has on board (medikits -1 = not a Big Game: no HUD) */
 void rr_ArsenalHud(RrCourseProgress *p)
 {
@@ -238,6 +247,11 @@ void rr_ArsenalHud(RrCourseProgress *p)
     p->adrLeft = Adrenal() ? (int)(g_adrUntil - RaceT()) : 0;
     p->healAge = g_healT ? (int)(RaceT() + 1 - g_healT) : -1;
     p->scanner = BigGame() && g_scanOn;
+    p->ascanner = BigGame() && g_ascanOn;
+    p->vrN = BigGame() && (g_arsenal.s.charms >> RRC_GOGGLES & 1) ? -1 : 0;   /* (the VR goggles: -1 = on, gpu_scene.c lists the riders) */
+    p->taser = BigGame() && g_arsenal.s.equipped == RRA_TASER && !RraBroken(&g_arsenal.s, RRA_TASER) ? g_taserCh : -1;
+    p->taserMax = RRA_TASER_CHARGES(g_arsenal.s.backLv[RRA_TASER]);
+    p->taserAge = g_taserShotT && RaceT() + 1 >= g_taserShotT ? (int)(RaceT() + 1 - g_taserShotT) : -1;
     p->itemSel = g_itemSel; p->useKey = (unsigned char)g_arsenal.useKey; p->nextKey = (unsigned char)g_arsenal.nextKey;
     p->itemNoAge = g_itemNoT ? (int)(RaceT() + 1 - g_itemNoT) : -1;
     p->nitroPacks = g_arsenal.s.nitroPacks; p->jailCards = g_arsenal.s.jailCards; p->brass = g_arsenal.s.dmgLv[0] > 0;
@@ -293,6 +307,7 @@ static void RaceBegin(void)
     { char e[8]; if (GetEnvironmentVariableA("RR_WINGMEN", e, sizeof e) > 0 && BigGame()) g_arsenal.s.wingmen = (unsigned char)(e[0] - '0' > 3 ? 3 : e[0] - '0'); }   /* (test switch: that many wingmen hired) */
     rr_RulesRaceBegin();
     g_arsenal.bigGame = BigGame();
+    { char e[4]; if (BigGame() && GetEnvironmentVariableA("RR_TASER", e, sizeof e) > 0) { g_arsenal.s.owned |= 1 << RRA_TASER; g_arsenal.s.wear[RRA_TASER] = 0; g_arsenal.s.equipped = RRA_TASER; if (e[0] > '0') g_arsenal.s.backLv[RRA_TASER] = (unsigned char)(e[0] - '0'); } }   /* (test switch RR_TASER=<battery level>: the taser owned and carried) */
     {   /* the keys of Configure Input's own rows (the shim's RR_ItemKey: 0 Block, 1 Use item, 2 Next item, 3 Medikit, 4 Adrenaline - the pad types them), else free ones */
         static int (__stdcall *ik)(int); static int looked; int k[5] = { 0, 0, 0, 0, 0 }, i;
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; ik = m ? (int (__stdcall *)(int))GetProcAddress(m, "RR_ItemKey") : 0; }
@@ -319,7 +334,8 @@ static void RaceBegin(void)
             if (v[3] >= 0) g_arsenal.s.jailCards = (unsigned char)v[3]; if (v[4] >= 0) g_arsenal.s.scanners = (unsigned char)v[4];
             if (!g_arsenal.s.medikits && g_arsenal.s.adrenaline) g_itemSel = 1; }
     }
-    if (BigGame() && g_arsenal.s.scanners) { g_arsenal.s.scanners--; g_scanOn = 1; ArsLog("race: police scanner on"); }   /* (one a race) */
+    if (BigGame() && g_arsenal.s.scanners) { g_scanOn = 1; ArsLog("race: police scanner on"); }   /* (a once-off purchase now - user 2026-12-20) */
+    g_ascanOn = BigGame() && RraAScan(&g_arsenal.s);
     if (!BigGame() || !g_arsenal.s.bountyChar) return;
     for (i = 1; i < g_riderCount; i++) {
         int o = RrRiderAt(i), own;
@@ -342,9 +358,8 @@ void rr_ArsenalPlayerTick(int self)
     int start = self != lastSelf || t < lastT, w;
     if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"); init = 1; pw = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_PlayerWeapon") : 0; }
     if (start) RaceBegin();
-    { void rr_GrabTick(int a); rr_GrabTick(g_playerRider); }   /* (the backhand held: grab / clothesline - grab.c; every race) */
     if (BigGame()) w = RraBroken(&g_arsenal.s, g_arsenal.s.equipped) ? 0 : g_rraWeapons[g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0].cls;   /* (broken: fists) */
-    else { w = pw ? pw() : 0; if (w <= 0) w = -1; }
+    else { w = pw ? pw() : 0; w = w == 0 ? -1 : w < 0 ? 0 : w; }   /* (0 the level's own: kept; -1 bare fists: class 0) */
     if (start || w != last) { if (w >= 0) { I32(self, 0x1c8) = w; I32(self, 0x1d4) = w; } last = w; lastSelf = self;
         if (BigGame()) { char b[96]; int e = g_arsenal.s.equipped; sprintf(b, "race: player carries %s (class %d, damage %d%%, reach %d)", RraName(&g_arsenal.s, e), w, RraDamage(&g_arsenal.s, e), RraReach(&g_arsenal.s, e)); ArsLog(b); } }
     lastT = t;
@@ -369,6 +384,12 @@ void rr_ArsenalPlayerTick(int self)
         unsigned *in = (unsigned *)&rec_featureAccum1.g_inputBits;
         if (*in & 0x20) { static int logged; *in = (*in & ~0x20u) | 0x80; if (logged < 3) { logged++; ArsLog("race: the Stop Sign's swing made a backhand"); } }
     }
+    {   /* a taser shot (the swing key pressed with the taser out): one charge */
+        static unsigned prevIn; unsigned in = (*(unsigned *)&rec_featureAccum1.g_inputBits);
+        if (start) { prevIn = in; g_taserCh = RRA_TASER_CHARGES(g_arsenal.s.backLv[RRA_TASER]); g_taserShotT = 0; }
+        if (BigGame() && g_arsenal.s.equipped == RRA_TASER && !RraBroken(&g_arsenal.s, RRA_TASER) && g_taserCh > 0 && (in & 0xa0) && !(prevIn & 0xa0) && !(in & 0x40) && !rr_ArsenalGuarding()) {
+            char m[64]; g_taserCh--; g_taserShotT = RaceT() + 1; sprintf(m, "race: taser shot, %d charges left", g_taserCh); ArsLog(m); }
+        prevIn = in; }
     GuardTick();
     if (BigGame()) Supplies(self);
     rr_RulesTick();
@@ -379,6 +400,7 @@ static int Carried(int cls)
 {
     int w = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0;
     if (RraBroken(&g_arsenal.s, w)) w = 0;   /* (broken: bare knuckles - the brass knuckles' upgrades count) */
+    if (w == RRA_TASER && g_taserCh <= 0) w = 0;   /* (the taser's charges spent: a plain punch) */
     return BigGame() && cls == g_rraWeapons[w].cls ? w : -1;
 }
 static int Pct(int t, int pct) { return t / 100 * pct + t % 100 * pct / 100; }
@@ -386,6 +408,7 @@ static int Pct(int t, int pct) { return t / 100 * pct + t % 100 * pct / 100; }
    the boots' steel toes), +50 % on adrenaline; taken by the player: -25 % in the vest, -50 % on adrenaline */
 int rr_ArsenalStrength(int a, int b, int cls, int t)
 {
+    int RrWingBike(int b);
     int w;
     if (g_guardCut && b == g_playerRider) t = Pct(t, GuardCutPct());   /* (a blow blocked: rr_ArsenalDefend) */
     if (!BigGame()) return t;
@@ -394,9 +417,17 @@ int rr_ArsenalStrength(int a, int b, int cls, int t)
         else if ((w = Carried(cls)) >= 0) t = Pct(t, RraDamage(&g_arsenal.s, w));
         if (Adrenal()) t = Pct(t, 150);
     } else if (b == g_playerRider) {
-        if (g_arsenal.s.vest) t = Pct(t, 75);
+        int RrAssassinBike(int b);
+        if (g_arsenal.s.vest == 1) t = Pct(t, 85);        /* leather: -15 % */
+        else if (g_arsenal.s.vest >= 2) {                 /* the armoured vest: -30 %, and a blade (an assassin's katana) cuts a third less again */
+            t = Pct(t, 70);
+            if (RrAssassinBike(a)) t = Pct(t, 67); }
+        t = Pct(t, 100 - 8 * g_arsenal.s.pad2[2]);        /* bike armour (RraBikeArm): -8 % a level */
         if (Adrenal()) t = Pct(t, 50);
+    } else if (BigGame() && RrWingBike(a)) {              /* the wingmen's weapons upgrade (user 2026-12-20): +15 % a level */
+        t = Pct(t, 100 + 15 * RraWingWpn(&g_arsenal.s));
     }
+    if (BigGame() && a != g_playerRider && b != g_playerRider && RrWingBike(b)) t = Pct(t, 100 - 12 * RraWingArm(&g_arsenal.s));   /* (and their armour: -12 % a level) */
     return t;
 }
 /* ai.c rr_AiAttackResolve, a sword blow (class 1 - not a punch or a kick) of rider object a that landed on the player (blocked or not - a parry returns before): an assassin's katana (user, 2026-12-20:
@@ -404,7 +435,8 @@ int rr_ArsenalStrength(int a, int b, int cls, int t)
 int rr_ArsenalLethal(int a, int b)
 {
     int RrAssassinBike(int b), rec;
-    if (!BigGame() || b != g_playerRider || !RrAssassinBike(a) || g_arsenal.s.armGuards) return 0;
+    int rr_TdAssassins(void);   /* (rules.c: the Course Editor's "Assassins" - lethal there too, no arm guards in a test drive) */
+    if (!(BigGame() || rr_TdAssassins()) || b != g_playerRider || !RrAssassinBike(a) || (BigGame() && (g_arsenal.s.armGuards || g_arsenal.s.vest >= 2))) return 0;   /* (arm guards or the armoured vest: the blade is just a hit) */
     if ((rec = I32(I32(b, 0x2fc), 0x1e0)) != 0) I32(rec, 0x3c) = 0;   /* (health now: none - it climbs back to its cap +0x38 as after any knock-off) */
     ArsLog("race: an assassin's katana - lethal (no arm guards)");
     return 1;
@@ -530,7 +562,8 @@ static void GuardFx(int a, int b, int kind)
     if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"), d = GetModuleHandleA("rrdsound.dll"); init = 1;
         fx = m ? (void (__stdcall *)(unsigned, unsigned, int))GetProcAddress(m, "RR_ParryFx") : 0;
         snd = d ? (void (__stdcall *)(float, float, int))GetProcAddress(d, "RR_Clang") : 0; }
-    if (fx) fx((unsigned)I32(b, 0x2fc), (unsigned)I32(a, 0x2fc), kind);   /* (the 3D pass knows the riders by their records: RrGpuQuad.objId) */
+    if (fx) fx((unsigned)I32(b, 0x2fc), (unsigned)I32(a, 0x2fc), kind | (I32(a, 0x28) < I32(b, 0x28) ? 0x10 : 0x20));   /* (the 3D pass knows the riders by their records: RrGpuQuad.objId;
+                                                                    + 0x10 the attacker on the left, 0x20 on the right - the block reaction: hdrider.inc HrReactOf) */
     if (snd) snd(kind == 2 ? 1.0f : 0.7f, I32(a, 0x28) < I32(b, 0x28) ? 0.3f : 0.7f, kind);
 }
 /* ai.c rr_AiAttackResolve, a blow of rider object a about to land on rider object b: 0 = it lands, 1 = blocked (it lands cut: rr_ArsenalStrength, the
@@ -596,11 +629,14 @@ void rr_ArsenalHit(int a, int b)
     if (!BigGame()) return;
     own = I32(a, 0x2fc); rec = own ? I32(own, 0x1e0) : 0;
     if (own && Carried(I32(own, 0x1d4)) > 0) Wear(RraWearPerHit(g_arsenal.s.equipped));   /* (a hit with the carried weapon, not a kick / fists) */
+    if (own && g_arsenal.s.equipped == RRA_TASER && !RraBroken(&g_arsenal.s, RRA_TASER) && Carried(I32(own, 0x1d4)) > 0) {   /* the taser (user 2026-12-20): whoever it touches locks up - no swing, no steering */
+        Stagger(b, RaceT() + (b == g_playerRider ? 45 - 15 * g_arsenal.s.pad2[2] : 45));   /* (bike armour: a third shorter a level) */ I32(b, 0xec) -= I32(b, 0xec) / 5; ArsLog("race: taser hit - rider staggered");
+    }
     {   /* a backhand (input bit 0x80: the attack to the other side) that lands: a burst of speed from the carried weapon's backhand upgrade and
            the Rabbit's Foot charm */
         int w = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0, boost = 0;
         if ((*(unsigned *)&rec_featureAccum1.g_inputBits) & 0x80) {
-            boost = RRA_BACK_SPEED * g_arsenal.s.backLv[w] + ((g_arsenal.s.charms >> RRC_BOOST & 1) ? 500 : 0);
+            boost = (w == RRA_TASER ? 0 : RRA_BACK_SPEED * g_arsenal.s.backLv[w]) +((g_arsenal.s.charms >> RRC_BOOST & 1) ? 500 : 0);
             if (boost) { char m[64]; I32(a, 0xec) += boost; sprintf(m, "race: backhand boost +%d", boost); ArsLog(m); }
         }
     }
@@ -652,20 +688,8 @@ int rr_ArsenalIsTarget(int o, int *done)
 int rr_ArsenalTargetChar(void) { return g_arsenal.s.bountyChar; }
 const char *rr_ArsenalTargetName(void) { return g_arsenal.s.bountyChar ? rr_CharacterNameOf(g_arsenal.s.bountyChar) : ""; }
 
-/* menu_pages.c (the bill after a bust - the fine - or a wreck - the repair): with insurance the player pays the plan's excess at most */
-static int g_insPaid;   /* what the insurance paid on the last bill (the race-end message) */
-unsigned rr_ArsenalInsure(unsigned cost, int bust)
-{
-    char b[96];
-    unsigned ex;
-    g_insPaid = 0;
-    if (!BigGame() || !g_arsenal.s.insurance) return cost;
-    ex = (unsigned)g_rraPlans[g_arsenal.s.insurance].excess;
-    if (cost <= ex) return cost;
-    g_insPaid = (int)(cost - ex);
-    sprintf(b, "insurance: %s bill %u, paid %d, excess %u", bust ? "bust" : "wreck", cost, g_insPaid, ex); ArsLog(b);
-    return ex;
-}
+/* menu_pages.c (the bill after a bust - the fine - or a wreck - the repair): insurance is gone (user 2026-12-20), the player pays the whole bill */
+unsigned rr_ArsenalInsure(unsigned cost, int bust) { (void)bust; return cost; }
 
 /* menu_pages.c, a bust in a Big Game: a Get Out of Jail Free card handed over instead of the fine - the cards left + 1 (0 = none: the fine stands).
    Test switch RR_JAILCARDS=<n>: the player holds n cards at the bust */
@@ -710,12 +734,6 @@ static void RaceEndMain(void)
     g_offerMade = 0;   /* (Schmooze offers: one round per race) */
     g_adrUntil = 0;
     if (BigGame()) { static unsigned ds; ds = ds * 1103515245u + 12345u + GetTickCount(); g_arsenal.s.pad2[0] = (unsigned char)(10 + (ds >> 16) % 11); g_unsavedChanges = 1; }   /* (the shop's discount: 10-20 % off until the next race - user 2026-12-20) */
-    if (BigGame() && g_arsenal.s.insurance) {   /* the premium; not paid = the policy lapses */
-        int p = g_rraPlans[g_arsenal.s.insurance].premium;
-        if (rec_playerRecord.g_playerCash >= p) rec_playerRecord.g_playerCash -= p;
-        else { sprintf(g_note, "You couldn't pay the %s premium of %s: your insurance has lapsed.", g_rraPlans[g_arsenal.s.insurance].name, Money(m1, p)); strcpy(g_noteTitle, "Insurance"); g_arsenal.s.insurance = 0; }
-        g_unsavedChanges = 1;
-    }
     if (BigGame() && g_nitroAdded) {   /* the nitro packs burnt: the charges used beyond the bike's own */
         int used = g_nitroAdded - rec_hudScoreStep.g_hudFlashCount, packs;   /* (base + added - left, less the base: the bike's own go first) */
         char b[64];
@@ -863,30 +881,71 @@ static int OfferStale(const OfferT *o)
 }
 
 /* race_messages.c (CommentaryText, the Schmooze page): character c talks - in a Big Game, once between races, maybe with an offer */
-void rr_ArsenalSchmoozeChar(int c)
+static void RollOffer(int c)   /* rider c's offer for this round */
 {
     char b[300];
+    memset(&g_offerOf[c], 0, sizeof g_offerOf[c]);
+    g_offerOf[c].kind = MakeOffer(c, g_offerOf[c].text, &g_offerOf[c].price, &g_offerOf[c].what, &g_offerOf[c].extra);
+    g_offerHas[c] = 1;
+    if (g_offerOf[c].kind) {
+        sprintf(b, "schmooze: offer %d from %d (what %d, $%d): %s", g_offerOf[c].kind, c, g_offerOf[c].what, g_offerOf[c].price, g_offerOf[c].text);
+        ArsLog(b);
+    }
+}
+/* the round's offers: all eight riders' rolled together the first time they are wanted after a race (user 2026-12-20: "each time i go into schmooze it shouldn't refresh
+   the offers. only on win or lose should new offers come in") - a visit only shows what is already there */
+static void EnsureRound(void)
+{
+    int c;
+    if (g_offerMade) return;
+    memset(g_offerOf, 0, sizeof g_offerOf); memset(g_offerHas, 0, sizeof g_offerHas); g_offerMade = 1;   /* (reset by every race end) */
+    for (c = 1; c <= 8; c++) { if (c == (unsigned char)rec_playerRecord.g_playerCharacter) { g_offerHas[c] = 1; continue; } RollOffer(c); }   /* (not the player's own character: he offers himself nothing) */
+}
+void rr_ArsenalSchmoozeChar(int c)
+{
     g_schmoozeChar = c;
     memset(&g_offer, 0, sizeof g_offer);
     if (!BigGame() || c < 1 || c > 8) return;
-    if (!g_offerMade) { memset(g_offerOf, 0, sizeof g_offerOf); memset(g_offerHas, 0, sizeof g_offerHas); g_offerMade = 1; }   /* (reset by every race end) */
-    if (OfferStale(&g_offerOf[c])) g_offerHas[c] = 0;   /* (what it offered is gone: a fresh one) */
-    if (!g_offerHas[c]) {
-        memset(&g_offerOf[c], 0, sizeof g_offerOf[c]);
-        g_offerOf[c].kind = MakeOffer(c, g_offerOf[c].text, &g_offerOf[c].price, &g_offerOf[c].what, &g_offerOf[c].extra);
-        g_offerHas[c] = 1;
-        if (g_offerOf[c].kind) {
-            sprintf(b, "schmooze: offer %d from %d (what %d, $%d): %s", g_offerOf[c].kind, c, g_offerOf[c].what, g_offerOf[c].price, g_offerOf[c].text);
-            ArsLog(b);
-        }
-    }
+    EnsureRound();
+    if (OfferStale(&g_offerOf[c])) RollOffer(c);   /* (what it offered is gone - another deal took it: a fresh one) */
     g_offer = g_offerOf[c];   /* (a declined offer is still there on the next visit) */
+}
+/* ui\menu_widgets.c (the Schmooze page's top right panel): rider c's open offer in a few words; 0 = none */
+int rr_ArsenalOfferBrief(int c, char *out, int n)
+{
+    const OfferT *o; char m[24], t[80];
+    if (!BigGame() || c < 1 || c > 8) return 0;
+    EnsureRound();
+    o = &g_offerOf[c];
+    if (!o->kind || OfferStale(o)) return 0;
+    Money(m, o->price);
+    switch (o->kind) {
+    case 1: sprintf(t, "Bounty: %s, %s", rr_CharacterNameOf((unsigned char)o->what), m); break;
+    case 2: sprintf(t, "%s, %s", g_rraWeapons[o->what].name, m); break;
+    case 3: sprintf(t, "Weapon upgrade, %s", m); break;
+    case 4: sprintf(t, "%s, %s", g_rraCharms[o->what].name, m); break;
+    case 5: sprintf(t, "Knockout %d of %s, %s", o->what, rr_GangName(o->extra), m); break;
+    default: sprintf(t, "%s, %s", SupName(o->what), m); break;
+    }
+    lstrcpynA(out, t, n);
+    return o->kind;
 }
 
 /* ui\menu_widgets.c (the Schmooze page's standing panel): who is talking (1..8) */
 int rr_ArsenalSchmoozeWho(void) { return g_schmoozeChar; }
 
 /* ui\menu_widgets.c (the Schmooze page's Who's Who): the bounty's target (0 = none) and who pays */
+/* the offers the player has accepted and not finished (Der Panzer Klub's panel, user 2026-12-20): 0 = the bounty, 1 = the knockout deal; 1 and the text, or 0 when there is none */
+int rr_ArsenalAcceptedBrief(int i, char *out, int n)
+{
+    const char *rr_GangName(int leader);
+    if (!BigGame()) return 0;
+    if (i == 0 && g_arsenal.s.bountyChar >= 1 && g_arsenal.s.bountyChar <= 8) {
+        sprintf(out, "Bounty on %s, $%d from %s", rr_CharacterNameOf(g_arsenal.s.bountyChar), g_arsenal.s.bountyReward, rr_CharacterNameOf(g_arsenal.s.bountyBy)); out[n - 1] = 0; return 1; }
+    if (i == 1 && g_arsenal.s.koN && g_arsenal.s.koBy >= 1 && g_arsenal.s.koBy <= 8) {
+        sprintf(out, "Knock out %d of %s, $%d from %s", g_arsenal.s.koN, rr_GangName(g_arsenal.s.pad2[1]), g_arsenal.s.koReward, rr_CharacterNameOf(g_arsenal.s.koBy)); out[n - 1] = 0; return 1; }
+    return 0;
+}
 int rr_ArsenalBounty(int *by) { *by = g_arsenal.s.bountyBy; return BigGame() ? g_arsenal.s.bountyChar : 0; }
 
 /* what an answer does to the reputation (user 2026-12-20: "show the impact of the decision on the schmooze screen on the reputation"): accepting pleases the one asking
@@ -897,7 +956,7 @@ static void Impact(int yes, int *c1, int *d1, int *c2, int *d2)
     if (!g_offer.kind || g_schmoozeChar < 1 || g_schmoozeChar > 8) return;
     *c1 = g_schmoozeChar;
     if (yes) { *d1 = g_offer.kind == 1 || g_offer.kind == 5 ? 4 : 2; if (g_offer.kind == 1) { *c2 = g_offer.what; *d2 = -4; } }
-    else *d1 = g_offer.declined ? 0 : -1;
+    else *d1 = 0;   /* (turning an offer down costs nothing - user 2026-12-20: "there is no reputation for not taking offers") */
 }
 int rr_RepShown(void);
 /* ui\menu_widgets.c (under the standing): "Yes: Axle +4, Jon -4   No: Axle -1" for the open offer; 0 = none */
@@ -968,6 +1027,8 @@ static void Answer(int yes)
     }
     sprintf(b, "schmooze: answered %s", yes ? "yes" : "no");
     ArsLog(b);
+    if (yes) {   /* (user 2026-12-21 "when accepting an offer dont update the message just go to the next offer": no reply shown - an Enter follows at once, as if the player pressed it on the reply) */
+        PostMessageA((HWND)(INT_PTR)g_mainWindow, WM_KEYDOWN, VK_RETURN, 0); PostMessageA((HWND)(INT_PTR)g_mainWindow, WM_KEYUP, VK_RETURN, 0); return; }
     Redraw();
 }
 /* window.c (a key on a menu item): on an open offer Left / Right pick Yes / No, Y / N answer at once.  1 = taken */

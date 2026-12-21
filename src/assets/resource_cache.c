@@ -6,6 +6,43 @@
 #include "../legacy_decls.h"
 #include <string.h>
 #include <stdarg.h>
+static void ResLog(int type, int id, int size, LARGE_INTEGER t0);   /* (below: RR_RESLOG) */
+extern int g_loaderThreadId;   /* (data\data_assets.c: the original's loader thread) */
+RR_DATA(unsigned, g_loaderBusy);
+
+/* (2026-12-21, "is there anything else we can reduce dips?" - Steam Deck): the course's sprite sets (FAM resources) are copied out with ResourceCopy every time a slot is bound
+   and again for the town pedestrians' private copy - each time unpacked (PKWARE implode + CRC) on the game thread, ~2.5 ms here, ~7 ms on the Deck, about every 4-5 s of a race.
+   Unpacked once, a set is kept here (as the decoder left it, before anything is resolved in the copy) and later copies are a memcpy of it; on a Steam Deck (the shim's
+   RR_PrewarmOn) every set of the course is unpacked at the race load (ResKeepPreload).  Kept per (type, id, file offset, size); dropped when the next course file is opened */
+typedef struct { int type, id, off, size, n; unsigned char *px; } ResKeep;
+#define RES_KEEP 256
+static ResKeep s_keep[RES_KEEP]; static int s_keepN, s_lastDecoded;
+static ResKeep *ResKeepFind(int type, int id, int entry)
+{   int i; for (i = 0; i < s_keepN; i++) if (s_keep[i].type == type && s_keep[i].id == id && s_keep[i].off == *(int *)(entry + 8) && s_keep[i].size == *(int *)(entry + 0xc)) return &s_keep[i];
+    return NULL; }
+static void ResKeepPut(int type, int id, int entry, const void *p, int n)
+{   unsigned char *c; if (type != 0x46414d20 || n <= 0 || s_keepN >= RES_KEEP || ResKeepFind(type, id, entry) || !(c = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, (size_t)n))) return;   /* (no C runtime malloc in the game: the process heap) */
+    memcpy(c, p, (size_t)n); s_keep[s_keepN].type = type; s_keep[s_keepN].id = id; s_keep[s_keepN].off = *(int *)(entry + 8); s_keep[s_keepN].size = *(int *)(entry + 0xc);
+    s_keep[s_keepN].n = n; s_keep[s_keepN].px = c; s_keepN++; }
+static void ResKeepFlush(void) { int i; for (i = 0; i < s_keepN; i++) HeapFree(GetProcessHeap(), 0, s_keep[i].px); s_keepN = 0; }
+void rr_ResKeepNewCourse(void) { ResKeepFlush(); }   /* (relocation.c BankOpen: another course file) */
+void rr_ResKeepPreload(void)   /* (relocation.c BankLoad, the course file open: on a Steam Deck every sprite set unpacked now, in the loading screen) */
+{   static int (__stdcall *pw)(void); static int looked; int id, n = 0, bytes = 0; LARGE_INTEGER t0, t1, f;
+    if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); pw = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_PrewarmOn") : 0; looked = 1; }
+    if (!pw || !pw()) return;
+    if (SetIfChanged((int)&g_loaderBusy, 1) != 1) return;   /* (the loader reading a set: not now) */
+    QueryPerformanceCounter(&t0);
+    for (id = 0; id < 1024; id++) { int *dir, info, e = (int)ResourceFind(0x46414d20, id, (int)&dir, (int)&info), m; unsigned char pool;
+        if (!e || *(int *)(e + 0x14) || ResKeepFind(0x46414d20, id, e)) continue;
+        pool = (unsigned char)StaticPoolGet(); StaticPoolSet(0);   /* (from the heap: ResourceDecode grows the buffer with realloc) */
+        m = (int)MemAlloc(*(int *)(e + 0xc));
+        if (m) { s_lastDecoded = 0; if (ResourceDecode((int)dir, e, (int)&m, 1) == 0 && s_lastDecoded > 0) { ResKeepPut(0x46414d20, id, e, (const void *)m, s_lastDecoded); n++; bytes += s_lastDecoded; } if (m) MemFree(m); }
+        StaticPoolSet(pool); }
+    GlobalGet((int)&g_loaderBusy);
+    QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&f);
+    {   void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); char m[120];
+        dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
+        if (dl) { wsprintfA(m, "res: %d sprite sets (%d KB) unpacked at the load in %d ms", n, bytes >> 10, (int)((t1.QuadPart - t0.QuadPart) * 1000 / f.QuadPart)); dl(m); } } }
 #include <commctrl.h>
 #include <stdbool.h>
 #include <mmsystem.h>
@@ -272,11 +309,13 @@ unsigned * __fastcall rr_ResourceGet(int type, int id, unsigned flags)
             rec_sndPlayerEngine.g_streamRecord = 1;
             return NULL;
         }
-        r = (int)EntryRead((int)fr.dir, entry, (int)&fr.mem, 0);
-        if (r != 0) {
-            MemFree((int)fr.mem);
-            return NULL;
-        }
+        {   LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
+            r = (int)EntryRead((int)fr.dir, entry, (int)&fr.mem, 0);
+            if (r != 0) {
+                MemFree((int)fr.mem);
+                return NULL;
+            }
+            ResLog(type, id, *(int *)(entry + 0xc), t0); }
         I32(entry, 0x14) = (int)fr.mem;
         *(unsigned *)(entry + 0x10) |= 1;
     }
@@ -347,9 +386,19 @@ int __fastcall rr_ResourceCopy(int type, int id, int *dst)
         fresh = 1;
     }
     if (I32(entry, 0x14) == 0) {
-        if (ResourceDecode((int)dir, entry, (int)dst, fresh) != 0) {
-            if (fresh) MemFree(*dst);
-            return 0;
+        ResKeep *k = ResKeepFind(type, id, entry);
+        if (k) {   /* (unpacked before: the same bytes copied) */
+            if (fresh && k->n > *(int *)(entry + 0xc)) { void *g = CrtRealloc_x((void *)*dst, k->n); if (!g) { MemFree(*dst); return 0; } *dst = (int)g; }
+            memcpy((void *)*dst, k->px, (size_t)k->n);
+        } else {
+            LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
+            s_lastDecoded = 0;
+            if (ResourceDecode((int)dir, entry, (int)dst, fresh) != 0) {
+                if (fresh) MemFree(*dst);
+                return 0;
+            }
+            ResLog(type, id, *(int *)(entry + 0xc), t0);
+            ResKeepPut(type, id, entry, (const void *)*dst, s_lastDecoded);
         }
     } else {
         unsigned n = *(unsigned *)(entry + 0xc);
@@ -437,6 +486,14 @@ int __fastcall rr_StreamSlotAppend(int *p)
     return rec_sndPlayerEngine.g_streamRecord;
 }
 
+/* (test switch RR_RESLOG=1, 2026-12-21 Steam Deck frame dips: every resource unpacked - type, id, size, milliseconds - in the shim's log) */
+static void ResLog(int type, int id, int size, LARGE_INTEGER t0)
+{   static int on = -1; static void (__stdcall *dl)(const char *); LARGE_INTEGER t1, f; char m[120];
+    if (on < 0) { char e[4]; on = GetEnvironmentVariableA("RR_RESLOG", e, sizeof e) > 0; if (on) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; } }
+    if (!on || !dl) return;
+    QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&f);
+    wsprintfA(m, "res: unpacked %c%c%c%c %d, %d bytes, %d us, thread %lu", (char)(type >> 24), (char)(type >> 16), (char)(type >> 8), (char)type, id, size, (int)((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart), (unsigned long)GetCurrentThreadId()); if ((int)GetCurrentThreadId() == g_loaderThreadId) lstrcatA(m, " (the loader thread)");
+    dl(m); }
 RR_REPLACE_FAST(ResourceDecode, rr_ResourceDecode, 16);
 int __fastcall rr_ResourceDecode(int stream, int entry, int *outp, char grow)
 {
@@ -463,6 +520,7 @@ int __fastcall rr_ResourceDecode(int stream, int entry, int *outp, char grow)
     }
     if (blk[3] == 0) {
         memcpy((void *)*outp, blk + 4, blk[1]);
+        s_lastDecoded = blk[1];   /* (the bytes it left in *outp: ResKeep) */
         return 0;
     }
     if (grow) {
@@ -470,6 +528,7 @@ int __fastcall rr_ResourceDecode(int stream, int entry, int *outp, char grow)
         if (!*outp) return 1;
     }
     result = Decompress((int)(blk + 4), blk[1], blk[2], *outp, blk[0]);
+    if (result == 0) s_lastDecoded = blk[0];
     return result;
 }
 

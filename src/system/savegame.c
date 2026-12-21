@@ -66,7 +66,7 @@ static void rrn_from_v1(const RrnFileV1 *o, RrnFile *f)
     s->bountyChar = a->bountyChar; s->bountyBy = a->bountyBy; s->medikits = a->medikits; s->nitroPacks = a->nitroPacks;
     s->bountyReward = a->bountyReward; s->bountyPenalty = a->bountyPenalty;
     s->bootDmg = a->bootDmg; s->bootPush = a->bootPush; s->vest = a->vest; s->adrenaline = a->adrenaline; s->scanners = a->scanners;
-    s->insurance = a->insurance; s->charms = a->charms; s->jailCards = a->jailCards;
+    s->gearBits = a->insurance; s->charms = a->charms; s->jailCards = a->jailCards;
 }
 
 /* version 3's arsenal (frozen: ten weapons; 68 bytes) - versions 2 and 3 are read into it, then rrn_arsenal_v3 makes today's (eleven weapons - the wrench,
@@ -86,7 +86,7 @@ static void rrn_arsenal_v3(const RrArsenalSaveV3 *a, RrArsenalSave *s)
     for (w = 0; w < 10; w++) { s->dmgLv[w] = a->dmgLv[w]; s->reachLv[w] = a->reachLv[w]; s->backLv[w] = a->backLv[w]; s->wear[w] = a->wear[w]; }
     s->bountyReward = a->bountyReward; s->bountyPenalty = a->bountyPenalty;
     s->nitroPacks = a->nitroPacks; s->bootDmg = a->bootDmg; s->bootPush = a->bootPush; s->vest = a->vest; s->adrenaline = a->adrenaline;
-    s->scanners = a->scanners; s->insurance = a->insurance; s->charms = a->charms; s->jailCards = a->jailCards;
+    s->scanners = a->scanners; s->gearBits = a->insurance; s->charms = a->charms; s->jailCards = a->jailCards;
 }
 /* version 2: the arsenal without the wear (frozen: the first 53 bytes are version 3's, then 7 bytes of zero padding) */
 typedef struct RrnFileV2 {

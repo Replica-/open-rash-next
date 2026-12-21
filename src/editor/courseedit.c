@@ -662,6 +662,15 @@ static void SelFromList(void)
                                                                                                     3D view the camera stays: user, 2026-11-19 "selecting a piece shouldnt change the camera") */
     PropsFill(); PlanInv(); InvalidateRect(g_prof, NULL, FALSE); BlocksFill(); }
 static HWND g_segEdit;   /* ("Start race from this segment": its number box) */
+/* the race options (user, 2026-12-20 "in the editor allow me to toggle on certain options for the race eg. player weapons, assassins, cop levels"): the second row's Weapon /
+   Assassins / Police, passed to every drive (TestDriveFrom) - the game's RR_WEAPON (the player's weapon picture, the club's class), RR_TD_ASSASSINS (race\rules.c: a pair from
+   10 s in, lethal), RR_POLICE (the police as at level 1..5) / RR_NOCOPS (none) */
+enum { ID_RWEAPON = 4010, ID_RASS, ID_RPOLICE };
+static HWND g_rWeapon, g_rAss, g_rPolice;   /* (the Race options window's, while it is open) */
+static int g_roWeapon, g_roAss, g_roPolice, g_roDone;   /* the choices - kept from one drive to the next */
+static const char *const g_rWeaponNames[] = { "Game setting", "Fists", "Claw hammer", "Tire iron", "Pool cue", "Baseball bat", "Nunchucks", "Stop sign", "Sledgehammer", "Wrench", "Katana" };   /* (item k >= 1:
+                                                                     RR_WEAPON k - 1 - the shim's weapons.inc WpList numbers) */
+static const char *const g_rPoliceNames[] = { "As the race level (Drive L)", "None", "Level 1", "Level 2", "Level 3", "Level 4", "Level 5" };
 static void SelectPiece(int k, int extend)   /* extend: the range from the anchor (the piece a choice started at) to k */
 {   if (!g_open) return; if (k < 0) k = 0; if (k >= g_c.n) k = g_c.n - 1;
     g_bulk = 1;
@@ -855,6 +864,7 @@ static void ViewerStart(void)
     o += sprintf(o, "RR_VIEWER=%s", name) + 1; o += sprintf(o, "RR_AUTORACE=%d", g_track) + 1; o += sprintf(o, "RR_LEVEL=%d", g_level) + 1; o += sprintf(o, "RR_CONFIG=%s", cfg) + 1;
     if (edited) o += sprintf(o, "RR_COURSEEDITFILE=%s", rrc) + 1; else o += sprintf(o, "RR_COURSEEDIT=0") + 1;
     o += sprintf(o, "RR_QUIET_SIZE=%dx%d", (int)r.right, (int)r.bottom) + 1;
+    o += sprintf(o, "RR_SPRITELIST=1") + 1;   /* (the game keeps the course's sprite list, mods\courses\t<n>.sprites: every texture its races draw, made at the race load on a Steam Deck - gpuscene.inc) */
     if (getenv("RR_LOG")) o += sprintf(o, "RR_LOG=%.400s", getenv("RR_LOG")) + 1;   /* (the editor started with RR_LOG: the game renderer logs there too - finding its problems) */
     if (getenv("CE_GAMEENV")) { const char *p = getenv("CE_GAMEENV");   /* (tests: "A=1;B=2" - more switches for the game renderer, e.g. debug colours: cam_shots -GameEnv) */
         while (*p) { const char *e = strchr(p, ';'); int n = e ? (int)(e - p) : (int)strlen(p); if (n > 0 && n < 400) o += sprintf(o, "%.*s", n, p) + 1; p += n; if (*p == ';') p++; } }
@@ -1041,9 +1051,42 @@ static void RevertAll(void)
 {   char p[MAX_PATH]; if (!g_open) return;
     if (MessageBoxA(g_main, "Put the whole course back to the original and delete its saved edits?", "Course Editor", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
     RrcPath(p); DeleteFileA(p); OpenCourse(g_track, g_level); PropsFill(); Redraw(); }
+/* the Race options window (user, 2026-12-20 "consolidate those options in start race from this segment, test drive and ai drive. when i push those buttons a prompt should come up
+   with the race/assassins/police levels"): every drive asks first - weapon, assassins, police - with the last choices; Enter / Race starts it, Esc / Cancel does not */
+static LRESULT CALLBACK RaceOptProc(HWND h, UINT m, WPARAM w, LPARAM l)
+{   if (m == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
+        if (LOWORD(w) == IDOK) { g_roWeapon = (int)SendMessageA(g_rWeapon, CB_GETCURSEL, 0, 0); g_roAss = SendMessageA(g_rAss, BM_GETCHECK, 0, 0) == BST_CHECKED; g_roPolice = (int)SendMessageA(g_rPolice, CB_GETCURSEL, 0, 0); }
+        g_roDone = LOWORD(w) == IDOK ? 1 : 2; DestroyWindow(h); return 0; }
+    if (m == WM_CLOSE) { g_roDone = 2; DestroyWindow(h); return 0; }
+    return DefWindowProcA(h, m, w, l); }
+static int RaceOptAsk(const char *what)   /* 1 = go */
+{   static int reg; HWND d, c; MSG msg; RECT mr; int i, W = 340, H = 214; HINSTANCE inst = GetModuleHandleA(NULL); char t[80];
+    if (!reg) { WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.hInstance = inst; wc.hCursor = LoadCursor(NULL, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.lpfnWndProc = RaceOptProc; wc.lpszClassName = "CERaceOpt"; RegisterClassA(&wc); reg = 1; }
+    GetWindowRect(g_main, &mr); sprintf(t, "%s - race options", what);
+    d = CreateWindowExA(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, "CERaceOpt", t, WS_POPUP | WS_CAPTION | WS_SYSMENU, (mr.left + mr.right - W) / 2, (mr.top + mr.bottom - H) / 2, W, H, g_main, NULL, inst, NULL);
+    if (!d) return 1;
+#define RO_CTL(cls, txt, st, x, y, w, h, id) (c = CreateWindowA(cls, txt, WS_CHILD | WS_VISIBLE | (st), x, y, w, h, d, (HMENU)(INT_PTR)(id), inst, NULL), SendMessageA(c, WM_SETFONT, (WPARAM)g_font, 0), c)
+    RO_CTL("STATIC", "Your weapon:", SS_RIGHT, 10, 18, 96, 20, 0);
+    g_rWeapon = RO_CTL("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 114, 14, 200, 400, ID_RWEAPON);
+    for (i = 0; i < (int)(sizeof g_rWeaponNames / sizeof g_rWeaponNames[0]); i++) SendMessageA(g_rWeapon, CB_ADDSTRING, 0, (LPARAM)g_rWeaponNames[i]);
+    SendMessageA(g_rWeapon, CB_SETCURSEL, g_roWeapon, 0);
+    g_rAss = RO_CTL("BUTTON", "Assassins (two, from 10 s in - lethal)", BS_AUTOCHECKBOX | WS_TABSTOP, 114, 50, 216, 24, ID_RASS);
+    SendMessageA(g_rAss, BM_SETCHECK, g_roAss ? BST_CHECKED : BST_UNCHECKED, 0);
+    RO_CTL("STATIC", "Police:", SS_RIGHT, 10, 90, 96, 20, 0);
+    g_rPolice = RO_CTL("COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 114, 86, 200, 300, ID_RPOLICE);
+    for (i = 0; i < (int)(sizeof g_rPoliceNames / sizeof g_rPoliceNames[0]); i++) SendMessageA(g_rPolice, CB_ADDSTRING, 0, (LPARAM)g_rPoliceNames[i]);
+    SendMessageA(g_rPolice, CB_SETCURSEL, g_roPolice, 0);
+    RO_CTL("BUTTON", "Race", BS_DEFPUSHBUTTON | WS_TABSTOP, W - 190, H - 76, 80, 28, IDOK);
+    RO_CTL("BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, W - 102, H - 76, 80, 28, IDCANCEL);
+#undef RO_CTL
+    EnableWindow(g_main, FALSE); ShowWindow(d, SW_SHOW); SetFocus(g_rWeapon); g_roDone = 0;
+    while (!g_roDone && GetMessageA(&msg, NULL, 0, 0) > 0) { if (!IsDialogMessageA(d, &msg)) { TranslateMessage(&msg); DispatchMessageA(&msg); } }
+    EnableWindow(g_main, TRUE); SetForegroundWindow(g_main); g_rWeapon = g_rAss = g_rPolice = NULL;
+    return g_roDone == 1; }
 static void TestDriveFrom(int ai, int seg)   /* Test drive (F5: you ride) / AI drive (Shift+F5: the game's demo rider rides the player's bike) - the race on the saved course; the game
                                   closes when the race ends or is quit (shutdown.c RR_TESTDRIVE): back here */
-{   char env[256], *o = env; if (!g_open) return;
+{   char env[512], *o = env; if (!g_open) return;
+    if (!RaceOptAsk(seg > 0 ? "Start race from this segment" : ai ? "AI drive" : "Test drive")) { Status("Drive cancelled"); return; }
     if (g_dirty) Save();
     if (seg > 0) { o += sprintf(o, "RR_SKIP_TO=%d", seg) + 1; if (g_half) o += sprintf(o, "RR_FORK=B") + 1; }
     o += sprintf(o, "RR_AUTORACE=%d", g_track) + 1; o += sprintf(o, "RR_LEVEL=%d", g_level) + 1; o += sprintf(o, "RR_TESTDRIVE=%s", ai ? "ai" : "player") + 1;
@@ -1051,6 +1094,11 @@ static void TestDriveFrom(int ai, int seg)   /* Test drive (F5: you ride) / AI d
     else o += sprintf(o, "RR_BIKE=7") + 1;   /* (Test drive: the fastest bike with nitro - user, 2026-12-03; analysis\bike_race.ps1 -Bikes 6,7,8,9, City level 1: 7 finished at frame 10334, 8 at
                                                11143, 6 at 11811, 9 at 13225 - the nitro bikes are 6 .. 9, arsenal.c BikeHasNitro) */
     if (g_hitChk && SendMessageA(g_hitChk, BM_GETCHECK, 0, 0) == BST_CHECKED) o += sprintf(o, "RR_SHOWOBST=1") + 1;   /* ("Hitboxes" ticked: every solid thing's hitbox shown, see-through - world3d.inc W3ObstShow) */
+    {   /* the race options (the second row) */
+        int w = g_roWeapon, p = g_roPolice;   /* (RaceOptAsk) */
+        if (w >= 1) o += sprintf(o, "RR_WEAPON=%d", w - 1) + 1;
+        if (g_roAss) o += sprintf(o, "RR_TD_ASSASSINS=1") + 1;
+        if (p == 1) o += sprintf(o, "RR_NOCOPS=1") + 1; else if (p >= 2) o += sprintf(o, "RR_POLICE=%d", p - 1) + 1; }
     if (ai) o += sprintf(o, "RR_TESTGHOST=1") + 1;   /* (the AI drive: the player through everything, immune - shutdown.c rr_PlayerGhost; user, 2026-11-29) */   /* (AI drive on the fastest bike - analysis\bike_race.ps1: 12 finished City level 1 at frame 14252, the default 15348; user, 2026-11-27 "give them a faster bike") */
     *o = 0;
     if (RunAndWait(g_gameExe, env, 3) < 0) Status("Could not start %s", g_gameExe);

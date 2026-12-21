@@ -28,12 +28,12 @@ typedef struct RrWeaponDef {
 /* pic: weapons.inc g_wp - 1 hammer, 2 tire iron (drawn there), 3.. the second counter's (data\mod\shop\<key>.png, the shop's pictures too) */
 static const RrWeaponDef g_rraWeapons[RRA_N] = {
     { "Bare Knuckles",   0, 0, 0, 100, 50, 100, "What your mother gave you.  Free, and you can't lose them." },
-    { "Billy Club",    200, 1, 0, 100, 70, 100, "Hardwood, leather strap.  A classic for a reason." },
+    { "Metal Bat",     300, 1, 4, 110, 72, 105, "Aluminium and grip tape.  Heavier than a club, and it rings off a helmet." },   /* (was the Billy Club; user 2026-12-20: "make the billy club just a metal baseball bat") */
     { "Claw Hammer",   800, 1, 1, 115, 70, 100, "Drives nails, and points home.  Hits harder than a club." },
     { "Tire Iron",    1600, 1, 2, 125, 80, 100, "Cast steel and a long handle: more reach, more hurt." },
     { "Bike Chain",   2600, 2, 0, 110, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
-    { "Pool Cue",      550, 1, 3,  85, 115, 145, "Five feet of maple from the Klub's back room.  Reaches anyone - but it swings like a lazy Sunday." },
-    { "Baseball Bat", 1200, 1, 4, 125, 75, 110, "Louisville's finest.  A solid swing that sends riders into the bleachers." },
+    { "Taser",        1300, 0, 3,  45, 130, 75, "Fifty thousand volts, fired from an outstretched arm: bolts leap across the road and whoever they hit locks up for a moment - no swinging, no steering.  It barely hurts." },   /* (class 0: the punch pose, arm out - user 2026-12-21 "make the tazer shoot animation the pose where the arm is extended ... bolts half the screen length"; reach 62 -> 130; was the Pool Cue - user 2026-12-20: "remove the pool cue ... in exotic can you put taser"; a hit staggers the rider, arsenal.c) */
+    { "(retired)",       0, 1, 0, 100, 70, 100, "" },   /* (the wooden Baseball Bat, removed 2026-12-20: never for sale, never offered, hidden in the shop; a save that owned it loses it - arsenal.c rr_ArsenalSet) */
     { "Nunchucks",    1450, 1, 5,  65, 105, 65, "Two sticks and a long chain: they snap out further than a club and before the other guy blinks - but they only sting." },   /* (reach 62 -> 105, damage 90 -> 65: user, 2026-12-04 "it has high range but low damage") */
     { "Sledgehammer", 2400, 1, 7, 165, 72, 165, "Twelve pounds of steel.  Every hit is a wreck - if you can get it round in time." },
     { "Stop Sign",    2000, 1, 6,  60, 55,  85, "Torn off its post at the county line, bullet holes and all.  It bashes like a door, but it turns any blow: a wider parry, and a block soaks up nearly everything." },
@@ -44,6 +44,9 @@ static const RrWeaponDef g_rraWeapons[RRA_N] = {
         analysis\shop\stopsign.py) */
 #define RRA_SHIELD  9
 #define RRA_NUNCHUCKS 7
+#define RRA_TASER   5
+#define RRA_TASER_CHARGES(lv) (2 + (lv))    /* the taser's charges a race (user 2026-12-21): 2, +1 a battery upgrade (the weapon's backLv, no backhand boost on it), 5 at most */
+#define RRA_RETIRED 6                       /* weapon slot 6 is gone (the wooden bat): skipped by the shop, the loot and the saves */
 
 /* block and parry (user, 2026-12-04: "introduce the ability to block and parry. it should be another key button. also when parried it staggers the enemy abit and
    prevents them from attacking more or turning for a short duration and should have a richochet effect with a sound"): the block key held = a rival's hit lands at
@@ -88,10 +91,10 @@ typedef struct RrArsenalSave {
     int bountyReward, bountyPenalty;        /* dollars */
     unsigned char nitroPacks;               /* nitro packs: RRA_NITRO_SHOTS charges each on top of a nitro bike's own (used after them) */
     unsigned char bootDmg, bootPush;        /* boots: steel toes (kick damage), spring heels (kick push), 0..RRA_MAXLV */
-    unsigned char vest;                     /* 1 = the armoured vest is worn */
+    unsigned char vest;                     /* body armour worn: 0 none, 1 = leather (hits -15 %), 2 = armoured vest (hits -30 %, a blade is not lethal and cuts less) - 2026-12-20; older saves' 1 (the old vest) reads as leather */
     unsigned char adrenaline;               /* adrenaline shots (the adrenaline key in a race) */
-    unsigned char scanners;                 /* police scanners: one is used up by each race */
-    unsigned char insurance;                /* 0 = none, 1..3 = the plan (g_rraPlans) */
+    unsigned char scanners;                 /* the police scanner: 1 = owned, a once-off purchase (user 2026-12-20; older saves' stock of up to 5 reads as owned) */
+    unsigned char gearBits;                 /* (was the insurance plan, removed 2026-12-20: bits 0-1 always 0 now) bit 2 = assassin scanner owned, bits 3-4 = wingmen's weapon level, bits 5-6 = wingmen's armour level (0..3) - see RraGear* */
     unsigned char charms;                   /* bit c = charm c owned (and working) */
     unsigned char jailCards;                /* Get Out of Jail Free cards: one is handed over at a bust instead of the fine (user, 2026-12-04) */
     unsigned char wear[RRA_N];              /* (file version 3) weapon w's wear, 0 = like new .. RRA_WEAR_BROKEN = broken (carried as bare knuckles) */
@@ -135,8 +138,8 @@ static int RraSellPrice(const RrArsenalSave *s, int w) { return g_rraWeapons[w].
 #define RRA_ADREN_PRICE   300
 #define RRA_ADREN_MAX     3
 #define RRA_ADREN_TICKS   300               /* race ticks (30 a second) an adrenaline shot lasts: hits dealt +50 %, taken -50 % */
-#define RRA_SCAN_PRICE    150
-#define RRA_SCAN_MAX      5
+#define RRA_SCAN_PRICE    600               /* once-off now (was 150 a race) */
+#define RRA_SCAN_MAX      1
 #define RRA_JAIL_PRICE    500               /* a Get Out of Jail Free card: no fine at a bust */
 #define RRA_JAIL_MAX      3
 #define RRA_VEST_PRICE    900              /* damage taken -25 % */
@@ -145,18 +148,34 @@ static int RraSellPrice(const RrArsenalSave *s, int w) { return g_rraWeapons[w].
 #define RRA_BACK_PRICE(lv) (120 * ((lv) + 1))   /* each backhand boost level */
 #define RRA_BACK_SPEED    350               /* speed (rider +0xec) a backhand hit adds per backhand level */
 
-/* insurance: a premium after every race; a bust fine or a repair bill costs you only the excess */
-typedef struct RrPlan { const char *name; int premium, excess; } RrPlan;
-static const RrPlan g_rraPlans[4] = { { "No insurance", 0, 0 }, { "Basic", 60, 400 }, { "Standard", 110, 200 }, { "Gold", 180, 50 } };
+/* the assassin scanner and the wingmen's upgrades live in gearBits (user 2026-12-20) */
+#define RRA_ASCAN_PRICE   1800              /* once-off: the assassins' bikes on the course map */
+#define RRA_LEATHER_PRICE 500               /* body armour: leather (hits -15 %) ... */
+#define RRA_ARMOURED_PRICE 1400             /* ... upgraded to the armoured vest (hits -30 %, blades) - the upgrade's price */
+#define RRA_WINGUP_MAX    3
+/* bike armour (user 2026-12-20): 0..3 plating levels, kept in pad2[2] (0 in older files): -8 % damage taken a level, and a taser holds the rider a third shorter a level */
+#define RRA_BARM_MAX      3
+#define RraBikeArm(s)     ((s)->pad2[2])
+static __inline int RraBikeArmPrice(int lv) { return 700 * (lv + 1); }
+/* the store releases its stock by level (user 2026-12-20: "upgrades are locked behind levels ... the store will release items per level, weapons too"): the player's level
+   (0..4, shown as 1..5) a weapon is for sale from, and the level an upgrade of tier lv (0..2: the tier it makes is lv + 1) needs */
+static __inline int RraWeaponReq(int w) { static const unsigned char r[11] = { 0, 0, 0, 1, 2, 1, 0, 1, 3, 2, 2 }; return w >= 0 && w < 11 ? r[w] : 0; }
+static __inline int RraUpgradeReq(int lv) { return lv + 1; }
+static __inline int RraAScan(const RrArsenalSave *s) { return s->gearBits >> 2 & 1; }
+static __inline int RraWingWpn(const RrArsenalSave *s) { return s->gearBits >> 3 & 3; }
+static __inline int RraWingArm(const RrArsenalSave *s) { return s->gearBits >> 5 & 3; }
+static __inline int RraWingWpnPrice(int lv) { return 1500 * (lv + 1); }   /* wingmen's weapons: +15 % damage a level */
+static __inline int RraWingArmPrice(int lv) { return 1200 * (lv + 1); }   /* wingmen's armour: -12 % damage taken a level */
 
 /* charms: bought once, work from then on */
-enum { RRC_NITRO, RRC_BOOST, RRC_LEECH, RRC_TORCH, RRC_N };
+enum { RRC_NITRO, RRC_BOOST, RRC_LEECH, RRC_TORCH, RRC_GOGGLES, RRC_N };
 typedef struct RrCharm { const char *name; int price; const char *blurb; } RrCharm;
 static const RrCharm g_rraCharms[RRC_N] = {
     { "Spark Plug Charm", 900, "Every hit you land tops up your nitro meter.  Worthless on a bike without nitro." },
     { "Rabbit's Foot", 700, "A backhand that lands kicks you forward: a burst of speed on top of any backhand upgrade." },
     { "Vampire Fang", 1100, "Each hit you land patches you up a little.  Bleed them, heal yourself." },
     { "Miner's Lamp", 600, "See further in the dark, the fog and the rain: a brighter headlight and the murk pushed back." },
+    { "VR Goggles", 1500, "Augmented-reality lenses: every rider you can see gets a health bar and his gang's symbol floating over his head." },   /* (user 2026-12-20) */
 };
 
 typedef struct RrArsenal {

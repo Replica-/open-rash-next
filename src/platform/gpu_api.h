@@ -82,6 +82,12 @@ typedef struct RrCourseProgress {
     int healAge;                            /* race ticks since the last medikit (-1 = none) */
     int scanner;                            /* a police scanner works this race */
     int cop;                                /* the rival[] entry of the police (-1 = none) */
+    int vrN;                                /* the VR Goggles charm (user 2026-12-20): the riders to label - their records (RrGpuQuad.objId), health percent and gang (1..8, 0 = none) */
+    unsigned vrId[20]; int vrHp[20], vrGang[20];
+    int taserAge;                           /* ticks since the last taser shot (-1 = none this race): the bolt is drawn for a moment after it */
+    int taser, taserMax;                   /* the taser out: its charges left / the most (user 2026-12-21; -1 = not carried) */
+    int ascanner;                          /* the assassin scanner works this race (user 2026-12-20) */
+    int ass[2];                             /* the rival[] entries of the assassins on the course (-1 = none) */
     int blockKey;                           /* the block / parry key's letter (every race; 0 = no guard HUD) */
     int guarding;                           /* 1 = the block key is held */
     int guardAge, guardKind;                /* race ticks since the last blow turned (-1 = none), 1 blocked / 2 parried */

@@ -67,10 +67,20 @@ RR_DATA(int, g_playerRider);
 int rr_ArsenalIsTarget(int o, int *done);   /* race\arsenal.c: the bounty's target */
 const char *rr_ArsenalTargetName(void);
 void rr_ArsenalHud(RrCourseProgress *p);   /* race\arsenal.c: the Big Game item HUD */
+unsigned __fastcall rr_RiderRankSweep(int rider);   /* race\rankings.c: the rider's colour row = its gang's leader (1..8) */
+/* the VR Goggles charm: rider object o's label - its record (the 3D pass's id), health percent, gang */
+static void VrAdd(RrCourseProgress *p, int *o)
+{
+    int mx = o[0x2ec / 4], cur = o[0x2f0 / 4], hp = mx > 0 ? cur * 100 / mx : 100; unsigned g, id = (unsigned)o[0x2fc / 4];
+    if (!id || o == (int *)g_playerRider) return;
+    if (hp < 0) hp = 0; if (hp > 100) hp = 100;
+    g = rr_RiderRankSweep((int)o);
+    p->vrId[p->vrN] = id; p->vrHp[p->vrN] = hp; p->vrGang[p->vrN] = g >= 1 && g <= 8 ? (int)g : 0; p->vrN++;
+}
 static void CourseProgress(void)
 {
     RrCourseProgress p;
-    int *player, i;
+    int *player, i, vrOn;
     if (!g_gpuProgress || !g_playerRider) return;
     player = *(int **)(g_playerRider + 0x2fc);
     if (!player) return;
@@ -79,7 +89,7 @@ static void CourseProgress(void)
     p.nRivals = 0;
     p.target = -1; p.targetDone = 0; p.targetName[0] = 0; p.targetChar = 0;
     { int rr_WingInfo(int k, int *metres, int *hp); int k; for (k = 0; k < 3; k++) { int m = 0, hp = 0; if (rr_WingInfo(k, &m, &hp)) { p.wingHp[k] = hp; p.wingM[k] = m; } else { p.wingHp[k] = -1; p.wingM[k] = 0; } } }
-    rr_ArsenalHud(&p); p.cop = -1;
+    rr_ArsenalHud(&p); p.cop = -1; p.ass[0] = p.ass[1] = -1; vrOn = p.vrN != 0; p.vrN = 0;
     for (i = 1; i < RrFieldN() && p.nRivals < 64; i++) {   /* (every slot, the police last, then the second police rider: race\rider_slots.c) */
         int *o = (int *)RrRiderAt(i), *r, done;
         if (!o) continue;
@@ -87,7 +97,13 @@ static void CourseProgress(void)
         if (!r || r == player) continue;
         if (rr_ArsenalIsTarget((int)o, &done)) { p.target = p.nRivals; p.targetDone = done; lstrcpynA(p.targetName, rr_ArsenalTargetName(), sizeof p.targetName); { int rr_ArsenalTargetChar(void); p.targetChar = rr_ArsenalTargetChar(); } }
         if (i >= g_riderCount - 1) { float dn = r[0x1f8 / 4] / 256.0f - p.player, dc = p.cop >= 0 ? p.rival[p.cop] - p.player : 0; if (dn < 0) dn = -dn; if (dc < 0) dc = -dc; if (p.cop < 0 || dn < dc) p.cop = p.nRivals; }   /* (the police: the last slot, the second police rider past it - the nearer one) */
+        if (vrOn && p.vrN < 20) VrAdd(&p, o);
         p.rival[p.nRivals++] = r[0x1f8 / 4] / 256.0f;
+    }
+    if (vrOn) { extern int rr_wingBike[3], rr_assBike[2]; int k; for (k = 0; k < 3; k++) if (rr_wingBike[k] && p.vrN < 20) VrAdd(&p, (int *)rr_wingBike[k]); for (k = 0; k < 2; k++) if (rr_assBike[k] && p.vrN < 20) VrAdd(&p, (int *)rr_assBike[k]); }
+    if (p.ascanner) {   /* the assassin scanner's dots (user 2026-12-20): the assassins ride in slots of their own, past the field */
+        extern int rr_assBike[2]; int k;
+        for (k = 0; k < 2; k++) if (rr_assBike[k] && p.nRivals < 64) { int *r = (int *)((int *)rr_assBike[k])[0x2fc / 4]; if (r) { p.ass[k] = p.nRivals; p.rival[p.nRivals++] = r[0x1f8 / 4] / 256.0f; } }
     }
     g_gpuProgress(&p);
 }

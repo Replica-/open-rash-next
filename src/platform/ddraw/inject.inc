@@ -132,11 +132,14 @@ static void HookWindowRect(void){ HookImportByName("user32.dll","GetWindowRect",
 #define PROF_BASE 0x401000u
 #define PROF_SIZE 0x70000u
 static unsigned g_prof[PROF_SIZE/16]; static unsigned g_profN;
+/* (2026-12-21, "keep the Steam Deck at 60 fps, see what's causing the dips"): the samples that fall inside SLOW frames (> 20 ms, RR_FRAMELOG / RR_PROFILE) are counted a second time, in
+   <RR_PROFILE file>.slow - same format, same prof_report.ps1 - so the hitches show up on their own, not drowned by the normal frames.  Each sample is kept with its time in a ring until its frame ends */
+static unsigned g_profS[PROF_SIZE/16], *g_profDllS, g_profSN; static struct { LONGLONG t; DWORD eip; } g_profRing[8192]; static volatile unsigned g_profRingN;
 /* (2026-12-02, "optimisations ... fps wise": 98 % of the game thread's samples were outside the exe) the shim's own image too - "dll <offset from its base> <n>",
    mapped with its link map (scripts\build_ddraw.ps1 writes rrddraw.map) - and every other sample counted per module: "mod <name> <n>" */
 #define PROF_DLLMAX 0x400000u
 static unsigned *g_profDll; static DWORD g_profDllBase, g_profDllSize;
-typedef struct { DWORD lo, hi; char name[32]; unsigned n; } ProfMod;
+typedef struct { DWORD lo, hi; char name[32]; unsigned n, ns; } ProfMod;
 static ProfMod g_profMod[96]; static int g_profModN; static unsigned g_profOther;
 static int g_gpuOn;   /* (gpuscene.inc: a GPU race is on - RR_PROFILE_RACE=1 counts only its samples, not the menus' and loading's waiting) */
 static void ProfMods(void)
@@ -144,26 +147,40 @@ static void ProfMods(void)
     if(Module32First(sn,&me)) do { int i; DWORD lo=(DWORD)(size_t)me.modBaseAddr; for(i=0;i<g_profModN && g_profMod[i].lo!=lo;i++){}
         if(i==g_profModN && g_profModN<96){ g_profMod[i].lo=lo; g_profMod[i].hi=lo+me.modBaseSize; strncpy(g_profMod[i].name,me.szModule,31); g_profModN++; } } while(Module32Next(sn,&me));
     CloseHandle(sn); }
-static void ProfCount(DWORD eip)
+static unsigned g_profOtherS;
+static void ProfCount(DWORD eip, int sl)   /* sl: into the slow-frame histograms */
 {   int i, tries;
-    if(eip>=PROF_BASE && eip<PROF_BASE+PROF_SIZE){ g_prof[(eip-PROF_BASE)/16]++; return; }
-    if(g_profDll && eip>=g_profDllBase && eip<g_profDllBase+g_profDllSize){ g_profDll[(eip-g_profDllBase)/16]++; return; }
-    for(tries=0;tries<2;tries++){ for(i=0;i<g_profModN;i++) if(eip>=g_profMod[i].lo && eip<g_profMod[i].hi){ g_profMod[i].n++; return; } if(!tries) ProfMods(); }
-    g_profOther++; }
+    if(eip>=PROF_BASE && eip<PROF_BASE+PROF_SIZE){ (sl?g_profS:g_prof)[(eip-PROF_BASE)/16]++; return; }
+    if(g_profDll && eip>=g_profDllBase && eip<g_profDllBase+g_profDllSize){ (sl?g_profDllS:g_profDll)[(eip-g_profDllBase)/16]++; return; }
+    /* (2026-12-21: the module that holds the address NOW - a table of ranges taken once kept the name of a DLL unloaded since, whatever was later loaded there: "mmdevapi.dll" on the Deck) */
+    {   HMODULE hm=NULL; (void)tries;
+        if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(LPCSTR)(size_t)eip,&hm) && hm){ DWORD lo=(DWORD)(size_t)hm;
+            for(i=0;i<g_profModN && g_profMod[i].lo!=lo;i++){}
+            if(i==g_profModN && g_profModN<96){ char p[MAX_PATH], *b; p[0]=0; GetModuleFileNameA(hm,p,MAX_PATH); b=strrchr(p,'\\'); b=b?b+1:p; if(!*b) b="?";
+                g_profMod[i].lo=lo; g_profMod[i].hi=lo; strncpy(g_profMod[i].name,b,31); g_profMod[i].name[31]=0; g_profMod[i].n=g_profMod[i].ns=0; g_profModN++; }
+            if(i<g_profModN){ if(sl) g_profMod[i].ns++; else g_profMod[i].n++; return; } } }
+    if(sl) g_profOtherS++; else g_profOther++; }
+static void ProfSlow(LONGLONG t0, LONGLONG t1)   /* a slow frame ended: its samples (taken between t0 and t1) into the slow histograms */
+{   unsigned n=g_profRingN, i, from=n>8192?n-8192:0; if(!g_profDllS) return;
+    for(i=from;i<n;i++){ LONGLONG t=g_profRing[i&8191].t; if(t>=t0 && t<=t1){ ProfCount(g_profRing[i&8191].eip,1); g_profSN++; } } }
+static void ProfWrite(const char *path, int sl)
+{   FILE *f=fopen(path,"w"); unsigned i; unsigned *ex=sl?g_profS:g_prof, *dl=sl?g_profDllS:g_profDll; if(!f) return;
+    fprintf(f,"samples %u\n",sl?g_profSN:g_profN); for(i=0;i<PROF_SIZE/16;i++) if(ex[i]) fprintf(f,"%x %u\n",PROF_BASE+i*16,ex[i]);
+    if(dl) for(i=0;i<g_profDllSize/16;i++) if(dl[i]) fprintf(f,"dll %x %u\n",i*16,dl[i]);
+    for(i=0;i<(unsigned)g_profModN;i++){ unsigned n=sl?g_profMod[i].ns:g_profMod[i].n; if(n) fprintf(f,"mod %s %u\n",g_profMod[i].name,n); }
+    fprintf(f,"mod (unknown) %u\n",sl?g_profOtherS:g_profOther); fclose(f); }
 static DWORD WINAPI ProfThread(LPVOID p)
 {   char *path=(char*)p; HANDLE th=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT,FALSE,g_gameTid); DWORD lastWrite=GetTickCount(); HMODULE me=NULL;
     if(!th) return 0;
     if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(LPCSTR)(void*)ProfThread,&me) && me){
         const IMAGE_NT_HEADERS *nt=(const IMAGE_NT_HEADERS*)((const BYTE*)me+((const IMAGE_DOS_HEADER*)me)->e_lfanew);
-        g_profDllBase=(DWORD)(size_t)me; g_profDllSize=nt->OptionalHeader.SizeOfImage; if(g_profDllSize>PROF_DLLMAX) g_profDllSize=PROF_DLLMAX; g_profDll=(unsigned*)calloc(g_profDllSize/16+1,sizeof(unsigned)); }
+        g_profDllBase=(DWORD)(size_t)me; g_profDllSize=nt->OptionalHeader.SizeOfImage; if(g_profDllSize>PROF_DLLMAX) g_profDllSize=PROF_DLLMAX; g_profDll=(unsigned*)calloc(g_profDllSize/16+1,sizeof(unsigned)); g_profDllS=(unsigned*)calloc(g_profDllSize/16+1,sizeof(unsigned)); }
     ProfMods();
     for(;;){ CONTEXT c; DWORD eip=0; int got; Sleep(2); if(SuspendThread(th)==(DWORD)-1) continue; c.ContextFlags=CONTEXT_CONTROL; got=GetThreadContext(th,&c); if(got) eip=c.Eip; ResumeThread(th);
         { static int ro=-1; if(ro<0) ro=getenv("RR_PROFILE_RACE")!=NULL; if(ro && !g_gpuOn) got=0; }
-        if(got){ ProfCount(eip); g_profN++; }   /* (counted after the thread runs again: the module lookup may take the loader's lock) */
-        if(GetTickCount()-lastWrite>3000){ FILE *f=fopen(path,"w"); lastWrite=GetTickCount(); if(f){ unsigned i; fprintf(f,"samples %u\n",g_profN); for(i=0;i<PROF_SIZE/16;i++) if(g_prof[i]) fprintf(f,"%x %u\n",PROF_BASE+i*16,g_prof[i]);
-            if(g_profDll) for(i=0;i<g_profDllSize/16;i++) if(g_profDll[i]) fprintf(f,"dll %x %u\n",i*16,g_profDll[i]);
-            for(i=0;i<(unsigned)g_profModN;i++) if(g_profMod[i].n) fprintf(f,"mod %s %u\n",g_profMod[i].name,g_profMod[i].n);
-            fprintf(f,"mod (unknown) %u\n",g_profOther); fclose(f); } } } return 0; }
+        if(got){ LARGE_INTEGER q; unsigned k; QueryPerformanceCounter(&q); k=g_profRingN; g_profRing[k&8191].t=q.QuadPart; g_profRing[k&8191].eip=eip; g_profRingN=k+1;
+            ProfCount(eip,0); g_profN++; }   /* (counted after the thread runs again: the module lookup may take the loader's lock) */
+        if(GetTickCount()-lastWrite>3000){ char sp[MAX_PATH+8]; lastWrite=GetTickCount(); ProfWrite(path,0); _snprintf(sp,sizeof sp-1,"%s.slow",path); sp[sizeof sp-1]=0; ProfWrite(sp,1); } } return 0; }
 static void StartProfiler(void){ char *e=getenv("RR_PROFILE"); static char path[MAX_PATH]; static int started; if(started) return; started=1; if(e && *e && g_gameTid){ strncpy(path,e,MAX_PATH-1); CreateThread(NULL,0,ProfThread,path,0,NULL); } }
 
 #include <intrin.h>
@@ -171,7 +188,7 @@ static void StartProfiler(void){ char *e=getenv("RR_PROFILE"); static char path[
  * Detect that spin (many QPC calls <40 us apart) and Sleep(1) instead; timeBeginPeriod(1) makes the sleep ~1 ms.  RR_SPIN=real disables. ---- */
 static BOOL (WINAPI *g_realQPC)(LARGE_INTEGER*); static LARGE_INTEGER g_qpcLast, g_qpcFreq; static int g_qpcTight;
 static void TtNote(void *ret,const char *api); static BOOL WINAPI HookQPC(LARGE_INTEGER *v){ BOOL r=g_realQPC(v); TtNote(_ReturnAddress(),"QPC"); if(r){ LONGLONG d=v->QuadPart-g_qpcLast.QuadPart; g_qpcLast=*v;
-        if(d>=0 && d*1000000/g_qpcFreq.QuadPart<40){ if(++g_qpcTight>=40){ g_qpcTight=0; Sleep(1); } } else g_qpcTight=0; } return r; }
+        if(d>=0 && d*1000000/g_qpcFreq.QuadPart<40){ if(++g_qpcTight>=40){ g_qpcTight=0; if(g_pfOn>0){ LARGE_INTEGER q0,q1; double dt; g_realQPC(&q0); Sleep(1); g_realQPC(&q1); dt=(double)(q1.QuadPart-q0.QuadPart); g_pfSlp+=dt; g_pfSlpN++; if(dt>g_pfSlpMax) g_pfSlpMax=dt; } else Sleep(1); } } else g_qpcTight=0; } return r; }
 static void HookSpin(void){ char *e=getenv("RR_SPIN"); if(e && !_stricmp(e,"real")) return; QueryPerformanceFrequency(&g_qpcFreq); if(!g_qpcFreq.QuadPart) return; timeBeginPeriod(1);
     HookImportByName("kernel32.dll","QueryPerformanceCounter",(void*)HookQPC,(void**)&g_realQPC); }
 

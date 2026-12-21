@@ -215,8 +215,24 @@ unsigned __fastcall rr_RiderHudObject(int obj)
 }
 
 /* text in a layout rectangle, shifted to the view origin (+ the shadow offset g_hudShadow) while it is drawn */
+/* the shim draws the HUD's lettering itself, sharp, in its own font and light (ddraw hdhud.inc RR_HudText; 0 = it does not: the game's own text below) */
+static int s_hudTag;   /* 1 = the rival's name (the gang symbol follows it) */
+static int hud_shim_text(LPCSTR s, LPRECT r, UINT fmt, COLORREF col)
+{
+    static int (__stdcall *fn)(LPCSTR, int, int, int, int, UINT, COLORREF, int, int);
+    static int looked;
+    if (!looked) {
+        HMODULE m = GetModuleHandleA("rrddraw.dll");
+        looked = 1;
+        if (m) fn = (int (__stdcall *)(LPCSTR, int, int, int, int, UINT, COLORREF, int, int))GetProcAddress(m, "RR_HudText");
+    }
+    return fn ? fn(s, r->left + ORGX, r->top + ORGY, r->right + ORGX, r->bottom + ORGY, fmt, col, s_hudTag, g_hiResRace != 0) : 0;
+}
+
 static void hud_text(HDC dc, LPCSTR s, LPRECT r, UINT fmt, COLORREF col)
 {
+    if (hud_shim_text(s, r, fmt, col))
+        return;
     OffsetRect(r, ORGX + g_hudShadow, ORGY + g_hudShadow);
     ShadowTextDraw((int)dc, (int)s, (int)r, fmt, col);
     OffsetRect(r, -ORGX, -ORGY);
@@ -322,7 +338,18 @@ unsigned __stdcall rr_HudDraw(void)
         if (g_hudRiderName != 0) {
             /* time gap to the rival; FormatDecimal rewrites the buffer 'num' points to */
             gap = *LR(0x34);
+            {   /* the rider's gang symbol and the player's standing with it, after his name (user, 2026-12-20 note): the name's place in frame pixels to the shim, which draws
+                   them sharp over the dash (gpuscene.inc RR_HudRival; race\rules.c rr_HudRivalGang) */
+                static void (__stdcall *hr)(int, int, int, int, int, int); static int lk;
+                if (!lk) { HMODULE m = GetModuleHandleA("rrddraw.dll"); lk = 1; hr = m ? (void (__stdcall *)(int, int, int, int, int, int))GetProcAddress(m, "RR_HudRival") : 0; }
+                if (hr && g_nearestObj) { int rr_HudRivalGang(int bike, int *rep); int rep, g = rr_HudRivalGang(I32(g_nearestObj, 0x1c4), &rep);
+                    if (g) { RECT nr = *LR(0x20); SIZE sz; UINT f = (UINT)LI(0x1c); int l, len = (int)strlen(&g_hudRiderName);
+                        OffsetRect(&nr, ORGX, ORGY); sz.cx = sz.cy = 0; GetTextExtentPoint32A(dc, &g_hudRiderName, len, &sz);
+                        l = (f & DT_CENTER) ? (nr.left + nr.right - sz.cx) / 2 : (f & DT_RIGHT) ? nr.right - sz.cx : nr.left;
+                        hr(l, nr.top, l + sz.cx, nr.top + sz.cy, g, rep); } } }
+            s_hudTag = 1;
             hud_text(dc, &g_hudRiderName, LR(0x20), (UINT)LI(0x1c), 0xffffff);
+            s_hudTag = 0;
             t = to_clock((g_nearestDist < 0 ? -g_nearestDist : g_nearestDist) * 1000);
             FormatDecimal((int)&s_pctdpctcpct03d, t, 1000);
             SelectObject(dc, g_fontSymbols);

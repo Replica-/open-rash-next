@@ -779,7 +779,6 @@ void __fastcall rr_AiAttackResolve(int a)
     char bHit;
     { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(a)) return; }   /* (parried: his blows go nowhere for a moment - arsenal.c) */
     if (!(*(unsigned *)(*(int *)(*(int *)(pa + 0x7c) + 0x10) + 4) & 0x600000) && *(char *)(pbAnim + 0x11) != 2) return;
-    { int rr_GrabResolve(int a); if (a == g_playerRider && rr_GrabResolve(a)) return; }   /* (the backhand held down: grab / clothesline - grab.c) */
     obj = (int *)AiStateSlotAlloc(a);
     b = *(int *)(b + 0x168);
     { static int hl = -1; if (hl < 0) { char e[4]; hl = GetEnvironmentVariableA("RR_HITLOG", e, sizeof e) > 0; }   /* (test switch RR_HITLOG=1: every blow resolved - who on whom) */

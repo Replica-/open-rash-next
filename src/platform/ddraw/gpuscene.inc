@@ -279,6 +279,123 @@ static void GpuCarLearn(int v, const char *nm8)
         strcpy(have[v], m);
         if ((f = fopen(fn, "w")) != NULL) { for (i = 0; i < 32; i++) if (have[i][0]) fprintf(f, "%d %s\n", i, have[i]); fclose(f); }
         LOG("vehicles: track %d variant %d is %s (%s)", t, v, m, fn); } }
+/* (2026-12-21, "keep the Steam Deck at 60 fps, see what's causing the dips": the dips were frames in which the game thread built a new sprite's texture - the 4x picture loaded, scaled to
+   the palette, its mip chain halved and uploaded, ~5 ms there - on top of the 60 Hz tick's work.  With RR_TEXBUDGET=<ms> (off by default: the user, 2026-12-21, wants these preloaded during the loading screen instead) a frame that has spent that long on new
+   textures leaves the next new WORLD OBJECT's to the next frame - it shows a frame or two late, the same each time; never the player's rider, the HUD or the first 5 seconds of a race) */
+static int g_w3texGen;   /* (world3d.inc) */
+static LONGLONG g_gtBudSpent; static unsigned g_gtBudFrame, g_gtF0; static int g_gtGen = -1;
+static LONGLONG GpuQpc(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
+static int GpuTexDefer(const RrGpuQuad *q)
+{   static int on = -1; static LONGLONG budT;
+    if (on < 0) { const char *e = getenv("RR_TEXBUDGET"); double ms = e && *e ? atof(e) : 0; LARGE_INTEGER f; QueryPerformanceFrequency(&f); budT = (LONGLONG)(ms * (double)f.QuadPart / 1000.0); on = ms > 0; }
+    if (!on || q->objDepth < 0 || q->objKind == RRO_PLAYER) return 0;
+    if (g_gtGen != g_w3texGen) { g_gtGen = g_w3texGen; g_gtF0 = (unsigned)g_gpuFrame; }   /* (a new race) */
+    if ((unsigned)g_gpuFrame - g_gtF0 < 300) return 0;
+    if (g_gtBudFrame != (unsigned)g_gpuFrame) { g_gtBudFrame = (unsigned)g_gpuFrame; g_gtBudSpent = 0; }
+    return g_gtBudSpent >= budT; }
+
+/* ---- the course's sprite list (2026-12-21, user: "the course should be aware of the sprites being used. the editor could write or maintain that list. lets start preloading mip chains").
+   mods\courses\t<track>.sprites, beside the course: every texture GpuTexFor made on that track - the original's 8-bit pixels, the variant it was drawn as (car model / paint,
+   pedestrian's outfit), its name and the palette it was made under (with how many scenes each palette was on screen, so a fade's passing palettes can be told from a race's own).
+     written:  at the race end when the game runs with RR_SPRITELIST=1 (the Course Editor's game viewer always does; RR_SPRITELIST=<dir> writes there instead), new entries merged in
+     used:     at the race load on a Steam Deck (or RR_PREWARM=1): every listed texture of a palette shown >= 300 scenes is made then, mip chain and all (SlBuild); the first time the
+               race draws that texture (same pixels, variant, palette) GpuTexFor takes it ready-made (SlAdopt) instead of making it in the middle of the race (~5 ms on the Deck).
+   A made-at-the-load texture is the same texture GpuTexFor would make (GpuTexBuild); the new pedestrians (pictures loaded later) and the player's own colours / weapon are not listed.
+   File: "RRSPRL1" + NUL, int npal, int nent; npal x { DWORD sum; int scenes; PALETTEENTRY e[256] }; nent x { DWORD hs, pal; int w, h, key, rspr, cv, cc, pv, cop, snap; char name[12]; w*h bytes } */
+typedef struct GpuTexSrc { const BYTE *bits; int w, h, pitch, key, rspr, cv, cc, pv, pn, wpn, cop, snap; DWORD hs; char name[9]; } GpuTexSrc;
+static int GpuTexBuild(GpuTex *e, const GpuTexSrc *s, Pal *pal, const RrGpuQuad *q);
+typedef struct SlPal { DWORD sum; int scenes; PALETTEENTRY e[256]; } SlPal;
+typedef struct SlEnt { DWORD hs, pal; int w, h, key, rspr, cv, cc, pv, cop, snap; char name[12]; BYTE *px; } SlEnt;
+#define SL_MAXPAL 64
+#define SL_IDX 16384
+static SlPal g_slPal[SL_MAXPAL]; static int g_slNPal; static SlEnt *g_slEnt; static int g_slN, g_slCap, g_slTrack, g_slNew, g_slIdx[SL_IDX];
+static GpuTex *g_slPre; static int g_slPreN;   /* made at the load, entry for entry (bits NULL: not made / already taken) */
+static DWORD g_texBuiltHash, *g_slPreHash;   /* (test switch RR_SLVERIFY=1: each taken texture made again the usual way, its picture compared with the one made at the load) */
+static int SlRecOn(void) { static int on = -1; if (on < 0) { const char *e = getenv("RR_SPRITELIST"); on = e && *e && strcmp(e, "0") != 0; } return on; }
+static unsigned SlSlot(DWORD hs, int w, int h, DWORD pal) { return (hs * 2654435761u ^ (unsigned)(w * 7 + h * 13) ^ pal * 40503u) % SL_IDX; }
+static int SlFind(DWORD hs, int w, int h, int key, int rspr, DWORD pal)
+{   unsigned k = SlSlot(hs, w, h, pal), i;
+    for (i = 0; i < SL_IDX; i++) { int j = g_slIdx[(k + i) % SL_IDX] - 1; const SlEnt *t; if (j < 0) return -1;
+        t = &g_slEnt[j]; if (t->hs == hs && t->w == w && t->h == h && t->key == key && t->rspr == rspr && t->pal == pal) return j; }
+    return -1; }
+static void SlIndex(int j) { const SlEnt *t = &g_slEnt[j]; unsigned k = SlSlot(t->hs, t->w, t->h, t->pal), i; for (i = 0; i < SL_IDX; i++) { int *p = &g_slIdx[(k + i) % SL_IDX]; if (!*p) { *p = j + 1; return; } } }
+static int SlPalOf(const PALETTEENTRY *e, DWORD sum)   /* the palette's index in the list (added if new), -1 = table full */
+{   int i; for (i = 0; i < g_slNPal; i++) if (g_slPal[i].sum == sum) return i;
+    if (g_slNPal >= SL_MAXPAL) return -1;
+    g_slPal[g_slNPal].sum = sum; g_slPal[g_slNPal].scenes = 0; memcpy(g_slPal[g_slNPal].e, e, sizeof g_slPal[0].e); return g_slNPal++; }
+static void SlFree(void)
+{   int i; for (i = 0; i < g_slPreN; i++) if (g_slPre[i].bits) GpuTexFree(&g_slPre[i]);
+    free(g_slPre); g_slPre = NULL; g_slPreN = 0;
+    for (i = 0; i < g_slN; i++) free(g_slEnt[i].px);
+    free(g_slEnt); g_slEnt = NULL; g_slN = g_slCap = 0; g_slNPal = 0; g_slNew = 0; memset(g_slIdx, 0, sizeof g_slIdx); }
+static SlEnt *SlAdd(void)
+{   if (g_slN >= SL_IDX / 2) return NULL;
+    if (g_slN >= g_slCap) { SlEnt *q; int c = g_slCap ? g_slCap * 2 : 512; if (!(q = (SlEnt *)realloc(g_slEnt, sizeof(SlEnt) * (size_t)c))) return NULL; g_slEnt = q; g_slCap = c; }
+    memset(&g_slEnt[g_slN], 0, sizeof g_slEnt[0]); return &g_slEnt[g_slN++]; }
+static void SlPath(char *p, int track)
+{   const char *e = getenv("RR_SPRITELIST");
+    if (e && *e && strcmp(e, "0") && strcmp(e, "1")) _snprintf(p, MAX_PATH - 1, "%s\\t%d.sprites", e, track); else _snprintf(p, MAX_PATH - 1, "mods\\courses\\t%d.sprites", track);
+    p[MAX_PATH - 1] = 0; }
+static void SlRead(int track)
+{   char p[MAX_PATH], mg[8]; FILE *f; int np = 0, ne = 0, i;
+    SlPath(p, track); if ((f = fopen(p, "rb")) == NULL) return;
+    if (fread(mg, 1, 8, f) == 8 && !memcmp(mg, "RRSPRL1", 8) && fread(&np, 4, 1, f) == 1 && fread(&ne, 4, 1, f) == 1 && np >= 0 && np <= SL_MAXPAL && ne >= 0 && ne <= SL_IDX / 2) {
+        for (i = 0; i < np; i++) { SlPal *pp = &g_slPal[g_slNPal]; if (fread(&pp->sum, 4, 1, f) != 1 || fread(&pp->scenes, 4, 1, f) != 1 || fread(pp->e, sizeof pp->e, 1, f) != 1) break; g_slNPal++; }
+        for (i = 0; i < ne; i++) { SlEnt t, *d; memset(&t, 0, sizeof t);
+            if (fread(&t.hs, 4, 1, f) != 1 || fread(&t.pal, 4, 1, f) != 1 || fread(&t.w, 4, 9, f) != 9 || fread(t.name, 1, 12, f) != 12) break;
+            if (t.w <= 0 || t.h <= 0 || t.w > 1024 || t.h > 1024 || !(t.px = (BYTE *)malloc((size_t)t.w * t.h))) break;
+            if (fread(t.px, 1, (size_t)t.w * t.h, f) != (size_t)t.w * t.h || !(d = SlAdd())) { free(t.px); break; }
+            t.name[11] = 0; *d = t; SlIndex(g_slN - 1); } }
+    fclose(f); }
+static void SlWrite(void)
+{   char p[MAX_PATH], tmp[MAX_PATH + 8]; FILE *f; int i;
+    if (!g_slTrack || !g_slN) return;
+    SlPath(p, g_slTrack); _snprintf(tmp, sizeof tmp - 1, "%s.tmp", p); tmp[sizeof tmp - 1] = 0;
+    if ((f = fopen(tmp, "wb")) == NULL) { LOG("sprite list: cannot write %s", tmp); return; }
+    fwrite("RRSPRL1", 1, 8, f); fwrite(&g_slNPal, 4, 1, f); fwrite(&g_slN, 4, 1, f);
+    for (i = 0; i < g_slNPal; i++) { fwrite(&g_slPal[i].sum, 4, 1, f); fwrite(&g_slPal[i].scenes, 4, 1, f); fwrite(g_slPal[i].e, sizeof g_slPal[i].e, 1, f); }
+    for (i = 0; i < g_slN; i++) { const SlEnt *t = &g_slEnt[i]; fwrite(&t->hs, 4, 1, f); fwrite(&t->pal, 4, 1, f); fwrite(&t->w, 4, 9, f); fwrite(t->name, 1, 12, f); fwrite(t->px, 1, (size_t)t->w * t->h, f); }
+    if (fclose(f) == 0 && (MoveFileExA(tmp, p, MOVEFILE_REPLACE_EXISTING) || (CopyFileA(tmp, p, FALSE) && DeleteFileA(tmp) | 1))) LOG("sprite list: %s - %d textures (%d new this race), %d palettes", p, g_slN, g_slNew, g_slNPal);
+    else LOG("sprite list: cannot write %s (error %lu)", p, (unsigned long)GetLastError()); }
+/* the race load (world3d.inc, the track known): the list read; on a Deck / RR_PREWARM its textures made */
+static void SlLoad(int track, int build)
+{   int i, made = 0, skip = 0; DWORD t0 = GetTickCount(); static Pal pal;
+    SlFree(); g_slTrack = track; if (!track) return;
+    SlRead(track);
+    if (!build || !g_slN) { if (g_slN) LOG("sprite list: t%d - %d textures listed", track, g_slN); return; }
+    if (!(g_slPre = (GpuTex *)calloc((size_t)g_slN, sizeof(GpuTex)))) return;
+    g_slPreN = g_slN; free(g_slPreHash); g_slPreHash = getenv("RR_SLVERIFY") ? (DWORD *)calloc((size_t)g_slN, sizeof(DWORD)) : NULL;
+    for (i = 0; i < g_slN; i++) { const SlEnt *t = &g_slEnt[i]; GpuTexSrc s; int pi;
+        for (pi = 0; pi < g_slNPal && g_slPal[pi].sum != t->pal; pi++) {}
+        if (pi == g_slNPal || g_slPal[pi].scenes < 300) { skip++; continue; }   /* (a fade's passing palette) */
+        memset(&s, 0, sizeof s); s.bits = t->px; s.w = t->w; s.h = t->h; s.pitch = t->w; s.key = t->key; s.hs = t->hs; s.rspr = t->rspr; s.cv = t->cv; s.cc = t->cc; s.pv = t->pv;
+        s.cop = t->cop; s.snap = t->snap; memcpy(s.name, t->name, 8); s.name[8] = 0;
+        memcpy(pal.e, g_slPal[pi].e, sizeof pal.e);
+        if (GpuTexBuild(&g_slPre[i], &s, &pal, NULL)) { made++; if (g_slPreHash) g_slPreHash[i] = g_texBuiltHash; } else memset(&g_slPre[i], 0, sizeof g_slPre[i]); }
+    LOG("sprite list: t%d - %d of %d listed textures made at the load in %lu ms (%d of passing palettes skipped)", track, made, g_slN, (unsigned long)(GetTickCount() - t0), skip); }
+static int SlAdopt(GpuTex *e, const GpuTexSrc *s, Pal *pal)   /* made at the load: taken (1) */
+{   int j; if (!g_slPreN || s->pn || s->wpn || (s->key & 2)) return 0;
+    j = SlFind(s->hs, s->w, s->h, s->key, s->rspr, GpuPalSum(pal));
+    if (j < 0 || j >= g_slPreN || !g_slPre[j].bits || g_slPre[j].hdg != g_hdGen) return 0;
+    if (g_slPreHash) { static int ok, bad; GpuTex t; memset(&t, 0, sizeof t);   /* (RR_SLVERIFY) */
+        if (GpuTexBuild(&t, s, pal, NULL)) { if (g_texBuiltHash == g_slPreHash[j]) ok++; else { bad++; LOG("sprite list VERIFY: '%s' %dx%d hash %08lx differs from the one made at the load", s->name, s->w, s->h, (unsigned long)s->hs); } GpuTexFree(&t); }
+        if ((ok + bad) % 100 == 0) LOG("sprite list VERIFY: %d same, %d different", ok, bad); }
+    *e = g_slPre[j]; memset(&g_slPre[j], 0, sizeof g_slPre[j]);
+    { static int taken; if (++taken % 100 == 0) LOG("sprite list: %d textures made at the load taken by the race so far", taken); }
+    return 1; }
+static void SlRecord(const GpuTexSrc *s, Pal *pal)   /* a texture made in the race: listed (RR_SPRITELIST) */
+{   DWORD ps; SlEnt *t; int y;
+    if (!SlRecOn() || !g_slTrack || !pal || s->pn || s->wpn || (s->key & 2) || s->w <= 0 || s->h <= 0 || s->w > 1024 || s->h > 1024) return;
+    ps = GpuPalSum(pal); if (SlPalOf(pal->e, ps) < 0 || SlFind(s->hs, s->w, s->h, s->key, s->rspr, ps) >= 0) return;
+    if (!(t = SlAdd())) return;
+    if (!(t->px = (BYTE *)malloc((size_t)s->w * s->h))) { g_slN--; return; }
+    for (y = 0; y < s->h; y++) memcpy(t->px + (size_t)y * s->w, s->bits + (size_t)y * s->pitch, (size_t)s->w);
+    t->hs = s->hs; t->pal = ps; t->w = s->w; t->h = s->h; t->key = s->key; t->rspr = s->rspr; t->cv = s->cv; t->cc = s->cc; t->pv = s->pv; t->cop = s->cop; t->snap = s->snap; memcpy(t->name, s->name, 8);
+    SlIndex(g_slN - 1); g_slNew++; }
+static void SlScene(void)   /* a race scene: the palette on screen counted */
+{   Pal *p; int i; static unsigned n; static int saved = -1; if (!SlRecOn() || !g_slTrack || !(p = GpuCdPal())) return;
+    i = SlPalOf(p->e, GpuPalSum(p)); if (i >= 0) g_slPal[i].scenes++;
+    if (++n % 1800 == 0 && g_slNew != saved) { saved = g_slNew; SlWrite(); } }   /* (every 30 s of racing with new ones: kept even when the race never ends - the editor's viewer closed, a test stopped) */
 static GpuTex *GpuTexFor(const RrGpuQuad *q)
 {   if (q->objKind == RRO_CAR && q->objId && q->name[0]) GpuCarLearn(*(const signed char *)((const char *)(size_t)q->objId + 0x1fc), q->name);   /* (which vehicle each traffic variant is: the Course Editor's Map settings) */   int pitch=q->pitch?q->pitch:q->w, key=((q->flags&RRG_KEY)!=0)|((q->flags&RRG_TRUECOL)?2:0), w=q->w, h=q->h, l;   /* (key bit 2: true-colour rider tile, a texture of its own) */ DWORD hs=GpuHashMemo(q->bits[0],w,h,pitch,(q->flags&RRG_SNAP)!=0);
     int wpn=(q->objKind==RRO_PLAYER && WpClubSprite(q->riderSprite))?WpPlayerPic(q->riderSprite):0; if(wpn>0) hs^=0x9e3779b9u*(unsigned)wpn;   /* the player swinging the club: drawn as the chosen weapon (weapons.inc) - a texture of its own per choice */
@@ -291,22 +408,35 @@ static GpuTex *GpuTexFor(const RrGpuQuad *q)
         if(e->bits==q->bits[0] && e->w==w && e->h==h && e->pitch==pitch && e->key==key && e->hash==hs && e->hdg==g_hdGen){ e->used=g_gpuFrame; return e; }
         if(!freeSlot && g_gpuFrame-e->used>600) freeSlot=e; }   /* not used for 600 scenes: reuse the slot */
     if(!freeSlot) return NULL;
+    if(GpuTexDefer(q)) return NULL;   /* (this frame's texture time is spent: next frame) */
+    LONGLONG tcStart=GpuQpc();
     if(freeSlot->bits) GpuTexFree(freeSlot); else g_gtN++;
-    e=freeSlot; px=GpuExpand(q->bits[0],w,h,pitch,key&1,GpuCdPal()); if(!px) return NULL;
+    e=freeSlot;
+    {   GpuTexSrc s; Pal *pal=GpuCdPal(); memset(&s,0,sizeof s); s.bits=q->bits[0]; s.w=w; s.h=h; s.pitch=pitch; s.key=key; s.hs=hs; s.rspr=q->riderSprite; s.cv=cv; s.cc=cc; s.pv=pv; s.pn=pn; s.wpn=wpn;
+        s.snap=(q->flags&RRG_SNAP)!=0; s.cop=q->objKind==RRO_COP && q->riderSprite<0 && s.snap;   /* the police rider: raw tiles (not HiBob sprites, so not HD Rider's) - their 4x pictures from hd\police (hdtex.inc; user, 2026-11-24 "upscale the police sprites") */
+        memcpy(s.name,q->name,8); s.name[8]=0;
+        if(!SlAdopt(e,&s,pal)){ if(!GpuTexBuild(e,&s,pal,q)) return NULL; SlRecord(&s,pal); }   /* (made at the load from the course's sprite list, else now - and listed) */
+        e->bits=q->bits[0]; e->pitch=pitch; e->used=g_gpuFrame; }
+    g_gtBudSpent += GpuQpc() - tcStart; return e; }
+
+/* a texture made from its source: the bitmap through the palette, the player's colours / weapon, its 4x picture (scaled to the palette's colours), a car's other paint, a pedestrian's
+   outfit, then its mip chain uploaded.  q = the quad that asked for it (its test dumps), NULL when made at the load from the course's sprite list */
+static int GpuTexBuild(GpuTex *e, const GpuTexSrc *s, Pal *pal, const RrGpuQuad *q)
+{   int w=s->w, h=s->h, pitch=s->pitch, key=s->key, cv=s->cv, cc=s->cc, pv=s->pv, pn=s->pn, wpn=s->wpn, cop=s->cop, l; DWORD hs=s->hs, *px; const BYTE *bits=s->bits; const char *nm=s->name;
+    px=GpuExpand(bits,w,h,pitch,key&1,pal); if(!px) return 0;
     if(key&2){ const DWORD *lut=RcTrueLut(); int x, y;   /* the player's tile in true-colour mode (ridercol.inc): template index -> the player's own colours */
-        if(lut) for(y=0;y<h;y++){ const BYTE *r=q->bits[0]+(size_t)y*pitch; for(x=0;x<w;x++) if(px[y*w+x]&0xFF000000u) px[y*w+x]=lut[r[x]]; } }
-    if(wpn>0) WpClubSwap(px,w,h,q->riderSprite,wpn);
-    { static int dt=-1; static char dd[MAX_PATH]; if(dt<0){ char *s=getenv("RR_DUMP_TEX"); dt=(s && *s); if(dt){ strncpy(dd,s,MAX_PATH-1); CreateDirectoryA(dd,NULL); } }   /* RR_DUMP_TEX=<dir>: every new texture as <kind>_<w>x<h>_<hash>.raw (int w, int h, w*h ARGB) */
+        if(lut) for(y=0;y<h;y++){ const BYTE *r=bits+(size_t)y*pitch; for(x=0;x<w;x++) if(px[y*w+x]&0xFF000000u) px[y*w+x]=lut[r[x]]; } }
+    if(wpn>0) WpClubSwap(px,w,h,s->rspr,wpn);
+    if(q){ static int dt=-1; static char dd[MAX_PATH]; if(dt<0){ char *sv=getenv("RR_DUMP_TEX"); dt=(sv && *sv); if(dt){ strncpy(dd,sv,MAX_PATH-1); CreateDirectoryA(dd,NULL); } }   /* RR_DUMP_TEX=<dir>: every new texture as <kind>_<w>x<h>_<hash>.raw (int w, int h, w*h ARGB) */
       if(dt){ char fn[MAX_PATH+64]; FILE *f; _snprintf(fn,sizeof fn-1,"%s\\%s_%dx%d_%08lx.raw",dd,q->objDepth>=0?"object":(q->world?"world":"other"),w,h,(unsigned long)hs); fn[sizeof fn-1]=0;
           if(GetFileAttributesA(fn)==INVALID_FILE_ATTRIBUTES && (f=fopen(fn,"wb"))!=NULL){ fwrite(&w,4,1,f); fwrite(&h,4,1,f); fwrite(px,4,(size_t)w*h,f); fclose(f); } } }
-    { static int wl=-1; if(wl<0) wl=getenv("RR_WPLOG")!=NULL; if(wl && q->riderSprite>=0) LOG("rider texture: HiBob sprite %d %dx%d key %d", q->riderSprite, w, h, key); }   /* (test switch RR_WPLOG=1, weapons.inc) */
-    e->bits=q->bits[0]; e->rspr=q->riderSprite; e->w=w; e->h=h; e->pitch=pitch; e->key=key; e->hash=hs; e->used=g_gpuFrame; e->nl=0; e->hd=0; e->hdg=g_hdGen; e->lox=e->loy=0;
-    int cop=q->objKind==RRO_COP && q->riderSprite<0 && (q->flags&RRG_SNAP)!=0;   /* the police rider: raw tiles (not HiBob sprites, so not HD Rider's) - their 4x pictures from hd\police (hdtex.inc; user, 2026-11-24 "upscale the police sprites") */
-    if(HdTexOn() && (!(q->flags&RRG_SNAP) || cop)){ const DWORD *hp=(g_hdPolice=cop, HdTexFind(cop && !q->name[0] ? "POLICE" : q->name,w,h,q->bits[0],pitch)), *hv=(g_hdPolice=0, (hp && cv)?HdCarVariantPx(q->name,w,h,cv):NULL); DWORD *hx;   /* (hv: the variant's picture, coloured by the original picture's scale below) */   /* "slightly upscaled": the 4x picture (never the rider tiles) */
-        if(getenv("RR_HDLOG")) LOG("hdtex scene %u: new '%.8s' %dx%d hash %08lx bits %p world %d -> %s", g_gpuFrame, q->name, w, h, (unsigned long)hs, q->bits[0], q->world, hp?"4x":"original");   /* test switch RR_HDLOG=1 */
-        if(cop && !hp){ static int pd=-1; static char pdd[MAX_PATH]; if(pd<0){ const char *s=getenv("RR_POLICEDUMP"); pd=s && *s; if(pd){ strncpy(pdd,s,MAX_PATH-1); CreateDirectoryA(pdd,NULL); } }   /* test switch RR_POLICEDUMP=<dir>:
+    if(q){ static int wl=-1; if(wl<0) wl=getenv("RR_WPLOG")!=NULL; if(wl && s->rspr>=0) LOG("rider texture: HiBob sprite %d %dx%d key %d", s->rspr, w, h, key); }   /* (test switch RR_WPLOG=1, weapons.inc) */
+    e->bits=bits; e->rspr=s->rspr; e->w=w; e->h=h; e->pitch=pitch; e->key=key; e->hash=hs; e->used=g_gpuFrame; e->nl=0; e->hd=0; e->hdg=g_hdGen; e->lox=e->loy=0;
+    if(HdTexOn() && (!s->snap || cop)){ const DWORD *hp=(g_hdPolice=cop, HdTexFind(cop && !nm[0] ? "POLICE" : nm,w,h,bits,pitch)), *hv=(g_hdPolice=0, (hp && cv)?HdCarVariantPx(nm,w,h,cv):NULL); DWORD *hx;   /* (hv: the variant's picture, coloured by the original picture's scale below) */   /* "slightly upscaled": the 4x picture (never the rider tiles) */
+        if(q && getenv("RR_HDLOG")) LOG("hdtex scene %u: new '%.8s' %dx%d hash %08lx bits %p world %d -> %s", g_gpuFrame, nm, w, h, (unsigned long)hs, bits, q->world, hp?"4x":"original");   /* test switch RR_HDLOG=1 */
+        if(q && cop && !hp){ static int pd=-1; static char pdd[MAX_PATH]; if(pd<0){ const char *sv=getenv("RR_POLICEDUMP"); pd=sv && *sv; if(pd){ strncpy(pdd,sv,MAX_PATH-1); CreateDirectoryA(pdd,NULL); } }   /* test switch RR_POLICEDUMP=<dir>:
                                                                     each police tile without a picture as POLICE_<w>x<h>_<hash>.raw (int w, int h, ARGB) - the hash HdTexFind looks up (analysis\police_hd) */
-            if(pd){ DWORD fh=2166136261u; int x,y; char fn[MAX_PATH+64]; FILE *f; for(y=0;y<h;y++) for(x=0;x<w;x++) fh=(fh^q->bits[0][(size_t)y*pitch+x])*16777619u;
+            if(pd){ DWORD fh=2166136261u; int x,y; char fn[MAX_PATH+64]; FILE *f; for(y=0;y<h;y++) for(x=0;x<w;x++) fh=(fh^bits[(size_t)y*pitch+x])*16777619u;
                 _snprintf(fn,sizeof fn-1,"%s\\POLICE_%dx%d_%08lx.raw",pdd,w,h,(unsigned long)fh); fn[sizeof fn-1]=0;
                 if(GetFileAttributesA(fn)==INVALID_FILE_ATTRIBUTES && (f=fopen(fn,"wb"))!=NULL){ fwrite(&w,4,1,f); fwrite(&h,4,1,f); fwrite(px,4,(size_t)w*h,f); fclose(f); } } }
         DWORD *rp=NULL;
@@ -326,8 +456,9 @@ static GpuTex *GpuTexFor(const RrGpuQuad *q)
     if(pv) GpuPedTint(px,w,h,pv);   /* (a pedestrian's outfit) */
     if(pn && HdTexOn() && !e->hd && g_gpNewHd[pn]){ DWORD *nx=(DWORD*)malloc((size_t)16*w*h*4); if(nx){ free(px); px=nx; w*=4; h*=4; e->hd=2; } }   /* (the original had no 4x picture: the texture made 4x for the new one) */
     if(pn) GpuNewPedFit(px,w,h,pn,e->hd);   /* (one of the new pedestrians instead) */
+    { DWORD hh=2166136261u; int i; for(i=0;i<w*h;i++) hh=(hh^px[i])*16777619u; g_texBuiltHash=hh^(DWORD)(w*131+h); }   /* (RR_SLVERIFY: the picture made, to compare) */
     for(l=0;l<RRG_MAXMIP+4;l++){ DWORD *nx; int nw, nh; e->lv[l]=GpuUpload(px,w,h); e->nl=l+1; if(!e->lv[l] || (w==1 && h==1)) break; nx=GpuHalve(px,w,h,&nw,&nh); free(px); px=nx; w=nw; h=nh; if(!px) break; }
-    free(px); return e; }
+    free(px); return 1; }
 
 /* ---------------------------------------------------------------- polygons -> triangles */
 /* projective map of the unit square (0,0) (1,0) (1,1) (0,1) onto the 4 points: (x, y, w) = m * (s, t, 1); 0 = degenerate */
@@ -414,9 +545,11 @@ __declspec(dllexport) void __stdcall RR_GpuSceneBegin(unsigned char *frame, int 
     g_gpuMarkPrev=g_gpuMark; g_gpuFrame++; GpuListReset(); W3SceneBegin(); HhSceneBegin(); g_gpuScene=1; if(g_gpuRiderQ) g_gpuRiderFrames++; g_gpuRiderQ=0; g_gpuFrames++;
     W3StartPal(g_primary?g_primary->pal:NULL);   /* (a race fading in: its full palette at once - world3d.inc) */
     ps=GpuPalSum(g_primary?g_primary->pal:NULL); if(ps!=g_gpuPal){ GpuTexDropAll(); g_gpuPal=ps; }   /* palette fades: the textures are rebuilt */
+    SlScene();   /* (the course's sprite list: this palette's scenes) */
     { float sx=g_wsSx, sy=g_wsSy; g_gpuOutScale=(float)sqrt(sx*sy); if(g_gpuOutScale<0.25f) g_gpuOutScale=0.25f; } }
 static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx);   /* world3d.inc: into the 3D pass (with depth) */
 static int HrQuad(const RrGpuQuad *q);   /* hdrider.inc: an HD Rider tile */
+static float g_hrXDrop;   /* screen pixels HrQuad lowered the next quad by on top of the tyre fit (pose 8): W3Sprite keeps it in W3Spr.xdrop - the rider's shadow ignores it (user 2026-12-21: the bike moves, its shadow stays) */
 static void WpNunOverlay(int spr, int w, int h);   /* weapons.inc: the nunchucks over the player's swing */
 __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
 {   GpuTex *tx;
@@ -492,7 +625,7 @@ static SDL_Texture *HudTextTex(const char *str, int px, int font, int *tw, int *
     for (i = 0; i < 96; i++) { if (!g_hudTx[i].t) { k = i; break; } if (g_hudTx[i].used < oldest) { oldest = g_hudTx[i].used; k = i; } }
     if (g_hudTx[k].t) { SDL_DestroyTexture(g_hudTx[k].t); g_hudTx[k].t = NULL; }
     dc = CreateCompatibleDC(NULL); if (!dc) return NULL;
-    f = CreateFontA(-px, 0, 0, 0, font == RR_FONT_IMPACT ? FW_NORMAL : FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, RrFont(font)); of = (HFONT)SelectObject(dc, f);
+    f = CreateFontA(-px, 0, 0, 0, font == RR_FONT_ARIAL ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, RrFont(font)); of = (HFONT)SelectObject(dc, f);
     GetTextExtentPoint32A(dc, str, (int)strlen(str), &sz); W = sz.cx + 4; H = sz.cy + 2; if (W < 1) W = 1; if (H < 1) H = 1;
     memset(&bi, 0, sizeof bi); bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
@@ -563,7 +696,7 @@ static void GpuItemHud(int w, int h)
     if (big) {
         float x0 = x;
         {   /* the weapon: its picture, the condition under it; bare knuckles: the fist */
-            static const char *const key[RRA_N] = { "bare_knuckles", "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield", "wrench" };
+            static const char *const key[RRA_N] = { "bare_knuckles", "metal_bat", "claw_hammer", "tire_iron", "bike_chain", "taser", "metal_bat", "nunchucks", "sledgehammer", "shield", "wrench" };
             int wi = p->wpnIdx >= 0 && p->wpnIdx < RRA_N ? p->wpnIdx : 0, broken = p->wpnCond == 0;
             HudTile(x, y, T, wi == 0 && p->brass ? "brass_knuckles" : key[wi], -1, 0, -1, 0, broken);
             if (p->wpnCond > 0) { SDL_FColor c = p->wpnCond > 50 ? (SDL_FColor){ 0.35f, 0.9f, 0.4f, 1 } : p->wpnCond > 20 ? (SDL_FColor){ 1, 0.8f, 0.2f, 1 } : (SDL_FColor){ 1, 0.25f, 0.2f, (now / 250) & 1 ? 1.0f : 0.5f };
@@ -588,6 +721,7 @@ static void GpuItemHud(int w, int h)
         if (p->nitro >= 0) { HudTile(x, y, T, "nitro_pack", p->nitro, 0, -1, 0, p->nitro <= 0); x += T + gap; }
         if (p->jailCards > 0) { HudTile(x, y, T, "jail_card", p->jailCards, 0, -1, 0, 0); x += T + gap; }
         if (p->scanner) { HudTile(x, y, T, "police_scanner", -1, 0, -1, 0, 0); x += T + gap; }
+        if (p->ascanner) { HudTile(x, y, T, "assassin_scanner", -1, 0, -1, 0, 0); x += T + gap; }
         (void)x0;
         ty = y + T + 16 * s; }
     else ty = y;
@@ -614,7 +748,12 @@ static void GpuItemHud(int w, int h)
                 static const char *const ev[5] = { "", "%s BROKE!", "STOLE %s", "ALREADY GOT %s", "HANDS FULL" };
                 _snprintf(b, sizeof b, ev[p->wpnEvent], p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); LINE(b, p->wpnEvent == 1 ? ((p->wpnAge / 4) & 1 ? red : wht) : p->wpnEvent == 2 ? yel : wht); }
             else if (p->wpnCond == 0) { _snprintf(b, sizeof b, "%s BROKEN", p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); { SDL_Color dr = { 200, 100, 90, 255 }; LINE(b, dr); } }
-            if (p->scanner) { if (p->cop >= 0 && p->cop < p->nRivals) { float d = (p->rival[p->cop] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "COP %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); } else strcpy(b, "SCANNER: NO COPS"); b[sizeof b - 1] = 0; LINE(b, blu); } }
+            if (p->taser >= 0) { _snprintf(b, sizeof b, p->taser > 0 ? "TASER  %d/%d" : "TASER EMPTY", p->taser, p->taserMax); b[sizeof b - 1] = 0; LINE(b, p->taser > 0 ? blu : red); }
+            if (p->scanner) { if (p->cop >= 0 && p->cop < p->nRivals) { float d = (p->rival[p->cop] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "COP %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); } else strcpy(b, "SCANNER: NO COPS"); b[sizeof b - 1] = 0; LINE(b, blu); }
+            if (p->ascanner) {   /* the assassin scanner: the nearer assassin's distance */
+                int q, best = -1; float bd = 0; for (q = 0; q < 2; q++) { int ai = p->ass[q]; if (ai >= 0 && ai < p->nRivals) { float d = (p->rival[ai] - p->player) * 256.0f / 85600.0f, ad = d < 0 ? -d : d; if (best < 0 || ad < bd) { best = ai; bd = ad; } } }
+                if (best >= 0) { float d = (p->rival[best] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "ASSASSIN %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); } else strcpy(b, "ASSASSIN SCANNER: CLEAR");
+                b[sizeof b - 1] = 0; LINE(b, red); } }
 #undef LINE
     }
     SDL_SetRenderDrawColor(g_ren, 255, 255, 255, 255); }
@@ -622,7 +761,9 @@ static void W3GrPanel(int w, int h);   /* (world3d.inc: the F10 grass panel) */
 static void GpuDrawExtras(int w,int h)
 {   SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_BLEND);
     GpuItemHud(w,h);
-    if(g_cmHaveProg && (g_cmProg.wingHp[0]>=0 || g_cmProg.wingHp[1]>=0 || g_cmProg.wingHp[2]>=0)){   /* the wingmen (user 2026-12-20): distance from you and health, under the course map */
+    HhTextDraw();    /* the HUD's lettering (hdhud.inc) */
+    HhRivalDraw();   /* the gang symbol and standing after the rider's name on the dash (hdhud.inc) */
+    if(g_cmHaveProg &&(g_cmProg.wingHp[0]>=0 || g_cmProg.wingHp[1]>=0 || g_cmProg.wingHp[2]>=0)){   /* the wingmen (user 2026-12-20): distance from you and health, under the course map */
         float s=h/480.0f, lh, x0, y0; int k, px; char t[48]; SDL_Color grn={120,235,110,255}, yel={240,210,80,255}, red={255,90,70,255}, wht={240,240,245,255};
         if(s<0.75f) s=0.75f; px=(int)(15*s); lh=px*1.15f; x0=w-132*s; y0=(CourseMapWanted() && g_cmN>1 ? 30*s+221*s+8*s : 30*s);
         HudText(x0,y0,"WINGMEN",px,RR_FONT_IMPACT,wht,0);
@@ -672,6 +813,10 @@ static void GpuDrawExtras(int w,int h)
                     ExDot(x,y,4.5f*s,ring); ExDot(x,y,2.3f*s,core); ExDot(x,y,1.3f*s,ring); } }
             if(g_cmProg.scanner && g_cmProg.cop>=0 && g_cmProg.cop<g_cmProg.nRivals){   /* a police scanner: the police flashing blue / red */
                 float r=g_cmFinish-g_cmProg.rival[g_cmProg.cop]; if(r>=0 && r<=last){ int k=(int)r; SDL_FColor c=(GetTickCount()/250)&1?(SDL_FColor){0.2f,0.4f,1,1}:(SDL_FColor){1,0.15f,0.15f,1}; ExDot(MX(g_cmX[k]),MY(g_cmY[k]),3.0f*s,c); } }
+            if(g_cmProg.ascanner){   /* the assassin scanner (user 2026-12-20): the black bikers, a dark dot ringed in red */
+                int q; for(q=0;q<2;q++){ int ai=g_cmProg.ass[q]; if(ai<0||ai>=g_cmProg.nRivals) continue;
+                    { float r=g_cmFinish-g_cmProg.rival[ai]; if(r>=0 && r<=last){ int k=(int)r; SDL_FColor ring=(GetTickCount()/200)&1?(SDL_FColor){1,0.1f,0.1f,1}:(SDL_FColor){0.55f,0.05f,0.05f,1};
+                        ExDot(MX(g_cmX[k]),MY(g_cmY[k]),3.6f*s,ring); ExDot(MX(g_cmX[k]),MY(g_cmY[k]),2.0f*s,(SDL_FColor){0.02f,0.02f,0.03f,1}); } } } }
             { int k=(int)pidx; ExDot(MX(g_cmX[k]),MY(g_cmY[k]),3.6f*s,(SDL_FColor){0,0,0,0.9f}); ExDot(MX(g_cmX[k]),MY(g_cmY[k]),2.6f*s,me); } }
 #undef MX
 #undef MY
@@ -695,7 +840,7 @@ static void GpuDrawExtras(int w,int h)
     SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_NONE); }
 /* the race is over / the frame chain went away */
 
-static void GpuRaceEnd(void){ W3RaceEnd(); if(g_gpuOn) LOG("GPU race end: %lu scenes, riders drawn in %lu",g_gpuFrames,g_gpuRiderFrames); g_gpuOn=0; g_gpuScene=0; g_gpuFrames=g_gpuRiderFrames=0; g_gpuRiderQ=0; GpuListReset(); g_cmN=0; g_cmHaveProg=0; }
+static void GpuRaceEnd(void){ W3RaceEnd(); if(g_gpuOn && SlRecOn()) SlWrite(); if(g_gpuOn) LOG("GPU race end: %lu scenes, riders drawn in %lu",g_gpuFrames,g_gpuRiderFrames); g_gpuOn=0; g_gpuScene=0; g_gpuFrames=g_gpuRiderFrames=0; g_gpuRiderQ=0; GpuListReset(); g_cmN=0; g_cmHaveProg=0; }
 
 /* present of the race frame s: draw the three layers; 0 = not a GPU frame (normal path) */
 static int GpuCompose(Surf *s)

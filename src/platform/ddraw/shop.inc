@@ -13,7 +13,7 @@
  * Same look as the other own screens (Game Options, the message box).  Purchases take the player's cash at once; the game marks the player file as
  * changed.  RR_TEST_SHOP=<tab> + RR_DUMP_DIR: that tab shown, the screen saved as <RR_DUMP_DIR>\shop.bmp and closed.
  */
-enum { G_W0 = 0, G_BOOTS = RRA_N, G_VEST, G_ARMG, G_INS, G_MED, G_ADR, G_SCAN, G_NOS, G_JAIL, G_BRIBE, G_CH0, G_WING = G_CH0 + RRC_N, G_N };
+enum { G_W0 = 0, G_BOOTS = RRA_N, G_VEST, G_ARMG, G_BARM, G_PSCAN, G_ASCAN, G_MED, G_ADR, G_NOS, G_JAIL, G_BRIBE, G_CH0, G_WING = G_CH0 + RRC_N, G_N };
 #define SH_TABS 6
 static const char *const g_shTab[SH_TABS] = { "WEAPONS", "EXOTIC", "GEAR", "SUPPLIES", "CHARMS", "GANG" };
 static const int g_shTabFirst[SH_TABS + 1] = { G_W0, RRA_N1, G_BOOTS, G_MED, G_CH0, G_WING, G_N };
@@ -28,23 +28,41 @@ static int ShWeapon(int g) { return g < RRA_N; }
 static int ShCharm(int g) { return g >= G_CH0 && g < G_WING; }
 static int ShSupply(int g) { return g >= G_MED && g <= G_BRIBE; }
 static int ShTabOf(int g) { int t; for (t = 0; t < SH_TABS - 1 && g >= g_shTabFirst[t + 1]; t++) {} return t; }
-static int ShGoodsN(int tab) { return g_shTabFirst[tab + 1] - g_shTabFirst[tab]; }
+/* the EXOTIC counter skips the retired weapon slot (the wooden bat, arsenal_api.h RRA_RETIRED): tile k of a tab <-> goods number */
+static int ShGoodsN(int tab) { return g_shTabFirst[tab + 1] - g_shTabFirst[tab] - (tab == 1 ? 1 : 0); }
+static int ShAt(int tab, int k) { int g = g_shTabFirst[tab] + k; return tab == 1 && g >= RRA_RETIRED ? g + 1 : g; }
+static int ShIdx(int tab, int g) { return g - g_shTabFirst[tab] - (tab == 1 && g > RRA_RETIRED ? 1 : 0); }
 
 static void ShMoney(char *b, size_t n, int v) { if (v >= 1000) _snprintf(b, n, "$%d,%03d", v / 1000, v % 1000); else _snprintf(b, n, "$%d", v); b[n - 1] = 0; }
 /* the store's discount (user 2026-12-20: random 10-20 %% off after every race, win or loss - arsenal.c RaceEndMain; saved in pad2[0]) */
 static int ShD(int p) { int d = g_ars ? g_ars->s.pad2[0] : 0; return d ? p - p * d / 100 : p; }
 static int ShCash(void) { return g_ars && g_ars->cash ? *g_ars->cash : 0; }
+/* the store releases its stock by level (user 2026-12-20): ShReq = the level (0..4, shown 1..5) a goods is for sale from; a goods already owned never locks */
+static int ShReq(int g)
+{   static const unsigned char c[RRC_N] = { 0, 1, 2, 1, 3 };
+    if (ShWeapon(g)) return RraWeaponReq(g);
+    if (ShCharm(g)) return c[g - G_CH0];
+    switch (g) { case G_ARMG: case G_PSCAN: case G_ADR: case G_JAIL: return 1; case G_BRIBE: return 2; case G_ASCAN: return 3; }
+    return 0; }
+static int ShLocked(int g)
+{   const RrArsenalSave *a = &g_ars->s;
+    if (g_ars->level >= ShReq(g)) return 0;
+    if (ShWeapon(g)) return !(g > 0 && RraOwns(a, g));
+    if (ShCharm(g)) return !(a->charms >> (g - G_CH0) & 1);
+    return g == G_ARMG ? !a->armGuards : g == G_PSCAN ? !a->scanners : g == G_ASCAN ? !RraAScan(a) : 1; }
+static int ShUpLocked(int lv) { return g_ars->level < RraUpgradeReq(lv); }   /* an upgrade of tier lv (0..2) */
 static void ShMsg(ShState *s, const char *t) { strncpy(s->msg, t, sizeof s->msg - 1); s->msg[sizeof s->msg - 1] = 0; s->msgT = GetTickCount(); }
 
 static const char *ShName(int g)
-{   static const char *const n[] = { "Boots", "Armoured Vest", "Arm Guards", "Insurance", "Medikit", "Adrenaline Shot", "Police Scanner", "Nitro Pack", "Jail Free Card", "Police Bribe" };
+{   static const char *const n[] = { "Boots", "Leather Armour", "Arm Guards", "Bike Armour", "Police Scanner", "Assassin Scanner", "Medikit", "Adrenaline Shot", "Nitro Pack", "Jail Free Card", "Police Bribe" };
     if (ShWeapon(g)) return RraName(&g_ars->s, g);
     if (ShCharm(g)) return g_rraCharms[g - G_CH0].name;
     if (g == G_WING) return "Gang Wingmen";
+    if (g == G_VEST) return g_ars->s.vest >= 2 ? "Armoured Vest" : "Leather Armour";
     return n[g - G_BOOTS]; }
-static int ShSupplyPrice(int g) { return g == G_BRIBE ? RRA_BRIBE_PRICE : g == G_MED ? RRA_MEDIKIT_PRICE : g == G_ADR ? RRA_ADREN_PRICE : g == G_SCAN ? RRA_SCAN_PRICE : g == G_JAIL ? RRA_JAIL_PRICE : RRA_NITRO_PRICE; }
-static int ShSupplyMax(int g) { return g == G_BRIBE ? RRA_BRIBE_MAX : g == G_MED ? RRA_MEDIKIT_MAX : g == G_ADR ? RRA_ADREN_MAX : g == G_SCAN ? RRA_SCAN_MAX : g == G_JAIL ? RRA_JAIL_MAX : RRA_NITRO_MAX; }
-static unsigned char *ShSupplyHave(int g) { RrArsenalSave *a = &g_ars->s; return g == G_BRIBE ? &a->bribes : g == G_MED ? &a->medikits : g == G_ADR ? &a->adrenaline : g == G_SCAN ? &a->scanners : g == G_JAIL ? &a->jailCards : &a->nitroPacks; }
+static int ShSupplyPrice(int g) { return g == G_BRIBE ? RRA_BRIBE_PRICE : g == G_MED ? RRA_MEDIKIT_PRICE : g == G_ADR ? RRA_ADREN_PRICE : g == G_JAIL ? RRA_JAIL_PRICE : RRA_NITRO_PRICE; }
+static int ShSupplyMax(int g) { return g == G_BRIBE ? RRA_BRIBE_MAX : g == G_MED ? RRA_MEDIKIT_MAX : g == G_ADR ? RRA_ADREN_MAX : g == G_JAIL ? RRA_JAIL_MAX : RRA_NITRO_MAX; }
+static unsigned char *ShSupplyHave(int g) { RrArsenalSave *a = &g_ars->s; return g == G_BRIBE ? &a->bribes : g == G_MED ? &a->medikits : g == G_ADR ? &a->adrenaline : g == G_JAIL ? &a->jailCards : &a->nitroPacks; }
 static const char *ShBlurb(int g)
 {   static char b[200];
     if (ShWeapon(g)) return g == 0 && g_ars->s.dmgLv[0] ? "Knuckle dusters: punches that land like a hammer.  Nobody can knock them out of your hand." : g_rraWeapons[g].blurb;
@@ -52,18 +70,22 @@ static const char *ShBlurb(int g)
     if (g == G_WING) return "Gang members who ride in your colours: hired once, with you for the whole game.  They never get ahead of you, never turn on you, and step in when someone attacks you.  More as you level up - and they cost.";
     switch (g) {
     case G_BOOTS: return "Your kicks.  Steel toes make them hurt; spring heels shove riders off the road.";
-    case G_VEST: return "Kevlar under the leather: every hit you take does a quarter less.";
+    case G_VEST: return g_ars->s.vest >= 2 ? "Kevlar and steel plates under the leather: hits do 30% less, and a blade or spike is just another hit - an assassin's katana no longer kills."
+                      : g_ars->s.vest == 1 ? "Heavy riding leathers: hits do 15% less.  Upgrade to the armoured vest for 30%, and protection from blades and spikes."
+                      : "Start with leather: hits do 15% less.  Upgrade it later to the armoured vest, which stops blades and spikes too.";
     case G_ARMG: return "Steel-plated forearm guards.  An assassin's katana kills a rider without them in one cut - with them it is just another hit.";
-    case G_INS: return "Get busted or total your bike and the insurance pays the bill - all but the excess.  The premium comes off after every race.";
+    case G_BARM: return "Steel plating bolted to the bike: fork guards, crash bars, a skid plate.  Every level: hits do 8% less to you, and a taser holds you a third shorter.";
+    case G_PSCAN: return "Tuned to the police band, yours for good: the cops on your course map and how far off they are, every race.";
+    case G_ASCAN: return "Picks up the black bikes: any assassin sent after you shows on your course map and on the HUD with how far off he is.  Yours for good.";
     case G_MED: _snprintf(b, sizeof b, "Gauze, tape and something that might be morphine.  Press %c in a race: full health again.", g_ars->medKey ? g_ars->medKey : 'H'); b[sizeof b - 1] = 0; return b;
     case G_ADR: _snprintf(b, sizeof b, "Press %c in a race: ten seconds of hitting half as hard again and feeling half the pain.", g_ars->adrKey ? g_ars->adrKey : 'J'); b[sizeof b - 1] = 0; return b;
-    case G_SCAN: return "Tuned to the police band for one race: the cops on your course map and how far off they are.";
     case G_JAIL: return "Get busted, flash the card, and the cops let you ride off: no fine.  One card a bust.";
     case G_BRIBE: return RuleOn(RULE_BRIBE) ? "A fat envelope for the boys in blue.  Caught off your bike or stopped: they take it, ride off and leave you alone for two minutes." : "Not for sale: Game Options > Police bribes is off.";
     default: return "A bottle of the good stuff: three more nitro shots, used after your bike's own.  No nitro on the bike, no use."; } }
 static int ShBadge(int g, char *b, size_t n, COLORREF *c)   /* the goods row's right column */
 {   const RrArsenalSave *a = &g_ars->s; char m[24];
     *c = RGB(235, 235, 240);
+    if (ShLocked(g)) { _snprintf(b, n, "LEVEL %d", ShReq(g) + 1); *c = RGB(200, 110, 100); b[n - 1] = 0; return 1; }
     if (ShWeapon(g)) {
         if (g && RraOwns(a, g) && RraBroken(a, g)) { _snprintf(b, n, "BROKEN"); *c = RGB(255, 90, 70); }
         else if (a->equipped == g) { if (g && a->wear[g]) _snprintf(b, n, "CARRYING %d%%", RraCondition(a, g)); else _snprintf(b, n, "CARRYING"); *c = RGB(140, 235, 120); }
@@ -73,9 +95,11 @@ static int ShBadge(int g, char *b, size_t n, COLORREF *c)   /* the goods row's r
     else if (ShCharm(g)) { if (a->charms >> (g - G_CH0) & 1) { _snprintf(b, n, "OWNED"); *c = RGB(150, 200, 255); } else ShMoney(b, n, ShD(g_rraCharms[g - G_CH0].price)); }
     else if (ShSupply(g)) { ShMoney(m, sizeof m, ShD(ShSupplyPrice(g))); _snprintf(b, n, "%d/%d   %s", *ShSupplyHave(g), ShSupplyMax(g), m); if (*ShSupplyHave(g)) *c = RGB(150, 200, 255); }
     else if (g == G_BOOTS) _snprintf(b, n, "%d/%d  %d/%d", a->bootDmg, RRA_MAXLV, a->bootPush, RRA_MAXLV);
-    else if (g == G_VEST) { if (a->vest) { _snprintf(b, n, "WEARING"); *c = RGB(140, 235, 120); } else ShMoney(b, n, ShD(RRA_VEST_PRICE)); }
+    else if (g == G_VEST) { if (a->vest >= 2) { _snprintf(b, n, "WEARING"); *c = RGB(140, 235, 120); } else if (a->vest == 1) { _snprintf(b, n, "LEATHER"); *c = RGB(150, 200, 255); } else ShMoney(b, n, ShD(RRA_LEATHER_PRICE)); }
     else if (g == G_ARMG) { if (a->armGuards) { _snprintf(b, n, "WEARING"); *c = RGB(140, 235, 120); } else ShMoney(b, n, ShD(RRA_ARMGUARD_PRICE)); }
-    else { _snprintf(b, n, "%s", g_rraPlans[a->insurance].name); if (a->insurance) *c = RGB(140, 235, 120); }
+    else if (g == G_BARM) { _snprintf(b, n, "%d/%d", RraBikeArm(a), RRA_BARM_MAX); if (RraBikeArm(a)) *c = RGB(150, 200, 255); }
+    else if (g == G_PSCAN) { if (a->scanners) { _snprintf(b, n, "OWNED"); *c = RGB(150, 200, 255); } else ShMoney(b, n, ShD(RRA_SCAN_PRICE)); }
+    else { if (RraAScan(a)) { _snprintf(b, n, "OWNED"); *c = RGB(150, 200, 255); } else ShMoney(b, n, ShD(RRA_ASCAN_PRICE)); }
     b[n - 1] = 0; return 1; }
 
 /* the action buttons of goods g: label, price ("" = none), usable now (1) or not (0); returns how many (SH_NA at most).  A weapon owned (not the
@@ -86,6 +110,7 @@ static int ShWpUp(int g) { return ShWpOwned(g) ? 2 : 1; }
 static int ShActions(int g, char t[SH_NA][48], char pr[SH_NA][16], int en[SH_NA])
 {   const RrArsenalSave *a = &g_ars->s; int n = 0, i;
     for (i = 0; i < SH_NA; i++) t[i][0] = pr[i][0] = 0;
+    if (ShLocked(g)) { _snprintf(t[0], 48, "Unlocks at level %d", ShReq(g) + 1); en[0] = 0; return 1; }
     if (ShWeapon(g)) {
         static const char *const what[3] = { "Damage", "Reach", "Backhand" };
         if (g == 0) { _snprintf(t[n], 48, a->equipped == 0 ? "Carrying" : "Carry fists"); en[n++] = a->equipped != 0; }
@@ -98,27 +123,39 @@ static int ShActions(int g, char t[SH_NA][48], char pr[SH_NA][16], int en[SH_NA]
             else { _snprintf(t[n], 48, "Like new"); en[n++] = 0; } }
         for (i = 0; i < 3; i++) {
             int lv = i == 0 ? a->dmgLv[g] : i == 1 ? a->reachLv[g] : a->backLv[g];
-            _snprintf(t[n], 48, "%s %d/%d", g == 0 && i == 0 ? "Brass" : what[i], lv, RRA_MAXLV);
+            if (g == RRA_TASER && i == 2) _snprintf(t[n], 48, "Charges %d/%d", RRA_TASER_CHARGES(lv), RRA_TASER_CHARGES(RRA_MAXLV));   /* (user 2026-12-21: "at most 5 charges, you can buy more max charges") */
+            else _snprintf(t[n], 48, "%s %d/%d", g == 0 && i == 0 ? "Brass" : what[i], lv, RRA_MAXLV);
             if (lv >= RRA_MAXLV) { _snprintf(pr[n], 16, "max"); en[n++] = 0; continue; }
+            if (ShUpLocked(lv)) { _snprintf(pr[n], 16, "Level %d", RraUpgradeReq(lv) + 1); en[n++] = 0; continue; }
             ShMoney(pr[n], 16, ShD(i == 2 ? RRA_BACK_PRICE(lv) : RraUpgradeCost(g, lv))); en[n++] = RraOwns(a, g); }
         if (ShWpOwned(g)) { _snprintf(t[n], 48, "Sell it"); ShMoney(pr[n], 16, RraSellPrice(a, g)); en[n++] = 1; } }
     else if (g == G_BOOTS) {
         int lv[2] = { a->bootDmg, a->bootPush }; static const char *const what[2] = { "Steel toes", "Spring heels" };
         for (i = 0; i < 2; i++) { _snprintf(t[n], 48, "%s %d/%d", what[i], lv[i], RRA_MAXLV);
-            if (lv[i] >= RRA_MAXLV) { _snprintf(pr[n], 16, "max"); en[n++] = 0; } else { ShMoney(pr[n], 16, ShD(RRA_BOOT_PRICE(lv[i]))); en[n++] = 1; } } }
-    else if (g == G_VEST) { if (a->vest) { _snprintf(t[n], 48, "Wearing it"); en[n++] = 0; } else { _snprintf(t[n], 48, "Buy"); ShMoney(pr[n], 16, ShD(RRA_VEST_PRICE)); en[n++] = 1; } }
+            if (lv[i] >= RRA_MAXLV) { _snprintf(pr[n], 16, "max"); en[n++] = 0; } else if (ShUpLocked(lv[i])) { _snprintf(pr[n], 16, "Level %d", RraUpgradeReq(lv[i]) + 1); en[n++] = 0; }
+            else { ShMoney(pr[n], 16, ShD(RRA_BOOT_PRICE(lv[i]))); en[n++] = 1; } } }
+    else if (g == G_BARM) {
+        int lv = RraBikeArm(a); _snprintf(t[n], 48, "Bike armour %d/%d", lv, RRA_BARM_MAX);
+        if (lv >= RRA_BARM_MAX) { _snprintf(pr[n], 16, "max"); en[n++] = 0; } else if (ShUpLocked(lv)) { _snprintf(pr[n], 16, "Level %d", RraUpgradeReq(lv) + 1); en[n++] = 0; }
+        else { ShMoney(pr[n], 16, ShD(RraBikeArmPrice(lv))); en[n++] = 1; } }
+    else if (g == G_VEST) {
+        if (a->vest == 0) { _snprintf(t[n], 48, "Buy leather armour"); ShMoney(pr[n], 16, ShD(RRA_LEATHER_PRICE)); en[n++] = 1; }
+        else if (a->vest == 1) { _snprintf(t[n], 48, "Upgrade: armoured vest"); if (g_ars->level < 2) { _snprintf(pr[n], 16, "Level 3"); en[n++] = 0; } else { ShMoney(pr[n], 16, ShD(RRA_ARMOURED_PRICE)); en[n++] = 1; } }
+        else { _snprintf(t[n], 48, "Wearing the armoured vest"); en[n++] = 0; } }
     else if (g == G_ARMG) { if (a->armGuards) { _snprintf(t[n], 48, "Wearing them"); en[n++] = 0; } else { _snprintf(t[n], 48, "Buy"); ShMoney(pr[n], 16, ShD(RRA_ARMGUARD_PRICE)); en[n++] = 1; } }
-    else if (g == G_INS) {
-        for (i = 1; i <= 3; i++) { char e[16]; ShMoney(e, sizeof e, g_rraPlans[i].excess); _snprintf(t[n], 48, "%s%s, excess %s", a->insurance == i ? "* " : "", g_rraPlans[i].name, e);
-            ShMoney(pr[n], 16, g_rraPlans[i].premium); strcat(pr[n], "/race"); en[n++] = a->insurance != i; }
-        _snprintf(t[n], 48, "Cancel cover"); en[n++] = a->insurance != 0; }
+    else if (g == G_PSCAN) { if (a->scanners) { _snprintf(t[n], 48, "Owned - it works"); en[n++] = 0; } else { _snprintf(t[n], 48, "Buy"); ShMoney(pr[n], 16, ShD(RRA_SCAN_PRICE)); en[n++] = 1; } }
+    else if (g == G_ASCAN) { if (RraAScan(a)) { _snprintf(t[n], 48, "Owned - it works"); en[n++] = 0; } else { _snprintf(t[n], 48, "Buy"); ShMoney(pr[n], 16, ShD(RRA_ASCAN_PRICE)); en[n++] = 1; } }
     else if (ShSupply(g)) {
         int have = *ShSupplyHave(g), mx = ShSupplyMax(g), k;
         for (k = 1; k <= 3; k += 2) { _snprintf(t[n], 48, "Buy %d", k); ShMoney(pr[n], 16, ShD(ShSupplyPrice(g) * k)); en[n++] = have + k <= mx; } }
     else if (g == G_WING) {
         int mx = RraWingMax(g_ars->level);
         if (a->wingmen >= mx) { _snprintf(t[n], 48, a->wingmen >= 3 ? "Full gang" : "Level up for more"); en[n++] = 0; }
-        else { _snprintf(t[n], 48, "Hire wingman %d", a->wingmen + 1); ShMoney(pr[n], 16, ShD(RraWingPrice(g_ars->level, a->wingmen))); en[n++] = 1; } }
+        else { _snprintf(t[n], 48, "Hire wingman %d", a->wingmen + 1); ShMoney(pr[n], 16, ShD(RraWingPrice(g_ars->level, a->wingmen))); en[n++] = 1; }
+        for (i = 0; i < 2; i++) {   /* the gang's upgrades (user 2026-12-20): weapons (they hit harder), armour (they take less) - for every wingman, hired or to be */
+            int lv = i == 0 ? RraWingWpn(a) : RraWingArm(a);
+            _snprintf(t[n], 48, "Gang %s %d/%d", i == 0 ? "weapons" : "armour", lv, RRA_WINGUP_MAX);
+            if (lv >= RRA_WINGUP_MAX) { _snprintf(pr[n], 16, "max"); en[n++] = 0; } else if (ShUpLocked(lv)) { _snprintf(pr[n], 16, "Level %d", RraUpgradeReq(lv) + 1); en[n++] = 0; } else { ShMoney(pr[n], 16, ShD(i == 0 ? RraWingWpnPrice(lv) : RraWingArmPrice(lv))); en[n++] = 1; } } }
     else {
         int c = g - G_CH0;
         if (a->charms >> c & 1) { _snprintf(t[n], 48, "Owned - it works"); en[n++] = 0; }
@@ -190,12 +227,6 @@ static void ShMakePic(int g, WpImg *m)
             ShBox(m, x0 + 1, 28, x0 + 33, 36, 92, 56, 30); ShBox(m, x0 + 3, 74, x0 + 31, 82, 92, 56, 30);   /* (the straps) */
             ShEll(m, x0 + 17, 16, 2.5f, 2.5f, 60, 60, 66); ShEll(m, x0 + 17, 56, 2.5f, 2.5f, 60, 60, 66); ShEll(m, x0 + 17, 92, 2.5f, 2.5f, 60, 60, 66); }   /* (rivets) */
         break;
-    case G_INS:   /* insurance: a shield with a tick */
-        if (!ShNew(m, "Insurance", 90, 104)) return;
-        ShEll(m, 45, 40, 38, 36, 40, 90, 170); ShLine(m, 10, 42, 45, 100, 6, 40, 90, 170); ShLine(m, 80, 42, 45, 100, 6, 40, 90, 170);
-        for (i = 40; i < 100; i++) { int x; float hw = 36 * (1 - (i - 40) / 62.0f); for (x = (int)(45 - hw); x < (int)(45 + hw); x++) if (x >= 0 && x < 90) m->px[i * 90 + x] = ShRgb(40, 90 - (i - 40) / 3, 170 - (i - 40)); }
-        ShLine(m, 26, 50, 40, 66, 9, 240, 240, 240); ShLine(m, 40, 66, 66, 32, 9, 240, 240, 240);
-        break;
     case G_MED:   /* a first-aid tin: white with a red cross, a handle on top */
         if (!ShNew(m, "Medikit", 64, 56)) return;
         ShBox(m, 20, 0, 44, 10, 80, 80, 88); ShBox(m, 24, 4, 40, 10, 0, 0, 0); for (i = 0; i < m->w * 10; i++) if (m->px[i] == 0xff000000u || m->px[i] == ShRgb(0, 0, 0)) m->px[i] = 0;
@@ -206,9 +237,13 @@ static void ShMakePic(int g, WpImg *m)
         ShLine(m, 20, 100, 20, 118, 2, 200, 200, 210); ShBox(m, 11, 30, 29, 100, 205, 215, 225); ShBox(m, 13, 56, 27, 98, 240, 200, 40);
         ShBox(m, 17, 8, 23, 34, 150, 150, 160); ShBox(m, 6, 2, 34, 10, 90, 90, 100); ShBox(m, 4, 28, 36, 34, 120, 120, 130);
         break;
-    case G_SCAN:   /* a police scanner: a handheld radio, an antenna, a red light */
+    case G_BARM:   /* bike armour: a steel plate with two bolts, a crash bar above */
+        if (!ShNew(m, "Bike Armour", 100, 90)) return;
+        ShBox(m, 14, 40, 86, 80, 70, 74, 84); ShBox(m, 10, 14, 90, 24, 100, 104, 116); ShEll(m, 26, 60, 4, 4, 180, 184, 196); ShEll(m, 74, 60, 4, 4, 180, 184, 196);
+        break;
+    case G_PSCAN: case G_ASCAN:   /* a scanner: a handheld radio, an antenna, a red light (the assassin scanner: a red screen) */
         if (!ShNew(m, "Scanner", 60, 120)) return;
-        ShLine(m, 42, 4, 42, 40, 5, 40, 40, 44); ShBox(m, 8, 34, 52, 116, 52, 54, 60); ShBox(m, 14, 44, 46, 70, 60, 120, 80);
+        ShLine(m, 42, 4, 42, 40, 5, 40, 40, 44); ShBox(m, 8, 34, 52, 116, 52, 54, 60); if (g == G_ASCAN) ShBox(m, 14, 44, 46, 70, 150, 30, 30); else ShBox(m, 14, 44, 46, 70, 60, 120, 80);
         for (i = 0; i < 4; i++) ShBox(m, 14, 78 + i * 8, 46, 82 + i * 8, 30, 30, 34); ShEll(m, 20, 40, 3, 3, 240, 40, 40);
         break;
     case G_NOS:   /* a nitrous bottle: blue cylinder, a white band, a chrome valve */
@@ -247,21 +282,29 @@ static void ShMakePic(int g, WpImg *m)
         if (!ShNew(m, "Lamp", 80, 110)) return;
         ShLine(m, 40, 2, 40, 18, 3, 140, 110, 60); ShBox(m, 22, 18, 58, 30, 170, 130, 60); ShBox(m, 18, 30, 62, 92, 180, 140, 70);
         ShEll(m, 40, 60, 16, 16, 255, 245, 190); ShEll(m, 40, 60, 9, 9, 255, 255, 235); ShBox(m, 14, 92, 66, 104, 150, 115, 55);
+        break;
+    case G_CH0 + RRC_GOGGLES:   /* the VR Goggles: a dark visor, two cyan lenses, a strap */
+        if (!ShNew(m, "Goggles", 110, 70)) return;
+        ShBox(m, 6, 14, 104, 56, 40, 42, 52); ShEll(m, 32, 36, 20, 16, 40, 200, 230); ShEll(m, 78, 36, 20, 16, 40, 200, 230); ShEll(m, 32, 36, 10, 8, 200, 250, 255); ShEll(m, 78, 36, 10, 8, 200, 250, 255);
+        ShBox(m, 0, 26, 8, 40, 30, 30, 36); ShBox(m, 102, 26, 110, 40, 30, 30, 36);
         break; } }
 /* the goods' HD pictures (user, 2026-12-04: "can you do sprites for the items please in the shop"): data\mod\shop\<key>.png (analysis\shop\items.py), ARGB
    with alpha, taken over the pictures drawn here; a missing file falls back to those (tried once) */
 static const char *ShKey(int g)
-{   static const char *const w[RRA_N] = { "bare_knuckles", "billy_club", "claw_hammer", "tire_iron", "bike_chain", "pool_cue", "baseball_bat", "nunchucks", "sledgehammer", "shield", "wrench" };
-    static const char *const o[] = { "boots", "armoured_vest", "arm_guards", "insurance", "medikit", "adrenaline_shot", "police_scanner", "nitro_pack", "jail_card" };
-    static const char *const c[RRC_N] = { "spark_plug_charm", "rabbits_foot", "vampire_fang", "miners_lamp" };
+{   static const char *const w[RRA_N] = { "bare_knuckles", "metal_bat", "claw_hammer", "tire_iron", "bike_chain", "taser", "metal_bat", "nunchucks", "sledgehammer", "shield", "wrench" };
+    static const char *const o[] = { "boots", "armoured_vest", "arm_guards", "bike_armour", "police_scanner", "assassin_scanner", "medikit", "adrenaline_shot", "nitro_pack", "jail_card", "police_bribe" };
+    static const char *const c[RRC_N] = { "spark_plug_charm", "rabbits_foot", "vampire_fang", "miners_lamp", "vr_goggles" };
     if (g == 0) return g_ars->s.dmgLv[0] ? "brass_knuckles" : "bare_knuckles";
     if (ShWeapon(g)) return w[g];
     if (ShCharm(g)) return c[g - G_CH0];
+    if (g == G_WING) return "wingmen";
+    if (g == G_VEST) return g_ars->s.vest >= 2 ? "armoured_vest" : "leather_armour";
     return g - G_BOOTS < (int)(sizeof o / sizeof o[0]) ? o[g - G_BOOTS] : NULL; }
 static const WpImg *ShHdPicture(int g)
 {   static WpImg hd[G_N + 1]; static char tried[G_N + 1]; int i = g == 0 && g_ars->s.dmgLv[0] ? G_N : g;   /* (G_N: brass knuckles) */
     const char *k = ShKey(g); char path[MAX_PATH]; SDL_Surface *s, *c; int y;
     if (!k || i < 0 || i > G_N) return NULL;
+    if (hd[i].px && lstrcmpA(hd[i].name, k)) { free(hd[i].px); hd[i].px = NULL; tried[i] = 0; }   /* (the picture of this good changed: the armour upgraded) */
     if (hd[i].px) return &hd[i];
     if (tried[i]) return NULL;
     tried[i] = 1; _snprintf(path, sizeof path, "mod\\shop\\%s.png", k); path[sizeof path - 1] = 0;
@@ -323,7 +366,8 @@ static void ShWrap(HDC dc, int x, int y, int w, const char *t, COLORREF c, int l
 static void ShTabRect(int t, RECT *r) { SetRect(r, 16 + t * 100, 62, 16 + t * 100 + 96, 82); }
 static void ShTileRect(int k, RECT *r) { int x = 16 + (k % SH_COLS) * 134, y = 90 + (k / SH_COLS) * 118; SetRect(r, x, y, x + 128, y + 112); }
 static void ShButRect(int j, int n, RECT *r) { if (n > 4) SetRect(r, 432, 272 + j * 19, 624, 272 + j * 19 + 17); else SetRect(r, 432, 282 + j * 24, 624, 282 + j * 24 + 21); }   /* (six: a weapon owned - packed tighter) */
-static void ShLeaveRect(RECT *r) { SetRect(r, 16, 332, 176, 362); }
+static int g_shLeaveBeside;   /* a counter with seven tiles (Gear) fills a third row: Leave goes beside its last tile */
+static void ShLeaveRect(RECT *r) { if (g_shLeaveBeside) SetRect(r, 150, 332, 310, 362); else SetRect(r, 16, 332, 176, 362); }
 static const char *ShHelp(const ShState *s)   /* one line for the selected button (the tiles explain themselves) */
 {   static char b[160]; int g = s->cur, j = s->sel - SH_A;
     b[0] = 0;
@@ -332,12 +376,13 @@ static const char *ShHelp(const ShState *s)   /* one line for the selected butto
         if (j == 0) _snprintf(b, sizeof b, g && !RraOwns(&g_ars->s, g) && RraOwnedCount(&g_ars->s) >= RRA_MAXOWN ? "You can own two weapons (and your fists): sell one first." : "You ride into every race with the weapon you carry (in a race: Esc > WEAPON).  Two at most.");
         else if (ShWpOwned(g) && j == 1) _snprintf(b, sizeof b, "Every hit wears a weapon down; a broken one is no use until it is mended.");
         else if (ShWpOwned(g) && j == 5) _snprintf(b, sizeof b, "Hurt Hardware buys it back: a third of the price, less for wear.  The upgrades go with it.");
+        else if (g == RRA_TASER && u == 2) _snprintf(b, sizeof b, "A bigger battery: one more charge a race (5 at most).  Every shot uses one; they come back at the next race.");
         else _snprintf(b, sizeof b, u == 0 ? (g ? "+10 %% hitting power a level." : "Brass on your knuckles: +25 %% punching power a level.") : u == 1 ? "Hit riders a little further away." : "A backhand that lands (the attack to your other side) gives you a burst of speed."); }
     else if (g == G_BOOTS) _snprintf(b, sizeof b, j == 0 ? "Steel toes: kicks do +30 %% damage a level." : "Spring heels: kicks shove riders +40 %% further a level.");
-    else if (g == G_INS) _snprintf(b, sizeof b, "Lower excess, higher premium.  Busted or totalled: you pay the excess, the insurer the rest.  Premium after every race.");
+    else if (g == G_VEST) _snprintf(b, sizeof b, "Leather: hits -15%%.  Armoured vest: hits -30%%, and blades and spikes (an assassin's katana) cannot kill you.");
+    else if (g == G_WING) _snprintf(b, sizeof b, j == 0 ? "Hire a wingman (the level caps how many)." : j == 1 ? "Gang weapons: your wingmen hit +15%% harder a level." : "Gang armour: your wingmen take 12%% less a level.");
     else if (g == G_NOS) _snprintf(b, sizeof b, g_ars->bikeNitro ? "%d nitro shots a pack, used after your bike's own." : "%d shots a pack - but your bike has NO nitro: they wait for one that does.", RRA_NITRO_SHOTS);
     else if (g == G_MED || g == G_ADR) _snprintf(b, sizeof b, "Carried until used: press %c in a race.", g == G_MED ? (g_ars->medKey ? g_ars->medKey : 'H') : (g_ars->adrKey ? g_ars->adrKey : 'J'));
-    else if (g == G_SCAN) _snprintf(b, sizeof b, "One is used up by each race you ride.");
     else if (g == G_JAIL) _snprintf(b, sizeof b, "Carry up to %d.  Used only when you are busted: the fine is waived.", RRA_JAIL_MAX);
     else if (g == G_BRIBE) _snprintf(b, sizeof b, "Carry up to %d.  Used when the police catch you: no bust, no police for 2 minutes.", RRA_BRIBE_MAX);
     b[sizeof b - 1] = 0; return b; }
@@ -345,6 +390,7 @@ static const char *ShHelp(const ShState *s)   /* one line for the selected butto
 static void ShDraw(Surf *tmp, const Surf *base, const ShState *s, DWORD now)
 {   HDC dc; HFONT title, fSm, fMid, fBig, fTab, old; int i, g = s->cur, na, en[SH_NA], first = g_shTabFirst[s->tab], ng = ShGoodsN(s->tab); char t[128], m[24], at[SH_NA][48], pr[SH_NA][16]; const RrArsenalSave *a = &g_ars->s; RECT r;
     static const int clsBase[3] = { 256, 320, 384 };
+    g_shLeaveBeside = ng > 6;
     {   /* behind the shop: the Street's own picture, dimmed, without its menu text (user, 2026-12-04: "remove the black background from the shop");
            no picture: the Street's frame as it was, blacked out */
         static SdPic bg; SdLoadPic(&bg, "Images\\STREET.RRI", 0, 0, 640, 480, 640, 480, 40);
@@ -362,7 +408,7 @@ static void ShDraw(Surf *tmp, const Surf *base, const ShState *s, DWORD now)
         IcBox(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, on ? RGB(70, 58, 16) : RGB(26, 26, 50), on ? RGB(255, 235, 80) : RGB(80, 80, 120), 6);
         IcText(dc, (r.left + r.right) / 2, r.top + 1, g_shTab[i], on ? RGB(255, 235, 80) : RGB(170, 170, 195), TA_CENTER | TA_TOP); }
     for (i = 0; i < ng; i++) {   /* the tiles: a plate, the badge top right, the name under the picture (drawn after the text, below) */
-        int gg = first + i, on = s->sel == i, cur = gg == g; COLORREF bc;
+        int gg = ShAt(s->tab, i), on = s->sel == i, cur = gg == g; COLORREF bc;
         ShTileRect(i, &r);
         IcBox(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, on ? RGB(60, 52, 22) : RGB(20, 20, 42), on ? RGB(255, 235, 80) : cur ? RGB(200, 160, 90) : RGB(70, 70, 110), 10);
         ShBadge(gg, t, sizeof t, &bc); SelectObject(dc, fMid); IcText(dc, r.right - 6, r.top + 4, t, bc, TA_RIGHT | TA_TOP);
@@ -379,14 +425,15 @@ static void ShDraw(Surf *tmp, const Surf *base, const ShState *s, DWORD now)
         IcText(dc, 432, y0, "Damage", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, y0 + 3, 118, dmg / 640.0f, a->dmgLv[g] < RRA_MAXLV ? clsBase[cls] * (RraDamage(a, g) + (g ? RRA_DMGSTEP : 25)) / 100.0f / 640.0f : 0, RGB(235, 90, 60));
         IcText(dc, 432, y0 + dy, "Reach", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, y0 + dy + 3, 118, rch / 135.0f, a->reachLv[g] < RRA_MAXLV ? (rch + RRA_REACHSTEP) / 135.0f : 0, RGB(90, 170, 255));
         IcText(dc, 432, y0 + 2 * dy, "Speed", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, y0 + 2 * dy + 3, 118, spd, 0, RGB(240, 210, 80));
-        IcText(dc, 432, y0 + 3 * dy, "Backhand", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, y0 + 3 * dy + 3, 118, a->backLv[g] / 3.0f, a->backLv[g] < RRA_MAXLV ? (a->backLv[g] + 1) / 3.0f : 0, RGB(120, 230, 120));
+        if (g == RRA_TASER) { IcText(dc, 432, y0 + 3 * dy, "Charges", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, y0 + 3 * dy + 3, 118, RRA_TASER_CHARGES(a->backLv[g]) / 5.0f, a->backLv[g] < RRA_MAXLV ? RRA_TASER_CHARGES(a->backLv[g] + 1) / 5.0f : 0, RGB(120, 200, 255)); }
+        else { IcText(dc, 432, y0 + 3 * dy, "Backhand", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, y0 + 3 * dy + 3, 118, a->backLv[g] / 3.0f, a->backLv[g] < RRA_MAXLV ? (a->backLv[g] + 1) / 3.0f : 0, RGB(120, 230, 120)); }
         if (own) { int cd = RraCondition(a, g); IcText(dc, 432, y0 + 4 * dy, cd ? "Condition" : "BROKEN", cd ? RGB(190, 190, 215) : RGB(255, 90, 70), TA_LEFT | TA_TOP);
             ShBar(dc, 500, y0 + 4 * dy + 3, 118, cd / 100.0f, 0, cd > 50 ? RGB(120, 230, 120) : cd > 20 ? RGB(240, 200, 70) : RGB(240, 80, 60)); } }
     else if (g == G_BOOTS) {
         IcText(dc, 432, 222, "Kick hurt", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, 225, 118, (1 + a->bootDmg) / 4.0f, a->bootDmg < RRA_MAXLV ? (2 + a->bootDmg) / 4.0f : 0, RGB(235, 90, 60));
         IcText(dc, 432, 242, "Kick shove", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, 245, 118, (1 + a->bootPush) / 4.0f, a->bootPush < RRA_MAXLV ? (2 + a->bootPush) / 4.0f : 0, RGB(90, 170, 255)); }
-    else if (g == G_WING) { SelectObject(dc, fMid); _snprintf(t, sizeof t, "You have %d of %d (level %d allows %d)", a->wingmen, 3, g_ars->level + 1, RraWingMax(g_ars->level)); t[sizeof t - 1] = 0; IcText(dc, 432, 250, t, RGB(150, 200, 255), TA_LEFT | TA_TOP); }
-    else if (g == G_INS) { SelectObject(dc, fMid); _snprintf(t, sizeof t, "Your cover: %s", g_rraPlans[a->insurance].name); t[sizeof t - 1] = 0; IcText(dc, 432, 250, t, a->insurance ? RGB(140, 235, 120) : RGB(255, 200, 90), TA_LEFT | TA_TOP); }
+    else if (g == G_WING) { SelectObject(dc, fMid); _snprintf(t, sizeof t, "You have %d of %d (level %d allows %d)", a->wingmen, 3, g_ars->level + 1, RraWingMax(g_ars->level)); t[sizeof t - 1] = 0; IcText(dc, 432, 236, t, RGB(150, 200, 255), TA_LEFT | TA_TOP); }
+    else if (g == G_VEST) { IcText(dc, 432, 236, "Protection", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, 239, 118, a->vest >= 2 ? 0.30f / 0.35f : a->vest == 1 ? 0.15f / 0.35f : 0.0f, a->vest < 2 ? (a->vest ? 0.30f : 0.15f) / 0.35f : 0, RGB(90, 170, 255)); }
     else if (ShSupply(g)) { SelectObject(dc, fMid); _snprintf(t, sizeof t, "You have %d of %d", *ShSupplyHave(g), ShSupplyMax(g)); t[sizeof t - 1] = 0; IcText(dc, 432, 250, t, RGB(150, 200, 255), TA_LEFT | TA_TOP);
         if (g == G_NOS && !g_ars->bikeNitro) { SelectObject(dc, fSm); IcText(dc, 432, 266, "Your bike has no nitro", RGB(255, 120, 100), TA_LEFT | TA_TOP); } }
     na = ShActions(g, at, pr, en);
@@ -400,7 +447,7 @@ static void ShDraw(Surf *tmp, const Surf *base, const ShState *s, DWORD now)
     SelectObject(dc, fMid); if (s->msg[0] && now - s->msgT < 3500) IcText(dc, 18, 428, s->msg, RGB(255, 200, 90), TA_LEFT | TA_TOP);
     SelectObject(dc, fSm); IcText(dc, 18, 462, ShIsAction(s->sel) ? "Up/Down: choose   Enter: buy / do it   Left or Esc: back to the goods" : "Arrows: choose (Left / Right past the edge: the next counter)   Enter: buy or upgrade   Esc: leave", RGB(150, 150, 175), TA_LEFT | TA_TOP);
     SelectObject(dc, old); DeleteObject(title); DeleteObject(fTab); DeleteObject(fBig); DeleteObject(fSm); DeleteObject(fMid); GdiFlush();
-    for (i = 0; i < ng; i++) { int gg = first + i, big = ShWeapon(gg) && gg > 0; const WpImg *p = ShPicture(gg); ShTileRect(i, &r);   /* the thumbnails */
+    for (i = 0; i < ng; i++) { int gg = ShAt(s->tab, i), big =ShWeapon(gg) && gg > 0; const WpImg *p = ShPicture(gg); ShTileRect(i, &r);   /* the thumbnails */
         if (p) ShBlit(tmp, p, r.left + 10, r.top + 20, 108, 70, big && gg != 4 && p->h > p->w * 1.4f ? 1.2f : 0.0f);   /* (a tall weapon laid across the tile) */
         else { HDC d2; S_GetDC(&tmp->itf, &d2); SetBkMode(d2, TRANSPARENT); IcText(d2, (r.left + r.right) / 2, r.top + 46, "(fists)", RGB(150, 150, 175), TA_CENTER | TA_TOP); GdiFlush(); } } }
 
@@ -413,7 +460,7 @@ static int ShRowAt(const ShState *s, int x, int y)
     for (i = 0; i < n; i++) { ShButRect(i, n, &r); if (PtInRect(&r, p)) return SH_A + i; }
     ShLeaveRect(&r); if (PtInRect(&r, p)) return SH_LEAVE;
     return -1; }
-static void ShPick(ShState *s, int sel) { s->sel = sel; if (sel >= 0 && sel < SH_A) s->cur = g_shTabFirst[s->tab] + sel; }
+static void ShPick(ShState *s, int sel) { s->sel = sel; if (sel >= 0 && sel < SH_A) s->cur = ShAt(s->tab, sel); }
 static void ShTab(ShState *s, int t, int k) { s->tab = (t + SH_TABS) % SH_TABS; if (k >= ShGoodsN(s->tab)) k = ShGoodsN(s->tab) - 1; ShPick(s, k < 0 ? 0 : k); }
 static int ShPay(ShState *s, int cost)   /* 1 = paid */
 {   char t[96], m[24]; cost = ShD(cost);
@@ -426,7 +473,9 @@ static int ShActivate(ShState *s, int sel)   /* 1 = leave */
     n = ShActions(g, at, pr, en);
     if (j < 0 || j >= n) return 0;
     {   static int sellArm; int arm = sellArm; sellArm = 0;   /* (Sell: a second press sells) */
-    if (!en[j]) { if (ShWeapon(g) && g && !RraOwns(a, g) && j == 0) ShMsg(s, "You can only carry two weapons - sell one first.");
+    if (!en[j]) { if (ShLocked(g)) { _snprintf(t, sizeof t, "The shop stocks it from level %d.", ShReq(g) + 1); ShMsg(s, t); }
+        else if (!strncmp(pr[j], "Level ", 6)) { _snprintf(t, sizeof t, "That upgrade comes at level %s.", pr[j] + 6); ShMsg(s, t); }
+        else if (ShWeapon(g) && g && !RraOwns(a, g) && j == 0) ShMsg(s, "You can only carry two weapons - sell one first.");
         else if (ShWeapon(g) && g && RraBroken(a, g) && j == 0) ShMsg(s, "It's broken - repair it first.");
         else if (ShWeapon(g) && !RraOwns(a, g)) ShMsg(s, "Buy it first."); return 0; }
     if (ShWeapon(g)) {
@@ -444,14 +493,23 @@ static int ShActivate(ShState *s, int sel)   /* 1 = leave */
             g_ars->unsaved = 1; ShMoney(m, sizeof m, v); _snprintf(t, sizeof t, "Sold the %s for %s.", ShName(g), m);
             if (s->sel >= SH_A + 4) s->sel = SH_A; }   /* (four buttons now) */
         else { unsigned char *lv = u == 0 ? &a->dmgLv[g] : u == 1 ? &a->reachLv[g] : &a->backLv[g]; if (!ShPay(s, u == 2 ? RRA_BACK_PRICE(*lv) : RraUpgradeCost(g, *lv))) return 0; (*lv)++;
-            _snprintf(t, sizeof t, u == 0 ? (g ? "The %s hits harder now." : "Now: %s.") : u == 1 ? "The %s reaches further now." : "Backhands with the %s give you more speed now.", ShName(g)); } }
+            _snprintf(t, sizeof t, u == 0 ? (g ? "The %s hits harder now." : "Now: %s.") : u == 1 ? "The %s reaches further now." : g == RRA_TASER ? "The %s holds another charge now." : "Backhands with the %s give you more speed now.", ShName(g)); } }
     else if (g == G_BOOTS) { unsigned char *lv = j == 0 ? &a->bootDmg : &a->bootPush; if (!ShPay(s, RRA_BOOT_PRICE(*lv))) return 0; (*lv)++; _snprintf(t, sizeof t, j == 0 ? "Steel toes fitted: your kicks hurt more." : "Spring heels fitted: your kicks shove harder."); }
-    else if (g == G_VEST) { if (!ShPay(s, RRA_VEST_PRICE)) return 0; a->vest = 1; _snprintf(t, sizeof t, "Strapped in: hits do a quarter less to you."); }
+    else if (g == G_VEST) {
+        if (a->vest == 0) { if (!ShPay(s, RRA_LEATHER_PRICE)) return 0; a->vest = 1; _snprintf(t, sizeof t, "Leathers on: hits do 15%% less to you."); }
+        else { if (!ShPay(s, RRA_ARMOURED_PRICE)) return 0; a->vest = 2; _snprintf(t, sizeof t, "Armoured vest fitted: hits do 30%% less, and no blade can end you."); } }
+    else if (g == G_BARM) { if (!ShPay(s, RraBikeArmPrice(RraBikeArm(a)))) return 0; RraBikeArm(a)++; _snprintf(t, sizeof t, "Bike armour %d/%d fitted: hits do %d%% less to you.", RraBikeArm(a), RRA_BARM_MAX, 8 * RraBikeArm(a)); }
+    else if (g == G_PSCAN) { if (!ShPay(s, RRA_SCAN_PRICE)) return 0; a->scanners = 1; _snprintf(t, sizeof t, "Police scanner fitted: it works in every race."); }
+    else if (g == G_ASCAN) { if (!ShPay(s, RRA_ASCAN_PRICE)) return 0; a->gearBits |= 4; _snprintf(t, sizeof t, "Assassin scanner fitted: the black bikes show on your map."); }
     else if (g == G_ARMG) { if (!ShPay(s, RRA_ARMGUARD_PRICE)) return 0; a->armGuards = 1; _snprintf(t, sizeof t, "Steel on your forearms: an assassin's blade is no longer the end."); }
-    else if (g == G_INS) { a->insurance = (unsigned char)(j < 3 ? j + 1 : 0); g_ars->unsaved = 1; if (a->insurance) _snprintf(t, sizeof t, "Signed up: %s cover from the next race.", g_rraPlans[a->insurance].name); else _snprintf(t, sizeof t, "Insurance cancelled."); }
     else if (g == G_BRIBE && !RuleOn(RULE_BRIBE)) { _snprintf(t, sizeof t, "Not for sale: Game Options > Police bribes is off."); }
     else if (ShSupply(g)) { int k = j == 0 ? 1 : 3; if (!ShPay(s, ShSupplyPrice(g) * k)) return 0; *ShSupplyHave(g) = (unsigned char)(*ShSupplyHave(g) + k);
         _snprintf(t, sizeof t, g == G_NOS && !g_ars->bikeNitro ? "Sold - but your bike has no nitro: they wait for one that does." : "Sold!  You have %d now.", *ShSupplyHave(g)); }
+    else if (g == G_WING && j >= 1) {   /* the gang's upgrades (j 1 weapons, 2 armour) */
+        int lv = j == 1 ? RraWingWpn(a) : RraWingArm(a);
+        if (!ShPay(s, j == 1 ? RraWingWpnPrice(lv) : RraWingArmPrice(lv))) return 0;
+        if (j == 1) a->gearBits = (unsigned char)((a->gearBits & ~(3 << 3)) | ((lv + 1) << 3)); else a->gearBits = (unsigned char)((a->gearBits & ~(3 << 5)) | ((lv + 1) << 5));
+        _snprintf(t, sizeof t, j == 1 ? "Your gang is better armed now." : "Your gang is better armoured now."); }
     else if (g == G_WING) { if (a->wingmen >= RraWingMax(g_ars->level)) { _snprintf(t, sizeof t, "No more wingmen at your level."); } else { if (!ShPay(s, RraWingPrice(g_ars->level, a->wingmen))) return 0; a->wingmen++; _snprintf(t, sizeof t, "Hired.  You have %d wingm%s now - they ride with you from the next race.", a->wingmen, a->wingmen == 1 ? "an" : "en"); } }
     else { if (!ShPay(s, g_rraCharms[g - G_CH0].price)) return 0; a->charms |= (unsigned char)(1 << (g - G_CH0)); _snprintf(t, sizeof t, "The %s is yours.", ShName(g)); }
     t[sizeof t - 1] = 0; ShMsg(s, t); LOG("shop: %s: %s %s (cash %d)", ShName(g), at[j], pr[j], ShCash());
@@ -460,7 +518,7 @@ static int ShKeyDown(ShState *s, int vk)
 {   int n, en[SH_NA], ng = ShGoodsN(s->tab), k; char at[SH_NA][48], pr[SH_NA][16];
     if (ShIsAction(s->sel)) {
         n = ShActions(s->cur, at, pr, en);
-        if (vk == VK_ESCAPE || vk == VK_LEFT) { ShPick(s, s->cur - g_shTabFirst[s->tab]); return 0; }
+        if (vk == VK_ESCAPE || vk == VK_LEFT) { ShPick(s, ShIdx(s->tab, s->cur)); return 0; }
         if (vk == VK_UP) { s->sel = SH_A + (s->sel - SH_A + n - 1) % n; return 0; }
         if (vk == VK_DOWN || vk == VK_TAB) { s->sel = SH_A + (s->sel - SH_A + 1) % n; return 0; }
         if (vk == VK_RETURN || vk == VK_SPACE) return ShActivate(s, s->sel);
@@ -489,8 +547,8 @@ __declspec(dllexport) int __stdcall RR_WeaponShop(void)
     base = *tmp; base.bits = (BYTE *)malloc((size_t)tmp->pitch * tmp->h); if (!base.bits) { FreeSurf(tmp); return 0; }
     { Surf *keep = g_modalSurf; g_modalSurf = NULL; SdBaseFrame(&base); g_modalSurf = keep; }
     g_modalSurf = tmp; memset(&s, 0, sizeof s);
-    for (i = 1; i < RRA_N && RraOwns(&g_ars->s, i); i++) {}   /* (starts on the first weapon not owned yet, else the carried one) */
-    { int g0 = i < RRA_N ? i : g_ars->s.equipped, t0 = ShTabOf(g0); ShTab(&s, t0, g0 - g_shTabFirst[t0]); }
+    for (i = 1; i < RRA_N && (i == RRA_RETIRED || RraOwns(&g_ars->s, i)); i++) {}   /* (starts on the first weapon not owned yet, else the carried one) */
+    { int g0 = i < RRA_N ? i : g_ars->s.equipped, t0 = ShTabOf(g0); ShTab(&s, t0, ShIdx(t0, g0)); }
     LOG("shop: open (cash %d)", ShCash());
     while (!done) {
         while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {

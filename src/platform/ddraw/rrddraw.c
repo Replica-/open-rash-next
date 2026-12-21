@@ -61,22 +61,25 @@ enum { PF_GAME, PF_PRESENT, PF_W3DRAW, PF_LIVE, PF_GRASS, PF_EXTRAS, PF_RENDER, 
 static const char *const g_pfName[PF_N] = { "game", "present", "w3 draw", "live", "grass", "extras", "render", "sprites", "flip", "frame copy", "sky", "game polys", "hud", "panels" };
 static double g_pfSum[PF_N], g_pfMax[PF_N], g_pfLastEnd, g_pfFreqMs; static int g_pfOn = -1; static unsigned g_pfFrames;
 static double g_pfCur[PF_N]; static FILE *g_pfLog; static int g_pfPiece;   /* (test switch RR_FRAMELOG=<file>: every frame's stages in ms and the camera's piece - frame pacing; g_pfPiece set by world3d.inc) */
+static void ProfSlow(LONGLONG t0, LONGLONG t1);   /* (inject.inc) */
+static double g_pfSlp, g_pfSlpMax; static int g_pfSlpN;   /* the frame limiter's Sleep(1)s in this frame: how many, their total and longest (QPC ticks; RR_FRAMELOG: late wake-ups of the wait for the next tick) */
 static double g_pfGpu[3]; static int g_pfGpuN;   /* GPU milliseconds of the shadow map, the puddle mirror, the world (render3d.h R3_GpuMark) */
 static double PfNow(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return (double)t.QuadPart; }
 #define PF_T0(v) double v = g_pfOn > 0 ? PfNow() : 0
 #define PF_ADD(i, v) do { if (g_pfOn > 0) { double d_ = PfNow() - (v); g_pfSum[i] += d_; g_pfCur[i] += d_; if (d_ > g_pfMax[i]) g_pfMax[i] = d_; } } while (0)
 static void PfStart(void)   /* start of a present: the game's share since the last one */
 {   if (g_pfOn < 0) { LARGE_INTEGER f; const char *fl = getenv("RR_FRAMELOG"); g_pfOn = getenv("RR_PROFILE") != NULL || (fl && *fl); QueryPerformanceFrequency(&f); g_pfFreqMs = (double)f.QuadPart / 1000.0;
-        if (fl && *fl && (g_pfLog = fopen(fl, "w")) != NULL) fprintf(g_pfLog, "# frame total_ms game present w3draw live grass extras render sprites flip piece\n"); }
+        if (fl && *fl && (g_pfLog = fopen(fl, "w")) != NULL) fprintf(g_pfLog, "# frame total_ms game present w3draw live grass extras render sprites flip piece sleeps sleep_ms sleep_max_ms\n"); }
     if (g_pfOn > 0 && g_pfLastEnd > 0) { double d = PfNow() - g_pfLastEnd; g_pfSum[PF_GAME] += d; g_pfCur[PF_GAME] += d; if (d > g_pfMax[PF_GAME]) g_pfMax[PF_GAME] = d; } }
 static void PfEnd(void)   /* end of a present: every 300, the averages (and the worst frame) in milliseconds */
-{   if (g_pfOn <= 0) return;
+{   double t0 = g_pfLastEnd; if (g_pfOn <= 0) return;
     g_pfLastEnd = PfNow();
+    if (t0 > 0 && (g_pfCur[PF_GAME] + g_pfCur[PF_PRESENT]) / g_pfFreqMs > 20.0) ProfSlow((LONGLONG)t0, (LONGLONG)g_pfLastEnd);   /* (a slow frame: the sampling profiler keeps its samples apart, RR_PROFILE=<file> -> <file>.slow) */
     if (g_pfLog) { static unsigned fr; double m = g_pfFreqMs;
-        fprintf(g_pfLog, "%u %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %d\n", fr++, (g_pfCur[PF_GAME] + g_pfCur[PF_PRESENT]) / m, g_pfCur[PF_GAME] / m, g_pfCur[PF_PRESENT] / m, g_pfCur[PF_W3DRAW] / m,
-                g_pfCur[PF_LIVE] / m, g_pfCur[PF_GRASS] / m, g_pfCur[PF_EXTRAS] / m, g_pfCur[PF_RENDER] / m, g_pfCur[PF_SPRITES] / m, g_pfCur[PF_FLIP] / m, g_pfPiece);
+        fprintf(g_pfLog, "%u %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %d %d %.2f %.2f\n", fr++, (g_pfCur[PF_GAME] + g_pfCur[PF_PRESENT]) / m, g_pfCur[PF_GAME] / m, g_pfCur[PF_PRESENT] / m, g_pfCur[PF_W3DRAW] / m,
+                g_pfCur[PF_LIVE] / m, g_pfCur[PF_GRASS] / m, g_pfCur[PF_EXTRAS] / m, g_pfCur[PF_RENDER] / m, g_pfCur[PF_SPRITES] / m, g_pfCur[PF_FLIP] / m, g_pfPiece, g_pfSlpN, g_pfSlp / m, g_pfSlpMax / m);
         if (!(fr & 255)) fflush(g_pfLog); }
-    memset(g_pfCur, 0, sizeof g_pfCur);
+    memset(g_pfCur, 0, sizeof g_pfCur); g_pfSlp = g_pfSlpMax = 0; g_pfSlpN = 0;
     if (++g_pfFrames >= 300) { char t[900]; int i, n = 0; double all = (g_pfSum[PF_GAME] + g_pfSum[PF_PRESENT]) / g_pfFrames / g_pfFreqMs;
         n += _snprintf(t + n, sizeof t - n, "profile %u frames: %.1f fps |", g_pfFrames, all > 0 ? 1000.0 / all : 0);
         for (i = 0; i < PF_N && n < (int)sizeof t - 40; i++) n += _snprintf(t + n, sizeof t - n, " %s %.2f (max %.1f)", g_pfName[i], g_pfSum[i] / g_pfFrames / g_pfFreqMs, g_pfMax[i] / g_pfFreqMs);
@@ -113,7 +116,7 @@ static int g_gf0, g_gfLast; static unsigned long g_raceN; static int g_sceneThis
 
 static void MwNoteOpen(const char *rel);   /* menuwide.inc */
 static void HsNoteOpen(const char *rel); static void HsDraw(int fw, int fh);   /* hdsky.inc */
-static void HhNoteOpen(const char *rel); static void HhSceneBegin(void); static void HhDraw(const Surf *s, const DWORD *lut);   /* hdhud.inc */
+static void HhNoteOpen(const char *rel); static void HhSceneBegin(void); static void HhDraw(const Surf *s, const DWORD *lut); static void HhRivalDraw(void); static void HhTextDraw(void);   /* hdhud.inc */
 #include "inject.inc"
 static void StartController(void); static void IcTestHook(void); static void VcTestHook(void); static void McTestHook(void);
 static void StartJukebox(void); static void SgDraw(void); static void SpDraw(const DWORD *px); static void MpDraw(const DWORD *px); static void StartSongs(void); static int SgTickerUp(void); static void VpTestHook(void);   /* jukebox.inc, musicbox.inc, videoplay.inc */
@@ -377,6 +380,7 @@ static void Present(Surf *s)
     SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); MwDraw(px); SpDraw(px); MpDraw(px); free(px); TxDraw(s); }   /* (black bars: the draw colour is whatever an overlay last set) */
     { static int shot=-1; if(shot<0){ char *e=getenv("RR_SONGS_SHOT"); shot=(e && *e=='1'); } if(shot) SgDraw(); }   /* test switch RR_SONGS_SHOT=1: the ticker before the dumps (pictures of it) */
     { static long r0=-2, r1=0, rs=1; if(r0==-2){ char *e=getenv("RR_DUMP_GPU_RANGE"); r0=-1; if(e) sscanf(e,"%ld %ld %ld",&r0,&r1,&rs); if(rs<1) rs=1; } if(r0>=0 && (long)g_frame>=r0 && (long)g_frame<=r1 && ((long)g_frame-r0)%rs==0) gpuDump=1; }   /* (test switch RR_DUMP_GPU_RANGE="<from> <to> [<step>]" + RR_DUMP_GPU: every (step'th) frame between) */
+    if (g_hrReactShot) { g_hrReactShot = 0; gpuDump = 1; }   /* (test switch RR_REACTSHOT=<n>: the frames of the first n block reactions - hdrider.inc) */
     if (g_dumpGpu[0]){ if(gpuDump) DumpGpu(g_frame); else if(g_gpuReq){ unsigned long q=g_gpuReq; g_gpuReq=0; DumpGpu(q); } }   /* what the renderer drew (before the buffer flip) */
     { static int shot2=-1; if(shot2<0){ char *e=getenv("RR_SONGS_SHOT"); shot2=(e && *e=='1'); } if(!shot2) SgDraw(); }   /* "now playing" ticker of the song player (musicbox.inc; after the test dumps) */
     ShowRoadPos();
@@ -395,7 +399,8 @@ static void Present(Surf *s)
     {   static int one = -1; if (one < 0) one = getenv("RR_ONEPRESENT") != NULL;
         if (plain && !hold && !one && !g_sceneThis && !g_inRace) { DWORD *q = (DWORD*)malloc((size_t)s->w*s->h*4);
             if (q) { Surf *v=TxClean(s); ToRGB32(v?v:s,q); SDL_UpdateTexture(g_tex,NULL,q,s->w*4);
-                SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); MwDraw(q); SpDraw(q); free(q); TxDraw(s); SgDraw(); ShowRoadPos();
+                SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); MwDraw(q); SpDraw(q); MpDraw(q); free(q); TxDraw(s); SgDraw(); ShowRoadPos();   /* (MpDraw too: the sharp gang symbols were on the first present only - user 2026-12-21 "the symbols are still flickering") */
+                { static int d2 = -1; if (d2 < 0) { const char *e = getenv("RR_DUMP2"); d2 = e ? atoi(e) : 0; } if (d2 > 0 && g_dumpGpu[0]) { DumpGpu(7000 + d2); d2--; } }   /* (test switch RR_DUMP2=<n> + RR_DUMP_GPU: the second present's picture of the next n menu frames, gpu007xxx.bmp) */
                 SDL_RenderPresent(g_ren); } } }
     /* no SDL_PollEvent here: SDL's pump steals the game's WM_KEYDOWN messages (it polls them with PeekMessage) */
 }
@@ -514,6 +519,7 @@ __declspec(dllexport) void __stdcall RR_HudEnd(IDirectDrawSurface *t, int top, i
     pad=WidePad(s); h=s->h-top; hud=(BYTE*)malloc(640*h); if(!hud) return;
     for(y=0;y<h;y++){ BYTE *row=s->bits+(top+y)*s->pitch+pad; memcpy(hud+y*640,row,640); memcpy(row,g_hudSnap+y*640,640); }   /* HUD out, scene back */
     w2=640*pct/100; h2=h*pct/100; x0=pad+(640-w2)/2; y0=s->h-h2;
+    g_hhStrip.pad=pad; g_hhStrip.top=top; g_hhStrip.h=h; g_hhStrip.x0=x0; g_hhStrip.y0=y0; g_hhStrip.w2=w2; g_hhStrip.h2=h2; g_hhStrip.on=1;   /* (hdhud.inc HhRivalDraw: the HUD's lettering moved with it) */
     if(g_hhSeen) HhNoteShrink(x0+(g_hhDst.left-pad)*w2/640,y0+(g_hhDst.top-top)*h2/h,(g_hhDst.right-g_hhDst.left)*w2/640,(g_hhDst.bottom-g_hhDst.top)*h2/h);   /* (the dashboard inside the strip) */
     for(y=0;y<h2;y++){ int sy=y*h/h2; BYTE *drow=s->bits+(y0+y)*s->pitch; const BYTE *hrow=hud+sy*640, *srow=g_hudSnap+sy*640;
         for(x=0;x<w2;x++){ int sx=x*640/w2; if(hrow[sx]!=srow[sx]) drow[x0+x]=hrow[sx]; } }
