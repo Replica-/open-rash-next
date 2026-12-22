@@ -214,7 +214,14 @@ static unsigned RcSwatch(int i)
     static const unsigned grey[RC_PROWS] = { 0xf0f0f0, 0xa8a8a8, 0x606060, 0x1c1c1c };
     int c = i % RC_PCOLS, r = i / RC_PCOLS;
     return c == RC_PCOLS - 1 ? grey[r] : RcFromHSL(c * 20 / 360.0, sat[r], lit[r]); }
-static int RcSwatchAt(int x, int y) { int c = (x - RC_PX) / RC_PW, r = (y - RC_PY) / RC_PH; return x >= RC_PX && y >= RC_PY && c < RC_PCOLS && r < RC_PROWS ? r * RC_PCOLS + c : -1; }
+#define RC_PDEF (RC_PCOLS * RC_PROWS)   /* the palette's last cell, "Default": the part's / logo's own colours (RC_OWN), a button under the swatches */
+#define RC_DEFX 250
+#define RC_DEFY (RC_PY + RC_PROWS * RC_PH + 6)
+#define RC_DEFW 140
+#define RC_DEFH 20
+static int RcSwatchAt(int x, int y) { int c = (x - RC_PX) / RC_PW, r = (y - RC_PY) / RC_PH;
+    if (x >= RC_DEFX && x < RC_DEFX + RC_DEFW && y >= RC_DEFY && y < RC_DEFY + RC_DEFH) return RC_PDEF;
+    return x >= RC_PX && y >= RC_PY && c < RC_PCOLS && r < RC_PROWS ? r * RC_PCOLS + c : -1; }
 
 /* ready-made outfits (Outfit row): per part own (RC_OWN) or a custom colour */
 typedef struct { const char *name; int part[RC_PARTS]; unsigned rgb[RC_PARTS]; } RcOutfit;
@@ -281,7 +288,10 @@ static void RcDraw(Surf *tmp, const Surf *base, int sel, int pc)
         for (i = 0; i < RC_PCOLS * RC_PROWS; i++) { unsigned v = RcSwatch(i); int x = RC_PX + (i % RC_PCOLS) * RC_PW, y = RC_PY + (i / RC_PCOLS) * RC_PH;
             int mine = *RcPickP(sel) == RC_CUSTOM && *RcRGBP(sel) == v;
             if (i == pc) IcBox(dc, x - 2, y - 2, RC_PW, RC_PH, RGB(255, 235, 80), RGB(255, 235, 80), 0); else if (mine) IcBox(dc, x - 1, y - 1, RC_PW - 2, RC_PH - 2, RGB(240, 240, 250), RGB(240, 240, 250), 0);
-            IcBox(dc, x, y, RC_PW - 4, RC_PH - 4, RGB((v >> 16) & 255, (v >> 8) & 255, v & 255), RGB(20, 20, 30), 0); } }
+            IcBox(dc, x, y, RC_PW - 4, RC_PH - 4, RGB((v >> 16) & 255, (v >> 8) & 255, v & 255), RGB(20, 20, 30), 0); }
+        {   int own = *RcPickP(sel) == RC_OWN; COLORREF fr = pc == RC_PDEF ? RGB(255, 235, 80) : own ? RGB(240, 240, 250) : RGB(90, 90, 130);   /* the Default button */
+            IcBox(dc, RC_DEFX, RC_DEFY, RC_DEFW, RC_DEFH, RGB(40, 44, 70), fr, 4);
+            SelectObject(dc, fMid); IcText(dc, RC_DEFX + RC_DEFW / 2, RC_DEFY + 2, sel == RC_LOGO ? "Default (logo's own)" : "Default (own colours)", pc == RC_PDEF ? RGB(255, 235, 80) : RGB(225, 225, 240), TA_CENTER | TA_TOP); } }
     else if (RcIsColour(sel)) { SelectObject(dc, fMid); IcText(dc, 36, RC_PY + 30, "Enter or click: pick a colour", RGB(150, 150, 175), TA_LEFT | TA_TOP); }
     /* preview: the rider in the colours chosen, and the logo under it */
     IcBox(dc, 404, 58, 226, 196, RGB(28, 32, 56), RGB(90, 90, 130), 8);
@@ -305,7 +315,7 @@ static int RcAdjust(int sel, int dir)   /* 1 = the screen is finished */
     if (sel == RC_LOGO) { g_rcLogoPic = (g_rcLogoPic + dir + RC_LOGOS + 1) % (RC_LOGOS + 1); return 0; }   /* (the picture: the gang's own, logos 1..20) */
     if (sel == RC_OUTFIT) { int o = RcOutfitNow(); o = o < 0 ? (dir > 0 ? 0 : RC_OUTFITS - 1) : (o + dir + RC_OUTFITS) % RC_OUTFITS; RcOutfitSet(o); return 0; }
     return 1; }
-static int RcSwatchOf(int p) { int i; if (*RcPickP(p) == RC_CUSTOM) for (i = 0; i < RC_PCOLS * RC_PROWS; i++) if (RcSwatch(i) == *RcRGBP(p)) return i; return RC_PCOLS + 11; }   /* (else mid blue) */
+static int RcSwatchOf(int p) { int i; if (*RcPickP(p) == RC_OWN) return RC_PDEF; if (*RcPickP(p) == RC_CUSTOM) for (i = 0; i < RC_PCOLS * RC_PROWS; i++) if (RcSwatch(i) == *RcRGBP(p)) return i; return RC_PCOLS + 11; }   /* (else mid blue) */
 /* Restroom > Gang Colours (ui\options.c rr_RestroomBlankItem: RR_RiderColoursFor, with the player's character - his logo) */
 __declspec(dllexport) int __stdcall RR_RiderColours(void)
 {   Surf *tmp, base; MSG m; int done = 0, dirty = 1, sel = RC_OUTFIT, pc = -1, keepPart = 0; unsigned keepRGB = 0; Surf *prevModal = g_modalSurf; DWORD lastDraw = 0;
@@ -316,17 +326,20 @@ __declspec(dllexport) int __stdcall RR_RiderColours(void)
     base = *tmp; base.bits = (BYTE *)malloc((size_t)tmp->pitch * tmp->h); if (!base.bits) { FreeSurf(tmp); return 0; }
     { Surf *keep = g_modalSurf; g_modalSurf = NULL; SdBaseFrame(&base); g_modalSurf = keep; }
     g_modalSurf = tmp; LOG("rider colours: open");
+    if (test && !_stricmp(test, "logo")) { sel = RC_LOGO; keepPart = g_rcLogo; keepRGB = g_rcLogoRGB; pc = RcSwatchOf(RC_LOGO); }   /* (test: the palette open on the logo) */
     if (test && !_stricmp(test, "pal")) { sel = 1; keepPart = g_rcPart[1]; keepRGB = g_rcRGB[1]; pc = RcSwatchOf(1); }
     while (!done) {
         while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
             if (m.message == WM_QUIT) { PostQuitMessage((int)m.wParam); done = 1; break; }
             if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) { int vk = (int)m.wParam; dirty = 1;
                 if (pc >= 0) {   /* palette: every move tries the colour on the chosen part */
-                    int c = pc % RC_PCOLS, r = pc / RC_PCOLS;
+                    static int lastC = RC_PCOLS / 2; int c = pc == RC_PDEF ? lastC : pc % RC_PCOLS, r = pc == RC_PDEF ? RC_PROWS : pc / RC_PCOLS;   /* (row RC_PROWS: the Default button) */
                     if (vk == VK_ESCAPE) { *RcPickP(sel) = keepPart; *RcRGBP(sel) = keepRGB; pc = -1; continue; }
                     if (vk == VK_RETURN || vk == VK_SPACE) { pc = -1; continue; }
-                    if (vk == VK_LEFT) c = (c + RC_PCOLS - 1) % RC_PCOLS; else if (vk == VK_RIGHT) c = (c + 1) % RC_PCOLS;
-                    else if (vk == VK_UP) r = (r + RC_PROWS - 1) % RC_PROWS; else if (vk == VK_DOWN) r = (r + 1) % RC_PROWS; else continue;
+                    if (vk == VK_LEFT) { if (r < RC_PROWS) c = (c + RC_PCOLS - 1) % RC_PCOLS; } else if (vk == VK_RIGHT) { if (r < RC_PROWS) c = (c + 1) % RC_PCOLS; }
+                    else if (vk == VK_UP) r = (r + RC_PROWS) % (RC_PROWS + 1); else if (vk == VK_DOWN) r = (r + 1) % (RC_PROWS + 1); else continue;
+                    lastC = c;
+                    if (r == RC_PROWS) { pc = RC_PDEF; *RcPickP(sel) = RC_OWN; continue; }
                     pc = r * RC_PCOLS + c; *RcPickP(sel) = RC_CUSTOM; *RcRGBP(sel) = RcSwatch(pc); continue; }
                 if (vk == VK_ESCAPE) done = 1;
                 else if (vk == VK_DELETE && sel == RC_LOGO) g_rcLogo = RC_OWN;   /* (the logo back in its picture's own colours) */
@@ -335,7 +348,7 @@ __declspec(dllexport) int __stdcall RR_RiderColours(void)
                 else if (vk == VK_RETURN || vk == VK_SPACE) { if (RcIsColour(sel)) { keepPart = *RcPickP(sel); keepRGB = *RcRGBP(sel); pc = RcSwatchOf(sel); } else done = RcAdjust(sel, 1); }
                 continue; }
             if (MSG_LDOWN(m) || MSG_RDOWN(m)) { int x, y, r; dirty = 1; MsgFramePos(&m, &x, &y);
-                if (pc >= 0 && (r = RcSwatchAt(x, y)) >= 0) { *RcPickP(sel) = RC_CUSTOM; *RcRGBP(sel) = RcSwatch(r); pc = -1; continue; }   /* (a swatch: that colour, the palette closes) */
+                if (pc >= 0 && (r = RcSwatchAt(x, y)) >= 0) { if (r == RC_PDEF) *RcPickP(sel) = RC_OWN; else { *RcPickP(sel) = RC_CUSTOM; *RcRGBP(sel) = RcSwatch(r); } pc = -1; continue; }   /* (a swatch: that colour, the palette closes) */
                 if ((r = RcRowAt(x, y)) >= 0) { pc = -1; sel = r;
                     if (RcIsColour(r) && !MSG_RDOWN(m)) { keepPart = *RcPickP(r); keepRGB = *RcRGBP(r); pc = RcSwatchOf(r); }   /* (a part or the logo: its palette) */
                     else done = RcAdjust(r, MSG_RDOWN(m) ? -1 : 1); }
