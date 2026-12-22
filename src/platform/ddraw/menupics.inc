@@ -22,6 +22,14 @@ __declspec(dllexport) void __stdcall RR_MenuPic(const char *path, int x, int y, 
         break; }
     if (i == g_mpN) { if (g_mpN == MP_MAX) MpFree(0); i = g_mpN++; memset(&g_mp[i], 0, sizeof g_mp[i]); lstrcpynA(g_mp[i].path, path, sizeof g_mp[i].path); g_mp[i].x = x; g_mp[i].y = y; g_mp[i].w = w; g_mp[i].h = h; }
     LeaveCriticalSection(&g_mpLk); }
+/* the game: the pictures inside (x, y, w, h) are gone - a page drawn again from scratch (ui\menu_widgets.c, the Schmooze page: a symbol of the last rider's offer stayed over the
+   next rider's page when its colours happened to pass MpShown) */
+__declspec(dllexport) void __stdcall RR_MenuPicClear(int x, int y, int w, int h)
+{   int i;
+    if (!MpOn()) return;
+    MpLock();
+    for (i = g_mpN - 1; i >= 0; i--) if (g_mp[i].x < x + w && g_mp[i].x + g_mp[i].w > x && g_mp[i].y < y + h && g_mp[i].y + g_mp[i].h > y) MpFree(i);
+    LeaveCriticalSection(&g_mpLk); }
 /* does the menu frame px show picture m in its rectangle?  The mean colour distance over the picture's solid places is small (the game's own low-res copy is a smaller version of it) */
 static int MpShown(const DWORD *px, const MpPic *m)
 {   int x, y, n = 0; unsigned long long d = 0;

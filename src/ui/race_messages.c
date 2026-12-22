@@ -174,6 +174,7 @@ char * __fastcall rr_CommentaryText(int prev, unsigned ev, int arg)
             sign = (unsigned char)(r >> 0x1f);
             slot = (((unsigned char)r ^ sign) - sign & 7 ^ sign) - sign;
         } while ((1 << (slot & 0x1f) & (unsigned)g_pitSlotsUsed) != 0);
+        {   char e[4]; if (GetEnvironmentVariableA("RR_SCHMOOZE_WHO", e, sizeof e) > 0 && e[0] >= '1' && e[0] <= '8' && !((1 << (e[0] - '1')) & (unsigned)g_pitSlotsUsed)) slot = (unsigned char)(e[0] - '1'); }   /* (test switch: leader <n> speaks first) */
         g_pitSlotsUsed = g_pitSlotsUsed | '\x01' << (slot & 0x1f);
         { void rr_ArsenalSchmoozeChar(int c); rr_ArsenalSchmoozeChar(slot + 1); }   /* (who may make an offer, drawn under the quote: race\arsenal.c) */
         crew = (char)PitCrewLine(slot);

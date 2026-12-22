@@ -84,10 +84,31 @@ static void StreetLayout(void)
     SCREEN_COUNT(0xf) = 5;
 }
 
+/* the character select (screen 0xe): its ninth record, the Back item (Esc; its target +4 set on entry), had no label and sat in the grid's empty bottom-right cell -
+   now a Back button there (user 2026-12-22 "just put a back button where the custom rider button was"): Teflon Mike's look (record 7), Cydney's row (record 2, the bottom
+   one), its own label (strings.c g_backTextId) and links.  The grid: Axle Bose Cydney | Jon Pearl Rhonda | Jim Mike Back.  Links +0x1c left, right, up, down, next, previous */
+static void CharLayout(void)
+{
+    extern int g_backTextId;
+    static const unsigned char link[9][6] = {
+        { 6, 3, 2, 1, 1, 8 }, { 7, 4, 0, 2, 2, 0 }, { 8, 5, 1, 0, 3, 1 }, { 0, 6, 5, 4, 4, 2 }, { 1, 7, 3, 5, 5, 3 },
+        { 2, 8, 4, 3, 6, 4 }, { 3, 0, 8, 7, 7, 5 }, { 4, 1, 6, 8, 8, 6 }, { 5, 2, 7, 6, 0, 7 } };
+    unsigned char *r = SCREEN_RECS(0xe), *b; int k;
+    if (!g_backTextId || SCREEN_COUNT(0xe) != 9 || !r) return;
+    b = r + 8 * 0x38;
+    *(int *)(b + 8) = g_backTextId; *(int *)(b + 0x30) = g_backTextId + 1;
+    *(int *)(b + 0xc) = *(int *)(r + 7 * 0x38 + 0xc); *(int *)(b + 0x14) = *(int *)(r + 7 * 0x38 + 0x14);   /* (Mike's column) */
+    *(int *)(b + 0x10) = *(int *)(r + 2 * 0x38 + 0x10); *(int *)(b + 0x18) = *(int *)(r + 2 * 0x38 + 0x18);   /* (Cydney's row) */
+    *(int *)(b + 0x34) = *(int *)(r + 7 * 0x38 + 0x34);   /* (Mike's style: drawn as the names are) */
+    b[0x28] = r[7 * 0x38 + 0x28];   /* (enabled, as the names: it was off - greyed, skipped by the cursor) */
+    for (k = 0; k < 9; k++) memcpy(r + k * 0x38 + 0x1c, link[k], 6);
+}
+
 void rr_MenuTrimInit(void)
 {
     RestroomLayout();
     StreetLayout();
+    CharLayout();
     *(&tbl_menuEnable + 2 * 0x38 + 0x28) = 0;
     *(&tbl_gameModeMenu + 2 * 0x38 + 0x28) = 1;
     *(unsigned *)(&tbl_gameModeMenu + 2 * 0x38 + 0x2c) = (unsigned)rr_GameModeLoad;

@@ -39,6 +39,23 @@ static void TxPruneRows(const Surf *s,int y0,int y1){ int i; for(i=g_txN-1;i>=0;
 static void TxForgetSurf(Surf *s)   /* FreeSurf */
 {   int i; if(!g_txLkInit) return; TxLock(); for(i=g_txN-1;i>=0;i--) if(g_tx[i]->s==s) TxDrop(i); for(i=0;i<32;i++) if(g_txDc[i]==s) g_txDc[i]=NULL; TxUnlock(); }
 
+/* the game drew a picture over its own text on purpose (ui\menu_widgets.c: the Schmooze offer's buttons, symbols and arrows inside the offer text's box): in rectangle
+   (x0, y0)-(x1, y1) of dc's surface, every pixel of a text item that no longer shows what the item left there takes the new colour as both its "after" (so the item stays
+   valid, its text still replayed sharp) and its "before" (so the picture stays when the item's background is put back under the sharp text) */
+__declspec(dllexport) void __stdcall RR_TxOverdraw(HDC dc, int x0, int y0, int x1, int y1)
+{   Surf *s; POINT o; int i;
+    if (!TxEnabled() || !(s = TxSurfOfDC(dc))) return;
+    GdiFlush(); GetViewportOrgEx(dc, &o); x0 += o.x; x1 += o.x; y0 += o.y; y1 += o.y;
+    TxLock();
+    for (i = 0; i < g_txN; i++) { TxItem *t = g_tx[i]; int ax, ay, bx, by, y, w, bp = s->bytes;
+        if (t->s != s || !t->after || !t->before) continue;
+        ax = x0 > t->bb.left ? x0 : t->bb.left; bx = x1 < t->bb.right ? x1 : t->bb.right; ay = y0 > t->bb.top ? y0 : t->bb.top; by = y1 < t->bb.bottom ? y1 : t->bb.bottom;
+        if (ax >= bx || ay >= by) continue;
+        w = (t->bb.right - t->bb.left) * bp;
+        for (y = ay; y < by; y++) { const BYTE *cur = s->bits + y * s->pitch; BYTE *af = t->after + (size_t)(y - t->bb.top) * w, *bf = t->before + (size_t)(y - t->bb.top) * w; int x;
+            for (x = ax; x < bx; x++) { int k = (x - t->bb.left) * bp; if (memcmp(cur + x * bp, af + k, bp)) { memcpy(af + k, cur + x * bp, bp); memcpy(bf + k, cur + x * bp, bp); } } } }
+    TxUnlock(); }
+
 /* before a text call: the surface the DC draws on (NULL = not recorded), its items brought up to date, the picture kept - only the rows the text can
    touch (ly0..ly1 in the DC's logical units, a few rows of margin; the credits redraw a whole page of text every frame) */
 static int g_txY0, g_txY1;

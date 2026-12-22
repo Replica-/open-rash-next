@@ -947,8 +947,8 @@ int __fastcall rr_StreetShop(int *item)
 /* ---- Schmooze: an offer in the rider's own words, under the quote, answered on the page (Yes / No) ---- */
 typedef struct { int kind, price, what, extra, sel, answered, declined; char text[200], reply[120]; } OfferT;
 static OfferT g_offer;   /* kind 0 = none on this page */
-static OfferT g_offerOf[9];   /* each rider's offer this round (user 2026-12-20: every rider offers; declining keeps it; a race won or lost resets them): kind 0 = taken / none */
-static unsigned char g_offerHas[9];   /* rider c's offer was made (taken or not) */
+static OfferT g_offerOf[8 + 1];   /* each rider's offer this round (user 2026-12-20: every rider offers; declining keeps it; a race won or lost resets them): kind 0 = taken / none */
+static unsigned char g_offerHas[8 + 1];   /* rider c's offer was made (taken or not) */
 RR_DATA(int, tbl_controlRecords);
 void __fastcall rr_MenuItemDraw(unsigned *it, unsigned *it2);   /* ui\menu_widgets.c */
 
@@ -1112,6 +1112,15 @@ int rr_ArsenalAcceptedBrief(int i, char *out, int n)
         sprintf(out, "Knock out %d of %s, $%d from the %s", g_arsenal.s.koN, rr_GangName(g_arsenal.s.pad2[1]), g_arsenal.s.koReward, rr_GangName(g_arsenal.s.koBy)); out[n - 1] = 0; return 1; }
     return 0;
 }
+/* the same in parts, for the Klub panel's row of symbols (user 2026-12-22 "on the der panzer club accepted offers can you use the symbols to simplify the message"): *target = the
+   gang (leader) to hit, *n = how many (a knockout deal; 1 a bounty), *reward dollars, *by = the gang paying.  0 = none */
+int rr_ArsenalAcceptedParts(int i, int *target, int *n, int *reward, int *by)
+{
+    if (!BigGame()) return 0;
+    if (i == 0 && g_arsenal.s.bountyChar >= 1 && g_arsenal.s.bountyChar <= 8) { *target = g_arsenal.s.bountyChar; *n = 1; *reward = g_arsenal.s.bountyReward; *by = g_arsenal.s.bountyBy; return 1; }
+    if (i == 1 && g_arsenal.s.koN && g_arsenal.s.koBy >= 1 && g_arsenal.s.koBy <= 8) { *target = g_arsenal.s.pad2[1]; *n = g_arsenal.s.koN; *reward = g_arsenal.s.koReward; *by = g_arsenal.s.koBy; return 1; }
+    return 0;
+}
 int rr_ArsenalBounty(int *by) { *by = g_arsenal.s.bountyBy; return BigGame() ? g_arsenal.s.bountyChar : 0; }
 
 /* what an answer does to the reputation (user 2026-12-20: "show the impact of the decision on the schmooze screen on the reputation"): accepting pleases the one asking
@@ -1161,14 +1170,16 @@ int rr_ArsenalOfferTarget(void)
 /* what failing the accepted deal costs (user 2026-12-22 "it should show the impact of failing the offer too"): 1 = a bounty - the one asking *dFail (-1) and *money (the
    penalty, dollars); 5 = a knockout deal - no pay (*dFail 0) but touching the one asking or his gang forfeits it, *dForfeit (-2); 0 = nothing to fail.  *by = the one asking
    (rules: arsenal.c RaceEndBounty "bounty failed", race\rules.c RaceEndKo "knockout bounty forfeited") */
-int rr_ArsenalOfferFail(int *by, int *dFail, int *money, int *dForfeit)
+int rr_ArsenalOfferFail(int *by, int *dWin, int *dFail, int *money, int *dForfeit)   /* (*dWin: what doing the job adds for the one asking: +2, both kinds) */
 {
-    *by = g_schmoozeChar; *dFail = *money = *dForfeit = 0;
+    *by = g_schmoozeChar; *dWin = *dFail = *money = *dForfeit = 0;
     if (!g_offer.kind || g_offer.answered || !rr_RepShown() || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a || g_schmoozeChar < 1 || g_schmoozeChar > 8) return 0;
-    if (g_offer.kind == 1) { *dFail = -1; *money = g_offer.extra; return 1; }
-    if (g_offer.kind == 5) { *dForfeit = -2; return 5; }
+    if (g_offer.kind == 1) { *dWin = 2; *dFail = -1; *money = g_offer.extra; return 1; }
+    if (g_offer.kind == 5) { *dWin = 2; *dForfeit = -2; return 5; }
     return 0;
 }
+/* how many lines the offer's answer area needs (ui\menu_widgets.c draws there): the buttons, then Success / Failure (and the knockout deal's "hit their gang") */
+static int OfferLines(void) { return g_offer.kind == 1 ? 7 : g_offer.kind == 5 ? 8 : 4; }
 
 /* ui\menu_widgets.c (the Schmooze page's text): the offer under the quote, and the last line - "[ Yes ]   No" / "Yes   [ No ]" (*sel = the one
    picked) or the reply.  0 = no offer on this page */
@@ -1176,8 +1187,9 @@ int rr_ArsenalOffer(const char **text, const char **last, int *sel)
 {
     if (!g_offer.kind || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
     *text = g_offer.text; *sel = g_offer.answered ? -1 : g_offer.sel;
-    {   static char rep[160]; sprintf(rep, "%.120s\n \n \n \n ", g_offer.reply);   /* (the reply as tall as the buttons it replaces: a shorter text left the old standing panel under the new one) */
-        *last = g_offer.answered ? rep : " \n \n \n \n "; }   /* (five lines: the buttons, the larger impact line, what failing costs) */   /* (three lines kept free: ui\menu_widgets.c draws the Yes / No buttons there side by side and the picked answer's reputation
+    {   static char rep[200], pad[40]; int i, n = OfferLines(); pad[0] = 0; for (i = 1; i < n; i++) strcat(pad, " \n"); strcat(pad, " ");   /* (OfferLines free lines) */
+        sprintf(rep, "%.120s\n%s", g_offer.reply, pad);   /* (the reply as tall as the buttons it replaces: a shorter text left the old standing panel under the new one) */
+        *last = g_offer.answered ? rep : pad; }   /* (three lines kept free: ui\menu_widgets.c draws the Yes / No buttons there side by side and the picked answer's reputation
                                                                      change under them - user 2026-12-22 "make the yes and no buttons abit more visual ... side by side ... just show the impact of the
                                                                      current selection below") */
     return 1;
@@ -1195,6 +1207,7 @@ static void Answer(int yes)
 {
     char b[160], m[24];
     const char *tg = g_offer.kind == 1 ? rr_CharacterNameOf((unsigned char)g_offer.what) : "";
+    const int declined = !yes;   /* (a No picked: no reply either, on to the next offer - user 2026-12-22 "when pushing no or yes dont have the reply just go to the next offer") */
     g_offer.answered = 1;
     if (!yes) {
         int c1, d1, c2, d2; strcpy(g_offer.reply, "Suit yourself.");
@@ -1224,7 +1237,8 @@ static void Answer(int yes)
     }
     sprintf(b, "schmooze: answered %s", yes ? "yes" : "no");
     ArsLog(b);
-    if (yes) {   /* (user 2026-12-21 "when accepting an offer dont update the message just go to the next offer": no reply shown - an Enter follows at once, as if the player pressed it on the reply) */
+    if (yes || declined) {   /* (user 2026-12-21 "when accepting an offer dont update the message just go to the next offer": no reply shown - an Enter follows at once, as if the player pressed it on the
+                                reply; a No too since 2026-12-22.  "You're $X short" still shows: that Yes did not go through) */
         PostMessageA((HWND)(INT_PTR)g_mainWindow, WM_KEYDOWN, VK_RETURN, 0); PostMessageA((HWND)(INT_PTR)g_mainWindow, WM_KEYUP, VK_RETURN, 0); return; }
     Redraw();
 }

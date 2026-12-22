@@ -210,6 +210,7 @@ void __fastcall rr_MenuLabelDraw(HWND hwnd, char *text, unsigned drawFlags, unsi
 static void SchmoozeWhosWho(void);   /* (below: the Schmooze page's Who's Who) */
 static void OfferImpactDraw(HDC dc, int yes, int x, int y, int h);   /* (below: an answer's reputation change, under the buttons) */
 static int OfferFailDraw(HDC dc, int x, int y, int h);               /* (below: what failing the deal costs) */
+static void OfferOutcomeDraw(HDC dc, int yes, int x, int y, int h, HFONT fSmall, int hs);   /* (below: Success / Failure under the buttons) */
 static void DrawGangSymbol(HDC dc, int leader, int x, int y, int size); static int g_gsNoSharp;
 /* where text position `end` of `s` lands when `s` is laid out word-wrapped `w` wide in dc's font (as DrawText's word break does: words that do not fit go to the next line;
    "\n" starts one): *line = its line (0..), *x = its distance from the line's left */
@@ -267,6 +268,10 @@ void __fastcall rr_MessagePageShow(int item)
         int rr_ArsenalOffer(const char **text, const char **last, int *sel);
         void rr_ArsenalOfferPlaces(const int *line);
         const char *offer, *last; int sel;
+        if ((*(int *)&rec_menuScreen.g_menuScreen) == 0x1a) {   /* (the page drawn afresh: the last rider's sharp symbols go - the shim's menupics.inc; they are named again as they are drawn) */
+            static void (__stdcall *pc)(int, int, int, int); static int looked;
+            if (!looked) { HMODULE hm = GetModuleHandleA("rrddraw.dll"); looked = 1; pc = hm ? (void (__stdcall *)(int, int, int, int))GetProcAddress(hm, "RR_MenuPicClear") : 0; }
+            if (pc) pc(0, 0, 640, 480); }
         if (rr_ArsenalOffer(&offer, &last, &sel)) {
             static char buf[1200];
             const char *q = STRTAB(it[0xc]);
@@ -281,14 +286,16 @@ void __fastcall rr_MessagePageShow(int item)
                 DrawTextExA(dc, buf, -1, &m, 0x4c50, NULL); GetTextMetricsA(dc, &tm);
                 {   /* the three free lines at the end (arsenal.c): the Yes / No buttons side by side, then the picked answer's reputation change under them (user 2026-12-22 "make
                        the yes and no buttons abit more visual please it looks very text based ... side by side ... just show the impact of the current selection below") */
-                    int h = tm.tmHeight, top = y0 + m.bottom - 5 * h, bh = h * 3 / 2 + 2, gap = 12, bw = (300 - 16 - gap) / 2, b;   /* (five free lines; the buttons fill the text's width - user
+                    int nl = 1, h = tm.tmHeight, top, bh = h * 3 / 2 + 2, gap = 12, bw = (300 - 16 - gap) / 2, b; const char *pq;
+                    for (pq = last; *pq; pq++) if (*pq == '\n') nl++;   /* (the free lines arsenal.c left: OfferLines) */
+                    top = y0 + m.bottom - nl * h;   /* (five free lines; the buttons fill the text's width - user
                                                                      2026-12-22 "fully justify the yes no buttons") */
                     {   /* the target gang's symbol after its name in the offer (user 2026-12-22 "where it says the gang name it should put the symbol next to it"): in the gap of
                            non-breaking spaces arsenal.c leaves there (GANG_GAP) */
                         int rr_ArsenalOfferTarget(void); const char *rr_GangName(int leader); int tg = rr_ArsenalOfferTarget(); const char *nm = tg ? rr_GangName(tg) : NULL, *f = NULL, *o = StrFind(buf, offer ? offer : "");
                         if (nm && *nm && o) { char key[40]; wsprintfA(key, "%s\xA0", nm); f = StrFind(o, key); }
                         if (f) { int ln, lx, sz = tm.tmHeight; TextPosOf(dc, buf, (int)(f - buf) + lstrlenA(nm), 300, &ln, &lx);
-                            g_gsNoSharp = 1; DrawGangSymbol(dc, tg, x0 + lx + 4, y0 + ln * tm.tmHeight + (tm.tmHeight - sz) / 2, sz); g_gsNoSharp = 0; } }
+                            DrawGangSymbol(dc, tg, x0 + lx + 4, y0 + ln * tm.tmHeight + (tm.tmHeight - sz) / 2, sz); } }
                     SetBkMode(dc, TRANSPARENT);
                     for (b = 0; b < 2; b++) {
                         int on = sel == b, bx = x0 + b * (bw + gap); RECT tr; HBRUSH br, ob; HPEN pn, op;
@@ -303,14 +310,16 @@ void __fastcall rr_MessagePageShow(int item)
                             MoveToEx(dc, bx + 7, top + 3, NULL); LineTo(dc, bx + bw - 7, top + 3); SelectObject(dc, op); DeleteObject(hl); }
                         SetTextColor(dc, on ? RGB(255, 245, 200) : RGB(150, 150, 175));
                         SetRect(&tr, bx, top, bx + bw, top + bh); DrawTextA(dc, b ? "NO" : "YES", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX); }
-                    {   /* the impact a size up from the text (user 2026-12-22 "make the impacts abit larger") */
-                        LOGFONTA lf; HFONT big, of; GetObjectA(GetCurrentObject(dc, OBJ_FONT), sizeof lf, &lf); lf.lfHeight = lf.lfHeight * 13 / 10; if (!lf.lfHeight) lf.lfHeight = -22;
+                    {   /* the outcome a size up from the text (user 2026-12-22 "make the impacts abit larger") */
+                        LOGFONTA lf; HFONT big, of, fSm = (HFONT)GetCurrentObject(dc, OBJ_FONT); GetObjectA(fSm, sizeof lf, &lf); lf.lfHeight = lf.lfHeight * 6 / 5; if (!lf.lfHeight) lf.lfHeight = -20;
                         big = CreateFontIndirectA(&lf); of = (HFONT)SelectObject(dc, big);
-                        { TEXTMETRICA t2; GetTextMetricsA(dc, &t2); OfferImpactDraw(dc, sel == 0, x0 + 2, top + bh + 8, t2.tmHeight);
-                          SelectObject(dc, of); DeleteObject(big);
-                          if (sel == 0) OfferFailDraw(dc, x0 + 2, top + bh + 8 + t2.tmHeight + 6, tm.tmHeight); } }   /* (Yes picked: what failing it would cost, under - in the text's size,
-                                                                     the knockout deal's line is long) */
+                        { TEXTMETRICA t2; GetTextMetricsA(dc, &t2); OfferOutcomeDraw(dc, sel == 0, x0 + 2, top + bh + 10, t2.tmHeight, fSm, tm.tmHeight); }
+                        SelectObject(dc, of); DeleteObject(big); }
                     line[0] = x0; line[1] = top; line[2] = x0 + 2 * bw + gap; line[3] = top + bh; }
+                {   /* what was drawn over the offer text's box goes into the sharp-text layer's copies (the shim's textup.inc): the text stays sharp, the pictures stay */
+                    static void (__stdcall *od)(HDC, int, int, int, int); static int looked;
+                    if (!looked) { HMODULE hm = GetModuleHandleA("rrddraw.dll"); looked = 1; od = hm ? (void (__stdcall *)(HDC, int, int, int, int))GetProcAddress(hm, "RR_TxOverdraw") : 0; }
+                    if (od) od(dc, x0 - 8, y0 - 8, x0 + 300, y0 + m.bottom + 8); }
                 RELEASEDC(g_screenSurface, dc);
                 rr_ArsenalOfferPlaces(line);
             }
@@ -350,8 +359,8 @@ static void DrawGangSymbol(HDC dc, int leader, int x, int y, int size)
     {   /* and the full picture over it at the window's resolution (user, 2026-12-20 "the icons are abit low res": the shim's menupics.inc) */
         static void (__stdcall *mp)(const char *, int, int, int, int); static int looked; char p[MAX_PATH];
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; mp = m ? (void (__stdcall *)(const char *, int, int, int, int))GetProcAddress(m, "RR_MenuPic") : 0; }
-        if (mp && bm[v] && size > 18 && !g_gsNoSharp) { wsprintfA(p, "mod\\shop\\gang_%d.png", leader); mp(p, x, y, size, size); } }   /* (not the Schmooze offer line's 18 px ones: a picture that small
-                                                                     passed the shim's "still shown" colour check on the next rider's purple page and stayed over it - 2026-12-22) */
+        if (mp && bm[v] && !g_gsNoSharp) { wsprintfA(p, "mod\\shop\\gang_%d.png", leader); mp(p, x, y, size, size); } }   /* (the Schmooze page clears them when it is drawn again -
+                                                                     RR_MenuPicClear: a small one passed the shim's "still shown" colour check on the next rider's purple page and stayed over it) */
 }
 
 /* the character select page (user 2026-12-20 "in the character selection screen can you put the symbol and name of the gang"): the highlighted character's gang - its
@@ -364,7 +373,7 @@ static int RepChangeDraw(HDC dc, int x, int y, int h, int g, int v0, int v1)
 {
     int sz = h + 2, my, hh, sw; char s[24]; SIZE z; HPEN pn, op; HBRUSH ab, ob; POINT hd[3];   /* (the symbol a little taller than the digits) */
     if (v1 > 10) v1 = 10; if (v1 < -10) v1 = -10;
-    g_gsNoSharp = 1; DrawGangSymbol(dc, g, x, y + (h - sz) / 2, sz); g_gsNoSharp = 0; x += sz + 4;
+    DrawGangSymbol(dc, g, x, y + (h - sz) / 2, sz); x += sz + 4;
     RepText(s, v0); SetTextColor(dc, RepCol(v0)); TextOutA(dc, x, y, s, lstrlenA(s)); GetTextExtentPoint32A(dc, s, lstrlenA(s), &z); x += z.cx + 4;
     my = y + z.cy / 2; hh = z.cy / 3; if (hh < 4) hh = 4; sw = hh > 5 ? 3 : 2;   /* (the arrow's half height and shaft width, from the digits' height) */
     ab = CreateSolidBrush(RGB(235, 235, 245)); pn = CreatePen(PS_SOLID, sw, RGB(235, 235, 245)); op = (HPEN)SelectObject(dc, pn); ob = (HBRUSH)SelectObject(dc, ab);
@@ -390,16 +399,33 @@ static void OfferImpactDraw(HDC dc, int yes, int x, int y, int h)
 }
 /* the accepted deal's failure (user 2026-12-22 "it should show the impact of failing the offer too"), at (x, y), h tall: a bounty - "If you fail:" the one asking's standing
    after accepting -> one less, and the money owed; a knockout deal - "If you fail: no pay", and touching the one asking's gang: his standing -> two less.  Returns 1 if drawn */
-static int OfferFailDraw(HDC dc, int x, int y, int h)
+static int OfferFailDraw(HDC dc, int x, int y, int h) { (void)dc; (void)x; (void)y; (void)h; return 0; }   /* (replaced by OfferOutcomeDraw) */
+/* the picked answer's outcome under the buttons (user 2026-12-22 "Do Success: <Impacts>  Failure: <Impacts>"), from (x, y) down, lines h tall in the selected font (the money line
+   in font fSmall, hs tall): Yes on a deal - "Success:" each gang's standing now -> after the job is done (the one asking: +1 for taking it, +2 for doing it; the target: -1),
+   "Failure:" now -> after it went wrong (a bounty: +1 - 1 and the money owed; a knockout deal: +1 and no pay), a knockout deal's "Hit their gang:" (+1 - 2, the deal off);
+   Yes on a sale - "Deal:" its +1; No - "No change" */
+static void OfferOutcomeDraw(HDC dc, int yes, int x, int y, int h, HFONT fSmall, int hs)
 {
-    int rr_ArsenalOfferFail(int *by, int *dFail, int *money, int *dForfeit), rr_Rep(int c);
-    int by, df, money, dff, k = rr_ArsenalOfferFail(&by, &df, &money, &dff), v; char s[48];
-    if (!k) return 0;
-    v = rr_Rep(by) + 1; if (v > 10) v = 10;   /* (his standing once the deal is taken: +1) */
-    x = TextAt(dc, x, y, "If you fail:", RGB(235, 120, 100)) + 8;
-    if (k == 1) { x = RepChangeDraw(dc, x, y, h, by, v, v + df); wsprintfA(s, "and pay $%d", money); TextAt(dc, x - 4, y, s, RGB(235, 120, 100)); }
-    else { x = TextAt(dc, x, y, "no pay.  Hit their gang:", RGB(235, 120, 100)) + 8; RepChangeDraw(dc, x, y, h, by, v, v + dff); }
-    return 1;
+    int rr_ArsenalOfferImpactParts(int yes, int *a, int *da, int *b, int *db, int *top), rr_ArsenalOfferFail(int *by, int *dWin, int *dFail, int *money, int *dForfeit), rr_Rep(int c);
+    int ga, da, gb, db, top, by, dw, df, money, dff, k, lx = x, labW; char s[48]; SIZE z; HGDIOBJ of;
+    if (!rr_ArsenalOfferImpactParts(yes, &ga, &da, &gb, &db, &top)) return;
+    if (!yes || (!da && !db)) { TextAt(dc, x, y, "No change", RGB(170, 170, 185)); return; }
+    k = rr_ArsenalOfferFail(&by, &dw, &df, &money, &dff);
+    GetTextExtentPoint32A(dc, "Success:", 8, &z); labW = z.cx + 10; x = lx + labW;   /* (the gangs in a column after the widest label) */
+    TextAt(dc, lx, y, k ? "Success:" : "Deal:", RGB(120, 230, 140));
+    if (ga >= 1 && ga <= 8) x = RepChangeDraw(dc, x, y, h, ga, rr_Rep(ga), rr_Rep(ga) + da + dw);
+    if (db && gb >= 1 && gb <= 8) RepChangeDraw(dc, x, y, h, gb, rr_Rep(gb), rr_Rep(gb) + db);
+    if (!k) return;
+    y += h + 6; x = lx + labW;
+    TextAt(dc, lx, y, "Failure:", RGB(240, 110, 95));
+    if (ga >= 1 && ga <= 8) x = RepChangeDraw(dc, x, y, h, ga, rr_Rep(ga), rr_Rep(ga) + da + df);
+    if (db && gb >= 1 && gb <= 8) RepChangeDraw(dc, x, y, h, gb, rr_Rep(gb), rr_Rep(gb) + db);
+    y += h + 2; of = SelectObject(dc, fSmall);
+    if (k == 1) wsprintfA(s, "and you pay $%d", money); else lstrcpyA(s, "and no pay");
+    TextAt(dc, lx + labW, y, s, RGB(240, 110, 95)); SelectObject(dc, of);
+    if (k == 5) { y += hs + 6; x = TextAt(dc, lx, y, "Hit their gang:", RGB(240, 110, 95)) + 10;   /* (the deal off) */
+        if (ga >= 1 && ga <= 8) RepChangeDraw(dc, x, y, h, ga, rr_Rep(ga), rr_Rep(ga) + da + dff); }
+    (void)top;
 }
 static void CharSelectGang(int c)
 {
@@ -431,7 +457,8 @@ static void CharSelectGang(int c)
             if (bm) DeleteObject(bm); if (md) DeleteDC(md);
             DrawGangSymbol(dc, c, PX + INS, PY + 8, 72);   /* (his own symbol, then the gang's name right under it) */
             for (k = 0; k < 2; k++) { int o = 1 - k;
-                SelectObject(dc, fG); SetTextColor(dc, k ? RGB(255, 170, 80) : 0); SetRect(&r, PX + INS - 14 + o, PY + 84 + o, PX + INS + 86 + o, PY + 106); DrawTextA(dc, gn, -1, &r, DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                {   SIZE gz; SelectObject(dc, fG); GetTextExtentPoint32A(dc, gn, lstrlenA(gn), &gz); if (gz.cx > 100) SelectObject(dc, fR); }   /* (a long name in the smaller font, not cut) */
+                SetTextColor(dc, k ? RGB(255, 170, 80) : 0); SetRect(&r, PX + INS - 14 + o, PY + 84 + o, PX + INS + 86 + o, PY + 106); DrawTextA(dc, gn, -1, &r, DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
                 SelectObject(dc, fR);
                 SetTextColor(dc, k ? RGB(255, 150, 60) : 0); SetRect(&r, RX + o, PY + 8 + o, PR, PY + 26); DrawTextA(dc, "Starting relationships", -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
                 SetTextColor(dc, k ? RGB(130, 235, 120) : 0); SetRect(&r, RX + o, yF + 4 + o, RX + LW, yF + IS); DrawTextA(dc, "Friends", -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
@@ -495,8 +522,8 @@ static void SchmoozeWhosWho(void)
         const int X0 = g_schX, X1 = g_schX + 300, RH = 22, who = rr_ArsenalSchmoozeWho();
         const int hasImp = 0; (void)rr_ArsenalOfferImpact;   /* (the impact row moved next to the Yes / No buttons - user 2026-12-22) */
         int PH = 26 + 48 + (hasImp ? 22 : 0) + 6;
-        int Y0 = g_schBottom + 6; int Y1; RECT box, r; int k;
-        if (Y0 > 480 - PH - 4) Y0 = 480 - PH - 4;
+        int Y0 = 0x7a - PH - 6; int Y1; RECT box, r; int k;   /* (above the text box - user 2026-12-22 "move the standing box at the top of the text"; was under it, at g_schBottom) */
+        if (Y0 < 4) Y0 = 4;
         Y1 = Y0 + PH; box.left = X0; box.top = Y0; box.right = X1; box.bottom = Y1;
         {   HBRUSH br = CreateSolidBrush(RGB(14, 12, 24)), ln = CreateSolidBrush(RGB(120, 100, 60));
             FillRect(dc, &box, br); FrameRect(dc, &box, ln); DeleteObject(br); DeleteObject(ln); }
@@ -552,20 +579,33 @@ static void KlubInfoPanel(void)
         y = 10; SelectObject(dc, fN); SetTextColor(dc, RGB(255, 150, 60)); SetRect(&r, PX0 + 8, y, PX1 - 6, y + 18); DrawTextA(dc, "Accepted offers", -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX); y += 22;
         SelectObject(dc, fS);
         if (!nOff) { SetTextColor(dc, RGB(150, 150, 170)); SetRect(&r, PX0 + 8, y, PX1 - 6, y + RH2); DrawTextA(dc, "none", -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX); y += RH2; }
-        for (i = 0; i < nOff; i++) { rr_ArsenalAcceptedBrief(offs[i], tx, sizeof tx);   /* (two lines each: the text wraps) */
-            SetTextColor(dc, RGB(255, 215, 120)); SetRect(&r, PX0 + 8, y, PX1 - 6, y + 2 * RH2); DrawTextA(dc, tx, -1, &r, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS); y += 2 * RH2; }
+        for (i = 0; i < nOff; i++) {   /* one row each, in symbols (user 2026-12-22 "use the symbols to simplify the message"): "Bounty [target]  $500  from [payer]" /
+                                          "Knock out 2 [target]  $300  from [payer]" - each gang its symbol, no names */
+            int rr_ArsenalAcceptedParts(int i, int *target, int *n, int *reward, int *by); int tg, n, rw, by, x = PX0 + 8; char mt[24]; SIZE z;
+            if (!rr_ArsenalAcceptedParts(offs[i], &tg, &n, &rw, &by)) continue;
+            SelectObject(dc, fN); if (offs[i] == 0) lstrcpyA(mt, "Bounty"); else wsprintfA(mt, "Knock out %d", n);
+            SetTextColor(dc, RGB(255, 215, 120)); TextOutA(dc, x, y + 5, mt, lstrlenA(mt)); GetTextExtentPoint32A(dc, mt, lstrlenA(mt), &z); x += z.cx + 5;
+            DrawGangSymbol(dc, tg, x, y, 26); x += 30;
+            wsprintfA(mt, "$%d", rw); SetTextColor(dc, RGB(120, 230, 140)); TextOutA(dc, x, y + 5, mt, lstrlenA(mt)); GetTextExtentPoint32A(dc, mt, lstrlenA(mt), &z); x += z.cx + 6;
+            SelectObject(dc, fS); SetTextColor(dc, RGB(170, 170, 190)); TextOutA(dc, x, y + 7, "from", 4); GetTextExtentPoint32A(dc, "from", 4, &z); x += z.cx + 5;
+            DrawGangSymbol(dc, by, x, y, 26);
+            y += 2 * RH2; }
         if (rr_RepShown()) {
             y = 10 + 22 + 4 * RH2 + 8; SelectObject(dc, fN); SetTextColor(dc, RGB(255, 150, 60)); SetRect(&r, PX0 + 8, y, PX1 - 6, y + 18); DrawTextA(dc, "Reputation", -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX); y += 22;
             {   /* each gang's symbol with the reputation beside it, four to a row - no names (user 2026-12-22 "replace all the friends / enemies mention of the leader name
                    with the actual symbol ... that also includes the der panzer club listing. it should just have the number indicator next to it"); the player's own gang left out */
                 int n = 0; SelectObject(dc, fN);
-                for (c = 1; c <= 8; c++) { char vb[8]; int v = rr_Rep(c), x, yy;
-                    if (c == (unsigned char)rec_playerRecord.g_playerCharacter) continue;
+                for (c = 1; c <= 8; c++) { char vb[8]; int v = rr_Rep(c), x, yy;   /* (all 8 in an even grid, the player's own "-": user 2026-12-22) */
                     x = PX0 + 8 + (n % 4) * 56; yy = y + (n / 4) * 30; n++;
                     DrawGangSymbol(dc, c, x, yy, 26); RepText(vb, v);
+                    if (c == (unsigned char)rec_playerRecord.g_playerCharacter) { lstrcpyA(vb, "You"); v = 0; }   /* (user 2026-12-22 "replace - with You") */
                     SetTextColor(dc, 0); SetRect(&r, x + 29, yy + 6, x + 56, yy + 26); DrawTextA(dc, vb, -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
                     SetTextColor(dc, RepCol(v)); SetRect(&r, x + 28, yy + 5, x + 56, yy + 25); DrawTextA(dc, vb, -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX); }
-                SelectObject(dc, fS); } } }
+                SelectObject(dc, fS); } }
+        {   /* symbols drawn beside text: into the sharp-text layer's copies (the shim's textup.inc), so the text stays sharp */
+            static void (__stdcall *od)(HDC, int, int, int, int); static int looked;
+            if (!looked) { HMODULE hm = GetModuleHandleA("rrddraw.dll"); looked = 1; od = hm ? (void (__stdcall *)(HDC, int, int, int, int))GetProcAddress(hm, "RR_TxOverdraw") : 0; }
+            if (od) od(dc, box.left, box.top, box.right, box.bottom); } }
     RELEASEDC(g_screenSurface, dc);
 }
 
