@@ -8,6 +8,7 @@
  *   MessagePageShow(item)                       builds the price/unit text for a shop item (FormatDecimal with the km/h <-> mph scale 1.609) then calls MenuLabelDraw.
  * All text goes to the GDI DC of the 640x480 screen surface g_screenSurface (vtable +0x44 GetDC, +0x68 ReleaseDC).
  */
+#include "../platform/logo_tint.h"
 #include "../rr.h"
 #include "../data/records.h"
 int __cdecl sprintf(char *dst, const char *fmt, ...);
@@ -340,26 +341,56 @@ static int GangColours(int leader, unsigned *rgb)
     return f && leader >= 1 && leader <= 8 ? f(leader, rgb) : 0; }
 /* the leader's gang symbol, 48 x 48 premultiplied BGRA (data\mod\shop\gang_<n>.raw: int w, int h, pixels - made from the Fooocus picture, analysis\gangs), at (x, y) */
 static int g_gsNoSharp;   /* (1: DrawGangSymbol draws the low-res copy only - the Schmooze offer line's symbols: the shim's sharp copy could stay over the next page) */
+/* a symbol picture: data\<path> (int w, int h, premultiplied BGRA) as a DIB section; *bits its pixels */
+static HBITMAP SymLoad(const char *path, int *w, int *h, unsigned **bits)
+{   HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL); HBITMAP b = NULL; *bits = NULL;
+    if (f != INVALID_HANDLE_VALUE) { int hd[2]; DWORD n;
+        if (ReadFile(f, hd, 8, &n, NULL) && n == 8 && hd[0] > 0 && hd[0] <= 256 && hd[1] > 0 && hd[1] <= 256) {
+            BITMAPINFO bi; void *px = NULL; memset(&bi, 0, sizeof bi);
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = hd[0]; bi.bmiHeader.biHeight = -hd[1]; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+            b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &px, NULL, 0);
+            if (b && px && ReadFile(f, px, (DWORD)(hd[0] * hd[1] * 4), &n, NULL)) { *w = hd[0]; *h = hd[1]; *bits = (unsigned *)px; }
+            else if (b) { DeleteObject(b); b = NULL; } }
+        CloseHandle(f); }
+    return b; }
+/* the player's gang logo (Restroom > Gang Colours, the shim's ridercol.inc - user 2026-12-22 "customise the colour of the logo", "change the logo from a series of logos"):
+   *pic 0 = his gang's own symbol, 1..20 = a generic one (data\mod\shop\logo_NN); returns its colour 0x00RRGGBB, -1 = the picture's own */
+static int PlayerLogo(int *pic)
+{   static int (__stdcall *fc)(void), (__stdcall *fp)(void); static int looked;
+    if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; if (m) { fc = (int (__stdcall *)(void))GetProcAddress(m, "RR_LogoColour"); fp = (int (__stdcall *)(void))GetProcAddress(m, "RR_LogoPic"); } }
+    *pic = fp ? fp() : 0; if (*pic < 0 || *pic > 20) *pic = 0;
+    return fc ? fc() : -1; }
 static void DrawGangSymbol(HDC dc, int leader, int x, int y, int size)
-{   static HBITMAP bm[18]; static int tried[18], W[18], H[18]; const int v = leader + (size > 48 ? 9 : 0);   /* (size > 48: gang_<n>_big.raw, 96 x 96) */
+{   static HBITMAP bm[18]; static int tried[18], W[18], H[18]; const int big = size > 48, v = leader + (big ? 9 : 0);   /* (size > 48: gang_<n>_big.raw, 96 x 96) */
+    static HBITMAP lb[2]; static int lk[2][3] = { { -1, -1, -1 }, { -1, -1, -1 } }, LW[2], LH[2];   /* the player's logo, small / big: made for (picture, colour, leader) */
+    HBITMAP use = NULL; int uw = 0, uh = 0, pic = 0, col = -1; char p[MAX_PATH];
     if (leader < 1 || leader > 8) return;
-    if (!tried[v]) { char p[MAX_PATH]; HANDLE h; tried[v] = 1; wsprintfA(p, size > 48 ? "mod\\shop\\gang_%d_big.raw" : "mod\\shop\\gang_%d.raw", leader);
-        h = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-        if (h != INVALID_HANDLE_VALUE) { int hd[2]; DWORD n;
-            if (ReadFile(h, hd, 8, &n, NULL) && n == 8 && hd[0] > 0 && hd[0] <= 256 && hd[1] > 0 && hd[1] <= 256) {
-                BITMAPINFO bi; void *bits = NULL; memset(&bi, 0, sizeof bi);
-                bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = hd[0]; bi.bmiHeader.biHeight = -hd[1]; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
-                bm[v] = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-                if (bm[v] && bits && ReadFile(h, bits, (DWORD)(hd[0] * hd[1] * 4), &n, NULL)) { W[v] = hd[0]; H[v] = hd[1]; }
-                else if (bm[v]) { DeleteObject(bm[v]); bm[v] = NULL; } }
-            CloseHandle(h); } }
-    if (bm[v]) { HDC md = CreateCompatibleDC(dc); BLENDFUNCTION bf; HGDIOBJ old;
+    if (leader == (unsigned char)rec_playerRecord.g_playerCharacter && (*(int *)&rec_menuScreen.g_menuScreen) != 0xe) col = PlayerLogo(&pic);   /* (his own gang - not on the character select) */
+    if (pic || col >= 0) {
+        if (lk[big][0] != pic || lk[big][1] != col || lk[big][2] != leader) { unsigned *px; int i;
+            if (lb[big]) { DeleteObject(lb[big]); lb[big] = NULL; }
+            lk[big][0] = pic; lk[big][1] = col; lk[big][2] = leader;
+            if (pic) wsprintfA(p, big ? "mod\\shop\\logo_%02d_big.raw" : "mod\\shop\\logo_%02d.raw", pic); else wsprintfA(p, big ? "mod\\shop\\gang_%d_big.raw" : "mod\\shop\\gang_%d.raw", leader);
+            lb[big] = SymLoad(p, &LW[big], &LH[big], &px);
+            if (lb[big] && px && col >= 0) for (i = 0; i < LW[big] * LH[big]; i++) { unsigned a = px[i] >> 24, c;   /* (premultiplied: out of it, recoloured, back in) */
+                if (!a) continue;
+                c = (((px[i] >> 16) & 255) * 255 / a) << 16 | (((px[i] >> 8) & 255) * 255 / a) << 8 | ((px[i] & 255) * 255 / a);
+                c = LogoTint(c, (unsigned)col, pic != 0);
+                px[i] = a << 24 | (((c >> 16) & 255) * a / 255) << 16 | (((c >> 8) & 255) * a / 255) << 8 | ((c & 255) * a / 255); } }
+        use = lb[big]; uw = LW[big]; uh = LH[big]; }
+    else {
+        if (!tried[v]) { unsigned *px; tried[v] = 1; wsprintfA(p, big ? "mod\\shop\\gang_%d_big.raw" : "mod\\shop\\gang_%d.raw", leader); bm[v] = SymLoad(p, &W[v], &H[v], &px); }
+        use = bm[v]; uw = W[v]; uh = H[v]; }
+    if (use) { HDC md = CreateCompatibleDC(dc); BLENDFUNCTION bf; HGDIOBJ old;
         bf.BlendOp = AC_SRC_OVER; bf.BlendFlags = 0; bf.SourceConstantAlpha = 255; bf.AlphaFormat = AC_SRC_ALPHA;
-        old = SelectObject(md, bm[v]); AlphaBlend(dc, x, y, size, size, md, 0, 0, W[v], H[v], bf); SelectObject(md, old); DeleteDC(md); }
-    {   /* and the full picture over it at the window's resolution (user, 2026-12-20 "the icons are abit low res": the shim's menupics.inc) */
-        static void (__stdcall *mp)(const char *, int, int, int, int); static int looked; char p[MAX_PATH];
+        old = SelectObject(md, use); AlphaBlend(dc, x, y, size, size, md, 0, 0, uw, uh, bf); SelectObject(md, old); DeleteDC(md); }
+    {   /* and the full picture over it at the window's resolution (user, 2026-12-20 "the icons are abit low res": the shim's menupics.inc; "#RRGGBB": recoloured there too) */
+        static void (__stdcall *mp)(const char *, int, int, int, int); static int looked;
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; mp = m ? (void (__stdcall *)(const char *, int, int, int, int))GetProcAddress(m, "RR_MenuPic") : 0; }
-        if (mp && bm[v] && !g_gsNoSharp) { wsprintfA(p, "mod\\shop\\gang_%d.png", leader); mp(p, x, y, size, size); } }   /* (the Schmooze page clears them when it is drawn again -
+        if (mp && use && !g_gsNoSharp) {
+            if (pic) wsprintfA(p, "mod\\shop\\logo_%02d.png", pic); else wsprintfA(p, "mod\\shop\\gang_%d.png", leader);
+            if (col >= 0) wsprintfA(p + lstrlenA(p), "#%06x", col);
+            mp(p, x, y, size, size); } }   /* (the Schmooze page clears them when it is drawn again -
                                                                      RR_MenuPicClear: a small one passed the shim's "still shown" colour check on the next rider's purple page and stayed over it) */
 }
 

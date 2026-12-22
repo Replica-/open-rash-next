@@ -655,7 +655,7 @@ HRESULT WINAPI DirectDrawCreate(GUID *guid, LPDIRECTDRAW *out, IUnknown *outer)
 #include "controller.inc"
 #include "../regstore_impl.h"   /* the game's settings file (the "Controls" blob is stored there, not in the registry) */
 #include "inputcfg.inc"
-#include "ridercol.inc"     /* Restroom > Game Options > Change clothes */
+#include "ridercol.inc"     /* Restroom > Gang Colours (the rider's colours, the gang logo) */
 #include "playercfg.inc"    /* the player's settings in the save file (src\system\savegame.c) */
 #include "videocfg.inc"
 #include "modscfg.inc"      /* Restroom > Game Options: the widescreen mod and its options */

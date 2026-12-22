@@ -8,20 +8,20 @@
  *   Course map          On (default) / Off - races: a map of the course right of the race view (gpuscene.inc; was in Video Options)
  *   HD Rider            On (default) / Off - True 3D races: the riders redrawn in high resolution, bright colours of their own, smoothed moves (hdrider.inc)
  *   Camera              Road (default, the original) / Follow bike - True 3D races: the view behind the bike, turned the way it rides (world3d.inc W3CamFollow)
- *   Change clothes      opens the rider colour editor (ridercol.inc RR_RiderColours) - was a Restroom item
+ *   (Change clothes: the Restroom's "Gang Colours" again since 2026-12-22 - ui\options.c rr_RestroomBlankItem opens ridercol.inc RR_RiderColours)
  *
  * Same look and keys as Video Options (videocfg.inc: VcState, VcMsg, the Ic* drawing helpers); saved to video.ini (winscale.inc).
  * RR_TEST_MODSCFG=<row> + RR_DUMP_DIR: that row selected, the screen saved as <RR_DUMP_DIR>\modscfg.bmp and closed (a picture for layout checks); with RR_DUMP_GPU
  * also the window as shown (gpu903.bmp: the readme picture).  RR_TEST_MODSCFG_OPEN=1 opens the screen by itself, like RR_TEST_VIDEOCFG=1 (McTestHook).
  */
 static int HrInstalled(void);   /* hdrider.inc */
-#define MC_ROWS 13
-#define MC_NVAL 10                                         /* rows with a value; then Reset to defaults, Done */
+#define MC_ROWS 12
+#define MC_NVAL 9                                          /* rows with a value; then Reset to defaults, Done */
 #define MC_Y0 92
 #define MC_DY 21
 #define MC_VX 236
-enum { MC_MAP, MC_CAMERA, MC_CLOTHES, MC_RULE0, MC_RESET = MC_RULE0 + RULE_N, MC_DONE };   /* (MC_RULE0 + r: gameplay rule r, winscale.inc g_ruleKey - user 2026-12-20 "Put flags for each thing ... so they can be switched on and off") */   /* (Opponents: by level now - src\race\rider_slots.c Wanted, user 2026-11-30) */
-static const char *const g_mcLabel[MC_ROWS] = { "Course map","Camera","Change clothes","Weather by level","Police by level","Grudge riders","Assassins","Reputation","Police bribes","Knockout bounty","Hardcore mode","Reset to defaults","Done" };
+enum { MC_MAP, MC_CAMERA, MC_RULE0, MC_RESET = MC_RULE0 + RULE_N, MC_DONE };   /* (MC_RULE0 + r: gameplay rule r, winscale.inc g_ruleKey - user 2026-12-20 "Put flags for each thing ... so they can be switched on and off") */   /* (Opponents: by level now - src\race\rider_slots.c Wanted, user 2026-11-30) */
+static const char *const g_mcLabel[MC_ROWS] = { "Course map","Camera","Weather by level","Police by level","Grudge riders","Assassins","Reputation","Police bribes","Knockout bounty","Hardcore mode","Reset to defaults","Done" };
 static int McRowY(int i){ return MC_Y0+i*MC_DY+(i>=MC_RESET?12:0); }
 static int McIndent(int i){ (void)i; return 36; }
 
@@ -29,7 +29,6 @@ static void McValue(int row,char *b,size_t n)
 {   switch(row){
     case MC_MAP: _snprintf(b,n,"%s",g_vid.map?"On  (right of the race view)":"Off"); break;
     case MC_CAMERA: _snprintf(b,n,"Road  (Follow bike is switched off for now)"); break;
-    case MC_CLOTHES: _snprintf(b,n,"Press Enter  (your rider's colours)"); break;
     default: if(row>=MC_RULE0 && row<MC_RULE0+RULE_N){ _snprintf(b,n,"%s",(g_vid.rules>>(row-MC_RULE0))&1?"On":"Off"); break; } b[0]=0; }
     b[n-1]=0; }
 static int McRowEnabled(int row){ return row!=MC_CAMERA; }   /* (Camera: disabled for the time being, user 2026-12-10 - world3d.inc W3CamFollow) */
@@ -37,7 +36,7 @@ static int McRowEnabled(int row){ return row!=MC_CAMERA; }   /* (Camera: disable
 static void McAdjust(VcState *s,int row,int dir)
 {   if(row==MC_CAMERA) return;   /* (disabled: McRowEnabled) */
     if(row>=MC_RULE0 && row<MC_RULE0+RULE_N){ g_vid.rules^=1<<(row-MC_RULE0); VcMsg(s,"Applies from the next race"); VidSave(); return; }
-    if(row!=MC_MAP) return;   /* (Change clothes: Enter opens it, McActivate) */
+    if(row!=MC_MAP) return;
     g_vid.map=!g_vid.map; VcMsg(s,"Applies from the next race");
     VidSave(); }
 static void McReset(VcState *s){ g_vid.rules=0x7f; g_vid.police=0; g_vid.map=1; g_vid.camFollow=0; VidSave(); VcMsg(s,"Defaults restored"); }
@@ -47,8 +46,6 @@ static const char *const g_mcHelp[MC_ROWS][2] = {
       "split roads, the finish line and how far it is.  Applies from the next race." },
     [MC_CAMERA]={ "Road: the original camera, looking straight down the road whatever the bike does.  Follow bike: the camera stays behind",
       "your bike and turns the way it rides - steer across the road and the view swings with you.  True 3D races." },
-    [MC_CLOTHES]={ "Your rider's colours: helmet, jacket, stripes, trousers and bike, each from the game's colour schemes or any colour",
-      "(from the next race).  Enter opens the editor." },
     [MC_RULE0]={ "Level 1 daylight; 2 a random time; 3 random weather (no torrent) and time; 4 random start that changes along the course;",
       "5 weather and time cycle the further you go.  Shown on the track page, rolled again after each race.  Sierra snow beats rain." },
     [MC_RULE0+1]={ "More police the higher the level, and more of them come for you - catching up and matching your speed",
@@ -90,7 +87,6 @@ static void McDraw(Surf *tmp,const Surf *base,const VcState *s,DWORD now)
 static int McRowAt(int x,int y){ int i; if(x<0 || x>=632) return -1; for(i=0;i<MC_ROWS;i++){ int yy=McRowY(i); if(y>=yy && y<yy+MC_DY-4) return i; } return -1; }
 static int McActivate(VcState *s,int row)   /* 1 = finished */
 {   if(row==MC_RESET){ McReset(s); return 0; } if(row==MC_DONE) return 1;
-    if(row==MC_CLOTHES){ RR_RiderColours(); return 0; }   /* (the editor, then back here) */
     McAdjust(s,row,1); return 0; }
 static int McKeyDown(VcState *s,int vk)
 {   if(vk==VK_ESCAPE) return 1;

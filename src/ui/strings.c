@@ -256,10 +256,10 @@ unsigned * __fastcall rr_StringTableLoad(HINSTANCE hinst, UINT id, unsigned *poo
                            In place (the new texts are shorter); English text only - other languages keep their own words for the same item */
                         int i, modeHelp = 0; for (i = 1; i <= total; i++) { char *t = (char *)table[i]; if (!t) continue;
                             if (!strncmp(t, "Toggle among Thrash Mode, Big Game Mode, and Mano", 49)) modeHelp = i;
-                            if (!strcmp(t, "Save Game As...")) t[0] = 0;   /* the Restroom's record 2: blank (Change clothes is on the Game Options screen) */
-                            else if (!strcmp(t, "Save a game in progress to disk.")) t[0] = 0;
+                            if (!strcmp(t, "Save Game As...")) strcpy(t, "Gang Colours");   /* the Restroom's record 2: the rider colour editor (options.c rr_RestroomBlankItem) - user 2026-12-22 "a dedicated button for Gang Customisation" */
+                            else if (!strcmp(t, "Save a game in progress to disk.")) strcpy(t, "Paint your bike and leathers.");   /* (in place: no longer than the old text) */
                             else if (!strcmp(t, "Select Character")) strcpy(t, "Game Options");   /* the Restroom's record 7 (options.c rr_RestroomMods) */
-                            else if (!strncmp(t, "Choose the character you want to portray", 40)) strcpy(t, "Opponents, the course map and your rider's clothes.");
+                            else if (!strncmp(t, "Choose the character you want to portray", 40)) strcpy(t, "Camera, the course map and the gameplay rules.");
                             else if (!strcmp(t, "Mano-\xc0-Mano")) strcpy(t, "Load Game");   /* the Game Mode page's third item (game_mode.c rr_GameModeLoad) */
                             else if (!strncmp(t, "It's a fury of head-to-head mayhem", 34)) strcpy(t, "Load a saved Big Game and carry on.");
                             else if (!strncmp(t, "Toggle among Thrash Mode, Big Game Mode, and Mano", 49)) strcpy(t, "Start a new Big Game: pick your character."); }   /* the Restroom's New Game help (options.c rr_GameModePageOpen) */

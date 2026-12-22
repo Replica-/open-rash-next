@@ -154,13 +154,14 @@ UINT_PTR __stdcall rr_FileDialogHook(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     return 0;
 }
 
-/* Restroom record 2 (was "Save Game As...", then "Change clothes"): blank and always off now - Change clothes is on the Game Options screen (modscfg.inc); kept for the record's action pointer */
+/* Restroom record 2 (was "Save Game As...", then "Change clothes", then off): "Gang Colours" (user 2026-12-22 "a dedicated button for Gang Customisation"; strings.c, menutrim.c) -
+   the shim's rider colour editor (ridercol.inc), no longer on the Game Options screen */
 RR_REPLACE(RestroomBlankItem, rr_RestroomBlankItem);
 int __cdecl rr_RestroomBlankItem(void)
 {
     HMODULE sh = GetModuleHandleA("rrddraw.dll");
-    int (__stdcall *f)(void) = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_RiderColours") : 0;
-    if (f) f();
+    int (__stdcall *f)(int) = sh ? (int (__stdcall *)(int))GetProcAddress(sh, "RR_RiderColoursFor") : 0;   /* (with the player's character: his gang's logo) */
+    if (f) f((unsigned char)rec_playerRecord.g_playerCharacter);
     return 0;
 }
 

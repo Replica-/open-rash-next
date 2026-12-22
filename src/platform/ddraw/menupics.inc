@@ -3,6 +3,7 @@
  * DrawGangSymbol, the gang symbols); at each present the PNG is drawn over that rectangle at the window's resolution (as the splash's NEXT panel, splash.inc).
  * A picture stays while its rectangle on the frame shows what it showed at the first present after it was named (a checksum of those pixels); when the menu
  * draws something else there (another screen, the panel redrawn without it) it is dropped.  Drawing only.  Off: RR_MENUPICS=0. */
+#include "../logo_tint.h"   /* (a "#RRGGBB" path: the player's logo recoloured) */
 #define MP_MAX 16
 typedef struct MpPic { char path[96]; int x, y, w, h; SDL_Texture *tex; unsigned char *mask; DWORD *ref; } MpPic;   /* (mask: w x h, 1 where the picture is solid; ref: its colour there.  The picture is drawn only while the menu frame shows those colours in its rectangle - the low-res
                                      copy the game drew: a symbol over an animated background, user 2026-12-21 "the symbol renders nicely the first frame then goes back to the blurry", and it
@@ -62,7 +63,12 @@ static void MpDraw(const DWORD *px)
     if (g_inRace || g_w != 640 || g_h != 480) { while (g_mpN) MpFree(g_mpN - 1); LeaveCriticalSection(&g_mpLk); return; }
     for (i = 0; i < g_mpN; i++) {   /* (loaded first: the checksum looks at the picture's solid places only) */
         MpPic *m = &g_mp[i];
-        if (!m->tex) { SDL_Surface *s = SDL_LoadPNG(m->path);
+        if (!m->tex) { SDL_Surface *s; char file[96], *hash; unsigned to = 0; int tinted = 0;   /* ("<file>#RRGGBB": the player's gang logo in his colour - logo_tint.h, ridercol.inc) */
+            lstrcpynA(file, m->path, sizeof file); if ((hash = strchr(file, '#')) != NULL) { *hash = 0; to = (unsigned)strtoul(hash + 1, NULL, 16) & 0xffffff; tinted = 1; }
+            s = SDL_LoadPNG(file);
+            if (s && tinted) { SDL_Surface *a = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s); s = a;
+                if (s) { int x, y, grey = strstr(file, "logo_") != NULL; for (y = 0; y < s->h; y++) { DWORD *row = (DWORD *)((BYTE *)s->pixels + (size_t)y * s->pitch);
+                        for (x = 0; x < s->w; x++) if (row[x] >> 24) row[x] = (row[x] & 0xff000000u) | LogoTint(row[x], to, grey); } } }
             if (s) { m->tex = SDL_CreateTextureFromSurface(g_ren, s); free(m->mask); free(m->ref); m->mask = MpMaskOf(s, m->w, m->h, &m->ref); SDL_DestroySurface(s); if (m->tex) { SDL_SetTextureBlendMode(m->tex, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(m->tex, SDL_SCALEMODE_LINEAR); } }
             if (!m->tex) { MpFree(i--); continue; } } }
     for (i = 0; i < g_mpN; i++) {
