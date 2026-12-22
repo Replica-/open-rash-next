@@ -962,6 +962,8 @@ static const char *SupName(int i) { static const char *const n[SUP_N] = { "Medik
 /* the offer of character `by`: 1 = a bounty, 2 = a weapon, 3 = an upgrade (0 = nothing to offer); fills text, *price, *what, *extra.  Short: it is
    drawn under the rider's quote in the page's text box */
 const char *rr_GangName(int leader); int rr_SchmoozeInfo(int c, int *a, int *b, int *qa, int *qb);
+#define GANG_GAP "\xA0\xA0\xA0\xA0"   /* (non-breaking spaces after a gang's name in an offer: ui\menu_widgets.c draws the gang's symbol there - user 2026-12-22 "where it says the gang
+                                                name it should put the symbol next to it") */
 static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
 {
     char e[16], m1[24], m2[24];
@@ -988,7 +990,8 @@ static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
         *what = t;
         *price = TOPPAY(500 + lvl * 600 + rand() % 5 * 50);   /* (cash offers rise with the level reached) */
         *extra = *price / 2;
-        sprintf(text, "Knock the leader of the %s off the bike next race and %s is yours.  Blow it, you owe me %s.", rr_GangName(t), Money(m1, *price), Money(m2, *extra));   /* (the gang, not the leader's name - user 2026-12-22) */
+        sprintf(text, "Knock the leader of the %s" GANG_GAP " off the bike next race and %s is yours.  Blow it, you owe me %s.", rr_GangName(t), Money(m1, *price), Money(m2, *extra));   /* (the gang, not the leader's
+                                                                     name - user 2026-12-22; GANG_GAP: room for its symbol) */
     } else if (k == 5) {   /* knock off N riders next race - never the one asking (user, 2026-12-20 "bounty for knocking off X amount of players per course - but you have to avoid knocking
                               the person who is requesting it otherwise its forfeit") */
         *what = 1 + lvl / 2 + rand() % 2;
@@ -998,7 +1001,7 @@ static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
             t = ea >= 1 && ea <= 8 && ea != by && ea != pc ? ea : eb >= 1 && eb <= 8 && eb != by && eb != pc ? eb : 0;
             if (!t) { int c[8], n = 0, q; for (q = 1; q <= 8; q++) if (q != by && q != pc) c[n++] = q; t = c[rand() % n]; }
             *extra = t; }   /* (the rival gang: its leader's character) */
-        sprintf(text, "Put down %d of the %s next race and %s is yours.  Touch me or any of my gang and the deal's off.", *what, rr_GangName(*extra), Money(m1, *price));
+        sprintf(text, "Put down %d of the %s" GANG_GAP " next race and %s is yours.  Touch me or any of my gang and the deal's off.", *what, rr_GangName(*extra), Money(m1, *price));
     } else if (k == 6) {
         w = cand[rand() % nc];
         *what = w;
@@ -1071,6 +1074,7 @@ void rr_ArsenalSchmoozeChar(int c)
     EnsureRound();
     if (OfferStale(&g_offerOf[c])) RollOffer(c);   /* (what it offered is gone - another deal took it: a fresh one) */
     g_offer = g_offerOf[c];   /* (a declined offer is still there on the next visit) */
+    { char e[4]; if (GetEnvironmentVariableA("RR_TEST_OFFERNO", e, sizeof e) > 0) g_offer.sel = 1; }   /* (test switch: the offer opens with No picked - a picture of that state) */
 }
 /* ui\menu_widgets.c (the Schmooze page's top right panel): rider c's open offer in a few words; 0 = none */
 int rr_ArsenalOfferBrief(int c, char *out, int n)
@@ -1117,7 +1121,9 @@ static void Impact(int yes, int *c1, int *d1, int *c2, int *d2)
     *c1 = *c2 = *d1 = *d2 = 0;
     if (!g_offer.kind || g_schmoozeChar < 1 || g_schmoozeChar > 8) return;
     *c1 = g_schmoozeChar;
-    if (yes) { *d1 = 1; if (g_offer.kind == 1) { *c2 = g_offer.what; *d2 = -1; } }   /* (+1 / -1 on the -10 .. +10 scale since 2026-12-21; was +4 / +2 / -4 of 100) */
+    if (yes) { *d1 = 1; if (g_offer.kind == 1) { *c2 = g_offer.what; *d2 = -1; } else if (g_offer.kind == 5) { *c2 = g_offer.extra; *d2 = -1; } }   /* (+1 / -1 on the -10 .. +10 scale since
+                                                                     2026-12-21; was +4 / +2 / -4 of 100.  The knockout deal's target gang -1 too: user 2026-12-22 "when putting down another gang it
+                                                                     should show the reputation impact should be -1 of the target gang") */
     else *d1 = 0;   /* (turning an offer down costs nothing - user 2026-12-20: "there is no reputation for not taking offers") */
 }
 int rr_RepShown(void), rr_Rep(int c);
@@ -1146,6 +1152,23 @@ int rr_ArsenalOfferImpactParts(int yes, int *a, int *da, int *b, int *db, int *t
     Impact(yes, a, da, b, db); *top = *da > 0 && rr_Rep(*a) >= 10;
     return 1;
 }
+/* the open offer's target gang (its leader 1..8: a bounty's or a knockout deal's), 0 = none - its symbol goes after its name in the text (GANG_GAP) */
+int rr_ArsenalOfferTarget(void)
+{
+    if (!g_offer.kind || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
+    return g_offer.kind == 1 ? g_offer.what : g_offer.kind == 5 ? g_offer.extra : 0;
+}
+/* what failing the accepted deal costs (user 2026-12-22 "it should show the impact of failing the offer too"): 1 = a bounty - the one asking *dFail (-1) and *money (the
+   penalty, dollars); 5 = a knockout deal - no pay (*dFail 0) but touching the one asking or his gang forfeits it, *dForfeit (-2); 0 = nothing to fail.  *by = the one asking
+   (rules: arsenal.c RaceEndBounty "bounty failed", race\rules.c RaceEndKo "knockout bounty forfeited") */
+int rr_ArsenalOfferFail(int *by, int *dFail, int *money, int *dForfeit)
+{
+    *by = g_schmoozeChar; *dFail = *money = *dForfeit = 0;
+    if (!g_offer.kind || g_offer.answered || !rr_RepShown() || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a || g_schmoozeChar < 1 || g_schmoozeChar > 8) return 0;
+    if (g_offer.kind == 1) { *dFail = -1; *money = g_offer.extra; return 1; }
+    if (g_offer.kind == 5) { *dForfeit = -2; return 5; }
+    return 0;
+}
 
 /* ui\menu_widgets.c (the Schmooze page's text): the offer under the quote, and the last line - "[ Yes ]   No" / "Yes   [ No ]" (*sel = the one
    picked) or the reply.  0 = no offer on this page */
@@ -1153,7 +1176,10 @@ int rr_ArsenalOffer(const char **text, const char **last, int *sel)
 {
     if (!g_offer.kind || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
     *text = g_offer.text; *sel = g_offer.answered ? -1 : g_offer.sel;
-    *last = g_offer.answered ? g_offer.reply : g_offer.sel ? "  Yes          [ No ]" : "[ Yes ]          No";
+    {   static char rep[160]; sprintf(rep, "%.120s\n \n \n \n ", g_offer.reply);   /* (the reply as tall as the buttons it replaces: a shorter text left the old standing panel under the new one) */
+        *last = g_offer.answered ? rep : " \n \n \n \n "; }   /* (five lines: the buttons, the larger impact line, what failing costs) */   /* (three lines kept free: ui\menu_widgets.c draws the Yes / No buttons there side by side and the picked answer's reputation
+                                                                     change under them - user 2026-12-22 "make the yes and no buttons abit more visual ... side by side ... just show the impact of the
+                                                                     current selection below") */
     return 1;
 }
 static int g_yesNo[4];   /* the Yes / No line as laid out in the frame (left, top, right, bottom; the window's sharp text may wrap a line more or less) */
@@ -1193,7 +1219,7 @@ static void Answer(int yes)
             else { if (g_offer.what == 0) g_arsenal.s.dmgLv[w]++; else g_arsenal.s.reachLv[w]++; sprintf(g_offer.reply, "Done.  Your %s is better already.", g_rraWeapons[w].name); }
         }
         g_unsavedChanges = 1;
-        {   int c1, d1, c2, d2; Impact(1, &c1, &d1, &c2, &d2); if (d1) rr_RepAdd(c1, d1, "took the offer"); if (d2) rr_RepAdd(c2, d2, "marked for a bounty"); }
+        {   int c1, d1, c2, d2; Impact(1, &c1, &d1, &c2, &d2); if (d1) rr_RepAdd(c1, d1, "took the offer"); if (d2) rr_RepAdd(c2, d2, g_offer.kind == 5 ? "his gang marked for a knockout deal" : "marked for a bounty"); }
         if (g_schmoozeChar >= 1 && g_schmoozeChar <= 8) g_offerOf[g_schmoozeChar].kind = 0;   /* (taken: gone; a decline keeps the offer) */
     }
     sprintf(b, "schmooze: answered %s", yes ? "yes" : "no");
@@ -1206,7 +1232,7 @@ static void Answer(int yes)
 int rr_ArsenalOfferKey(int vk)
 {
     if (!g_offer.kind || g_offer.answered || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
-    if (vk == VK_LEFT || vk == VK_RIGHT || vk == 0x64 || vk == 0x66) { g_offer.sel ^= 1; Redraw(); return 1; }
+    if (vk == VK_LEFT || vk == VK_RIGHT || vk == 0x64 || vk == 0x66 || vk == VK_UP || vk == VK_DOWN || vk == 0x68 || vk == 0x62) { g_offer.sel ^= 1; Redraw(); return 1; }   /* (Up / Down too: Yes over No) */
     if (vk == 'Y' || vk == 'N') { Answer(vk == 'Y'); return 1; }
     return 0;
 }
@@ -1221,9 +1247,9 @@ int rr_ArsenalOfferEnter(void)
    No (a line's height of slack: the window's text may wrap a line more or less).  1 = taken (answered or ignored) */
 int rr_ArsenalOfferClick(int x, int y)
 {
-    int h = g_yesNo[3] - g_yesNo[1];
+    int h = (g_yesNo[3] - g_yesNo[1]) / 2, mid = (g_yesNo[0] + g_yesNo[2]) / 2;   /* (the two buttons side by side: Yes left, No right) */
     if (!g_offer.kind || g_offer.answered || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
-    if (x >= g_yesNo[0] - 6 && x < g_yesNo[2] && y >= g_yesNo[1] - h && y < g_yesNo[3] + h) { g_offer.sel = x >= g_yesNo[0] + 90; Answer(g_offer.sel == 0); }
+    if (x >= g_yesNo[0] - 6 && x < g_yesNo[2] + 6 && y >= g_yesNo[1] - h && y < g_yesNo[3] + h) { g_offer.sel = x >= mid; Answer(g_offer.sel == 0); }
     return 1;
 }
 
