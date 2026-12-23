@@ -47,7 +47,7 @@ static const char r3_hlsl[] =
     "#define FXD (opt.z > 0 ? opt.z : 7000)\n"   /* the effects' reach (R3Frame.opt[2]: True 3D detail > Effects distance; 0 = not given: 7000) */
     "struct VI { float3 p : POSITION; float2 t : TEXCOORD0; float4 c : COLOR; float k : TEXCOORD1; float2 o : TEXCOORD2; };\n"
     "struct VO { float4 p : SV_Position; float2 t : TEXCOORD0; float4 c : COLOR; float d : TEXCOORD1; float3 w : TEXCOORD2; };\n"
-    "Texture2D T : register(t0); Texture2D K : register(t1); Texture2D Rf : register(t2); Texture2D Sm : register(t3); Texture2D Wn : register(t4); Texture2D Mk : register(t5); SamplerState S : register(s0); SamplerComparisonState SC : register(s1);\n"
+    "Texture2D T : register(t0); Texture2D K : register(t1); Texture2D Rf : register(t2); Texture2D Sm : register(t3); Texture2D Wn : register(t4); Texture2D Mk : register(t5); Texture2D Fl : register(t6); SamplerState S : register(s0); SamplerComparisonState SC : register(s1);\n"
     "VO vsshadow(VI i) { VO o; o.t = i.t; o.c = i.c; o.d = 0; o.w = i.p;\n"   /* the shadow map's pass (the sun's view, svp in vp): only the buildings' walls cast (vertex */
     "  o.p = abs(i.c.a - 0.996) < 0.002 && all(i.o == 0) ? mul(float4(i.p, 1), vp) : float4(0, 0, -1, 1); return o; }\n"   /* alpha 254, not billboards: the trees / lamps have their own) */
     "float4 psshadow(VO i) : SV_Target { if (T.Sample(S, i.t).a * i.c.a < 0.5) discard; return 0; }\n"
@@ -55,6 +55,7 @@ static const char r3_hlsl[] =
     "  if (lit.w > 0) { o.p = float4(i.p, 1); o.w = float3(i.k, i.o.x, i.o.y); o.d = length(o.w - eye.xyz); o.t = i.t; o.c = i.c; return o; }\n"   /* lit.w: clip-space vertices (the sprites pass), (k, o) = their place in the world (lights, fog) */
     "  if (eye.w > 0 && any(i.o != 0)) { float3 d = w - eye.xyz; float l = length(d), bb = abs(i.c.a - 0.9294) < 0.0015 ? 25 : eye.w; w = eye.xyz + d * (max(l - bb, l * 0.5) / l); }\n"   /* (grass tufts, vertex alpha 237 (world3d.inc W3Grass): only 25 - the rails and fences in front of them still cover them) */   /* billboards: eye.w units nearer along the view ray (same place on screen): the ground / a rail just in front of the foot cannot cover them (the game draws sprites over their surroundings) */
     "  else if (eye.w > 0 && abs(i.c.a - 0.984) < 0.002) { float3 d = w - eye.xyz; float l = length(d); w = eye.xyz + d * (max(l - 160, l * 0.7) / l); }\n"   /* a shadow on the ground (world3d.inc): a little nearer too - the hillside beside the road rises above the caster's foot */
+    "  if (abs(i.c.a - 0.980) < 0.0015 && lit.y > 0) w.y -= i.t.y * 0.88 * Fl.SampleLevel(S, i.p.xz * trk.x, 0).r;\n"   /* a snow bank: ridden flat along the wheels' way (Fl: world3d.inc TbStamp; t.y = its height) */
     "  o.p = mul(float4(w, 1), vp); o.t = i.t; o.c = i.c; o.d = o.p.w; o.w = w; return o; }\n"
     "float H(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }\n"
     "float Fog(float d, float3 w) { float f = saturate((d - fogp.x) * fogp.y) * fogp.z; if (fogc.w != 0) f *= saturate((eye.y + fogc.w - w.y) / 420) * 0.85 + saturate((d - fogp.x) * fogp.y * 0.25) * 0.15; return f; }\n"   /* fogc.w != 0: ground mist, lying up to fogc.w over the eye (a little haze above it far off) */
@@ -212,12 +213,15 @@ static const char r3_hlsl[] =
     "        float3 sn = normalize(gn + SnN(p, i.d) * (bank ? lerp(0.55, 0.85, ac) : road ? 0.55 : 1)), ld = sun.w > 0 ? sun.xyz : normalize(float3(0.55, 0.60, 0.35));\n"
     "        if (trk.y > 0 && nr > 0) { float tx = K.SampleLevel(S, (p + float2(5, 0)) * trk.x, 0).r - K.SampleLevel(S, (p - float2(5, 0)) * trk.x, 0).r, tz = K.SampleLevel(S, (p + float2(0, 5)) * trk.x, 0).r - K.SampleLevel(S, (p - float2(0, 5)) * trk.x, 0).r;\n"
     "          sn = normalize(sn + float3(tx, 0, tz) * 0.5 * nr); }\n"
+    "        if (bank && !roof) { float2 e = float2(12, 0); float hx = Fl.SampleLevel(S, (p + e) * trk.x, 0).r - Fl.SampleLevel(S, (p - e) * trk.x, 0).r, hz = Fl.SampleLevel(S, (p + e.yx) * trk.x, 0).r - Fl.SampleLevel(S, (p - e.yx) * trk.x, 0).r;\n"
+    "          sn = normalize(sn + float3(hx, 0, hz) * 2.6); }\n"   /* (the walls of a ridden way through it) */
     "        float df = saturate(dot(sn, ld)) / max(ld.y, 0.3);\n"
     "        float3 sc = lerp(float3(0.50, 0.59, 0.75), float3(0.93, 0.95, 0.98), smoothstep(0.35, 1.15, df)) * (0.95 + 0.05 * n1);\n"
     "        sc += step(0.9965, Hu(floor(p / 1.3))) * 0.10 * saturate(1 - i.d / 700);\n"
     "        float3 sk = float3(0.46, 0.47, 0.49) * (0.80 + 0.35 * n3), wet = c.rgb * 0.66 + 0.03 + fogc.rgb * 0.16 * pow(1 - saturate(normalize(eye.xyz - i.w).y), 3);\n"
     "        if (bank) { float dt = roof ? 0 : smoothstep(0.04, 0.20, ac + (n2 - 0.5) * 0.10) * smoothstep(0.62, 0.22, ac + (n2 - 0.5) * 0.22) * (0.45 + 0.35 * n3) * saturate(1 - hv * 2.2);\n"   /* the road's snow at the foot, a soft
                                                      band of slush up the slope, clean snow on top (heavy snow: hardly any) */
+    "          if (!roof) sc = lerp(sc, float3(0.64, 0.70, 0.81) * (0.86 + 0.24 * n3) * (0.72 + 0.28 * saturate(df)), 0.75 * Fl.SampleLevel(S, p * trk.x, 0).r) * (1 - 0.48 * tr);\n"   /* (packed down: duller, bluer; the tyre's groove in it) */
     "          c.rgb = lerp(sc * lerp(0.90, 1, smoothstep(0.05, 0.5, ac)), sk * (0.80 + 0.45 * df), dt); }\n"
     "        else { if (road) { float u = frac(i.t.x) + (Nu(p / 640 + 1.9) - 0.5) * 0.10, ru = exp(-pow((u - 0.28) / 0.115, 2)) + exp(-pow((u - 0.72) / 0.115, 2));\n"
     "            float pw = Nu(float2(dot(p, float2(0.8, 0.6)) / 520 - fad.w * 0.45, dot(p, float2(-0.6, 0.8)) / 46)) * Nu(p / 300 + float2(-fad.w * 0.25, 7));\n"
@@ -571,7 +575,7 @@ typedef struct R3Frame {
     float opt[4];                       /* options: [0] 1 = the new road surface (render3d.h, road vertex alpha 248); [1] 1 = window interiors; [2] the effects' reach (0: 7000) */
     float sun[4];                       /* the sun: direction to it (world) + how strongly it shapes the buildings' walls (0 = none) */
     int reflect; float reflectY;        /* 1 = the puddles mirror the world: it is drawn mirrored in the plane y = reflectY first (half size) */
-    ID3D11ShaderResourceView *tracks; float trackScale, trackAmt;   /* snow tracks map (world x / z, wrapping every 1 / trackScale units), how much it clears the snow */
+    ID3D11ShaderResourceView *tracks, *flat; float trackScale, trackAmt;   /* snow tracks map (world x / z, wrapping every 1 / trackScale units), how much it clears the snow */
     float shadow; float shadowVP[16];   /* the buildings' shadows: how dark (0 = none), the sun's view-projection (orthographic, reversed depth): R3_Render draws the walls' depth map first */
     float tunnelWin[8][4];              /* its windows (course3d.h C3_TunnelWin): the middle of each opening at the road's right edge (world), w the daylight's reach in from it; 0 none */
     float tunnelPath[8][4];             /* its tube: 8 points along it (world), w the radius of the stretch to the next (W3TunnelPlanes) */
@@ -754,6 +758,7 @@ static int R3_Render(R3 *r, const R3Frame *f)
     ID3D11DeviceContext_VSSetConstantBuffers(r->ctx, 0, 1, &r->cb);
     ID3D11DeviceContext_PSSetConstantBuffers(r->ctx, 0, 1, &r->cb);
     ID3D11DeviceContext_PSSetSamplers(r->ctx, 0, 1, &r->smp);
+    { ID3D11ShaderResourceView *k = f->snow > 0 ? f->flat : NULL; ID3D11DeviceContext_PSSetShaderResources(r->ctx, 6, 1, &k); ID3D11DeviceContext_VSSetShaderResources(r->ctx, 6, 1, &k); ID3D11DeviceContext_VSSetSamplers(r->ctx, 0, 1, &r->smp); }   /* (none bound reads 0: nothing pressed down) */
     { ID3D11ShaderResourceView *k = f->tracks ? f->tracks : r->white; ID3D11DeviceContext_PSSetShaderResources(r->ctx, 1, 1, &k); }
     { ID3D11ShaderResourceView *k = r->waterN ? r->waterN : r->white; ID3D11DeviceContext_PSSetShaderResources(r->ctx, 4, 1, &k); }   /* (the sea's bump map) */
     ID3D11DeviceContext_PSSetShaderResources(r->ctx, 2, 1, &none);

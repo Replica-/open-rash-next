@@ -2900,7 +2900,7 @@ static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1, in
         {   static int od = -1; if (od < 0) od = getenv("RR_OLDDIRTBANK") != NULL;   /* a verge painted dirt (TRAIL) in the course file: no bank on it - the dirt shows (user note 2026-12-17
                                                        Sierra 2704 "can you put the side of the roads dirt on both sides please": B's right was a snow bank).  Test switch RR_OLDDIRTBANK=1: as before */
             if (!od && g_c3PbRa && g_c3PbRa->ext && k < g_c3PbRa->next && g_c3PbRa->ext[k].cell[c->obH & 1][side][0] == (RRC_BAND | RRC_GEN | 23u)) continue; }
-        double s = side ? 1.0 : -1.0; float pa[NP][3], pb[NP][3];
+        double s = side ? 1.0 : -1.0; float pa[NP][3], pb[NP][3], ha[NP], hb[NP];   /* (ha / hb: how high the snow stands over what is under it) */
         for (j = 0; j <= NB; j++) {
             double t = (double)j / NB, p = k + t, e = r0->u[ie] + (r1->u[ie] - r0->u[ie]) * t, top = r0->h[it] + (r1->h[it] - r0->h[it]) * t, x = p * 1.7 + side * 31.0, bump, wid;
             static const double fu[NP] = { -110, -78, -44, -8, 36, 80, 115 }, fh[NP] = { 0, 0.10, 0.38, 0.80, 1.0, 0.55, 0 }, ft[NP] = { 0, 0.10, 0.45, 1, 1, 1, 1 };   /* across: out on the road, a long easy slope
@@ -2910,12 +2910,14 @@ static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1, in
             if (top < 0) top = 0;
             for (i = 0; i < NP; i++) {
                 double u = e + s * fu[i] * wid, hh = i == 0 ? 1 : (i == NP - 1 ? top + 1 : 1 + top * ft[i] + bump * fh[i] * (1 + 0.07 * sin(x * 4.1 + i * 0.9)));   /* (lumps, each row its own) */
+                hb[i] = i == 0 || i == NP - 1 ? 0 : (float)(hh - 1 - top * ft[i]);
                 C3_Point(c, p, u, hh, pb[i]); }
             if (j) for (i = 0; i < NP - 1; i++) {
-                {   float uv[8]; double p0 = (k + (double)(j - 1) / NB) * c->L / 260.0, p1 = p * c->L / 260.0;   /* (the Sierra: the SNOW picture on them - user, 2026-11-30 "texture all the untextured objects") */
-                    uv[0] = (float)(fu[i] / 260.0); uv[1] = (float)p0; uv[2] = (float)(fu[i + 1] / 260.0); uv[3] = (float)p0; uv[4] = uv[2]; uv[5] = (float)p1; uv[6] = uv[0]; uv[7] = (float)p1;
+                {   float uv[8]; /* u = how far across (the shader's slush), v = the snow's height there: the world shader presses it down where a wheel has gone
+                                          (user 2026-12-23 "flatten the banks where the riders have gone"; its own snow drawn over any picture, so v is free) */
+                    uv[0] = (float)(fu[i] / 260.0); uv[1] = ha[i]; uv[2] = (float)(fu[i + 1] / 260.0); uv[3] = ha[i + 1]; uv[4] = uv[2]; uv[5] = hb[i + 1]; uv[6] = uv[0]; uv[7] = hb[i];
                     C3_QuadTint(c, pa[i], pa[i + 1], pb[i + 1], pb[i], sn >= 0 ? 0xffffffffu : 0xfaf2f4f8u, sn, uv, 0xfaffffffu); } }   /* (u = how far across: the world shader dirties the road side) */
-            memcpy(pa, pb, sizeof pa); } }
+            memcpy(pa, pb, sizeof pa); memcpy(ha, hb, sizeof ha); } }
 }
 
 /* skirts: the terrain does not end C3_FAR beyond the last profile point in the original - it paints the ground / hillside to the screen edges, so a

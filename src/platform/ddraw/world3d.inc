@@ -3299,18 +3299,44 @@ static void TkStamp(float x, float z, int wide)   /* a round soft brush where th
         if (d >= 1 || X < g_tkOx || X >= g_tkOx + TK_N || Z < g_tkOz || Z >= g_tkOz + TK_N) continue;
         v = (int)(255 * (1 - d) * (1 - d) + 0.5f);
         p = &g_tk[TkIdx(Z) * TK_N + TkIdx(X)]; if (*p < v) { int r = TkIdx(Z); *p = (unsigned char)v; g_tkDirty = 1; if (r < g_tkR0) g_tkR0 = r; if (r > g_tkR1) g_tkR1 = r; } } }
+/* the same way, wide and soft, on a coarser map (TB_N x TB_N cells of TB_CELL, the same square of ground): how flat the snow banks are ridden (render3d.h Fl - their
+   vertices stand ~40 apart, a tyre's own track would slip between them) */
+#define TB_N 512
+#define TB_CELL 16.0f
+static unsigned char g_tb[TB_N * TB_N]; static int g_tbOx, g_tbOz, g_tbInit, g_tbDirty; static ID3D11Texture2D *g_tbTex; static ID3D11ShaderResourceView *g_tbSrv;
+static int TbIdx(int c) { return ((c % TB_N) + TB_N) % TB_N; }
+static void TbFollow(float x, float z)
+{   int nx = (int)floor(x / TB_CELL) - TB_N / 2, nz = (int)floor(z / TB_CELL) - TB_N / 2, c, r;
+    if (!g_tbInit || abs(nx - g_tbOx) >= TB_N || abs(nz - g_tbOz) >= TB_N) { memset(g_tb, 0, sizeof g_tb); g_tbInit = g_tbDirty = 1; g_tbOx = nx; g_tbOz = nz; return; }
+    if (nx == g_tbOx && nz == g_tbOz) return;
+    for (c = g_tbOx + TB_N; c < nx + TB_N; c++) for (r = 0; r < TB_N; r++) g_tb[r * TB_N + TbIdx(c)] = 0;
+    for (c = nx; c < g_tbOx; c++) for (r = 0; r < TB_N; r++) g_tb[r * TB_N + TbIdx(c)] = 0;
+    for (c = g_tbOz + TB_N; c < nz + TB_N; c++) memset(&g_tb[TbIdx(c) * TB_N], 0, TB_N);
+    for (c = nz; c < g_tbOz; c++) memset(&g_tb[TbIdx(c) * TB_N], 0, TB_N);
+    g_tbOx = nx; g_tbOz = nz; g_tbDirty = 1; }
+static void TbStamp(float x, float z)
+{   float fx = x / TB_CELL - 0.5f, fz = z / TB_CELL - 0.5f; int cx = (int)floor(fx), cz = (int)floor(fz), i, j;
+    for (j = -4; j <= 5; j++) for (i = -4; i <= 5; i++) { int X = cx + i, Z = cz + j, v; float dx = X - fx, dz = Z - fz, d = sqrtf(dx * dx + dz * dz) * TB_CELL; unsigned char *p;
+        if (d >= 66 || X < g_tbOx || X >= g_tbOx + TB_N || Z < g_tbOz || Z >= g_tbOz + TB_N) continue;
+        d = d <= 26 ? 1 : (66 - d) / 40; v = (int)(255 * d * d * (3 - 2 * d) + 0.5f);   /* (flat 26 either side of the wheel, eased out to 66) */
+        p = &g_tb[TbIdx(Z) * TB_N + TbIdx(X)]; if (*p < v) { *p = (unsigned char)v; g_tbDirty = 1; } } }
 static void TkWheel(unsigned id, int wheel, const float *pt, double now, int wide)
 {   TkPrev *e = NULL; int i, old = 0;
     for (i = 0; i < 128; i++) { if (g_tkp[i].id == id && g_tkp[i].wheel == wheel) { e = &g_tkp[i]; break; } if (g_tkp[i].t < g_tkp[old].t) old = i; }
     if (e) { float dx = pt[0] - e->x, dz = pt[2] - e->z, l = sqrtf(dx * dx + dz * dz); int n, k;
+        if (l < 1500) { n = (int)(l / 14) + 1; for (k = 1; k <= n; k++) TbStamp(e->x + dx * k / n, e->z + dz * k / n); }
         if (l < 1500) { n = (int)(l / (TK_CELL * 0.35f)) + 1; for (k = 1; k <= n; k++) TkStamp(e->x + dx * k / n, e->z + dz * k / n, wide); }   /* the path since the last frame */
         else TkStamp(pt[0], pt[2], wide); }
     else { e = &g_tkp[old]; e->id = id; e->wheel = wheel; TkStamp(pt[0], pt[2], wide); }
     e->x = pt[0]; e->z = pt[2]; e->t = now; }
+static double W3EdgeOf(const RoadSection *a, int r);
 static void TkUpdate(const R3Frame *wf, double vp, const float *eye, const float *fwd)
 {   static int gen = -1; int i, j, k; double now = WxSeconds();
-    if (gen != g_w3texGen) { gen = g_w3texGen; g_tkInit = 0; }   /* (a new race) */
-    TkFollow(eye[0] + fwd[0] * 3500, eye[2] + fwd[2] * 3500);
+    if (gen != g_w3texGen) { gen = g_w3texGen; g_tkInit = g_tbInit = 0; }   /* (a new race) */
+    TkFollow(eye[0] + fwd[0] * 3500, eye[2] + fwd[2] * 3500); TbFollow(eye[0] + fwd[0] * 3500, eye[2] + fwd[2] * 3500);
+    {   static int bt = -1; double q; if (bt < 0) bt = getenv("RR_BANKTEST") != NULL;   /* (test switch RR_BANKTEST=1: two riders' ways along the right bank ahead, as if ridden) */
+        if (bt && g_w3c.piece) for (k = 0; k < 2; k++) for (q = floor(vp); q < vp + 14 && q + 2 < g_w3c.n; q += 0.004) { int pk = (int)q; float P[3];
+            C3_Point(&g_w3c, q, W3EdgeOf(&g_w3c.piece[pk].halfA, 1) + (k ? 34 : -14) + 22 * sin(q * (k ? 0.55 : 0.8) + k), 0, P); TbStamp(P[0], P[2]); TkStamp(P[0], P[2], 0); } }
     for (i = 0; i < g_w3ns; i++) {
         const W3Spr *s = &g_w3s[i]; double cx, ry, sc, x0 = 1e9, x1 = -1e9; int car = s->kind == RRO_CAR;
         if (s->kind != RRO_RIDER && s->kind != RRO_PLAYER && s->kind != RRO_CAR && s->kind != RRO_COP) continue;
@@ -3333,6 +3359,11 @@ static void TkUpdate(const R3Frame *wf, double vp, const float *eye, const float
                 TkWheel(s->id, 0, pt, now, 0); continue; } }
         {   double U = s->lat, q = vp + s->objDepth - 1.0, half = car ? (x1 - x0) / sc * 0.3 : 0; float pt[3];   /* (the game's own lateral place) a bike: one track; a car: two */
             for (k = 0; k < (car ? 2 : 1); k++) { C3_PointF(&g_w3c, W3SprFr(s->oflags), q, U + (k ? half : -half), 0, pt); TkWheel(s->id, k, pt, now, car); } } }
+    if (!g_tbTex && g_w3r.dev) { D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof td);
+        td.Width = td.Height = TB_N; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8_UNORM; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_w3r.dev, &td, NULL, &g_tbTex))) ID3D11Device_CreateShaderResourceView(g_w3r.dev, (ID3D11Resource *)g_tbTex, NULL, &g_tbSrv);
+        g_tbDirty = 1; }
+    if (g_tbTex && g_tbDirty) { ID3D11DeviceContext_UpdateSubresource(g_w3r.imm, (ID3D11Resource *)g_tbTex, 0, NULL, g_tb, TB_N, 0); g_tbDirty = 0; }
     if (!g_tkTex && g_w3r.dev) { D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof td);
         td.Width = td.Height = TK_N; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8_UNORM; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_w3r.dev, &td, NULL, &g_tkTex))) ID3D11Device_CreateShaderResourceView(g_w3r.dev, (ID3D11Resource *)g_tkTex, NULL, &g_tkSrv);
@@ -4184,7 +4215,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     W3FallMist(vp);   /* mist where the waterfalls crash down (above) */
     W3TunnelPlanes(&f, vp);   /* a tunnel's darkness, between its openings (above) */
     g_w3snowNow = f.snow;
-    if (f.snow > 0) { TkUpdate(&f, vp, eye, fwd); f.tracks = g_tkSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
+    if (f.snow > 0) { TkUpdate(&f, vp, eye, fwd); f.tracks = g_tkSrv; f.flat = g_tbSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
     else g_tkInit = 0;
     { PF_T0(pfR); R3_Render(&g_w3r, &f); PF_ADD(PF_RENDER, pfR); }
     { static int ns = -1; if (ns < 0) ns = getenv("RR_W3NOSHADOW") != NULL; g_w3NoShadow = ns; }
