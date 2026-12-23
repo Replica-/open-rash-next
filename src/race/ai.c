@@ -551,6 +551,7 @@ void __fastcall rr_AiSteerBackToLane(int o)
 #define CE_AIFORKLEAD 40
 /* test switch RR_TESTLANE=n (an AI drive): the player's bike rides n road units in from the left edge of its road and takes every fork's A - for riding one lane through a
    stretch (user, 2026-12-03 "in fork A can you try get to the most left lane on the city map").  AiTestLane(0) = on, AiTestLane(1) = n */
+static int rr_AiForkMargin(void) { static int v; char e[4]; if (!v) v = GetEnvironmentVariableA("RR_OLDFORKRAIL", e, sizeof e) > 0 ? 60 : 110; return v; }   /* a rider's goal so far inside a fork road's edges: clear of the rails (RR_OLDFORKRAIL=1: 60, as before) */
 static int AiTestLane(int want)
 {   static int on = -1, n; char e[16];
     if (on < 0) { on = GetEnvironmentVariableA("RR_TESTLANE", e, sizeof e) > 0; { char *q = e; n = 0; while (on && *q >= '0' && *q <= '9') n = n * 10 + *q++ - '0'; } }
@@ -588,7 +589,9 @@ void __fastcall rr_AiLookaheadGoal(int obj)
     } else {
         k = 0;
     }
-    gl[pass] = (I32(lanes, 0xcc) + k * 0xfa) * 0x100; }
+    gl[pass] = (I32(lanes, 0xcc) + k * 0xfa) * 0x100;
+    if (pass && rr_AiForkMargin() != 60 && I32(fk, 0xe4) - I32(fk, 0xe0) >= 300) {   /* (well inside the road it takes before the split: on the line between the two a nudge sent him down the other) */
+        int lo = (I32(fk, 0xe0) + rr_AiForkMargin()) << 8, hi = (I32(fk, 0xe4) - rr_AiForkMargin()) << 8; if (gl[1] < lo) gl[1] = lo; else if (gl[1] > hi) gl[1] = hi; } }
     g = gl[0];
     if (fk) { double t = (double)(CE_AIFORKLEAD - dist) / (CE_AIFORKLEAD - 4); if (t > 1) t = 1; if (t < 0) t = 0; g = gl[0] + (int)((gl[1] - gl[0]) * t * t * (3 - 2 * t)); }   /* (on it 4 pieces before the split) */
     if (obj == g_playerRider && AiTestLane(0)) g = (I32(fk ? fk : node, 0xe0) + AiTestLane(1)) << 8;   /* (RR_TESTLANE=n: n in from the left edge of the road it takes) */
@@ -601,8 +604,13 @@ void __fastcall rr_AiLookaheadGoal(int obj)
                                                                                             carried over its edge in a bend and down (2026-12-13, its roads made both ways).  RR_OLDAIGOAL=1: as before */
         if (old < 0) old = GetEnvironmentVariableA("RR_OLDAIGOAL", e, sizeof e) > 0;
         if (!old && (half == 1 || half == 2) && rr_CeForkSplit(I32(obj, 0x1c), &sx, &ss) && I32(node, 0xe4) - I32(node, 0xe0) >= 300) {
-            int lo = (I32(node, 0xe0) + 60) << 8, hi = (I32(node, 0xe4) - 60) << 8;
-            if (I32(rec, 0x194) < lo) I32(rec, 0x194) = lo; else if (I32(rec, 0x194) > hi) I32(rec, 0x194) = hi; } }
+            int mg = rr_AiForkMargin(), lo = (I32(node, 0xe0) + mg) << 8, hi = (I32(node, 0xe4) - mg) << 8;
+            if (I32(rec, 0x194) < lo) I32(rec, 0x194) = lo; else if (I32(rec, 0x194) > hi) I32(rec, 0x194) = hi; }
+        {   int own = I32(obj, 0x2c), oh;   /* ... and on the road he is on till he is past the join: a rider on A made for the lanes beyond it (B's side) from 8 pieces before - into the rail
+                                               between the roads and pinned there (user 2026-12-24 City "the safety rail on the join and riders got stuck in it"; FORKS.md 42) */
+            if (!old && rr_AiForkMargin() != 60 && half != 1 && half != 2 && (unsigned)own >= 0x10000u && ((oh = *(char *)(own + 0x36) & 3) == 1 || oh == 2) && rr_CeForkSplit(I32(obj, 0x1c), &sx, &ss) && I32(own, 0xe4) - I32(own, 0xe0) >= 300) {
+                int mg = rr_AiForkMargin(), lo = (I32(own, 0xe0) + mg) << 8, hi = (I32(own, 0xe4) - mg) << 8;
+                if (I32(rec, 0x194) < lo) I32(rec, 0x194) = lo; else if (I32(rec, 0x194) > hi) I32(rec, 0x194) = hi; } } }
     I32(rec, 0x19c) = AiSteeringEstimate(obj);
     { static int on = -1; char e[4], b[160]; void (__stdcall *dl)(const char *); if (on < 0) on = GetEnvironmentVariableA("RR_AIFORKLOG", e, sizeof e) > 0;
       static int l0 = 90, l1 = 160, rd;
@@ -882,6 +890,7 @@ void __fastcall rr_AiAttackResolve(int a)
     int *obj;
     int pbAnim = pa + 0x70, pb, bAnim, state, guard = 0;
     char bHit;
+    { int rr_ArsenalCopTasing(int o); if (rr_ArsenalCopTasing(a)) return; }   /* (a police rider's arm out with the taser: no punch) */
     { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(a)) return; }   /* (parried: his blows go nowhere for a moment - arsenal.c) */
     { void rr_ArsenalResolveBegin(void); rr_ArsenalResolveBegin(); }   /* (no block cut carried over from another blow) */
     if (!(*(unsigned *)(*(int *)(*(int *)(pa + 0x7c) + 0x10) + 4) & 0x600000) && *(char *)(pbAnim + 0x11) != 2) return;
@@ -903,8 +912,9 @@ void __fastcall rr_AiAttackResolve(int a)
     }
     pb = *(int *)(b + 0x2fc);
     bAnim = pb + 0x70;
-    if (*(char *)(pb + 0x80) == 9) return;
+    { int rr_ArsenalStunOpen(int o); if (*(char *)(pb + 0x80) == 9 && !rr_ArsenalStunOpen(b)) return; }   /* (stunned by the taser he holds this pose, and can be struck: arsenal.c) */
     if (!(char)RidersAlongside(a, pb, (unsigned char)RiderInLaneSlotsB(a), *(int *)(pa + 0x1d4))) return;
+    if (b == g_playerRider) { void rr_ArsenalAttackedBy(int a); rr_ArsenalAttackedBy(a); }   /* (the side his ranged weapon goes to: arsenal.c RangedSide) */
     if (*(unsigned *)(pb + 0x1cc) < (*(unsigned *)&rec_featureAccum1.g_raceTime) && *(signed char *)(bAnim + 0x11) <= 1 && *(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 0 &&
         (state = *(int *)(pb + 0x1d4)) != 0 && state != 3 && (char)RiderInLaneSlots(b) && !RrAssassinBike(a) && !RrAssassinBike(b) && rr_ArsenalStealRoll(a, ((unsigned char)Random_x() & 3) == 3) &&   /* (an assassin's katana is never taken, nor does he take another weapon: user 2026-12-20;
                                                                          the player's chance: the Pickpocket's Glove's - arsenal.c, the game's roll still made) */

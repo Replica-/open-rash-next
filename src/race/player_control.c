@@ -49,8 +49,9 @@ void __fastcall rr_PlayerControlTick(int self)
     unsigned in;
     int dl, guard;
     int rr_ArsenalGuarding(void);
+    int rr_ArsenalRegen(void);
 
-    if (I32(ctl, 0x2f4) != 1) {
+    if (I32(ctl, 0x2f4) == 0 && rr_ArsenalRegen()) {   /* (only with the Lizard's Tail charm: user 2026-12-23 "turn off regeneration ... make a charm to regenerate health too in the shop") */
         int rec = I32(I32(ctl, 0x2fc), 0x1e0);
         int cur = I32(rec, 0x3c), max = I32(rec, 0x38);
         if (max > cur) {

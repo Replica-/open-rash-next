@@ -179,7 +179,8 @@ void __fastcall rr_RiderResetAfterCrash(int self)
     s[0x7c / 4] = 0;
     s[0x154 / 4] = 8;
     e = *(int *)(other + 0x1e0);
-    *(int *)(e + 0x3c) = *(int *)(e + 0x38);
+    { void rr_ArsenalRemount(int o, int hp, int full); rr_ArsenalRemount(self, *(int *)(e + 0x3c), *(int *)(e + 0x34)); }
+    *(int *)(e + 0x3c) = *(int *)(e + 0x38) = *(int *)(e + 0x34);   /* (back on the bike: full health, the cap too - it was up to the cap; user 2026-12-23) */
     *(unsigned char *)(s[0x2fc / 4] + 0xc0) &= 0xfc;
     *(char *)(self + 0x244) = 0;
     s[0x114 / 4] = 0; s[0x118 / 4] = 0; s[0xf0 / 4] = 0; s[0x288 / 4] = 0;
@@ -1503,7 +1504,7 @@ void __fastcall rr_RiderCrashTick(int p)
 {
     int owner = I32(p, 0x1c4);
     int st = I32(p, 0x1d8);
-    int mode, o2, v;
+    int mode;
     if (RrCopRec(p)) {
         if (I32(owner, 0x2f4) == 0) SfxEventQueue(0x13, p + 0x1c, p + 0xec);
         else                        SfxEventQueue(0x13, 0, 0);
@@ -1523,22 +1524,8 @@ void __fastcall rr_RiderCrashTick(int p)
     I32(st, 0x138 + I8(st, 0x160) * 4) += I32(p, 0x18);
     I32(st, 0x188) += I32(p, 0x18);
     if (I32(st, 0x188) >= 0x3c) AiSpeedControl(owner);
-    v = I32(owner, 0x2f4);
-    if (v != 1) {
-        o2 = I32(I32(owner, 0x2fc), 0x1e0);
-        if (I32(o2, 0x38) > I32(o2, 0x3c)) {
-            I32(o2, 0x3c) += I32(owner, 0x18);
-            if (I32(o2, 0x38) < I32(o2, 0x3c)) I32(o2, 0x3c) = I32(o2, 0x38);
-        }
-    }
-    v = I32(owner, 0x2f4);
-    if (v != 0 && v != 1) {
-        o2 = I32(I32(owner, 0x2fc), 0x1e0);
-        if (I32(o2, 0x38) > I32(o2, 0x3c)) {
-            I32(o2, 0x3c) += I32(owner, 0x18);
-            if (I32(o2, 0x38) < I32(o2, 0x3c)) I32(o2, 0x3c) = I32(o2, 0x38);
-        }
-    }
+    /* (the health that came back by itself here, a point a tick, is gone: user 2026-12-23 "turn off regeneration but if the rider falls off and gets back on the bike it should reset the
+       rider health" - rr_RiderResetAfterCrash; the player's Lizard's Tail charm: player_control.c) */
     RiderCameraAnimStep(owner);
 }
 

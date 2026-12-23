@@ -683,7 +683,7 @@ static void HudTile(float x, float y, float T, const char *key, int count, int s
     if (count >= 0) { _snprintf(b, sizeof b, "%d", count); b[sizeof b - 1] = 0; HudText(x + T - T * 0.06f, y + T - T * 0.42f, b, (int)(T * 0.36f), RR_FONT_IMPACT, count ? (SDL_Color){ 255, 255, 255, 255 } : (SDL_Color){ 160, 160, 170, 220 }, 2); }
     if (row >= 0) { IcHudLabel(row, b, sizeof b); HudText(x + T * 0.07f, y + T * 0.02f, b, (int)(T * 0.22f), RR_FONT_ARIAL, (SDL_Color){ 190, 215, 255, 230 }, 0); } }
 /* the Big Game item HUD (race\arsenal.c through RR_GpuCourseProgress), top left of the window (user, 2026-12-05 "introduce a hud top left corner which has items
-   listed there with their actual pictures"): a row of tiles - the weapon carried (its condition), medikits, adrenaline, nitro, the scanner - the
+   listed there with their actual pictures"): a row of tiles - the weapon carried (its condition), the ranged one, medikits, adrenaline, repair kits - the
    selected one (Use item) framed in gold with the Use item / Next item inputs under it; below, the race's messages (block, parry, the bounty, the scanner) */
 static void GpuItemHud(int w, int h)
 {   const RrCourseProgress *p = &g_cmProg; float s = h / 480.0f, T, x, y, gap, ty; char b[64], k1[16], k2[16]; int n = 0, big; DWORD now = GetTickCount();
@@ -734,10 +734,7 @@ static void GpuItemHud(int w, int h)
                 _snprintf(b, sizeof b, "USE %s   NEXT %s", k1, k2); b[sizeof b - 1] = 0;
                 HudText(x - 2 * (T + gap), y + T + 2 * s, b, (int)(11 * s), RR_FONT_ARIAL, gry, 0); }
             x += T + gap * 2; }
-        if (p->nitro >= 0) { HudTile(x, y, T, "nitro_pack", p->nitro - p->nitroExtra, 0, -1, 0, p->nitro <= 0);   /* the bike's own charges; under them what the packs add (user 2026-12-22) */
-            if (p->nitroExtra > 0) { _snprintf(b, sizeof b, "+%d", p->nitroExtra); b[sizeof b - 1] = 0; HudText(x + T - T * 0.06f, y + T + 1 * s, b, (int)(T * 0.36f), RR_FONT_IMPACT, yel, 2); }
-            x += T + gap; }
-        if (p->scanner) { HudTile(x, y, T, "police_scanner", -1, 0, -1, 0, 0); x += T + gap; }
+        /* (no nitro and no scanner here - user 2026-12-23 "remove the nitro icon from the top left corner no longer needed, and any other passive items": the nitro is counted on the bike's dash, hdhud.inc) */
         (void)x0;
         ty = y + T + 16 * s; }
     else ty = y;
@@ -763,12 +760,11 @@ static void GpuItemHud(int w, int h)
                 _snprintf(b, sizeof b, ev[p->wpnEvent], p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); LINE(b, p->wpnEvent == 1 ? ((p->wpnAge / 4) & 1 ? red : wht) : p->wpnEvent == 2 ? yel : wht); }
             else if (p->wpnCond == 0) { _snprintf(b, sizeof b, "%s BROKEN", p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); { SDL_Color dr = { 200, 100, 90, 255 }; LINE(b, dr); } }
 
-            if (p->scanner) {   /* the scanner (user 2026-12-22: one for both): a line for the cop, one for the nearer assassin; nobody about = one line */
-                int q, best = -1, any = 0; float bd = 0;
-                if (p->cop >= 0 && p->cop < p->nRivals) { float d = (p->rival[p->cop] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "COP %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); b[sizeof b - 1] = 0; LINE(b, blu); any = 1; }
+            if (p->scanner) {   /* the scanner (user 2026-12-22: one for both): a line for the cop, one for the nearer assassin; nobody about = nothing (user 2026-12-23 "remove the words Scanner: clear") */
+                int q, best = -1; float bd = 0;
+                if (p->cop >= 0 && p->cop < p->nRivals) { float d = (p->rival[p->cop] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "COP %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); b[sizeof b - 1] = 0; LINE(b, blu); }
                 for (q = 0; q < 2; q++) { int ai = p->ass[q]; if (ai >= 0 && ai < p->nRivals) { float d = (p->rival[ai] - p->player) * 256.0f / 85600.0f, ad = d < 0 ? -d : d; if (best < 0 || ad < bd) { best = ai; bd = ad; } } }
-                if (best >= 0) { float d = (p->rival[best] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "ASSASSIN %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); b[sizeof b - 1] = 0; LINE(b, red); any = 1; }
-                if (!any) LINE("SCANNER: CLEAR", blu); } }
+                if (best >= 0) { float d = (p->rival[best] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "ASSASSIN %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); b[sizeof b - 1] = 0; LINE(b, red); } } }
 #undef LINE
     }
     SDL_SetRenderDrawColor(g_ren, 255, 255, 255, 255); }

@@ -74,7 +74,7 @@ unsigned __fastcall rr_RiderRankSweep(int rider);   /* race\rankings.c: the ride
 static void VrAdd(RrCourseProgress *p, int *o, int gang)
 {
     int mx = o[0x2ec / 4], cur = o[0x2f0 / 4], hp = mx > 0 ? cur * 100 / mx : 100; unsigned id = (unsigned)o[0x2fc / 4];
-    if (!id || o == (int *)g_playerRider || p->vrN >= RRV_MAX) return;
+    if (!id || o == (int *)g_playerRider || p->vrN >= RRV_MAX || o[0x2f4 / 4] != 0) return;   /* (off his bike: not listed until he is back on it, the next nearest instead - user 2026-12-24) */
     if (hp < 0) hp = 0; if (hp > 100) hp = 100;
     {   static int dist[RRV_MAX]; int k = p->vrN++, d = o[0x1c / 4] - *(int *)(g_playerRider + 0x1c); if (d < 0) d = -d;
         for (; k > 0 && dist[k - 1] > d; k--) { dist[k] = dist[k - 1]; p->vrId[k] = p->vrId[k - 1]; p->vrHp[k] = p->vrHp[k - 1]; p->vrGang[k] = p->vrGang[k - 1]; }

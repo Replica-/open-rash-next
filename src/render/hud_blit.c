@@ -59,6 +59,7 @@ void __fastcall rr_GaugeDraw(int value, int x, int y)
 {
     int m[8];
     if ((*(int *)&rec_Controls.g_mainLoopRunning) == 0) return;
+    if (value > 10) value = 10;   /* (the nitro dots: ten on the dash; more charges than that show as the number beside them - ui\hud.c) */
     if (g_hiResRace != 0) {
         m[0] = 0x3e; m[4] = 0x3e; m[5] = 0x2c; m[2] = 0xac; m[3] = 0x40; m[6] = value * 11 + 0x3e; m[7] = 0x36; m[1] = 0x36;
     } else {

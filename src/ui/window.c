@@ -182,10 +182,9 @@ LRESULT __stdcall rr_MenuItemWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         if (msg == 1) return 0;                                  /* WM_CREATE */
         return DefWindowProcA(hwnd, msg, wp, lp);
     }
-    if (msg == 0x200) {                                          /* WM_MOUSEMOVE */
+    if (msg == 0x200) {                                          /* WM_MOUSEMOVE: only real moves arrive (platform\ddraw\winscale.inc MiMsgHook) */
         POINT pt;
         GetCursorPos(&pt);
-        if (pt.x == g_cursorPos_as_int && pt.y == rec_cursorPos.g_cursorPosY) return 0;
         g_cursorPos_as_int = pt.x;
         rec_cursorPos.g_cursorPosY = pt.y;
         if (g_currentPage == 0) return 0;

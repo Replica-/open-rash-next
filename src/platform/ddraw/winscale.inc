@@ -263,6 +263,24 @@ static void WinFit(void)
     if(g_wsAppV!=g_vid.vsync){ SDL_SetRenderVSync(g_ren,g_vid.vsync?1:0); g_wsAppV=g_vid.vsync; }
     if(menu) EnumChildWindows(g_hwnd,WsMove,0); else g_nwsc=0; }
 
+/* The mouse and the keys (or the pad) in the menus (user 2026-12-24 "the mouse and keyboard controls are clashing in the game menus"): Windows sends WM_MOUSEMOVE without the mouse moving
+   (a page changes under it, a window is shown), and a mouse lying on the desk jitters - every menu and own screen then moved its highlight back under the cursor, away from the item the keys
+   had chosen.  A message hook of the game's thread, so all of them are covered: a move counts only when the cursor really moved, and after a key only when it moved MI_KEYPX pixels from where
+   it was at the last key; a click always counts. */
+#define MI_KEYPX 8
+static HHOOK g_miHook; static int g_miKeys, g_miTest; static POINT g_miAt, g_miTestAt;   /* (g_miTest: the test step "mouse" places the cursor) */
+static void MiCursor(POINT *p) { if(g_miTest) *p=g_miTestAt; else GetCursorPos(p); }
+static LRESULT CALLBACK MiMsgHook(int code, WPARAM w, LPARAM l)
+{   MSG *m=(MSG*)l; POINT p;
+    if(code==HC_ACTION && w==PM_REMOVE && g_hwnd && m->hwnd && (m->hwnd==g_hwnd || IsChild(g_hwnd,m->hwnd))){
+        if(m->message==WM_KEYDOWN || m->message==WM_SYSKEYDOWN){ g_miKeys=1; MiCursor(&g_miAt); }
+        else if(MSG_LDOWN(*m) || MSG_RDOWN(*m)){ g_miKeys=0; MiCursor(&g_miAt); }
+        else if(m->message==WM_MOUSEMOVE && !(m->wParam & (MK_LBUTTON|MK_RBUTTON|MK_MBUTTON))){
+            int dx, dy, need=g_miKeys?MI_KEYPX:1; MiCursor(&p); dx=abs(p.x-g_miAt.x); dy=abs(p.y-g_miAt.y);
+            if(dx<need && dy<need) m->message=WM_NULL; else { g_miKeys=0; g_miAt=p; } } }
+    return CallNextHookEx(g_miHook,code,w,l); }
+static void MiHookOn(void) { if(!g_miHook && g_hwnd){ GetCursorPos(&g_miAt); g_miHook=SetWindowsHookExA(WH_GETMESSAGE,MiMsgHook,NULL,GetWindowThreadProcessId(g_hwnd,NULL)); LOG("menu input hook: %s",g_miHook?"on":"failed"); } }
+
 static LRESULT CALLBACK WinProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {   if(m==WM_SYSCOMMAND && (w&0xfff0)==SC_CLOSE){   /* Alt+F4 (the game's keyboard hook sends it from every screen) / the close box: quit - the game's own procedure
                                                      ignores every system command but SC_RESTORE.  As PumpSdl: the game's WM_CLOSE, then a sure exit */

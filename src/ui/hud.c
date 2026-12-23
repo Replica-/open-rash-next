@@ -216,7 +216,7 @@ unsigned __fastcall rr_RiderHudObject(int obj)
 
 /* text in a layout rectangle, shifted to the view origin (+ the shadow offset g_hudShadow) while it is drawn */
 /* the shim draws the HUD's lettering itself, sharp, in its own font and light (ddraw hdhud.inc RR_HudText; 0 = it does not: the game's own text below) */
-static int s_hudTag;   /* 1 = the rival's name (the gang symbol follows it) */
+static int s_hudTag;   /* 1 = the rival's name (the gang symbol follows it), 2 = the nitro charges (smaller) */
 static int hud_shim_text(LPCSTR s, LPRECT r, UINT fmt, COLORREF col)
 {
     static int (__stdcall *fn)(LPCSTR, int, int, int, int, UINT, COLORREF, int, int);
@@ -334,6 +334,15 @@ unsigned __stdcall rr_HudDraw(void)
         hud_text(dc, num, LR(0x84), (UINT)LI(0x80), 0xffffff);
         sprintf(buf, &(*(char *)&rec_Controls.s_pctd), (unsigned)g_hudLap_as_uchar);                   /* lap */
         hud_text(dc, buf, LR(0x70), (UINT)LI(0x6c), 0xffffff);
+        if (0 < (*(int *)&rec_hudScoreStep.g_hudFlashTime)) {   /* the nitro charges left, all of them, right of the red dots (user 2026-12-23 "put a number of charges remaining to the right of the nitro display") */
+            RECT nr; int hi = g_hiResRace != 0;
+            nr.left = LI(0x98) + (hi ? 0x6e + 8 : 0x32 + 4); nr.right = nr.left + 60;
+            nr.top = LI(0x9c) + (hi ? 5 - 16 : 3 - 9); nr.bottom = nr.top + 32;
+            sprintf(buf, "x%d", rec_hudScoreStep.g_hudFlashCount);
+            s_hudTag = 2;
+            hud_text(dc, buf, &nr, 0, rec_hudScoreStep.g_hudFlashCount > 0 ? 0xffffff : 0x909090);
+            s_hudTag = 0;
+        }
         hud_text(dc, &g_hudMessage, LR(0xc), (UINT)LI(8), g_songMessages.g_cheatsOn == 0 ? 0xffffff : 0xffff);
         if (g_hudRiderName != 0) {
             /* time gap to the rival; FormatDecimal rewrites the buffer 'num' points to */

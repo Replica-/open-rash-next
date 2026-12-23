@@ -433,6 +433,7 @@ static void InitVideo(void)
         SetWindowLongA(g_hwnd,GWL_STYLE,st); SetWindowLongA(g_hwnd,GWL_EXSTYLE,0); AdjustWindowRect(&r,st,FALSE);
         SetWindowPos(g_hwnd,HWND_NOTOPMOST,popup?0:80,popup?0:60,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED|SWP_SHOWWINDOW);
     }
+    MiHookOn();   /* (the mouse against the keys in the menus: winscale.inc) */
     SetClassLongPtrA(g_hwnd,GCLP_HBRBACKGROUND,(LONG_PTR)GetStockObject(NULL_BRUSH));   /* the game invalidates with erase=TRUE: do not paint black over the presented frame */
     if (!SDL_Init(SDL_INIT_VIDEO)) { LOG("SDL_Init: %s",SDL_GetError()); g_headless=1; return; }
     g_origProc=(WNDPROC)GetWindowLongPtrA(g_hwnd,GWLP_WNDPROC);

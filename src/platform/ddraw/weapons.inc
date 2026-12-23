@@ -1,4 +1,4 @@
-﻿/* weapons.inc - True 3D races: the riders' weapon (the overlay picture the game draws over a rider while he swings, render\rider_sprites.c
+/* weapons.inc - True 3D races: the riders' weapon (the overlay picture the game draws over a rider while he swings, render\rider_sprites.c
  * rr_PlayerSpriteDraw -> RR_WeaponFrame) can be drawn as another object.  Included by rrddraw.c after weather.inc.  Drawing only.
  * Test switches: RR_WPLOG=1 logs the weapon records and the player's pictures; RR_WPDUMP=<folder> writes those pictures as .bmp. */
 static int WpLogOn(void) { static int v = -1; if (v < 0) v = getenv("RR_WPLOG") != NULL; return v; }
@@ -104,7 +104,7 @@ static int WpBigGame(void) { return g_ars && g_ars->bigGame; }
 static int WpPicture(void)   /* the picture over the player's club (0 = the game's own) */
 {   if (WpBigGame()) { int w = g_ars->s.equipped; return w < RRA_N && g_rraWeapons[w].cls == 1 ? g_rraWeapons[w].pic : 0; }
     return WpChoice(); }
-static int WpTorch(void) { return WpBigGame() && (g_ars->s.charms >> RRC_TORCH & 1); }   /* the Miner's Lamp charm (weather.inc WxCompute, world3d.inc headlight) */
+static int WpTorch(void) { return WpBigGame() && RraCharmWorn(&g_ars->s, RRC_TORCH); }   /* the Miner's Lamp charm (weather.inc WxCompute, world3d.inc headlight) */
 static const char *WpRowName(void) { return WpBigGame() ? g_rraWeapons[g_ars->s.equipped < RRA_N ? g_ars->s.equipped : 0].name : WpName(g_vid.weapon); }
 static void WpRowStep(int d)
 {   if (WpBigGame()) { g_ars->s.equipped = (unsigned char)RraNextWeapon(&g_ars->s, d < 0 ? -1 : 1); g_ars->unsaved = 1; return; }
@@ -356,13 +356,20 @@ static void WpNunOverlay(int spr, int w, int h)
 /* ---- the taser (user 2026-12-21: "the pose where the arm is extended ... shoot out taser bolts half the screen length"): the taser is class 0, the punch
    (arsenal_api.h) - in the punch's arm-out frames (HiBob 178 / 197: the arm to the left of the picture, 193: to the right; 176 / 177 / 191 / 192 / 195 / 196
    the wind-up and the recovery) a taser in the fist, drawn live over his picture (hdrider.inc) ---- */
+#define HR_KICK 346                 /* (hdrider.inc's: the gun's kick pictures) */
 static int WpTaserPose(int spr, float *fx, float *fy)   /* 1 = arm out (the hand's place on the picture in fx, fy), 2 = another punch frame, 0 = not a punch */
 {   if (spr == 178) { *fx = 0.040f; *fy = 0.205f; return 1; }
     if (spr == 197) { *fx = 0.050f; *fy = 0.220f; return 1; }
     if (spr == 193) { *fx = 0.950f; *fy = 0.212f; return 1; }
     if (spr == 176) { *fx = 0.135f; *fy = 0.185f; return 2; }   /* (the arm on its way out: the fist's place here too) */
     if (spr == 177) { *fx = 0.230f; *fy = 0.110f; return 2; }
+    if (spr == 142) { *fx = 0.292f; *fy = 0.364f; return 3; }   /* (3 = the arm half way, lowered: the backhand's pose, HrQuad's armMid) */
+    if (spr == 161) { *fx = 0.734f; *fy = 0.356f; return 3; }
+    if (spr >= HR_KICK && spr < HR_KICK + 9) {   /* (4 = the gun's kick: the stretched arm bent - hdrider.inc HR_KICK) */
+        static const float k[9][2] = { { 0.071f, 0.195f }, { 0.111f, 0.186f }, { 0.154f, 0.178f }, { 0.077f, 0.222f }, { 0.111f, 0.219f }, { 0.148f, 0.214f }, { 0.919f, 0.205f }, { 0.878f, 0.195f }, { 0.834f, 0.186f } };
+        *fx = k[spr - HR_KICK][0]; *fy = k[spr - HR_KICK][1]; return 4; }
     *fx = -1; return (spr >= 176 && spr <= 177) || (spr >= 191 && spr <= 192) || (spr >= 195 && spr <= 196) ? 2 : 0; }
+static float g_wpMzUp;   /* (world3d.inc's: how far up the gun points now) */
 static int WpTaserOut(void)   /* the player has the taser in hand: he is firing it (race\arsenal.c RangedTick) */
 {   return g_cmHaveProg && g_cmProg.taserOut; }
 static SDL_Texture *HudPic(const char *key, int *w, int *h);   /* (gpuscene.inc: data\mod\shop\<key>.png as a texture) */
@@ -408,14 +415,14 @@ static void WpBrassOverlay(int spr, int pi)
     th = (y1 - y0) * 0.0367f; if (th < 2) th = 2;
     WpGunQuad(&like, 100 + lv, hx, hy, hx < bx ? -1.0f : 1.0f, th, 0, &mx, &my); }
 static void WpTaserOverlay(int spr, int pi)   /* pi: his own picture in g_w3s (the last one may be the weapon on his back) */
-{   float fx, fy, umin, umax, vmin, vmax, hx, hy, bx, by, dir, th; W3Spr like, own; const float *U, *V; int k, out, thrown = g_cmProg.ranged == RRA_STARS || g_cmProg.ranged == RRA_BO;
+{   float fx, fy, umin, umax, vmin, vmax, hx, hy, bx, by, dir, th; W3Spr like, own; const float *U, *V; int k, out, half, thrown = g_cmProg.ranged == RRA_STARS || g_cmProg.ranged == RRA_BO;
     if (g_w3ns < 1 || !WpTaserOut()) return;
     {   static int n = -1000; static unsigned long last;   /* (test switch RR_TASERDUMP=<n> + RR_DUMP_GPU: the first n arm-out frames read back as gpu801.bmp ...; -<n>: the first n frames of the firing, each) */
         if (n == -1000) { const char *e = getenv("RR_TASERDUMP"); n = e ? atoi(e) : 0; }
         if (n < 0) { { const W3Spr *q = &g_w3s[g_w3ns - 1]; LOG("taserdump %d spr %d quad %.0f %.0f %.0f %.0f u %.3f %.3f", 800 - n, spr, q->x[0], q->y[0], q->x[2], q->y[2], q->u[0], q->u[2]); } g_gpuReq = 800 - n; n++; }
         else if (n > 0 && WpTaserPose(spr, &fx, &fy) == 1 && (unsigned long)g_gpuFrame > last + 20) { g_gpuReq = 800 + n; n--; last = (unsigned long)g_gpuFrame; } }
     if (!(k = WpTaserPose(spr, &fx, &fy)) || fx < 0) return;
-    out = k == 1;
+    out = k == 1; half = k >= 3 ? k - 2 : 0;
     like = own = g_w3s[pi >= 0 && pi < g_w3ns ? pi : g_w3ns - 1]; U = like.u; V = like.v;
     umin = umax = U[0]; vmin = vmax = V[0];
     for (k = 1; k < 4; k++) { if (U[k] < umin) umin = U[k]; if (U[k] > umax) umax = U[k]; if (V[k] < vmin) vmin = V[k]; if (V[k] > vmax) vmax = V[k]; }
@@ -425,7 +432,12 @@ static void WpTaserOverlay(int spr, int pi)   /* pi: his own picture in g_w3s (t
     {   float mx, my, y0 = like.y[0], y1 = like.y[0]; for (k = 1; k < 4; k++) { if (like.y[k] < y0) y0 = like.y[k]; if (like.y[k] > y1) y1 = like.y[k]; }
         th = (y1 - y0) * 0.0367f; if (th < 3) th = 3;   /* (his height: one size in every frame) */
         /* (the bo-shuriken's lean from upright: 45 degrees out with the arm stretched; the wind-up: 5 back towards him, then straight up - user 2026-12-22) */
-        if ((!thrown || !out || g_cmProg.starAge < 0 || g_cmProg.starAge > 12) && WpGunQuad(&like, g_cmProg.ranged, hx, hy, dir, th, spr == 176 ? -5.0f : spr == 177 ? 0.0f : 45.0f, &mx, &my)) { if (thrown) { mx = hx; my = hy; }
+        if ((!thrown || (!out && !half) || g_cmProg.starAge < 0 || g_cmProg.starAge > 12) && WpGunQuad(&like, g_cmProg.ranged, hx, hy, dir, th, spr == 176 ? -5.0f : spr == 177 ? 0.0f : 45.0f, &mx, &my)) { if (thrown) { mx = hx; my = hy; }
+            g_wpMzUp = 0; if (half) { W3Spr *g = &g_w3s[g_w3ns - 1]; float up = half != 2 ? 0 : (spr - HR_KICK) % 3 == 0 ? 0.25f : (spr - HR_KICK) % 3 == 1 ? 0.50f : 0.70f, cs = half == 2 ? cosf(up) : 0.883f, sn = half == 2 ? -sinf(up) * dir : 0.469f * dir;   /* (28 degrees down, along the lowered arm, about the fist; the kick: up with the forearm and a little more, 14 / 29 / 40) */
+                for (k = 0; k < 4; k++) { float dx = g->x[k] - hx, dy = g->y[k] - hy; g->x[k] = hx + dx * cs - dy * sn; g->y[k] = hy + dx * sn + dy * cs; }
+                WpGloveQuad(&own, umin + (umax - umin) * fx, vmin + (vmax - vmin) * fy, th * 1.6f, th * 1.25f);
+                if (half == 2) { g_wpMzUp = up; float dx = mx - hx, dy = my - hy; mx = hx + dx * cs - dy * sn; my = hy + dx * sn + dy * cs; WpNunQuad(&like, mx, my, mx + dir, my, 0.6f, 20, 20, 24); g_wpTzSpr = g_w3ns - 1; }   /* (a slow machine that never drew the stretched arm: the shot leaves from here) */
+                return; }
             WpNunQuad(&like, mx, my, mx + dir, my, 0.6f, 20, 20, 24); if (out) g_wpTzSpr = g_w3ns - 1;
             WpGloveQuad(&own, umin + (umax - umin) * fx, vmin + (vmax - vmin) * fy, th * 1.6f, th * 1.25f); return; } }   /* (a speck at the muzzle: the shot, the lightning start there) */
     if (!out) return;
@@ -579,7 +591,7 @@ static void WpBackLive(int pi, int pw, int ph, int back, const float *a, SDL_Tex
     Lw = S * (back == RRA_MACE ? 0.68f : back == 4 ? 0.55f : 0.80f); Ww = Lw * m->w / m->h;   /* (0.80 of the rider from the helmet's top to the jacket's end - was 0.95: user, 2026-12-22
                                                                     "make the weapon on the back abit smaller please it seems too long"; 4, the bike chain: a coil over the back, smaller - user, 2026-12-06 "chain is
                                                                     too big, reduce it please"; the mace: a short weapon) */
-    if (back == 1) { Lw *= 0.88f; Ww *= 0.88f; }   /* (the metal bat: shorter on the back - user, 2026-12-22 20 %; then the whole bat 10 % bigger, here and in the hand, 2026-12-23) */
+    if (back == 1) { Lw *= 0.88f; Ww *= 1.14f; }   /* (30 % thicker for its length: user 2026-12-23 "make the bat abit thicker on the back") */   /* (the metal bat: shorter on the back - user, 2026-12-22 20 %; then the whole bat 10 % bigger, here and in the hand, 2026-12-23) */
 
     if (back == RRA_HOCKEY) { Lw *= 1.2f; Ww *= 1.2f; }   /* (the longest) */
     if (back == RRA_SHIELD) { Lw *= 0.70f; Ww *= 0.70f; }   /* (the stop sign: on his back like the rest now, behind his helmet and arms - user, 2026-12-22 "the stop sign should be angled on

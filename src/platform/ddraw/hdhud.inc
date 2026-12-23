@@ -53,7 +53,7 @@ static void HhTextDraw(void)   /* GpuDrawExtras (frame pixels) */
 {   float sx, ox, sy, oy, mul[3], night; int i; g_hhNameEnd.on=0;
     if(!g_hhTxN) return;
     HhHudMap(&sx,&ox,&sy,&oy); HhLight(mul,&night);
-    for(i=0;i<g_hhTxN;i++){ const HhTxt *q=&g_hhTx[i]; int px=(int)((q->hi?28:15)*sy+0.5f), tw, th, al=(q->fmt&DT_CENTER)?1:(q->fmt&DT_RIGHT)?2:0; float x, y, w, cell=(float)(q->hi?32:18);   /* (a size smaller: user 2026-12-21 "reduce the font size on the hud a bit") */
+    for(i=0;i<g_hhTxN;i++){ const HhTxt *q=&g_hhTx[i]; int px=(int)((q->hi?28:15)*(q->tag==2?0.8f:1)*sy+0.5f), tw, th, al=(q->fmt&DT_CENTER)?1:(q->fmt&DT_RIGHT)?2:0; float x, y, w, cell=(float)(q->hi?32:18);   /* (a size smaller: user 2026-12-21 "reduce the font size on the hud a bit") */
         SDL_Color c, c0; float k; unsigned col=q->col;
         c0.r=(Uint8)(col&255); c0.g=(Uint8)(col>>8&255); c0.b=(Uint8)(col>>16&255); c0.a=255;
         if(q->tag==1 && g_hhRiv.on && g_hhRiv.rep!=0x7fff){ int rp=g_hhRiv.rep; col=rp<0?0x3746ffu:rp>0?0x64eb5au:0xd7cdcdu; }   /* (the rider's name in his standing with the player: red / green / grey - user 2026-12-21; the colour is 0xBBGGRR) */

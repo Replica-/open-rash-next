@@ -9,7 +9,7 @@
  *                       slots 15 and up are this file's (RrRiders / RrRankRiders, RrKindParams, RrRecord); an extra rider borrows a computer
  *                       rider's character (RrSlotChar: specs, sprites, bike, record values) but gets a name of its own (RrRiderName) and its
  *                       gang's colours (RrSlotColour).  The original data is never written then, so 14 opponents is the original exactly.
- * The count comes from the level (Wanted: 14 at level 1 up to 49 at level 5) or the test switch RR_OPPONENTS=<n>. */
+ * The count comes from the level (rr_LevelRiders: 7 at level 1 up to 35 at level 5) or the test switch RR_OPPONENTS=<n>. */
 #include "../rr.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
@@ -25,15 +25,16 @@ static int g_riders[RR_SLOTS_MAX], g_rank[RR_SLOTS_MAX];
 static char g_kind[RR_SLOTS_MAX][0x40];
 static char g_rec[RR_SLOTS_MAX][0x204];
 
-/* the computer riders of a level (0..4) - by level (user, 2026-11-30: "the opposing riders they should increase per level - remove the option from the game to override it. it
-   should start by default i think 14, and it should do 49 bikers by the end of it. evenly distribute the bikers per level"): 14, 23, 32, 40, 49 - level 5 fifty bikes with the
-   player.  Also the track page's level panel (ui\menu_screen.c LevelModsDraw) */
-int rr_LevelRiders(int lv) { static const int perLevel[5] = { 14, 23, 32, 40, 49 }; return perLevel[lv < 0 ? 0 : lv > 4 ? 4 : lv]; }
+/* the computer riders of a level (0..4) - user 2026-12-24 "reduce the max level of opponents to 35 and scale that number between levels 2,3,4,5 ... Level 1 should just have the leaders
+   only and each level should add a wingman to each gang": the seven gangs that race (the player's own does not), each its leader and one member more a level: 7, 14, 21, 28, 35 (before:
+   14, 23, 32, 40, 49).  Also the track page's level panel (ui\menu_screen.c LevelModsDraw) */
+#define LEADER_SLOTS 8                       /* the leaders ride in slots 1..8, the player's character's slot empty; the members from slot 9 on */
+int rr_LevelRiders(int lv) { return 7 * ((lv < 0 ? 0 : lv > 4 ? 4 : lv) + 1); }
 static int Wanted(void)
 {
     char e[8]; int n = -1, i;
     if (GetEnvironmentVariableA("RR_OPPONENTS", e, sizeof e) > 0) { n = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) n = n * 10 + (e[i] - '0'); }
-    else n = rr_LevelRiders(rec_playerRecord.g_playerLevel);
+    else n = LEADER_SLOTS + rr_LevelRiders(rec_playerRecord.g_playerLevel) - 7;   /* (the last slot in use: the leaders' eight, one of them empty, and the members) */
     if (n < 1 || n > RR_SLOTS_MAX - 8) n = 14;   /* (the player, the police and the second police's slot RR_COP2KIND) */
     return n;
 }
@@ -132,7 +133,7 @@ int rr_GangOf(int slot)
     if (slot < 1 || slot >= RR_WINGKIND(0) || slot == rr_slots - 1) return 0;   /* (the police, the wingmen and the assassins ride for no gang) */
     if ((L = SlotLeader(slot)) != 0) return L == pc ? 0 : L;
     for (c = 1; c <= 8; c++) if (c != pc) lead[n++] = c;
-    return n ? lead[slot % n] : 0;
+    return n ? lead[(slot > LEADER_SLOTS ? slot - LEADER_SLOTS - 1 : slot) % n] : 0;   /* (the members in turn from slot 9: every gang the same number at every level) */
 }
 /* the gang members' names (user 2026-12-22 "give gang member names that correspond with the gang theme (Dont rename the leaders)"): each gang's own, by its leader's character
    (the Road Rash wiki, as the gangs' names above) - a member is the k-th of his gang in the field, his name the k-th of its list */
@@ -184,7 +185,7 @@ void RrSlotsBegin(void)
     rr_opponents = Wanted();
     rr_slots = rr_opponents > 14 ? rr_opponents + 2 : 16;
     { char b[80]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
-      wsprintfA(b, "riders: level %d, %d opponents, %d slots", rec_playerRecord.g_playerLevel + 1, rr_opponents, rr_slots); if (dl) dl(b); }
+      wsprintfA(b, "riders: level %d, opponents in slots 1..%d, %d slots", rec_playerRecord.g_playerLevel + 1, rr_opponents, rr_slots); if (dl) dl(b); }
     rr_cop2 = 0;
     memcpy(g_kind[RR_COP2KIND], &(*(char *)&rec_riderKindParams.tbl_riderKindParams) + 15 * 0x40, 0x40);   /* (the second police rider: the police's blocks, its own copies) */
     memcpy(g_rec[RR_COP2KIND], OrigRecord(15), 0x204);

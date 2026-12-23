@@ -121,6 +121,14 @@ typedef struct RrCourseProgress {
     int chN;                                /* the scanner's chasers (user 2026-12-23): the police riders and the assassins on the course, 0 without a scanner */
     unsigned chId[4], meId;                 /* their records (RrGpuQuad.objId), the player's own */
     int chKind[4], chM[4], chDx[4];         /* 0 police / 1 assassin; metres behind the player (negative = ahead); how far to his right, x 1/256 of 0x1000 across the road */
+    int taserMid;                           /* 1 = the arm that fires is half way (on its way out or back): drawn with the lowered-arm pose (ddraw\hdrider.inc); 2..4 = the gun's kick: the arm bent a little, more, most; 5 = out again after it */
+    int zapN, zapAge[4], zapLeft[4], zapDir[4];   /* the riders stunned by the taser (race\arsenal.c ZapStart): race ticks since, ticks left, the side he veers to (1 right) */
+    unsigned zapId[4];                      /* their records (RrGpuQuad.objId) */
+    unsigned copTzId[2], copTzHit[2];       /* a police rider with his taser out (his record; 0 = none) / the rider he hit last */
+    int copTzDir[2], copTzAge[2];           /* the side he holds it to (1 right) / race ticks since it hit (-1 = not lately) */
+    unsigned asThId[2], asThTgt[2];         /* an assassin throwing a bo-shuriken (his record; 0 = none) / the rider he throws at */
+    int asThDir[2], asThAge[2], asThFly[2]; /* to which side (1 right) / race ticks since it left his hand (-1 = still in it) / ticks it flies */
+    int asThHit[2], asThLat[2];             /* 1 = it landed / how far across the road the two are, x 0x1000 */
 } RrCourseProgress;
 
 /* True-3D world (analysis\TRUE3D_PROJECT.md M4; game side src\render\world3d_feed.c, shim src\platform\ddraw\world3d.inc).

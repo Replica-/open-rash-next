@@ -119,6 +119,7 @@ void rr_ArsenalSet(const RrArsenalSave *s)
     g_arsenal.s.armGuards = g_arsenal.s.armGuards ? 1 : 0;
     g_arsenal.s.charms &= (1 << RRC_BULLET) - 1 | 0xc0;   /* (bits 6-7: the Pickpocket's Glove's upgrades - RraThief) */
     if (!(g_arsenal.s.charms >> RRC_THIEF & 1) || (g_arsenal.s.charms >> 6 & 3) > RRA_THIEF_MAX - 1) g_arsenal.s.charms &= ~0xc0;
+    RraCharmFix(&g_arsenal.s);   /* (three worn at most) */
     if (g_arsenal.s.bountyChar > 8) g_arsenal.s.bountyChar = 0;
     if (g_arsenal.s.bribes > RRA_BRIBE_MAX) g_arsenal.s.bribes = RRA_BRIBE_MAX;
     if (g_arsenal.s.koBy > 8) g_arsenal.s.koBy = 0;
@@ -272,6 +273,12 @@ static void EquipCheck(void)
 {   int w; if (!RraRanged(g_arsenal.s.equipped)) return;
     g_arsenal.s.equipped = 0; for (w = 1; w < RRA_N; w++) if (!RraRanged(w) && RraOwns(&g_arsenal.s, w) && !RraBroken(&g_arsenal.s, w)) { RraCarry(&g_arsenal.s, w); break; } }
 int rr_ArsenalGuarding(void);
+static int RangedMid(void);
+#define ZAP_N 4            /* riders stunned by the taser at once, for how many race ticks (ZapStart below) */
+#define ZAP_TICKS 300      /* (10 s; 5 before: user 2026-12-23 "maybe increase for 10 seconds") */
+static struct { int obj, rec, dir, spd, hp; unsigned from, blow; } g_zap[ZAP_N]; static int ZapAge(int o);
+unsigned __fastcall RiderLeanMode(int obj, int mode); unsigned int __fastcall AnimModeWithFallback(int a1, int a2);
+static void CopTaserHud(RrCourseProgress *p); static void AssThrowHud(RrCourseProgress *p);
 /* render\gpu_scene.c (every race frame): the item HUD - what the player has on board (medikits -1 = not a Big Game: no HUD) */
 void rr_ArsenalHud(RrCourseProgress *p)
 {
@@ -284,8 +291,10 @@ void rr_ArsenalHud(RrCourseProgress *p)
     p->healAge = g_healT ? (int)(RaceT() + 1 - g_healT) : -1;
     p->scanner = BigGame() && g_scanOn;
     p->ascanner = BigGame() && g_ascanOn;
-    p->vrN = BigGame() && (g_arsenal.s.charms >> RRC_GOGGLES & 1) ? -1 : 0;   /* (the VR goggles: -1 = on, gpu_scene.c lists the riders) */
-    p->ranged = RangedW(); p->taser = p->ranged ? g_taserCh : -1; p->starAge = g_stT && RaceT() + 1 >= g_stT && RaceT() + 1 - g_stT < 40 ? (int)(RaceT() + 1 - g_stT) : -1; p->starFly = g_stFly; p->starId = (unsigned)g_stRec; p->taserOut = g_tzT != 0; p->taserHitId = (unsigned)g_tzVictim;
+    p->vrN = BigGame() && RraCharmWorn(&g_arsenal.s, RRC_GOGGLES) ? -1 : 0;   /* (the VR goggles: -1 = on, gpu_scene.c lists the riders) */
+    p->ranged = RangedW(); p->taser = p->ranged ? g_taserCh : -1; p->starAge = g_stT && RaceT() + 1 >= g_stT && RaceT() + 1 - g_stT < 70 ? (int)(RaceT() + 1 - g_stT) : -1; p->starFly = g_stFly; p->starId = (unsigned)g_stRec; p->taserMid = RangedMid(); p->taserOut = g_tzT != 0 || p->taserMid; p->taserHitId = (unsigned)g_tzVictim;
+    {   int i; p->zapN = 0; for (i = 0; i < ZAP_N; i++) { int a = ZapAge(g_zap[i].obj); if (a >= 0) { p->zapId[p->zapN] = (unsigned)g_zap[i].rec; p->zapAge[p->zapN] = a; p->zapDir[p->zapN] = g_zap[i].dir; p->zapLeft[p->zapN++] = ZAP_TICKS - a; } } }
+    CopTaserHud(p); AssThrowHud(p);
     p->taserNoAge = g_tzNoT && RaceT() + 1 >= g_tzNoT ? (int)(RaceT() + 1 - g_tzNoT) : -1;
     p->ammoGain = p->ranged && g_ammoT && RaceT() + 1 >= g_ammoT && RaceT() + 1 - g_ammoT < 45 ? g_ammoN : 0;
     p->taserMax = p->ranged ? RraRangedShots(&g_arsenal.s, p->ranged) : 0;
@@ -376,7 +385,7 @@ static void RaceBegin(void)
             if (e[i] == ',' && (w = e[i + 1] - '0') > 0 && w < RRA_N && !RraRanged(w)) { int one = g_arsenal.s.equipped; g_arsenal.s.owned |= (unsigned short)(1 << w); RraCarry(&g_arsenal.s, w); g_arsenal.s.equipped = (unsigned char)one; } }   /* (0: bare knuckles; RR_ARS_WEAPON=<w>,<w2>: the second at hand too) */
         if (BigGame() && GetEnvironmentVariableA("RR_ARS_AUTOMED", e, sizeof e) > 0) g_arsenal.s.gearBits |= 0x80;   /* (test switch RR_ARS_AUTOMED=1: the auto medikit owned) */
         if (BigGame() && GetEnvironmentVariableA("RR_ARS_DUR", e, sizeof e) > 0 && e[0] >= '0' && e[0] <= '3' && g_arsenal.s.equipped) RraDurLv(&g_arsenal.s, g_arsenal.s.equipped) = (unsigned char)(e[0] - '0');   /* (test switch RR_ARS_DUR=<0..3>: its durability level) */
-        if (BigGame() && GetEnvironmentVariableA("RR_ARS_CHARMS", e, sizeof e) > 0) { g_arsenal.s.charms = (1 << RRC_BULLET) - 1; g_arsenal.s.ammoCharms = (1 << (RRC_N - RRC_BULLET)) - 1; }   /* (test switch RR_ARS_CHARMS=1: every charm owned) */
+        if (BigGame() && GetEnvironmentVariableA("RR_ARS_CHARMS", e, sizeof e) > 0) { g_arsenal.s.charms = (1 << RRC_BULLET) - 1; g_arsenal.s.ammoCharms = (1 << (RRC_N - RRC_BULLET)) - 1; RraCharmMaskSet(&g_arsenal.s, (1 << RRC_N) - 1); }   /* (test switch RR_ARS_CHARMS=1: every charm owned and worn) */
         if (BigGame() && GetEnvironmentVariableA("RR_ARS_ARMGUARDS", e, sizeof e) > 0) g_arsenal.s.armGuards = (unsigned char)(e[0] == '1');   /* (test switch RR_ARS_ARMGUARDS=1 / 0: arm guards worn or not from this race on) */
         if (BigGame() && GetEnvironmentVariableA("RR_ARS_BRASS", e, sizeof e) > 0 && e[0] >= '0' && e[0] <= '3') g_arsenal.s.dmgLv[0] = (unsigned char)(e[0] - '0');   /* (test switch RR_ARS_BRASS=<0..3>: the brass knuckles' level) */
     }
@@ -385,6 +394,7 @@ static void RaceBegin(void)
         if (BigGame() && GetEnvironmentVariableA("RR_ARS_ITEMS", e, sizeof e) > 0) {
             for (i = 0; i < 5 && *q; i++) { v[i] = 0; while (*q >= '0' && *q <= '9') v[i] = v[i] * 10 + *q++ - '0'; if (*q == ',') q++; }
             if (v[0] >= 0) g_arsenal.s.medikits = (unsigned char)v[0]; if (v[1] >= 0) g_arsenal.s.adrenaline = (unsigned char)v[1]; if (v[2] >= 0) g_arsenal.s.nitroPacks = (unsigned char)v[2];
+            if (v[2] >= 0 && g_nitroBase > 0) { rec_hudScoreStep.g_hudFlashCount += v[2] * RRA_NITRO_SHOTS - g_nitroAdded; g_nitroAdded = v[2] * RRA_NITRO_SHOTS; }   /* (the race's charges were counted already) */
             if (v[3] >= 0) g_arsenal.s.repairKits = (unsigned char)v[3];
             if (v[4] >= 0) g_arsenal.s.scanners = (unsigned char)v[4];
             g_itemSel = g_arsenal.s.medikits ? 0 : g_arsenal.s.adrenaline ? 1 : g_arsenal.s.repairKits ? 2 : 0; }
@@ -422,13 +432,33 @@ static void WeaponKeys(int self, int start)
             if (w != g_arsenal.s.equipped) { g_arsenal.s.equipped = (unsigned char)w; g_unsavedChanges = 1; sprintf(m, "race: weapon key: %s", RraName(&g_arsenal.s, w)); ArsLog(m); } }
         was[k] = d[k]; } }
 /* the rider ranged weapon w reaches: the nearest one to the left or right of the player (RRA_BESIDE, RrRangedDef.side) on his bike, on the same road, not a wingman of his; 0 none */
-/* the stretched arm: the shot leaves after 2 ticks of it, then it goes back (user 2026-12-23 "when the gun or projectile has fired its ok to put the arm back") - the taser's a
-   moment later, its lightning comes from the hand.  RANGED_GAP: the next shot no sooner than so many ticks after the last press (thrown: the wind-up's 6 on top) */
-#define RANGED_ARM (RangedW() == RRA_TASER ? 6 : 4)
+/* the stretched arm: the shot leaves after 2 ticks of it, then it goes back (user 2026-12-23 "when the gun or projectile has fired its ok to put the arm back").
+   RANGED_GAP: the next shot no sooner than so many ticks after the last press (thrown: the wind-up's 6 on top) */
+#define RANGED_ARM (RangedW() == RRA_FLARE ? 7 : RangedW() == RRA_BEARING || RangedW() == RRA_TASER ? 3 : 4)
+/* how long the arm is fully out before the shot leaves (race ticks, 33 ms): the flare gun takes aim first (user 2026-12-23 "too instant can you have a slight delay between fully arm out and firing") */
+#define RANGED_AIM (RangedW() == RRA_FLARE ? 6 : 2)
+/* the arm half way, before it is stretched (a gun only: a thrown weapon has its wind-up) and after (user 2026-12-23 "find another pose between fully extended arm and at rest it snaps way too quickly"):
+   race ticks; the game's punch stays in its arm-out frame, the picture is another (RrCourseProgress.taserMid) */
+#define RANGED_OUT 3
+#define RANGED_BACK (RANGED_KICK ? 8 : 4)   /* (a gun: not lowered - user 2026-12-23 "remove that last frame please, the lowering of the gun" -, the arm stays out so long after the kick: the next shot from there) */
+/* a gun's kick right after the shot, the arm bent, the muzzle up (user 2026-12-23 "another frame after the gun fires for recoil ... so the arm bends abit"): the flare and the ball bearing gun */
+#define RANGED_KICK (RangedW() == RRA_FLARE ? 8 : RangedW() == RRA_BEARING ? 5 : RangedW() == RRA_TASER ? 4 : 0)   /* (the taser too, a smaller one: user 2026-12-23 "put the recoil on this weapon too"; the guns' were 3: user 2026-12-23 "make the recoil animation last abit longer") */
 #define RANGED_GAP 10
 static int g_tzTest = -1;   /* test switch RR_TASERTEST=1: the ranged weapon fired whenever somebody is in reach */
 /* how far across the road rider v is from the player, x 0x1000 */
 static int Across(int v) { int d = I32(v, 0x28) - I32(g_playerRider, 0x28); return (d < 0 ? -d : d) >> 12; }
+static int g_tzRe;   /* this shot is from the arm already out (user 2026-12-23 "if the gun is fired again it shouldnt re-animate the arm raising again if the arm is already stretched out") */
+/* the kick, tick n of it: up in small steps and down again (user 2026-12-23 "the recoil animation might be too extreme ... something you can do inbetween the frames"): 2..4 = the arm bent a
+   little, more, most (ddraw\hdrider.inc HR_KICK), 5 = over, the arm out again */
+static int KickMid(int n)
+{   static const char flare[8] = { 3, 4, 4, 3, 3, 2, 2, 2 }, ball[5] = { 3, 4, 3, 2, 2 }, taser[4] = { 2, 3, 3, 2 }; int k = RANGED_KICK; return n < 0 || n >= k ? 5 : k == 8 ? flare[n] : k == 4 ? taser[n] : ball[n]; }
+static int RangedMid(void)   /* 1 = the arm that fires is half way out or back, 2..4 = the gun kicks, 5 = out again after it */
+{   int st, left; static unsigned backT; static int backV;   /* (backT: on its way back - or kicking, the last pose of a gun - since, backV which; until the picture is another pose's: the punch's last frame shows the arm out for a tick more) */
+    if (backT && RaceT() + 1 >= backT && RaceT() + 1 - backT < RANGED_BACK + RANGED_KICK + 3 && (!g_tzT || g_tzT <= backT)) return backV == 1 ? 1 : KickMid((int)(RaceT() + 1 - backT));
+    backT = 0; if (!g_tzT || !g_playerRider || !I32(g_playerRider, 0x2fc)) return 0;
+    st = I32(g_playerRider, 0x2fc) + 0x70; if ((*(unsigned char *)(st + 0x10) != 22 && *(unsigned char *)(st + 0x10) != 23) || *(char *)(st + 0x11) != 2 || I32(st, 0x14) == -1) return 0;
+    left = I32(st, 0x14) - (int)RaceT(); if (left <= RANGED_BACK + RANGED_KICK) { backT = RaceT() + 1; backV = RANGED_KICK ? 2 : 1; return backV == 1 ? 1 : KickMid(0); }
+    return !g_tzRe && left > RANGED_BACK + RANGED_KICK + RANGED_ARM; }
 static int RangedIn(int lo, int hi, int arm)   /* the nearest rider lo..hi x 0x1000 across from him, level with him; arm: -1 / 1 only to his left / right, 0 either */
 { 
       extern int rr_assBike[2]; int RrWingBike(int b); int i, n = RrFieldN(), best = 0, bd = 0x7fffffff, p = g_playerRider, hp = 0;
@@ -444,6 +474,35 @@ static int RangedIn(int lo, int hi, int arm)   /* the nearest rider lo..hi x 0x1
         if (dx < bd) { bd = dx; best = o; } }
     return best; }
 static int RangedTarget(int w, int arm) { return RangedIn(0, RraRng(w)->side, arm); }
+/* the side the ranged weapon is fired to, -1 left / 1 right (user 2026-12-23 "the flare aimed the wrong way when i was being attacked ... aiming towards the person attacking as a
+   priority?"): whoever attacks the player first - swinging at him now, else the last whose blow reached him, ATKBY_TICKS long -, then the nearest rider level with him, then the
+   nearest a little ahead or behind (before: only those level with him, else to the left); 0 = nobody.  Only the side: the shot still flies straight out */
+#define ATKBY_TICKS 90
+#define ATKBY_AWAY  0xc0                    /* the attacker, so far ahead or behind at most (level: RRA_BESIDE) */
+#define NEAR_AWAY   0x200
+static int g_atkBy; static unsigned g_atkByT;   /* the rider whose blow reached the player last (hit, blocked or parried), when + 1 */
+void rr_ArsenalAttackedBy(int a) { g_atkBy = a; g_atkByT = RaceT() + 1; }   /* ai.c rr_AiAttackResolve */
+static int RangedSide(int w)
+{   extern int rr_assBike[2]; int RrWingBike(int b); int i, n = RrFieldN(), p = g_playerRider, hp = 0, best = 0, bs = 0x7fffffff, why = 0; char m[120];
+    static const char *const say[4] = { "swinging at him", "who hit him last", "level with him", "nearest" };
+    if ((unsigned)I32(p, 0x2c) >= 0x10000u) hp = *(unsigned char *)(I32(p, 0x2c) + 0x36) & 3;
+    for (i = 1; i < n + 2; i++) { int o = i < n ? RrRiderAt(i) : rr_assBike[i - n], own, dz, dx, dy, h = 0, md, k;
+        if (!o || o == p || !(own = I32(o, 0x2fc)) || I32(o, 0x2f4) != 0 || RrWingBike(o)) continue;
+        if ((unsigned)I32(o, 0x2c) >= 0x10000u) h = *(unsigned char *)(I32(o, 0x2c) + 0x36) & 3;
+        if (hp + h == 3 && hp && h) continue;   /* (a split's other road) */
+        dz = I32(o, 0x1c) - I32(p, 0x1c); dx = I32(o, 0x28) - I32(p, 0x28); dy = I32(o, 0x20) - I32(p, 0x20);
+        if (dx < 0) dx = -dx; if (dy < 0) dy = -dy; if (dz < 0) dz = -dz;
+        if (dx > RraRng(w)->side * 0x1000 || dy > 0x3000 || dz >= NEAR_AWAY) continue;
+        md = *(unsigned char *)(own + 0x80);
+        if (dz < ATKBY_AWAY && md >= 10 && md <= 27 && I32(own, 0x1d8) && I32(I32(own, 0x1d8), 0x168) == p) k = 0;
+        else if (dz < ATKBY_AWAY && o == g_atkBy && g_atkByT && RaceT() + 1 - g_atkByT < ATKBY_TICKS) k = 1;
+        else k = dz < RRA_BESIDE ? 2 : 3;
+        dx = (dx >> 8) + (k == 3 ? dz * 16 : 0);   /* (0x40 along the road = 4 x 0x1000 across: the same order as a blow's reach) */
+        if (!best || k < why || (k == why && dx < bs)) { best = o; bs = dx; why = k; } }
+    if (!best) return 0;
+    i = I32(p, 0x28) < I32(best, 0x28) ? 1 : -1;
+    sprintf(m, "race: aims %s, at rider %d, %s (%d ahead, %d across)", i > 0 ? "right" : "left", *(signed char *)(best + 0x328), say[why], I32(best, 0x1c) - I32(p, 0x1c), Across(best)); ArsLog(m);
+    return i; }
 /* the player's block against a shot (user 2026-12-22 "These can all be blocked using the block button"): the guard up, past its raise time, no block's reaction playing */
 static void GuardFx(int a, int b, int kind); static int BlockRaise(void); static int GuardCutPct(void); static void Stagger(int o, unsigned until);
 int rr_ArsenalAiDefend(int a, int b, int kick); void rr_ArsenalResolveBegin(void);
@@ -451,11 +510,55 @@ static int ShotBlockedByPlayer(int a, int v)
 {   unsigned t = RaceT();
     if (!g_guardHeld || GuardBroken() || (g_guardDownT && t + 1 - g_guardDownT < (unsigned)BlockRaise())) return 0;
     GuardFx(a, v, 1); g_guardFxT = t + 1; g_guardFxKind = 1; g_guardBrokenT = t + RRA_BLOCK_LOCK; g_guardLockBy = a; return 1; }
-/* a shot of ranged weapon w by rider object a lands on rider object v: a blow of the weapon's percent of a club's (ai.c RiderHitBonus), a flinch, a little speed gone; the taser
-   and the flare gun put him off his bike.  Blocked - the player's block key; a rival tries as he does a blow, the more often the higher the level (rr_ArsenalAiDefend) -:
+/* a shot of ranged weapon w by rider object a lands on rider object v: a blow of the weapon's percent of a club's (ai.c RiderHitBonus), a flinch, a little speed gone; the flare
+   gun puts him off his bike, the taser stuns him (ZapStart).  Blocked - the player's block key; a rival tries as he does a blow, the more often the higher the level (rr_ArsenalAiDefend) -:
    a thrown weapon or a ball lands cut as a blocked blow (with arm guards nothing lands: user "the arm guards can nullify thrown weapons too when blocking"); the taser and
    the flare gun "cannot be fully blocked": he keeps his seat, but RrRangedDef.blk percent of the damage lands and he is slowed and dazed */
 RR_DATA(int, tbl_aiThrottleByClass);
+/* a rider hit by the taser (user 2026-12-23 "the rider should not fall off the bike after being tazered they should just lose control for 5 seconds and with electricity effect on them. they might veer
+   slowly left or right but the longer they are stunned the more they steer"; "if they get hit while stunned its double damage by someone else"): ZAP_TICKS with no steering, no swing and no
+   block of his own (rr_ArsenalStaggered), his speed kept, drifting to one side - hardly at first, harder and harder.  What he then runs into may still have him off */
+static int ZapAge(int o)   /* race ticks since rider object o was stunned, -1 = he is not */
+{   int i; unsigned t = RaceT(); if (!o) return -1;
+    for (i = 0; i < ZAP_N; i++) if (g_zap[i].obj == o && t >= g_zap[i].from && t < g_zap[i].from + ZAP_TICKS && I32(o, 0x2fc) == g_zap[i].rec && I32(o, 0x2f4) == 0) return (int)(t - g_zap[i].from);
+    return -1; }
+static void ZapStart(int o)
+{   int i, k = 0; unsigned t = RaceT();
+    for (i = 0; i < ZAP_N; i++) if (g_zap[i].from < g_zap[k].from || !g_zap[i].obj) k = i;   /* (a free place, else the oldest) */
+    for (i = 0; i < ZAP_N; i++) if (g_zap[i].obj == o) k = i;
+    g_zap[k].obj = o; g_zap[k].rec = I32(o, 0x2fc); g_zap[k].from = t; g_zap[k].blow = 0; g_zap[k].hp = -1; g_zap[k].spd = I32(o, 0xec); g_zap[k].dir = ((t * 2654435761u) >> 13) & 1 ? 1 : -1; }   /* (which way: by chance, not from the game's own random numbers) */
+/* ai.c rr_AiAttackResolve: a rider in the pained pose cannot be struck, the game's rule - a stunned one, who keeps that pose, can: once every half second (1) */
+int rr_ArsenalStunOpen(int o)
+{   int i; if (ZapAge(o) < 0) return 0;
+    for (i = 0; i < ZAP_N; i++) if (g_zap[i].obj == o) return !g_zap[i].blow || RaceT() + 1 >= g_zap[i].blow + 15;
+    return 0; }
+static void ZapPain(int o, int a)   /* the pained pose, seen from behind (animation 9, a blow's), held while he is stunned (user 2026-12-23 "while electrocuted can you show the rider in pain state") */
+{   int st = I32(o, 0x2fc) + 0x70, fr;
+    if (a >= ZAP_TICKS - 4) return;   /* (let go: the rest of the animation, back to riding) */
+    if (*(unsigned char *)(st + 0x10) != 9) { AnimModeWithFallback(st, 9); return; }
+    fr = *(char *)(st + 0x11);
+    if (fr >= 1 && I32(st, 0x14) != -1 && I32(st, 0x14) <= (int)RaceT() + 1) { *(char *)(st + 0x11) = 0; I32(st, 0x14) = (int)RaceT() + 10; }   /* (its two pictures over and over, no riding pose between) */
+}
+#define ZAP_DRAIN 15   /* percent of his full health the current takes over the whole stun (user 2026-12-23 "while being electrocuted also lose abit of health") */
+#define ZAP_FLOOR 10   /* ... but never the last tenth: it does not put him off his bike by itself */
+static void ZapDrain(int k, int a)
+{   int h = I32(g_zap[k].rec, 0x1e0), full, cur, lose, lo; if (!h) return;
+    full = I32(h, 0x34); cur = I32(h, 0x3c); lo = full / 100 * ZAP_FLOOR; lose = full / 100 * ZAP_DRAIN; lose = lose * (a + 1) / ZAP_TICKS - lose * a / ZAP_TICKS;
+    if (g_zap[k].hp >= 0 && cur > g_zap[k].hp && cur - g_zap[k].hp < full / 20) cur = g_zap[k].hp;   /* (no recovery meanwhile; a medikit's jump stays) */
+    if (cur > lo) { if (lose > cur - lo) lose = cur - lo; cur -= lose; I32(h, 0x38) -= lose; }   /* (for good: the cap he recovers to goes down by as much - user 2026-12-23 "health doesnt refill normally. we use medikits") */
+    I32(h, 0x3c) = g_zap[k].hp = cur; }
+static void ZapTick(void)
+{   int i; static int lg = -1; if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_ZAPLOG", e, sizeof e) > 0; }
+    if (lg && g_playerRider && RaceT() % 50 == 0) { int h = I32(I32(g_playerRider, 0x2fc), 0x1e0); char m[96]; if (h) { sprintf(m, "race: own health at %u: %d, cap %d of %d", RaceT(), I32(h, 0x3c), I32(h, 0x38), I32(h, 0x34)); ArsLog(m); } }
+    for (i = 0; i < ZAP_N; i++) { int o = g_zap[i].obj, a, full, want, cur, step; char m[128];
+        if (!o) continue;
+        if ((a = ZapAge(o)) < 0) { g_zap[i].obj = 0; ArsLog(I32(o, 0x2f4) ? "race: the stunned rider is off his bike" : "race: the stunned rider has control again"); continue; }
+        full = I32(o, 0x29c); want = g_zap[i].dir * (full / 100 * (5 + a * a * 24 / (ZAP_TICKS * ZAP_TICKS)));   /* (5 % of his full lean at first, 29 % at the end: twice as long as it was, or he is off the road long before) */
+        cur = I32(o, 0x288); step = full / 60 + 1; cur = cur < want - step ? cur + step : cur > want + step ? cur - step : want;
+        I32(o, 0x28c) = I32(o, 0x288); I32(o, 0x288) = cur; I32(o, 0xf0) = cur / 256 * I32(o, 0x2b0);
+        ZapPain(o, a); ZapDrain(i, a);
+        RiderLeanMode(o, I32(o, 0xec) < g_zap[i].spd);   /* (his hand stays on the throttle: the speed he had, so he is there to be seen and hit) */
+        if (lg && a % 10 == 0) { sprintf(m, "race: stunned %d: across %d, lean %d of %d, speed %d, health %d of %d", a, I32(o, 0x28) >> 8, cur, full, I32(o, 0xec), I32(I32(g_zap[i].rec, 0x1e0), 0x3c), I32(I32(g_zap[i].rec, 0x1e0), 0x34)); ArsLog(m); } } }
 static void Zap(float vol, int right, float sec)   /* the taser's crackle (rrdsound.dll RR_Zap - user 2026-12-23 "i need a electricity noise") */
 {   static void (__stdcall *f)(float, float, float); static int init;
     if (!init) { HMODULE m = GetModuleHandleA("rrdsound.dll"); init = 1; f = m ? (void (__stdcall *)(float, float, float))GetProcAddress(m, "RR_Zap") : 0; }
@@ -464,14 +567,16 @@ static void ShotHit(int w, int a, int v)
 {   unsigned int __fastcall RiderCollide(int a1, int a2, int a3, int a4), __fastcall SfxEventQueue(int a1, int a2, int a3);
     const RrRangedDef *rd = RraRng(w); int me = a == g_playerRider, heavy = rd->blk >= 0, blk, pct = 100;
     int rec = I32(I32(a, 0x2fc), 0x1e0), base = ((I32(rec, 0x38) << 8) / I32(rec, 0x34)) * I32(rec, 0x30) >> 8, dmg; char m[128];
-    if (v == g_playerRider) blk = ShotBlockedByPlayer(a, v); else { blk = me && w != RRA_TASER && rr_ArsenalAiDefend(a, v, 0);   /* (a rival cannot block the taser: user 2026-12-23 "a tazer should knock an opponent off their bikes") */ rr_ArsenalResolveBegin(); }   /* (its cut is made here, not in the blow's own way) */
+    if (v == g_playerRider) blk = ShotBlockedByPlayer(a, v); else { blk = me && w != RRA_TASER && rr_ArsenalAiDefend(a, v, 0);   /* (a rival cannot block the taser: user 2026-12-23) */ rr_ArsenalResolveBegin(); }   /* (its cut is made here, not in the blow's own way) */
+    if (!blk && ZapAge(v) >= 0) pct = 200;   /* (stunned: double) */
     if (blk) pct = heavy ? rd->blk : v == g_playerRider ? (g_arsenal.s.armGuards ? 0 : GuardCutPct()) : RRA_BLOCK_PCT;
     if (base < I32(rec, 0x30) / 2) base = I32(rec, 0x30) / 2;
     dmg = (*(int *)((char *)&tbl_aiThrottleByClass + 4) * base / 256) * (me ? RraDamage(&g_arsenal.s, w) : g_rraWeapons[w].dmg) / 100 * pct / 100; if (dmg < 1) dmg = pct ? 1 : 0;
     if (me) { rr_RulesHit(a, v); if (g_bountyOwn && I32(v, 0x2fc) == g_bountyOwn) g_bountyHitT = RaceT() + 1; }   /* (his doing: the bounty, the gangs) */
     if (dmg) { if (!blk) SfxEventQueue(9, v + 0x1c, v + 0xec); RiderCollide(v, dmg, 0, 4); }
-    if (heavy && !blk && I32(v, 0x2f4) == 0) RiderCollide(v, 0x2000000, 0, 2);
-    if (dmg && I32(v, 0x2f4) == 0) {
+    if (w == RRA_TASER && !blk) { if (I32(v, 0x2f4) == 0) ZapStart(v); }
+    else if (heavy && !blk && I32(v, 0x2f4) == 0) RiderCollide(v, 0x2000000, 0, 2);
+    if (dmg && I32(v, 0x2f4) == 0 && (w != RRA_TASER || blk)) {
         int cut = heavy ? 900 : 300; if (I32(v, 0xec) > 2 * cut) I32(v, 0xec) -= cut;
         if (heavy && v != g_playerRider) Stagger(v, RaceT() + 20); }
     sprintf(m, "race: %s hit rider %d for %d%s%s", g_rraWeapons[w].name, *(signed char *)(v + 0x328), dmg, blk ? ", blocked" : "", I32(v, 0x2f4) ? ", off his bike" : ""); ArsLog(m); }
@@ -484,7 +589,8 @@ static void RangedTick(int self, int start)
 {   static int was; BYTE keys[256]; int w = RangedW(), down = 0, st = self + 0x70, md = *(unsigned char *)(st + 0x10), v; unsigned t = RaceT(); char m[96];
     unsigned int __fastcall AnimModeWithFallback(int a1, int a2), __fastcall RiderCollide(int a1, int a2, int a3, int a4);
     if (g_tzTest < 0) { char e[4]; g_tzTest = GetEnvironmentVariableA("RR_TASERTEST", e, sizeof e) > 0 ? e[0] - '0' : 0; }
-    if (start) { g_taserCh = w ? RraRangedShots(&g_arsenal.s, w) : 0; g_ammoHits = g_ammoBacks = 0; g_ammoT = 0; g_stT = 0; g_stDir = g_stRec = 0; g_taserShotT = g_tzT = g_tzLast = g_tzNoT = 0; g_tzVictim = 0; was = 1; }
+    if (start) { g_taserCh = w ? RraRangedShots(&g_arsenal.s, w) : 0; g_ammoHits = g_ammoBacks = 0; g_ammoT = 0; g_stT = 0; g_atkBy = 0; g_atkByT = 0; g_stDir = g_stRec = 0; g_taserShotT = g_tzT = g_tzLast = g_tzNoT = 0; g_tzVictim = 0; was = 1; memset(g_zap, 0, sizeof g_zap); }
+    ZapTick();
     if (g_stDir && g_stT && t + 1 > g_stT) {   /* the shot flies dead straight out to the side, at nobody: it hits whoever is in its way (user 2026-12-23 "should go directly left or right it
                                                   shouldnt target the enemies. if it happens to hit something then thats good") */
         const RrRangedDef *rd = RraRng(w); int age = (int)(t + 1 - g_stT), d = RRA_HAND + rd->speed * age, from = age > 1 ? d - rd->speed - 2 : 0;   /* (2: he may have moved a little since) */
@@ -494,11 +600,11 @@ static void RangedTick(int self, int start)
             sprintf(m, "race: in its way after %d ticks, %d ahead, %d across", age, I32(v, 0x1c) - I32(g_playerRider, 0x1c), Across(v)); ArsLog(m); ShotHit(w, g_playerRider, v); }
         else if (age >= g_stFly) g_stDir = 0; }
     {   static int me = -1; char e[4]; if (me < 0) { me = 0; if (GetEnvironmentVariableA("RR_SHOTATME", e, sizeof e) > 0) { char *q = e; while (*q >= '0' && *q <= '9') me = me * 10 + *q++ - '0'; } }   /* (test switch
-                                                                    RR_SHOTATME=<weapon>: every 2 s a shot of it by the rider ahead lands on the player) */
-        if (RraRanged(me) && t > 60 && t % 60 == 0 && I32(g_playerRider, 0x2f4) == 0 && RrRiderAt(1)) ShotHit(me, RrRiderAt(1) != g_playerRider ? RrRiderAt(1) : RrRiderAt(2), g_playerRider); }
+                                                                    RR_SHOTATME=<weapon>: every 2 s - the taser 14 - a shot of it by the rider ahead lands on the player) */
+        if (RraRanged(me) && t > 60 && t % (me == RRA_TASER ? 420 : 60) == 0 && I32(g_playerRider, 0x2f4) == 0 && RrRiderAt(1)) ShotHit(me, RrRiderAt(1) != g_playerRider ? RrRiderAt(1) : RrRiderAt(2), g_playerRider); }
     if (g_tzT) {
         if (I32(g_playerRider, 0x2f4) != 0 || (md != 22 && md != 23) || t + 1 - g_tzT > 45) { g_tzT = 0; I32(self, 0x1d4) = I32(self, 0x1c8); }   /* (over: his weapon back in hand) */
-        else if (!g_tzDone && (*(char *)(st + 0x11) > 2 || (*(char *)(st + 0x11) == 2 && I32(st, 0x14) - (int)t <= RANGED_ARM - 2))) {   /* (stretched for 2 ticks: the weapon seen there first) */
+        else if (!g_tzDone && (*(char *)(st + 0x11) > 2 || (*(char *)(st + 0x11) == 2 && I32(st, 0x14) - (int)t <= RANGED_BACK + RANGED_KICK + RANGED_ARM - RANGED_AIM))) {   /* (stretched for RANGED_AIM ticks: the weapon seen there first) */
             g_tzDone = 1;
             if (RraRng(w)->speed) {   /* thrown or shot: one gone whether it hits or not */
                 const RrRangedDef *rd = RraRng(w); g_taserCh--; g_stT = t + 1; g_stDir = md == 23 ? 1 : -1; g_stRec = 0; g_stFly = (rd->side - RRA_HAND + rd->speed - 1) / rd->speed;
@@ -510,17 +616,117 @@ static void RangedTick(int self, int start)
             else { Zap(0.45f, md == 23, 0.3f); g_tzNoT = t + 1; ArsLog("race: taser missed"); }   /* (a miss: a short crackle) */ } }
     if (!w) return;
     if (GetKeyboardState(keys)) down = OwnKeyDown(keys, g_arsenal.taserKey);
-    if (g_tzTest && t > 90 && t % (g_tzTest >= 2 ? 40 : 4) == 0 && (g_tzTest >= 2 || RangedTarget(w, 0))) down = 1;   /* (RR_TASERTEST=2: at nobody too, 3: to the right) */
+    { static int from = -1; if (from < 0) { char e[8]; from = 90; if (GetEnvironmentVariableA("RR_TASERFROM", e, sizeof e) > 0) { char *q = e; from = 0; while (*q >= '0' && *q <= '9') from = from * 10 + *q++ - '0'; } }   /* (RR_TASERFROM=<tick>: the test shots from then on) */
+    if (g_tzTest && t > (unsigned)from && t % (g_tzTest >= 2 ? 40 : 4) == 0 && (g_tzTest >= 2 || RangedTarget(w, 0))) down = 1; }   /* (RR_TASERTEST=2: at nobody too, 3: to the right) */
+    {   static int want;   /* a gun's next shot while the arm is out: pressed any time after the last one left, fired once the kick is over - the arm stays, the pace as before */
+        int out = g_tzT && g_tzDone && RANGED_KICK && (md == 22 || md == 23) && *(char *)(st + 0x11) == 2 && I32(st, 0x14) != -1;
+        if (!out) want = 0; else if (down && !was) want = 1;
+        if (want && I32(st, 0x14) - (int)t <= RANGED_BACK && I32(g_playerRider, 0x2f4) == 0) { want = 0;
+            v = RangedSide(w);
+            if (g_taserCh <= 0) g_tzNoT = t + 1;
+            else if (!v || (v > 0) == (md == 23)) {   /* (the attacker, or the nearest rider, on the other side: the other arm, as before, once this one is back) */
+                g_tzT = g_tzLast = t + 1; g_tzDone = 0; g_tzRe = 1; ArsLog("race: again, the arm still out");
+                I32(st, 0x14) = (int)t + RANGED_OUT + RANGED_ARM + RANGED_KICK + RANGED_BACK; } } }
     if (down && !was && !g_tzT && (!g_tzLast || t + 1 - g_tzLast >= (unsigned)(RANGED_GAP + (w == RRA_STARS || w == RRA_BO ? 6 : 0))) && I32(g_playerRider, 0x2f4) == 0 && !(md >= 10 && md <= 27)) {
         if (g_taserCh <= 0) g_tzNoT = t + 1;
-        else {   /* the arm on the side of the nearest rider beside him; nobody there: the way he steers, else left */
-            v = RangedTarget(w, 0); g_tzT = g_tzLast = t + 1; g_tzDone = 0; I32(self, 0x1d4) = 0;
-            AnimModeWithFallback(st, v ? (I32(g_playerRider, 0x28) < I32(v, 0x28) ? 23 : 22) : ((*(unsigned *)&rec_featureAccum1.g_inputBits) & 0x200) || g_tzTest == 3 ? 23 : 22);
+        else {   /* the arm on the attacker's side, else the nearest rider's (RangedSide); nobody there: the way he steers, else left */
+            v = RangedSide(w); g_tzT = g_tzLast = t + 1; g_tzDone = 0; g_tzRe = 0; I32(self, 0x1d4) = 0;
+            AnimModeWithFallback(st, v ? (v > 0 ? 23 : 22) : ((*(unsigned *)&rec_featureAccum1.g_inputBits) & 0x200) || g_tzTest == 3 ? 23 : 22);
             if (w != RRA_STARS && w != RRA_BO && (*(unsigned char *)(st + 0x10) == 22 || *(unsigned char *)(st + 0x10) == 23)) {   /* a gun: straight to the stretched arm, no wind-up (user
                                                                     2026-12-22 "it should skip the wind up poses for the secondary if its a gun, if its a thrown weapon then keep") */
-                *(char *)(st + 0x11) = 2; I32(st, 0x14) = (int)t + RANGED_ARM; } } }
+                *(char *)(st + 0x11) = 2; I32(st, 0x14) = (int)t + RANGED_OUT + RANGED_ARM + RANGED_KICK + RANGED_BACK; } } }
     was = down; }
 
+/* the police's tasers (user 2026-12-24 "cops should use tazers after level 3, it should be on the level modifiers"): from level 4 on a police rider level with whoever he is after - the player
+   or another - holds his arm out at him for COPTZ_AIM ticks (time to block, or to get away), then fires: the player's own taser, its stun and its block.  COPTZ_SHOTS a police rider,
+   COPTZ_GAP ticks apart.  The punch's animation as the player's (22 left / 23 right), no blow of it dealt (ai.c: rr_ArsenalCopTasing) */
+#define COPTZ_LEVEL 3
+#define COPTZ_AIM   18
+#define COPTZ_SHOTS 2
+#define COPTZ_GAP   750
+RR_DATA(int, g_copRider); extern int rr_cop2; int rr_PoliceLevel(void); int rr_RulesPoliceIgnore(void); int rr_ArsenalStaggered(int o); int RrCopBike(int b);
+static struct { int bike, shots, dir, tgt, done, hit, pose; unsigned aim, next, shot; } g_ct[2];
+/* the assassins' bo-shurikens (user 2026-12-24 "Should assassins throw bo-shurikens at you in races? - YES"): level with the player but out of the katana's reach one draws his arm back
+   for ASTH_WIND ticks, the spike in his hand (time to block), then throws it straight across at the player - the shop's own weapon, its damage, its flight and its block (with arm guards
+   a blocked one does nothing); never lethal as the katana.  ASTH_N an assassin, ASTH_GAP ticks apart.  The punch's animation (22 left / 23 right), no blow of it dealt */
+#define ASTH_N    4
+#define ASTH_WIND 14
+#define ASTH_GAP  150
+#define ASTH_NEAR 5                         /* nearer than this (x 0x1000 across) he uses the katana */
+static struct { int bike, n, dir, thrown, hit, fly, lat; unsigned aim, next, shot; } g_as[2];
+int rr_ArsenalCopTasing(int o) { return o && ((g_as[0].bike == o && g_as[0].aim) || (g_as[1].bike == o && g_as[1].aim) || (g_ct[0].bike == o && g_ct[0].aim) || (g_ct[1].bike == o && g_ct[1].aim)); }
+static int CopReach(int c, int v, int along)
+{   int d, a = 0, b = 0; if (!v || !I32(v, 0x2fc) || I32(v, 0x2f4) != 0) return 0;
+    if ((unsigned)I32(c, 0x2c) >= 0x10000u) a = *(unsigned char *)(I32(c, 0x2c) + 0x36) & 3;
+    if ((unsigned)I32(v, 0x2c) >= 0x10000u) b = *(unsigned char *)(I32(v, 0x2c) + 0x36) & 3;
+    if (a + b == 3 && a && b) return 0;   /* (a split's other road) */
+    d = I32(v, 0x1c) - I32(c, 0x1c); if (d < 0) d = -d; if (d >= along) return 0;
+    d = I32(v, 0x20) - I32(c, 0x20); if (d < 0) d = -d; if (d > 0x3000) return 0;
+    d = I32(v, 0x28) - I32(c, 0x28); if (d < 0) d = -d; return d <= RraRng(RRA_TASER)->side * 0x1000; }
+static void CopTaserTick(int start)
+{   int i; unsigned t = RaceT(); char m[320]; if (start) memset(g_ct, 0, sizeof g_ct);
+    for (i = 0; i < 2; i++) { int b = i ? rr_cop2 : g_copRider, own, st, md, v, pl;
+        if (b != g_ct[i].bike) { memset(&g_ct[i], 0, sizeof g_ct[i]); g_ct[i].bike = b; g_ct[i].shots = COPTZ_SHOTS; g_ct[i].next = t + 60; }
+        if (!b || rr_PoliceLevel() < COPTZ_LEVEL || !(own = I32(b, 0x2fc))) continue;
+        st = own + 0x70; md = *(unsigned char *)(st + 0x10);
+        { static int lg = -1; char e[4]; if (lg < 0) lg = GetEnvironmentVariableA("RR_COPTZLOG", e, sizeof e) > 0;   /* (test switch RR_COPTZLOG=1: where he is, whom he is after) */
+          if (lg && t % 15 == 0) { v = I32(own, 0x1d8) ? I32(I32(own, 0x1d8), 0x168) : 0; sprintf(m, "taser cop %d t=%u: down %d mode %d, player along %d side %d, after %s (along %d side %d), next %u shots %d reach %d stag %d zap %d plan %d hgt %d anims %x %x", i, t, I32(b, 0x2f4), md,
+              I32(g_playerRider, 0x1c) - I32(b, 0x1c), I32(g_playerRider, 0x28) - I32(b, 0x28), !v ? "nobody" : v == g_playerRider ? "the player" : "a rider", v ? I32(v, 0x1c) - I32(b, 0x1c) : 0, v ? I32(v, 0x28) - I32(b, 0x28) : 0, g_ct[i].next, g_ct[i].shots, CopReach(b, v, RRA_BESIDE), rr_ArsenalStaggered(b), ZapAge(v), I32(own, 0x1d8) != 0, v ? I32(v, 0x20) - I32(b, 0x20) : 0,
+              I32(own, 0x1c8), I32(own, 0x1d4)); ArsLog(m); }
+          if (lg && t % 150 == 0) { int q, k = sprintf(m, "taser cop %d poses:", i); for (q = 9; q < 30; q++) { unsigned sl = *(unsigned *)(I32(st, 8) + q * 4); if (sl && *(int *)(sl + 0x10)) k += sprintf(m + k, " %d", q); } sprintf(m + k, ", left alone %d", rr_RulesPoliceIgnore()); ArsLog(m); } }
+        if (g_ct[i].aim) {
+            if (I32(b, 0x2f4) == 0 && md != g_ct[i].pose && md <= 8 && g_ct[i].pose < 20 && t + 1 - g_ct[i].aim < COPTZ_AIM + 12) { AnimModeWithFallback(st, g_ct[i].pose); md = *(unsigned char *)(st + 0x10); }   /* (his riding pose: turned to him again) */
+            if (I32(b, 0x2f4) != 0 || md != g_ct[i].pose || t + 1 - g_ct[i].aim > COPTZ_AIM + 14) { g_ct[i].aim = 0; I32(own, 0x1d4) = I32(own, 0x1c8); continue; }   /* (over, or knocked out of it) */
+            if (g_ct[i].done || t + 1 - g_ct[i].aim < COPTZ_AIM) continue;
+            v = g_ct[i].tgt; g_ct[i].done = 1; g_ct[i].shots--; g_ct[i].next = t + COPTZ_GAP;
+            if (CopReach(b, v, RRA_BESIDE + 0x20) && (I32(v, 0x28) > I32(b, 0x28)) == (g_ct[i].dir > 0)) {
+                g_ct[i].shot = t + 1; g_ct[i].hit = I32(v, 0x2fc); Zap(v == g_playerRider ? 0.85f : 0.4f, g_ct[i].dir < 0, 1.1f);
+                sprintf(m, "race: a police taser hits %s, %d charges left", v == g_playerRider ? "the player" : "a rider", g_ct[i].shots); ArsLog(m); ShotHit(RRA_TASER, b, v); }
+            else { Zap(0.3f, g_ct[i].dir < 0, 0.3f); ArsLog("race: a police taser missed"); }
+            continue; }
+        if (g_ct[i].shots <= 0 || t < g_ct[i].next || I32(b, 0x2f4) != 0 || (md >= 9 && md <= 27 && md != 16 && md != 17) || rr_ArsenalStaggered(b) || !(pl = I32(own, 0x1d8))) continue;   /* (16 / 17: riding beside him, ready to strike) */
+        v = I32(pl, 0x168);
+        if (!v || v == b || RrCopBike(v) || (v == g_playerRider && rr_RulesPoliceIgnore()) || !CopReach(b, v, RRA_BESIDE) || ZapAge(v) >= 0) continue;
+        g_ct[i].tgt = v; g_ct[i].dir = I32(v, 0x28) > I32(b, 0x28) ? 1 : -1; g_ct[i].done = 0; I32(own, 0x1d4) = 0;
+        g_ct[i].pose = g_ct[i].dir > 0 ? 23 : 22; AnimModeWithFallback(st, g_ct[i].pose);
+        if (*(unsigned char *)(st + 0x10) != g_ct[i].pose) {   /* (the police's pictures have no punch: turned to him, as they ride beside a rider) */
+            I32(own, 0x1d4) = I32(own, 0x1c8); g_ct[i].pose = g_ct[i].dir > 0 ? 17 : 16; if (*(unsigned char *)(st + 0x10) != g_ct[i].pose) continue; }
+        g_ct[i].aim = t + 1; if (g_ct[i].pose >= 20) { *(char *)(st + 0x11) = 2; I32(st, 0x14) = (int)t + COPTZ_AIM + 12; }
+        sprintf(m, "race: a police rider aims a taser %s at %s", g_ct[i].dir > 0 ? "right" : "left", v == g_playerRider ? "the player" : "a rider"); ArsLog(m); } }
+
+static void AssThrowTick(int start)
+{   extern int rr_assBike[2]; int rr_DuelPair(int a, int b); const RrRangedDef *rd = RraRng(RRA_BO); int i, p = g_playerRider; unsigned t = RaceT(); char m[160]; static int lg = -1;
+    if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_ASTHLOG", e, sizeof e) > 0; }   /* (test switch RR_ASTHLOG=1: where he is) */
+    if (start) memset(g_as, 0, sizeof g_as);
+    for (i = 0; i < 2; i++) { int b = rr_assBike[i], own, st, md, lat, k;
+        if (b != g_as[i].bike) { memset(&g_as[i], 0, sizeof g_as[i]); g_as[i].bike = b; g_as[i].n = ASTH_N; g_as[i].next = t + 45 + i * 60; }
+        if (!b || !p || !(own = I32(b, 0x2fc))) continue;
+        st = own + 0x70; md = *(unsigned char *)(st + 0x10); lat = I32(p, 0x28) - I32(b, 0x28); k = (lat < 0 ? -lat : lat) >> 12;
+        if (lg && t % 15 == 0) { sprintf(m, "ass %d t=%u: down %d mode %d frame %d, player along %d across %d, %d left", i, t, I32(b, 0x2f4), md, *(char *)(st + 0x11), I32(p, 0x1c) - I32(b, 0x1c), lat >> 12, g_as[i].n); ArsLog(m); }
+        if (g_as[i].shot && !g_as[i].hit && t + 1 > g_as[i].shot && (int)(t + 1 - g_as[i].shot) <= g_as[i].fly) {   /* in the air */
+            int age = (int)(t + 1 - g_as[i].shot), d = RRA_HAND + rd->speed * age;
+            if ((lat > 0) == (g_as[i].dir > 0) && k <= d && k >= d - rd->speed - 3 && CopReach(b, p, RRA_BESIDE + 0x20)) {
+                g_as[i].hit = 1; g_as[i].fly = age; g_as[i].lat = k; ArsLog("race: an assassin's bo-shuriken finds the player"); ShotHit(RRA_BO, b, p); if (rr_assBike[i] != b) continue; }
+            else if (age >= g_as[i].fly) ArsLog("race: an assassin's bo-shuriken missed"); }
+        if (g_as[i].aim) {
+            if (I32(b, 0x2f4) != 0 || (md != 22 && md != 23) || t + 1 - g_as[i].aim > 50) { g_as[i].aim = 0; I32(own, 0x1d4) = I32(own, 0x1c8); continue; }   /* (over, or knocked out of it: the katana again) */
+            if (!g_as[i].thrown && *(char *)(st + 0x11) >= 2) { g_as[i].thrown = 1; g_as[i].n--; g_as[i].next = t + ASTH_GAP + (t * 7u + i * 31u) % 90u;
+                g_as[i].shot = t + 1; g_as[i].hit = 0; g_as[i].lat = k; g_as[i].fly = (rd->side - RRA_HAND + rd->speed - 1) / rd->speed;
+                sprintf(m, "race: an assassin throws a bo-shuriken %s, %d across, %d left", g_as[i].dir > 0 ? "right" : "left", k, g_as[i].n); ArsLog(m); }
+            continue; }
+        if (g_as[i].n <= 0 || t < g_as[i].next || I32(b, 0x2f4) != 0 || (md >= 9 && md <= 27 && md != 16 && md != 17) || k < ASTH_NEAR || k > rd->side - 2 || rr_ArsenalStaggered(b) || rr_DuelPair(b, p) || !CopReach(b, p, RRA_BESIDE)) continue;
+        g_as[i].dir = lat > 0 ? 1 : -1; g_as[i].thrown = 0; I32(own, 0x1d4) = 0; AnimModeWithFallback(st, g_as[i].dir > 0 ? 23 : 22);
+        if (*(unsigned char *)(st + 0x10) != 22 && *(unsigned char *)(st + 0x10) != 23) { I32(own, 0x1d4) = I32(own, 0x1c8); g_as[i].next = t + 30; continue; }
+        g_as[i].aim = t + 1; I32(st, 0x14) = (int)t + ASTH_WIND; ArsLog("race: an assassin draws a bo-shuriken"); } }
+
+static void AssThrowHud(RrCourseProgress *p)   /* (what the picture needs: ddraw\world3d.inc W3AssThrow) */
+{   int i; unsigned t = RaceT() + 1; for (i = 0; i < 2; i++) { int b = g_as[i].bike, fly = g_as[i].shot && t >= g_as[i].shot && (int)(t - g_as[i].shot) < g_as[i].fly + 10;
+        p->asThId[i] = b && ((g_as[i].aim && !g_as[i].thrown) || fly) ? (unsigned)I32(b, 0x2fc) : 0; p->asThTgt[i] = g_playerRider ? (unsigned)I32(g_playerRider, 0x2fc) : 0;
+        p->asThDir[i] = g_as[i].dir; p->asThAge[i] = fly && (!g_as[i].aim || g_as[i].thrown) ? (int)(t - g_as[i].shot) : -1; p->asThFly[i] = g_as[i].fly; p->asThHit[i] = g_as[i].hit; p->asThLat[i] = g_as[i].lat; } }
+static void CopTaserHud(RrCourseProgress *p)   /* (what the picture needs: ddraw\world3d.inc W3CopTaser) */
+{   int i; unsigned t = RaceT() + 1; for (i = 0; i < 2; i++) {
+        p->copTzId[i] = g_ct[i].aim && g_ct[i].bike && t >= g_ct[i].aim ? (unsigned)I32(g_ct[i].bike, 0x2fc) : 0; p->copTzDir[i] = g_ct[i].dir;
+        p->copTzHit[i] = (unsigned)g_ct[i].hit; p->copTzAge[i] = g_ct[i].shot && t >= g_ct[i].shot && t - g_ct[i].shot < 45 ? (int)(t - g_ct[i].shot) : -1; } }
 /* every racing frame of the player (player_control.c; self = the player's rider record): at the race start and when the choice changes, the
    player's weapon class - in a Big Game the carried weapon's (bare knuckles = 0), else the shim's Esc choice (weapons.inc RR_PlayerWeapon:
    0 = the game's own, 1 = its club); a rival can still steal it for the rest of the race */
@@ -559,6 +765,8 @@ void rr_ArsenalPlayerTick(int self)
     }
     WeaponKeys(self, start);
     RangedTick(self, start);
+    CopTaserTick(start);
+    AssThrowTick(start);
     GuardTick();
     if (BigGame()) Supplies(self);
     rr_RulesTick();
@@ -582,6 +790,7 @@ int rr_ArsenalStrength(int a, int b, int cls, int t)
     else if (g_guardCut && b && b == g_aiCutObj) t = Pct(t, RRA_BLOCK_PCT);   /* (a blow of the player's an opponent blocked: rr_ArsenalAiDefend) */
     if (a == g_playerRider && b && b == g_ripObj && RaceT() < g_ripEndT) {   /* the follow-up on a rider just parried: double damage, once */
         char m[64]; t = Pct(t, RRA_RIPOSTE_PCT); g_ripObj = 0; sprintf(m, "race: follow-up on a parried rider: %d%% damage", RRA_RIPOSTE_PCT); ArsLog(m); }
+    if (a != b && ZapAge(b) >= 0) { int i; for (i = 0; i < ZAP_N; i++) if (g_zap[i].obj == b) g_zap[i].blow = RaceT() + 1; t = Pct(t, 200); ArsLog(a == g_playerRider ? "race: a blow on a stunned rider: double damage" : "race: another rider's blow on a stunned rider: double damage"); }
     if (!BigGame()) return t;
     if (a == g_playerRider) {
         if (cls == 3) t = Pct(t, 100 + 30 * g_arsenal.s.bootDmg);
@@ -608,7 +817,7 @@ int rr_ArsenalLethal(int a, int b)
     int RrAssassinBike(int b), rec;
     int rr_TdAssassins(void);   /* (rules.c: the Course Editor's "Assassins" - lethal there too, no arm guards in a test drive) */
     if (!(BigGame() || rr_TdAssassins()) || b != g_playerRider || !RrAssassinBike(a) || (BigGame() && (g_arsenal.s.armGuards || g_arsenal.s.vest >= 2))) return 0;   /* (arm guards or the armoured vest: the blade is just a hit) */
-    if ((rec = I32(I32(b, 0x2fc), 0x1e0)) != 0) I32(rec, 0x3c) = 0;   /* (health now: none - it climbs back to its cap +0x38 as after any knock-off) */
+    if ((rec = I32(I32(b, 0x2fc), 0x1e0)) != 0) I32(rec, 0x3c) = 0;   /* (health now: none - full again when he is back on the bike) */
     ArsLog("race: an assassin's katana - lethal (no arm guards)");
     return 1;
 }
@@ -628,7 +837,7 @@ int rr_ArsenalSwingHold(int s, int hold)
                                                     fired"): the punch's two frames on the way out long enough to be seen, then the stretched arm - the shot leaves there (RangedTick) */
         int fr = *(char *)(s + 0x11);
         {   static int lg; if (lg < 8) { char b[80]; lg++; sprintf(b, "race: arm step %d (mode %d), %d ticks as a punch, tick %u", fr, mode, hold, RaceT()); ArsLog(b); } }
-        return fr == 2 ? RANGED_ARM : 3; }
+        return fr == 2 ? RANGED_ARM + RANGED_KICK + RANGED_BACK : 3; }
     if (mode < 10 || mode > 25) return hold;   /* (26, 27: kicks - the boots, not the weapon) */
     cls = I32(own, 0x1d4); w = Carried(cls);
     if (w < 0 || (pct = RraSwing(w)) == 100) return hold;
@@ -776,6 +985,7 @@ int rr_ArsenalStaggered(int o)
     unsigned t = RaceT();
     int i;
     if (!o) return 0;
+    if (ZapAge(o) >= 0) return 1;   /* (stunned by the taser) */
     for (i = 0; i < STAG_N; i++) if (g_stag[i].obj == o && t < g_stag[i].until) return 1;
     return 0;
 }
@@ -895,7 +1105,7 @@ int rr_ArsenalAiDefend(int a, int b, int kick)
     static int kObj, kRes; static unsigned kT;   /* (a kick shoves every tick: one decision a kick - the same rider within 8 ticks keeps it) */
     void rr_RulesRetaliate(int bike, int strong);
     if (test == -2) { char e[8]; test = -1; if (GetEnvironmentVariableA("RR_AIBLOCK", e, sizeof e) > 0) { char *q = e; test = 0; while (*q >= '0' && *q <= '9') test = test * 10 + *q++ - '0'; } }
-    if (!a || a != g_playerRider || !b || b == g_playerRider) return 0;
+    if (!a || a != g_playerRider || !b || b == g_playerRider || ZapAge(b) >= 0) return 0;   /* (stunned by the taser: no block) */
     if (kick && b == kObj && t + 1 - kT <= 8) { kT = t + 1; if (kRes) { g_guardCut = 1; g_aiCutObj = b; } return kRes; }
     kObj = kick ? b : 0; kT = t + 1; kRes = 0;
     for (i = 0; i < 32; i++) if (g_aib[i].obj == b) { slot = i; break; }
@@ -935,8 +1145,8 @@ static void AmmoBack(int n, const char *why)
 /* a blow of the player's that lands (not a shot: user 2026-12-22 "refill ammo on melee attacks") */
 static void AmmoCharms(int backhand)
 {
-    if (RraCharm(&g_arsenal.s, RRC_BULLET) && ++g_ammoHits >= RRA_BULLET_HITS) { g_ammoHits = 0; AmmoBack(1, "Lucky Bullet"); }
-    if (RraCharm(&g_arsenal.s, RRC_FEATHER) && backhand && ++g_ammoBacks >= RRA_FEATHER_HITS) { g_ammoBacks = 0; AmmoBack(1, "Magpie Feather"); } }
+    if (RraCharmWorn(&g_arsenal.s, RRC_BULLET) && ++g_ammoHits >= RRA_BULLET_HITS) { g_ammoHits = 0; AmmoBack(1, "Lucky Bullet"); }
+    if (RraCharmWorn(&g_arsenal.s, RRC_FEATHER) && backhand && ++g_ammoBacks >= RRA_FEATHER_HITS) { g_ammoBacks = 0; AmmoBack(1, "Magpie Feather"); } }
 void rr_ArsenalHit(int a, int b)
 {
     int own, rec;
@@ -951,7 +1161,7 @@ void rr_ArsenalHit(int a, int b)
            the Rabbit's Foot charm */
         int w = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0, boost = 0;
         if ((*(unsigned *)&rec_featureAccum1.g_inputBits) & 0x80) {
-            boost = RRA_BACK_SPEED * g_arsenal.s.backLv[w] + ((g_arsenal.s.charms >> RRC_BOOST & 1) ? 500 : 0);
+            boost = RRA_BACK_SPEED * g_arsenal.s.backLv[w] + (RraCharmWorn(&g_arsenal.s, RRC_BOOST) ? 500 : 0);
             if (boost) { char m[64]; I32(a, 0xec) += boost; sprintf(m, "race: backhand boost +%d", boost); ArsLog(m); }
         }
     }
@@ -960,16 +1170,20 @@ void rr_ArsenalHit(int a, int b)
         if (!init) { HMODULE m = GetModuleHandleA("rrdsound.dll"); init = 1; f = m ? (void (__stdcall *)(float, float))GetProcAddress(m, "RR_Punch") : 0; }
         if (f) { f(0.9f, I32(a, 0x28) < I32(b, 0x28) ? 0.65f : 0.35f); ArsLog("race: the mace's thump"); } }
     AmmoCharms(((*(unsigned *)&rec_featureAccum1.g_inputBits) & 0x80) != 0);
-    if (g_arsenal.s.charms >> RRC_NITRO & 1) {   /* Spark Plug Charm: the nitro meter (24.8) up by a quarter of its cap */
+    if (RraCharmWorn(&g_arsenal.s, RRC_NITRO)) {   /* Spark Plug Charm: the nitro meter (24.8) up by a quarter of its cap */
         int cap = rec_hudScoreStep.g_hudScoreBase << 8;
         if (cap > 0) { (*(int *)&rec_sndPlayerEngine.g_hudScore) += cap / 4; if ((*(int *)&rec_sndPlayerEngine.g_hudScore) > cap) (*(int *)&rec_sndPlayerEngine.g_hudScore) = cap; }
     }
-    if ((g_arsenal.s.charms >> RRC_LEECH & 1) && rec) {   /* Vampire Fang: 4 % of full health back (the cap the regeneration climbs to as well) */
+    if (RraCharmWorn(&g_arsenal.s, RRC_LEECH) && rec) {   /* Vampire Fang: 4 % of full health back (the cap the regeneration climbs to as well) */
         int full = I32(rec, 0x34), add = full / 25;
         I32(rec, 0x3c) += add; if (I32(rec, 0x3c) > full) I32(rec, 0x3c) = full;
         if (I32(rec, 0x38) < I32(rec, 0x3c)) I32(rec, 0x38) = I32(rec, 0x3c);
     }
 }
+/* rider.c rr_RiderResetAfterCrash: rider o back on his bike, full health again (the log) */
+void rr_ArsenalRemount(int o, int hp, int full) { char m[96]; sprintf(m, "race: %s back on the bike, health %d -> %d", o == g_playerRider ? "the player" : "a rider", hp, full); ArsLog(m); }
+/* player_control.c: 1 = the player's health comes back by itself, a point a tick up to its cap (the Lizard's Tail charm; without it only a medikit, the Vampire Fang or getting back on the bike) */
+int rr_ArsenalRegen(void) { return BigGame() && RraCharmWorn(&g_arsenal.s, RRC_TAIL); }
 /* ai.c rr_AiAttackResolve: rider object a (bare-handed) is about to take weapon class cls off a rival mid-swing - 1 = it is taken.  The player in
    a Big Game keeps what he takes (worn: a stolen weapon has seen some use), but not one he owns already */
 /* the steal's dice for rider object a (ai.c rr_AiAttackResolve: a bare-handed blow on an armed rider): every rider but the player in a Big Game keeps the game's own roll
@@ -980,7 +1194,7 @@ int rr_ArsenalStealRoll(int a, int orig)
     static unsigned rs = 0x51c7e3a9u; static int tst = -2; int lv, r; char m[80];
     if (a != g_playerRider || !BigGame()) return orig;
     if (tst == -2) { char e[4]; tst = GetEnvironmentVariableA("RR_ARS_THIEF", e, sizeof e) > 0 && e[0] >= '0' && e[0] <= '3' ? e[0] - '0' : -1; }
-    lv = tst >= 0 ? tst : RraThief(&g_arsenal.s);
+    lv = tst >= 0 ? tst : RraCharmWorn(&g_arsenal.s, RRC_THIEF) ? RraThief(&g_arsenal.s) : 0;
     if (!lv) return 0;
     rs = rs * 1103515245u + 12345u; r = (int)((rs >> 8) % 100u) < RRA_THIEF_PCT(lv);
     sprintf(m, "race: Pickpocket's Glove %d: %s", lv, r ? "a grab" : "no grab"); ArsLog(m);

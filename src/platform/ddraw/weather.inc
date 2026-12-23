@@ -207,7 +207,7 @@ static void WxCompute1(float dt)
         for (i = 0; i < 3; i++) { w->skyTop[i] = WxL(w->skyTop[i], w->fog[i], k2); w->skyHor[i] = WxL(w->skyHor[i], w->fog[i], k2); }
         if (w->skyA < k2) w->skyA = k2; w->stars *= 1 - k2; w->cloudA = 1 - k2 * 0.8f; }
     if (WxTorrent()) {   /* torrential rain: pea-soup fog whatever the Fog setting, and everything 20 % darker */
-        float k2 = g_wxFogSet[6].sky; w->fogStart = g_wxFogSet[6].start; w->fogEnd = g_wxFogSet[6].end; w->fogMax = g_wxFogSet[6].max; w->mist = 0;
+        float k2 = g_wxFogSet[6].sky; w->fogStart = g_wxFogSet[6].start * 1.1f; w->fogEnd = g_wxFogSet[6].end * 1.1f; w->fogMax = g_wxFogSet[6].max; w->mist = 0;   /* (seen 10 % further than the pea-soup setting: user 2026-12-24) */
         for (i = 0; i < 3; i++) { w->skyTop[i] = WxL(w->skyTop[i], w->fog[i], k2); w->skyHor[i] = WxL(w->skyHor[i], w->fog[i], k2); }
         if (w->skyA < k2) w->skyA = k2; w->stars = 0; w->cloudA = 1 - k2 * 0.8f;
         for (i = 0; i < 3; i++) { w->tint[i] *= 0.8f; w->skyTop[i] *= 0.8f; w->skyHor[i] *= 0.8f; w->fog[i] *= 0.8f; w->cloud[i] *= 0.8f; w->hor[i] *= 0.8f; }

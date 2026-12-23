@@ -92,6 +92,7 @@ unsigned char __fastcall rr_RidersCollisionPass(int **list)
                     if (iabs(a[0x28 / 4] - b[0x28 / 4]) <= b[0x174 / 4] + a[0x174 / 4] &&
                         ((*(unsigned char *)(b[0x2c / 4] + 0x36) & bl) & 3) != 0 &&
                         iabs(a[0x20 / 4] - b[0x20 / 4] - b[0x17c / 4] + a[0x17c / 4]) <= a[0x17c / 4] + b[0x17c / 4]) {
+                        int rr_WingTouch(int a, int b); if (rr_WingTouch((int)a, (int)b)) { b = (int *)*b; continue; }   /* (a wingman the player touches gives way; kept at it, he goes through him: rules.c) */
                         a[0x1a0 / 4] = (int)b; b[0x1a0 / 4] = (int)a;
                         CarHitLog(a, b); PlayerHitLog(a, b); { void rr_FootTouch(int a, int b); rr_FootTouch((int)a, (int)b); }
                         RidersCollisionResolve((int)a, (int)b);

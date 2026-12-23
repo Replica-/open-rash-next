@@ -236,6 +236,20 @@ Each row: what it looks like / what caused it before / where to look.
     on to the line only at an end shared with another such piece, and the footpath's first piece after the merge gets an
     end face (course3d.h C3_Lanes, C3_Roadside; RR_OLDMERGEEND=1 as before). Same check on the join side (3255..3262) and on
     A's inner side. Check: RR_LANELOG="2994 2998" (h 1 j 0: n / f ranges), RR_TESTMERGERED=1.
+42. **Riders pinned on the rail at the join.** User 2026-12-24 City "the safety rail on the join and riders got stuck in
+    it": the steering goal looks a piece ahead - past the join that is the one road, so a rider still on A made for the
+    lanes on B's side, into the rail. Now his goal stays on his own road until he is past the join, 110 inside a fork
+    road's edges (was 60), and he is well inside the road he takes before the split - on the dividing line a dodge sent
+    him down the other one (race/ai.c rr_AiForkMargin, AiLookaheadGoal; RR_OLDFORKRAIL=1 margin 60, no own-road rule).
+    Not near the split: there his own section is still A's while he is bound for B. Check: RR_AIFORKLOG="<from> <to>".
+43. **The other road's oncoming cars on this road's pavement as they pass level with the camera.** Same note ("cars
+    appearing on the wrong direction"), City 3009.. B: world3d.inc W3MapObj gave up where a corner is behind the eye
+    (W < 1) and the game's own place - on the CAMERA's road - was used (what was left of row 37). Now one on the other
+    road is not drawn there (RR_OLDOTHERNEAR=1 as before). Check: RR_DUMP_GPU_RANGE over City 3005..3045 on B, traffic 3.
+44. **The bike pushed about on B** (rows 5, 39 again, "the bike was pushed around alot on path b"): B's raw curves still
+    step up to 16 a piece mid-fork while the road is drawn smooth. The player's bend push on B is now the curve averaged
+    over 8 pieces either side, and half of it (race/physics.c ForkBPush; RR_OLDFORKPUSH=1 as before). AI drive over City B:
+    sideways travel 1711 -> 1005, direction flips 22 -> 7 (rows 42 and 44 together).
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

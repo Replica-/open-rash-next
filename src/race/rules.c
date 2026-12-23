@@ -230,6 +230,11 @@ static int g_assOn, g_assChar;     /* assassins this race, sent by character g_a
 static int g_assNextDist;          /* the player's distance to go (rider +0x1f8) at which the next pair comes; 0 = not yet set */
 static unsigned g_grudgeBeat;     /* the grudge roll's last 300-tick block */
 static unsigned g_wingDropAt[3], g_wingSpawnAt[3];   /* the wingmen (user 2026-12-20): one knocked off is dropped at this race time; one gone comes back at this one */
+static int WingTest(void) { static int v = -1; char e[4]; if (v < 0) v = GetEnvironmentVariableA("RR_WINGPUSH", e, sizeof e) > 0 ? e[0] - '0' : 0; return v; }   /* (test switch RR_WINGPUSH=1: the player boxed in - they ride right beside and in front of him - steers into the nearest one; 2: and none gives way) */
+#define WING_THROUGH 10                    /* touching him this many ticks on end: he brakes whatever is behind him and the player goes through, never held up */
+static unsigned g_wingT0[3], g_wingT1[3];  /* the contact going on: since / last race tick + 1 */
+static int WingThrough(int k) { unsigned t = RaceT() + 1; return k >= 0 && g_wingT1[k] && t - g_wingT1[k] < 6 && g_wingT1[k] - g_wingT0[k] >= WING_THROUGH; }
+static unsigned g_wingYield[3]; static int g_wingSideY[3];   /* race tick + 1 he gives way until (0 = no) / to which side of the player (1 right) */
 static int g_wingFoe[3], g_wingHits;   /* each wingman's foe (WingPick), their blows this race */
 static int g_atkBike; static unsigned g_atkT;        /* the last rider to hit the player (not police, not a wingman) and when (race time + 1): the wingmen go for him */
 static char g_msg[64]; static unsigned g_msgT;   /* a message on the course (the HUD: rr_RulesHud) */
@@ -303,7 +308,7 @@ void rr_RulesRaceBegin(void)
     g_inRace = BigGame(); g_rqN = 0; memset(g_annoy, 0, sizeof g_annoy); memset(g_annoyLeader, 0, sizeof g_annoyLeader);
     memset(g_charBike, 0, sizeof g_charBike); memset(g_lastHit, 0, sizeof g_lastHit); memset(g_lastHitBike, 0, sizeof g_lastHitBike); memset(g_hunt, 0, sizeof g_hunt);
     g_immuneUntil = 0; g_koCount = g_koForfeit = 0; g_assOn = 0; g_assChar = 0; g_assNextDist = 0; g_msgT = 0; g_assDropAt[0] = g_assDropAt[1] = 0; g_grudgeBeat = 0;
-    memset(g_wingDropAt, 0, sizeof g_wingDropAt); memset(g_wingSpawnAt, 0, sizeof g_wingSpawnAt); g_atkBike = 0; g_atkT = 0; memset(g_wingFoe, 0, sizeof g_wingFoe); g_wingHits = 0;
+    memset(g_wingDropAt, 0, sizeof g_wingDropAt); memset(g_wingSpawnAt, 0, sizeof g_wingSpawnAt); g_atkBike = 0; g_atkT = 0; memset(g_wingFoe, 0, sizeof g_wingFoe); memset(g_wingYield, 0, sizeof g_wingYield); memset(g_wingT1, 0, sizeof g_wingT1); g_wingHits = 0;
     g_rs = 0x2545f491u ^ (unsigned)Level() * 977u ^ (unsigned)rec_playerRecord.g_playerCash * 7u;
     if (GetEnvironmentVariableA("RR_SEED", e, sizeof e) > 0) g_rs ^= (unsigned)Num(e) * 2654435761u; else g_rs ^= GetTickCount();
     for (i = 1; i < g_riderCount; i++) {   /* the eight characters: their bikes by name (as arsenal.c finds the bounty's target) */
@@ -373,7 +378,7 @@ int rr_RulesBribe(void)
 #define WING_REAR 0x2c0   /* (the place right behind him) */
 static int WingFront(int k) { return RraPlace(&g_arsenal.s, k) <= RRA_PL_AHEADR; }   /* (a place ahead of the player: he fights anyone in range) */
 static int WingBack(void) { static int v = -1; if (v < 0) { char e[8]; v = WING_BACK; if (GetEnvironmentVariableA("RR_WINGBACK", e, sizeof e) > 0) { char *q = e; for (v = 0; *q >= '0' && *q <= '9'; q++) v = v * 10 + *q - '0'; } } return v; }   /* (test switch RR_WINGBACK=<road units>) */
-static int WingAhead(int k) { int p = RraPlace(&g_arsenal.s, k); return p == RRA_PL_AHEAD ? WING_LEAD : p <= RRA_PL_AHEADR ? 0x200 : p == RRA_PL_BACK ? -WING_REAR : -WingBack(); }
+static int WingAhead(int k) { int p = RraPlace(&g_arsenal.s, k); if (WingTest()) return p == RRA_PL_AHEAD ? (WingTest() == 3 ? 0x88 : 0xc0) : WingTest() == 3 ? -WingBack() : 0; return p == RRA_PL_AHEAD ? WING_LEAD : p <= RRA_PL_AHEADR ? 0x200 : p == RRA_PL_BACK ? -WING_REAR : -WingBack(); }
 /* the taunt (user 2026-12-23 "the wing men are there to taunt enemies off you ... if they go down then the rival/assassin/cop would go back to you"): the wingman, up and within 3 pieces,
    whose foe rider o is - o fights him, not the player, and keeps pace with him (rr_HuntRival, rr_HuntSpeed, AssPace).  None left: o is after the player again */
 static int WingTaunter(int o)
@@ -383,13 +388,29 @@ static int WingTaunter(int o)
         if (d < bd) { bd = d; best = b; } }
     return best; }
 static int WingNo(int b) { int k; if (b) for (k = 0; k < 3; k++) if (rr_wingBike[k] == b) return k; return -1; }
+/* giving way (user 2026-12-24 "when the player pushes into them the wingmen back off or move out of the way immediately. best ... by going slower"): the player's bike touches a wingman's
+   (collision.c) - he drops his fight and brakes at once till he is WING_CLEAR behind, and stays behind for WING_YIELD ticks after the last touch.  One right in front of the player first
+   goes on at the player's speed and swings aside: braking there would block him the more */
+#define WING_YIELD 90
+#define WING_CLEAR 0x180
+#define WING_BRAKE 4000
+static int WingYields(int k) { return k >= 0 && g_wingYield[k] != 0; }
+int rr_WingTouch(int a, int b)   /* 1 = through him: no contact */
+{   int k, w = b == g_playerRider ? a : b, side, sec; if ((a != g_playerRider && b != g_playerRider) || (k = WingNo(w)) < 0 || !PlayerUp() || I32(w, 0x2f4) != 0) return 0;
+    if (WingTest()) { char m[96]; sprintf(m, "wingtouch %d t=%u: %d ahead, side %d", k, RaceT(), I32(w, 0x1c) - I32(g_playerRider, 0x1c), (I32(w, 0x28) - I32(g_playerRider, 0x28)) >> 8); Log(m); if (WingTest() == 2) return 0; }
+    { unsigned t = RaceT() + 1; if (!g_wingT1[k] || t - g_wingT1[k] >= 6) g_wingT0[k] = t; g_wingT1[k] = t; }
+    if (!g_wingYield[k]) { side = (I32(w, 0x28) - I32(g_playerRider, 0x28)) >> 8; g_wingSideY[k] = side >= 0 ? 1 : -1; sec = I32(w, 0x2c);
+        if (side > -40 && side < 40 && (unsigned)sec >= 0x10000u) g_wingSideY[k] = I32(sec, 0xe4) - (I32(g_playerRider, 0x28) >> 8) > (I32(g_playerRider, 0x28) >> 8) - I32(sec, 0xe0) ? 1 : -1;   /* (in line: to the side with the room) */
+        Log("a wingman gives way to the player"); }
+    g_wingYield[k] = RaceT() + 1 + WING_YIELD; g_wingFoe[k] = 0; return WingThrough(k); }
 int rr_WingLane(int r, int *lat)   /* ai.c AiLookaheadGoal: wingman r's lateral goal (1/256 units) on the road he is on; 0 = no wingman */
 {
     int k = WingNo(r), x, d, sec, lo, hi;
     if (k < 0 || !g_playerRider || !PlayerUp()) return 0;
     x = I32(g_playerRider, 0x28) >> 8; d = I32(r, 0x1c) - I32(g_playerRider, 0x1c);
     { int p = RraPlace(&g_arsenal.s, k);
-        if (p == RRA_PL_AHEADL || p == RRA_PL_BACKL) x -= WING_SIDE; else if (p == RRA_PL_AHEADR || p == RRA_PL_BACKR) x += WING_SIDE;
+        if (WingYields(k)) { int s = (I32(r, 0x28) >> 8) - x; x = d > 0x40 && s > -70 && s < 70 ? x + g_wingSideY[k] * WING_SIDE : I32(r, 0x28) >> 8; }   /* (aside only from in front of him; else he keeps his line and brakes: pushed at the kerb he swung off the road) */
+        else if (p == RRA_PL_AHEADL || p == RRA_PL_BACKL) x -= WING_SIDE; else if (p == RRA_PL_AHEADR || p == RRA_PL_BACKR) x += WING_SIDE;
         else if (p == RRA_PL_AHEAD ? d < 0x180 : d > -0x100) x += I32(r, 0x28) >> 8 < x ? -WING_SIDE : WING_SIDE; }   /* (his place is in the player's line and he is still beside him: past him with room, not through him) */
     if ((unsigned)(sec = I32(r, 0x2c)) < 0x10000u) return 0;
     lo = I32(sec, 0xe0) + 50; hi = I32(sec, 0xe4) - 50; if (hi < lo) return 0;
@@ -429,7 +450,8 @@ static void WingTick(int k, unsigned t)
     if (!b || !I32(b, 0x2fc)) { g_wingFoe[k] = 0; return; }
     if (!PlayerUp() || I32(b, 0x2f4) != 0) { g_wingFoe[k] = 0; return; }
     pl = I32(I32(b, 0x2fc), 0x1d8);
-    if (t % 5 == (unsigned)k || (g_wingFoe[k] && I32(g_wingFoe[k], 0x2f4) != 0)) { foe = WingPick(k);
+    if (g_wingYield[k] && t + 1 >= g_wingYield[k]) g_wingYield[k] = 0;
+    if (!WingYields(k) && (t % 5 == (unsigned)k || (g_wingFoe[k] && I32(g_wingFoe[k], 0x2f4) != 0))) { foe = WingPick(k);
         if (foe != g_wingFoe[k]) { char m[112]; sprintf(m, "wingman %d: %s%s (gap to the player %d)", k, !foe ? "back to his place" : RrAssassinBike(foe) ? "goes for an assassin" : RrCopBike(foe) ? "goes for a cop" : "goes for a rival",
             foe && !WingThreat(foe) ? " in range" : "", foe ? Gap(foe) : Gap(b)); Log(m); g_wingFoe[k] = foe; } }
     foe = g_wingFoe[k];
@@ -443,10 +465,14 @@ static void WingTick(int k, unsigned t)
                 I32(fp, 0x168) = b; I32(fp, 0x174) = 3; } } }
     else { int pp = RraPlace(&g_arsenal.s, k), side = (I32(b, 0x28) - I32(g_playerRider, 0x28)) >> 8;
         d = I32(g_playerRider, 0x1c) + WingAhead(k) - I32(b, 0x1c);
-        if ((pp == RRA_PL_BACKL || pp == RRA_PL_BACKR) && side > -145 && side < 145) d -= 0x140;   /* (no room beside the player, he rides by the kerb: further back, out of the picture, not in the middle of it) */
+        if (!WingTest() && (pp == RRA_PL_BACKL || pp == RRA_PL_BACKR) && side > -145 && side < 145) d -= 0x140;   /* (no room beside the player, he rides by the kerb: further back, out of the picture, not in the middle of it) */
         base = I32(g_playerRider, 0xec); }
     want = d > 0 ? d * 4 : d * 5; lim = d > 0x800 ? 5000 : 2500; if (want > lim) want = lim; if (want < -2500) want = -2500;
     want += base; if (want < 0) want = 0;
+    if (WingYields(k)) { int al = I32(b, 0x1c) - I32(g_playerRider, 0x1c), sd = (I32(b, 0x28) - I32(g_playerRider, 0x28)) >> 8, pv = I32(g_playerRider, 0xec);
+        if (al > 0x40 && sd > -70 && sd < 70 && !WingThrough(k)) want = pv + 600;   /* (in his way: on, and aside) */
+        else if (al > -WING_CLEAR) { want = pv - WING_BRAKE; if (want < 0) want = 0; if (I32(b, 0xec) > want) I32(b, 0xec) = want; }   /* (the brake: at once) */
+        else if (want > pv) want = pv; }
     v = I32(b, 0xec); if (v < want) { v += 450; if (v > want) v = want; } else { v -= 600; if (v < want) v = want; }
     I32(b, 0xec) = v;
     if (foe) { void rr_WingAttack(int k, int b, int foe); rr_WingAttack(k, b, foe); }
@@ -575,7 +601,10 @@ void rr_RulesTick(void)
             if (b && g_wingDropAt[i] && t >= g_wingDropAt[i]) { g_wingDropAt[i] = 0; rr_WingDrop(i); g_wingSpawnAt[i] = t + 450; Log("a wingman knocked off: back in 15 s"); }
             else if (b && (Gap(b) > 80 || Gap(b) < -30)) { rr_WingDrop(i); g_wingSpawnAt[i] = t + 150; Log("a wingman out of reach: dropped"); }
             else if (!b && t > 90 && t >= g_wingSpawnAt[i]) { if (rr_WingSpawn(i, -0x1000 - i * 0x400, lane[i])) { g_wingDropAt[i] = 0; Log("a wingman rides"); } else g_wingSpawnAt[i] = t + 150; }
-            WingTick(i, t); } }
+            WingTick(i, t); }
+        if (WingTest() == 3) { int q = rr_wingBike[0], d = q ? I32(q, 0x1c) - I32(g_playerRider, 0x1c) : 0; if (t > 400 && t % 300 < 150 && q && d > 0x40 && d < 0x400) { I32(g_playerRider, 0xec) += 250; I32(g_playerRider, 0x28) += (I32(q, 0x28) - I32(g_playerRider, 0x28)) / 4; } }   /* (RR_WINGPUSH=3: into the back of the one in front) */
+        else if (WingTest() && t > 400) { int bb = 0, bd = 0x7fffffff, q; for (i = 0; i < 3; i++) if ((q = rr_wingBike[i]) != 0 && I32(q, 0x2f4) == 0) { int d = I32(q, 0x1c) - I32(g_playerRider, 0x1c); if (d < 0) d = -d; d += abs(I32(q, 0x28) - I32(g_playerRider, 0x28)) >> 8; if (d < bd) { bd = d; bb = q; } }
+            if (bb && bd < 0x300 && t % 300 < 150) I32(g_playerRider, 0x28) += I32(bb, 0x28) > I32(g_playerRider, 0x28) ? 0x500 : -0x500; } }
     if (PlayerUp()) for (i = 0; i < 2; i++) { int b = rr_assBike[i], want = b ? AssPace(b) : -1;   /* the assassins' pace, every tick: rr_HuntSpeed runs only with the AI's speed control
                                                                      (every ~2 s) and the throttle took them straight past the player - found 2026-12-20, they rode off ahead at 9000 against 7000 */
         if (want >= 0) I32(b, 0xec) = want;

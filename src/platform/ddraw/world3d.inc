@@ -1853,7 +1853,11 @@ static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, flo
             for (k = 0; k < 4; k++) { float pt[3]; double X, Y, W;
                 C3_PointF(&g_w3c, ob ? g_w3c.frameB : g_w3c.frame, q, s->lat + (U[k] - mu), H[k] - H[kf] + g, pt);
                 X = pt[0] * m[0] + pt[1] * m[4] + pt[2] * m[8] + m[12]; Y = pt[0] * m[1] + pt[1] * m[5] + pt[2] * m[9] + m[13]; W = pt[0] * m[3] + pt[1] * m[7] + pt[2] * m[11] + m[15];
-                if (W < 1) return 0;
+                if (W < 1) {   /* (level with the eye or behind it.  One on the other road: not drawn - the game's own place, taken here, is on the CAMERA's road: A's oncoming car stood on B's left
+                                  pavement as it passed level with him, City 3009 B, user 2026-12-24 "i saw cars appearing on the wrong direction"; RR_OLDOTHERNEAR=1 as before) */
+                    static int old = -1; if (old < 0) old = getenv("RR_OLDOTHERNEAR") != NULL;
+                    if (old || !g_w3mapOther) return 0;
+                    for (k = 0; k < 4; k++) ox[k] = oy[k] = -100000.0f; *dist = 1e9; return 1; }
                 ox[k] = (float)((X / W + 1.0) * 0.5 * w); oy[k] = (float)((1.0 - Y / W) * 0.5 * h); if (W < dmin) dmin = W; }
             *dist = dmin; return 1; } }
     if (s->kind == RRO_CAR) {   /* a crossing car out past the kerb (waiting at a cross street, or driving into it): in the middle of the 3D cross street's mouth - the game has it half a piece
@@ -2914,6 +2918,7 @@ static int W3OnScreen(int i, int w, int h)   /* sprite polygon i (as drawn, W3Pl
     for (k = 1; k < 4; k++) { if (P[4 + k] < top) top = P[4 + k]; if (P[4 + k] > bot) bot = P[4 + k]; }
     return mx >= 0 && mx <= w && top < h && bot > 0; }
 static int WpTorch(void);   /* weapons.inc */
+static float W3FlareLight(const R3Frame *f, float *pt);   /* below */
 static int W3Lights(R3Frame *f, R3Vert *v, int cap, double p, const float *eye, int w, int h)
 {   float dark = WxDark(); double sec = WxSeconds(); int kc = (int)floor(p), lo = 0, hi = g_w3nlamp, i, nv = 0, best[15], nb = 0; float bd[15];
     int kEnd = kc + (int)(W3Far() / W3_L); int flash = W3CopFlash(sec);
@@ -2950,6 +2955,8 @@ static int W3Lights(R3Frame *f, R3Vert *v, int cap, double p, const float *eye, 
             nv = (int)(W3Halo(v + nv, L, 0, hs * 2.4f, W3Rgba(1.0f, 0.70f, 0.36f, 0.32f * dark)) - v);
             nv = (int)(W3Halo(v + nv, L, 0, hs * 0.6f, W3Rgba(1.0f, 0.90f, 0.70f, 0.9f * dark)) - v); }
     }
+    {   float pt[3], a = W3FlareLight(f, pt), m = 0.7f + 0.2f * dark;   /* the flare gun's flare: red light on the road, the riders, the houses (user 2026-12-23 "the flare needs to light up dramatically like a real flare") */
+        if (a > 0) { W3AddLight(f, pt, 320 + 40 * dark, 1.9f * m * a, 0.34f * m * a, 0.20f * m * a); if (nb > 14) nb = 14; } }
     for (i = 0; i < nb; i++) { const W3Lamp *L = &g_w3lamp[best[i]]; float pt[3]; pt[0] = L->x + f->right[0] * L->gox; pt[1] = L->y + L->goy * 0.9f; pt[2] = L->z + f->right[2] * L->gox;
         if (L->cop) { float a = (dark > 0.4f ? dark : 0.4f) * 1.2f; W3AddLight(f, pt, 1400, flash ? a : 0.1f * a, 0.05f * a, flash ? 0.05f * a : a * 1.1f); }
         else { float rad = L->goy * 1.7f; if (rad < 1000) rad = 1000; W3AddLight(f, pt, rad, 0.80f * dark, 0.56f * dark, 0.28f * dark); } }   /* sodium: warm, a pool under each lamp */
@@ -3954,8 +3961,9 @@ static int g_wpTzSpr = -1;   /* the taser's prong among this frame's pictures (g
 static struct { int on, hand; float hx, hy, x0, y0, x1, y1; } g_tzB;
 /* a ninja star in the air (RrCourseProgress.starAge ..., user 2026-12-22): from the hand that threw it straight out to the side, level, until it hits somebody or its reach ends - spinning, drawn over the world as the
    shop's picture (data\mod\shop\ninja_star.png); a burst of sparks where it lands.  The race's ticks are 33 ms: between them the clock carries it on */
-static struct { int on, box; float hx, hy, tx, ty, bh, dir, px; } g_stB;   /* px: the picture's pixels for 0x1000 across the road at the player's bike (measured: 15.6 of a height of 480) */
-static int W3ShotEnd(void) { return g_cmProg.ranged == RRA_FLARE ? 12 : 8; }   /* how long its burst shows (race ticks) */
+static float g_wpMzUp;   /* how far up the gun points now (radians: its kick - weapons.inc) */
+static struct { int on, box, lost; float hx, hy, tx, ty, bh, dir, px, mx, my; } g_stB;   /* (mx, my: the muzzle now, the arm driven back - hx, hy where the shot left) */   /* px: the picture's pixels for 0x1000 across the road at the player's bike (measured: 15.6 of a height of 480) */
+static int W3ShotEnd(void) { return g_cmProg.ranged == RRA_FLARE ? 32 : 8; }   /* how long its burst shows (race ticks; the flare burns on him for a second) */
 static void W3SoftDisk(float x, float y, float rad, SDL_FColor c)   /* bright in the middle, gone at the rim */
 {   SDL_Vertex v[25]; int ix[72], i; SDL_FColor o = c; o.a = 0; memset(v, 0, sizeof v); v[0].position.x = x; v[0].position.y = y; v[0].color = c;
     for (i = 0; i < 24; i++) { v[i + 1].position.x = x + cosf(i * 0.261799f) * rad; v[i + 1].position.y = y + sinf(i * 0.261799f) * rad; v[i + 1].color = o; ix[i * 3] = 0; ix[i * 3 + 1] = i + 1; ix[i * 3 + 2] = (i + 1) % 24 + 1; }
@@ -3963,42 +3971,94 @@ static void W3SoftDisk(float x, float y, float rad, SDL_FColor c)   /* bright in
 static void W3StarFind(int w, int h, int hand, float hx, float hy)
 {   static int last = -1; float x0, y0, x1, y1; int a = g_cmHaveProg ? g_cmProg.starAge : -1;
     if (a < 0 || a > g_cmProg.starFly + W3ShotEnd()) { g_stB.on = 0; last = -1; return; }
-    if (last < 0 || a < last) { g_stB.hx = hand ? hx : w * 0.5f; g_stB.hy = hand ? hy : h * 0.55f; g_stB.box = 0; g_stB.dir = g_wpTzDir; g_stB.px = h * 0.0325f; g_stB.tx = g_stB.hx; g_stB.ty = g_stB.hy; g_stB.bh = h * 0.22f; }
-    last = a; g_stB.on = 1;
+    if (last < 0 || a < last) { g_stB.hx = hand ? hx : w * 0.5f; g_stB.hy = hand ? hy : h * 0.55f; g_stB.box = 0; g_stB.dir = g_wpTzDir; g_stB.px = h * 0.0325f; g_stB.tx = g_stB.hx; g_stB.ty = g_stB.hy; g_stB.bh = h * 0.22f; g_stB.mx = g_stB.hx; g_stB.my = g_stB.hy; }
+    if (hand) { g_stB.mx = hx; g_stB.my = hy; }
+    last = a; g_stB.on = 1; g_stB.lost++;
     if (g_cmProg.starId && W3SprBox(g_cmProg.starId, &x0, &y0, &x1, &y1)) {   /* (it bursts where its level path meets him) */
-        g_stB.box = 1; g_stB.tx = (x0 + x1) / 2; g_stB.ty = g_stB.hy < y0 + (y1 - y0) * 0.1f ? y0 + (y1 - y0) * 0.1f : g_stB.hy > y1 - (y1 - y0) * 0.2f ? y1 - (y1 - y0) * 0.2f : g_stB.hy; g_stB.bh = y1 - y0; } }
+        g_stB.box = 1; g_stB.lost = 0; g_stB.tx = (x0 + x1) / 2; g_stB.ty = g_stB.hy < y0 + (y1 - y0) * 0.1f ? y0 + (y1 - y0) * 0.1f : g_stB.hy > y1 - (y1 - y0) * 0.2f ? y1 - (y1 - y0) * 0.2f : g_stB.hy; g_stB.bh = y1 - y0; } }
 /* how far from the hand it is after p race ticks, in pixels of the picture: never past the rider it hit */
 static float W3ShotOut(float p)
 {   float d = RraRng(g_cmProg.ranged)->speed * p * g_stB.px, e = (g_stB.tx - g_stB.hx) * g_stB.dir; if (d < 0) d = 0; if (e < 0) e = 0; return g_stB.box && d > e ? e : d; }
-static void W3StarDraw(const SDL_FRect *r, int w)
-{   static int la = -1; static DWORD lt; DWORD now = GetTickCount(); float k = r->w / (float)w, f, fa, p, fd, x, y, sz, s0; int i, pw, ph; SDL_Texture *t; SDL_FRect q;
-    if (!g_stB.on) { la = -1; return; }
+static float W3ShotP(void)   /* race ticks since the shot, a tick behind the race and smooth between its ticks (from where it was to where it is); -1 none */
+{   static int la = -1; static DWORD lt; DWORD now = GetTickCount(); float fa;
+    if (!g_stB.on) { la = -1; return -1; }
     if (g_cmProg.starAge != la) { la = g_cmProg.starAge; lt = now; }
-    fa = (now - lt) / 33.0f; if (fa > 1) fa = 1; p = la + fa - 1; f = p / (g_cmProg.starFly > 0 ? g_cmProg.starFly : 1);   /* (a tick behind the race: from where it was to where it is) */
+    fa = (now - lt) / 33.0f; if (fa > 1) fa = 1; return la + fa - 1; }
+/* the flare gun's flare burns like a real one (user 2026-12-23): how bright it is p race ticks after the shot (0 out, 1 burning, over 1 as it bursts on somebody; flickering), and where on the picture.
+   It hits: it burns on him for a second; it hits nobody: at the end of its reach it sinks and dies */
+static float W3FlareAt(float p, float *x, float *y)
+{   float q = p - g_cmProg.starFly, a = 1, fl; unsigned s = (unsigned)g_gpuFrame * 2654435761u + 91;
+    *x = g_stB.hx + g_stB.dir * W3ShotOut(q > 0 ? (float)g_cmProg.starFly : p); *y = g_stB.hy;
+    if (p < 0) return 0;
+    if (q > 0 && g_stB.box) { *x = g_stB.tx; *y = g_stB.ty; a = 1 + 0.7f * expf(-q / 3); if (q > 20) a *= 1 - (q - 20) / 11; if (g_stB.lost > 6) a *= 1 - (g_stB.lost - 6) / 10.0f; }
+    else if (q > 0) { a = 1 - q / 14; *y += g_stB.bh * 0.004f * q * q; }
+    fl = 0.86f + 0.14f * GfRnd(&s) + 0.08f * sinf(p * 2.3f); return a > 0 ? a * fl : 0; }
+static float W3FlareLight(const R3Frame *f, float *pt)   /* the light it throws on the world: how bright, pt where (0: none) */
+{   float p, x, y, a; double d = 0; int j; if (!g_cmHaveProg || g_cmProg.ranged != RRA_FLARE || (p = W3ShotP()) < 0 || (a = W3FlareAt(p, &x, &y)) <= 0) return 0;
+    for (j = 0; j < g_w3ns; j++) if (g_w3s[j].tx && !W3IsGameShadow(&g_w3s[j]) && (p > g_cmProg.starFly && g_stB.box ? g_w3s[j].id == g_cmProg.starId : g_w3s[j].kind == RRO_PLAYER)) { d = g_w3s[j].dObj; break; }
+    if (d < 30) return 0;
+    W3Unproj(f, x, y, d, pt); return a; }
+static void WxSpot(float x, float y, float r, float cr, float cg, float cb, float a, SDL_BlendMode m); static void WxGlowMake(void);   /* weather.inc */
+static void W3Ray(float x, float y, float an, float len, float wd, SDL_FColor c)   /* a spike of light: bright at (x, y), gone at its tip */
+{   SDL_Vertex v[3]; static const int ix[3] = { 0, 1, 2 }; float cx = cosf(an), sy = sinf(an); memset(v, 0, sizeof v);
+    v[0].position.x = x - sy * wd; v[0].position.y = y + cx * wd; v[1].position.x = x + sy * wd; v[1].position.y = y - cx * wd; v[2].position.x = x + cx * len; v[2].position.y = y + sy * len;
+    v[0].color = v[1].color = v[2].color = c; v[2].color.a = 0; SDL_RenderGeometry(g_ren, NULL, v, 3, ix, 3); }
+/* a gun's muzzle flash (user 2026-12-23 "also make a muzzle flash"): a tongue of flame out of the barrel, shorter ones round it, a white-hot heart, then a wisp of smoke;
+   p race ticks after the shot, sz its size */
+static void W3Muzzle(const SDL_FRect *r, float k, float p, float sz)
+{   float x = r->x + g_stB.mx * k, y = r->y + g_stB.my * k, H = r->h * sz, m, fw = g_stB.dir > 0 ? -g_wpMzUp : 3.14159f + g_wpMzUp;   /* (at the muzzle wherever the kick has it, along the barrel) */ int i; unsigned s = (unsigned)g_gpuFrame * 2654435761u + 17;
+   static const float an[6] = { 0, 0.38f, -0.38f, 0.95f, -0.95f, 3.14159f }, ln[6] = { 0.150f, 0.085f, 0.085f, 0.055f, 0.055f, 0.025f };
+    if (p < 0 || p > 11) return; if (!g_wxGlow) WxGlowMake();
+    if (p > 0.5f) { float a = 1 - p / 11; SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+        for (i = 0; i < 4; i++) W3SoftDisk(x + g_stB.dir * H * (0.012f + 0.016f * i) * (1 + p * 0.12f), y - H * (0.004f * p + 0.006f * i), H * (0.010f + 0.003f * p), (SDL_FColor){ 0.78f, 0.77f, 0.75f, 0.20f * a }); }
+    if (p >= 3) return;
+    m = p < 1 ? 1 : 1 - (p - 1) / 2;
+    WxSpot(x, y, H * 0.24f, 1, 0.45f, 0.12f, 0.75f * m, SDL_BLENDMODE_ADD); WxSpot(x + g_stB.dir * H * 0.03f, y, H * 0.11f, 1, 0.70f, 0.30f, m, SDL_BLENDMODE_ADD);
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_ADD);
+    for (i = 0; i < 6; i++) { float l = H * ln[i] * (0.8f + 0.4f * GfRnd(&s)) * (0.4f + 0.6f * m), a2 = fw + an[i] + 0.12f * (GfRnd(&s) - 0.5f);
+        W3Ray(x, y, a2, l, H * (i ? 0.009f : 0.015f), (SDL_FColor){ 1, 0.58f, 0.16f, 0.95f * m }); W3Ray(x, y, a2, l * 0.6f, H * (i ? 0.004f : 0.008f), (SDL_FColor){ 1, 0.95f, 0.70f, m }); }
+    WxSpot(x + g_stB.dir * H * 0.01f, y, H * 0.045f, 1, 1, 0.9f, m, SDL_BLENDMODE_ADD); }
+static void W3FlareDraw(const SDL_FRect *r, float k, float p)
+{   float x, y, a = W3FlareAt(p, &x, &y), H = r->h, q = p - g_cmProg.starFly, xh = r->x + g_stB.hx * k, yh = r->y + g_stB.hy * k, big = q > 0 && g_stB.box ? 0.75f : 0.6f;   /* (its size: 1.25 / 1 before - user 2026-12-23 "reduce the overall radius of the flare") */ int i; unsigned s = (unsigned)g_gpuFrame * 2654435761u + 5; SDL_FRect clip; SDL_Rect old, cr; int had;
+    if (!g_wxGlow) WxGlowMake();
+    x = r->x + x * k; y = r->y + y * k; clip = *r; cr.x = (int)clip.x; cr.y = (int)clip.y; cr.w = (int)clip.w; cr.h = (int)clip.h;
+    had = SDL_RenderClipEnabled(g_ren); if (had) SDL_GetRenderClipRect(g_ren, &old); SDL_SetRenderClipRect(g_ren, &cr);
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    {   int n = q > 0 ? 9 : 7; for (i = n; i >= 1; i--) {   /* its smoke, lit red from inside: behind it in the air, up from where it burns */
+            float g = i / (float)n, sx, sy, sr; if (q > 0) { if (q < i * 1.2f) continue; sx = x + sinf(i * 1.7f + p * 0.2f) * H * 0.012f * i; sy = y - H * 0.030f * i; sr = H * (0.022f + 0.008f * i); }
+            else { float back = fabsf(x - xh); if (back > r->w * 0.22f) back = r->w * 0.22f; sx = x - g_stB.dir * back * g; sy = y - H * 0.003f * i; sr = H * (0.008f + 0.003f * i); }
+            W3SoftDisk(sx, sy, sr, (SDL_FColor){ 0.85f, 0.42f - 0.1f * g, 0.38f - 0.05f * g, 0.34f * (1 - g * 0.8f) * (a > 1 ? 1 : a) }); } }
+    W3Muzzle(r, k, p, 0.85f);
+    if (a > 0) {
+        float c = a > 1 ? 1 : a;
+        SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_ADD); SDL_SetRenderDrawColorFloat(g_ren, 1, 0.10f, 0.05f, 0.02f * a + (a > 1 ? 0.08f * (a - 1) : 0)); SDL_RenderFillRect(g_ren, r);   /* the whole picture reddens */
+        if (q <= 0) { float len = fabsf(x - xh); if (len > r->w * 0.17f) len = r->w * 0.17f;   /* the streak behind it, dead level */
+            W3Ray(x, y, g_stB.dir > 0 ? 3.14159f : 0, len, H * 0.006f, (SDL_FColor){ 1, 0.25f, 0.15f, 0.9f }); W3Ray(x, y, g_stB.dir > 0 ? 3.14159f : 0, len * 0.6f, H * 0.0025f, (SDL_FColor){ 1, 0.9f, 0.8f, 1 }); }
+        WxSpot(x, y, H * 0.55f * big, 1, 0.08f, 0.04f, 0.50f * c, SDL_BLENDMODE_ADD); WxSpot(x, y, H * 0.26f * big, 1, 0.16f, 0.09f, 0.95f * c, SDL_BLENDMODE_ADD);   /* its glare: a wide red one, a white-hot heart */
+        WxSpot(x, y, H * 0.10f * big, 1, 0.50f, 0.34f, c, SDL_BLENDMODE_ADD); WxSpot(x, y, H * 0.045f * big, 1, 1, 0.95f, c, SDL_BLENDMODE_ADD); WxSpot(x, y, H * 0.03f * big, 1, 1, 1, c, SDL_BLENDMODE_ADD);
+        for (i = 0; i < 12; i++) { float an = i * 0.5236f + 0.3f * GfRnd(&s), l = H * (0.05f + 0.11f * GfRnd(&s)) * a * big; W3Ray(x, y, an, l, H * 0.0022f, (SDL_FColor){ 1, 0.55f, 0.40f, 0.55f * c }); }   /* flickering spikes */
+        W3Ray(x, y, 0, H * 0.34f * a * big, H * 0.0024f, (SDL_FColor){ 1, 0.35f, 0.25f, 0.7f * c }); W3Ray(x, y, 3.14159f, H * 0.34f * a * big, H * 0.0024f, (SDL_FColor){ 1, 0.35f, 0.25f, 0.7f * c });
+        for (i = 0; i < 14; i++) {   /* burning drops thrown off it, falling */
+            float g = GfRnd(&s), an = GfRnd(&s) * 6.2832f, d = H * 0.10f * g * big, ex = x + cosf(an) * d - (q <= 0 ? g_stB.dir * H * 0.06f * g : 0), ey = y + sinf(an) * d * 0.6f + H * 0.07f * g * g;
+            ExQuad(ex, ey, ex + cosf(an) * H * 0.008f, ey + H * 0.010f, H * 0.0028f, (SDL_FColor){ 1, 0.75f, 0.45f, (1 - g) * c }); } }
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); SDL_SetRenderClipRect(g_ren, had ? &old : NULL); }
+static void W3StarDraw(const SDL_FRect *r, int w)
+{   DWORD now = GetTickCount(); float k = r->w / (float)w, f, p, fd, x, y, sz, s0; int i, pw, ph; SDL_Texture *t; SDL_FRect q;
+    if ((p = W3ShotP(), !g_stB.on)) return;
+    f = p / (g_cmProg.starFly > 0 ? g_cmProg.starFly : 1);   /* (a tick behind the race: from where it was to where it is) */
     if (!RraRanged(g_cmProg.ranged)) return;
     fd = g_stB.box ? 1 : (1 - f) * 4; if (fd > 1) fd = 1; if (fd < 0) fd = 0;   /* (its reach ends in the air: it fades) */
     {   static int n = -1; if (n < 0) { const char *e = getenv("RR_TASERDUMP"); n = e ? atoi(e) * 2 : 0; }   /* (RR_TASERDUMP also: the star half way, and landing) */
         { static int st; int s = f > 0.4f && f < 0.8f ? 1 : f >= 1 && g_stB.box ? 2 : 0; if (s && s != st && n > 0) { g_gpuReq = 820 + n; n--; } st = s; } }
+    if (g_cmProg.ranged == RRA_FLARE) { if (p >= 0) W3FlareDraw(r, k, p); return; }
+    if (g_cmProg.ranged == RRA_BEARING && p >= 0) { SDL_Rect old, cr; bool had = SDL_RenderClipEnabled(g_ren); cr.x = (int)r->x; cr.y = (int)r->y; cr.w = (int)r->w; cr.h = (int)r->h;
+        if (had) SDL_GetRenderClipRect(g_ren, &old); SDL_SetRenderClipRect(g_ren, &cr); W3Muzzle(r, k, p, 0.65f); SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); SDL_SetRenderClipRect(g_ren, had ? &old : NULL); }
     s0 = r->h * 0.085f;
     if (f >= 1) {   /* landed: sparks off him for a moment */
         unsigned s = (unsigned)g_gpuFrame * 2654435761u + 5; float a = 1 - (p - g_cmProg.starFly) / (W3ShotEnd() - 1), l = g_stB.bh * k * 0.34f;
         if (!g_stB.box || a <= 0) return;
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); x = r->x + g_stB.tx * k; y = r->y + g_stB.ty * k;
-        if (g_cmProg.ranged == RRA_FLARE) {   /* the flare bursts: a red fire ball, smoke going up, burning bits */
-            float R = g_stB.bh * k * 0.55f; if (R < r->h * 0.03f) R = r->h * 0.03f; l = R;
-            for (i = 0; i < 5; i++) W3SoftDisk(x + (GfRnd(&s) - 0.5f) * R * 0.3f, y - R * (1 - a) * (0.4f + 0.3f * i), R * (0.5f + 0.5f * (1 - a)), (SDL_FColor){ 0.45f, 0.40f, 0.40f, 0.30f * a });
-            W3SoftDisk(x, y, R * 1.3f, (SDL_FColor){ 1, 0.18f, 0.08f, 0.65f * a }); W3SoftDisk(x, y, R * 0.75f, (SDL_FColor){ 1, 0.55f, 0.15f, 0.9f * a }); W3SoftDisk(x, y, R * 0.35f, (SDL_FColor){ 1, 1, 0.85f, a }); }
         for (i = 0; i < 9; i++) { float an = GfRnd(&s) * 6.2832f, d = l * (0.4f + GfRnd(&s)), c = cosf(an), sn = sinf(an); ExQuad(x + c * d * 0.3f, y + sn * d * 0.3f, x + c * d, y + sn * d, 1.0f, (SDL_FColor){ 1, 0.85f, 0.45f, a }); }
-        return; }
-    if (g_cmProg.ranged == RRA_FLARE) {   /* the flare: a small white-hot point with a thin red streak behind it, dead level (user 2026-12-22 "the flare gun projectile should be quick and just go
-                                             horizontal. it losk like a fireball atm") */
-        float x0 = r->x + g_stB.hx * k, dir = g_stB.dir, len, th = r->h * 0.0032f; if (th < 1.6f) th = 1.6f;
-        x = x0 + dir * W3ShotOut(p) * k; y = r->y + g_stB.hy * k; len = fabsf(x - x0); if (len > r->w * 0.17f) len = r->w * 0.17f;
-        SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
-        for (i = 0; i < 16; i++) { float a0 = i / 16.0f, a1 = (i + 1) / 16.0f, a = 1 - a0, xa = x - dir * len * a0, xb = x - dir * len * a1;   /* (thinner and fainter to the back) */
-            ExQuad(xa, y, xb, y, th * 3.6f * a, (SDL_FColor){ 1, 0.12f, 0.10f, 0.30f * a * fd }); ExQuad(xa, y, xb, y, th * 1.7f * a, (SDL_FColor){ 1, 0.32f, 0.22f, 0.85f * a * fd });
-            if (i < 8) ExQuad(xa, y, xb, y, th * 0.8f * (1 - a0 * 2), (SDL_FColor){ 1, 0.93f, 0.85f, (1 - a0 * 2) * fd }); }
-        W3SoftDisk(x, y, th * 9, (SDL_FColor){ 1, 0.16f, 0.12f, 0.55f * fd }); W3SoftDisk(x, y, th * 3.2f, (SDL_FColor){ 1, 0.95f, 0.88f, fd });
         return; }
     if (g_cmProg.ranged != RRA_STARS) {   /* the others: a spike point first, a steel ball */
         int wp = g_cmProg.ranged, n = 4; float px = 0, py = 0;
@@ -4023,10 +4083,44 @@ static void W3StarDraw(const SDL_FRect *r, int w)
         SDL_SetTextureColorMod(t, 255, 255, 255); SDL_SetTextureAlphaMod(t, (Uint8)((i ? 90 - i * 22 : 255) * fd));
         SDL_RenderTextureRotated(g_ren, t, NULL, &q, (now % 240) * 1.5f - i * 25.0f, NULL, SDL_FLIP_NONE); }
     SDL_SetTextureAlphaMod(t, 255); }
+static struct { float x0, y0, x1, y1, a; unsigned id; } g_zpB[4]; static int g_zpN;   /* the stunned riders on the picture (RrCourseProgress.zapId) */
+static struct { float hx, hy, h, x0, y0, x1, y1; int on, hit; } g_ctB[2];   /* the police's tasers (RrCourseProgress.copTz*): the hand that holds it, the rider hit */
+static struct { float hx, hy, h, tx, ty, ppu; int on; } g_asB[2];   /* the assassins' bo-shurikens (RrCourseProgress.asTh*): the hand, where it goes, pixels per x 0x1000 across */
+static void W3AssThrowFind(int w, int h)
+{   int k; for (k = 0; k < 2; k++) { float x0, y0, x1, y1, u0, v0, u1, v1, c; int d = g_cmProg.asThDir[k]; g_asB[k].on = 0;
+        if (!g_cmHaveProg || !g_cmProg.asThId[k] || !W3SprBox(g_cmProg.asThId[k], &x0, &y0, &x1, &y1) || !W3SprBox(g_cmProg.asThTgt[k], &u0, &v0, &u1, &v1) || x1 < 0 || x0 > w || y1 < 0 || y0 > h) continue;
+        c = (x0 + x1) * 0.5f; g_asB[k].h = y1 - y0; { int in = g_cmProg.asThAge[k] < 0; g_asB[k].hx = c + d * (x1 - x0) * (in ? 0.30f : 0.42f); g_asB[k].hy = y0 + (y1 - y0) * (in ? 0.13f : 0.28f); }   /* (drawn back: the fist up at his shoulder) */
+        g_asB[k].tx = (u0 + u1) * 0.5f - d * (u1 - u0) * 0.15f; g_asB[k].ty = v0 + (v1 - v0) * 0.32f;
+        g_asB[k].ppu = fabsf((u0 + u1) * 0.5f - c) / (g_cmProg.asThLat[k] > 1 ? g_cmProg.asThLat[k] : 1); g_asB[k].on = 1; } }
+static void W3AssThrow(const SDL_FRect *r, float k)   /* the spike in his hand as he draws back, its flight across to the player, sparks where it lands */
+{   int z, i, pw, ph; DWORD now = GetTickCount(); static int la[2]; static DWORD lt[2]; SDL_Texture *t;
+    for (z = 0; z < 2; z++) { int age = g_cmProg.asThAge[z], fly = g_cmProg.asThFly[z] > 0 ? g_cmProg.asThFly[z] : 1, d = g_cmProg.asThDir[z]; float p, q0, x, y; SDL_FRect q;
+        if (age != la[z]) { la[z] = age; lt[z] = now; } if (!g_asB[z].on) continue;
+        q0 = g_asB[z].h * k * 0.34f; if (q0 < r->h * 0.045f) q0 = r->h * 0.045f; SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+        p = (now - lt[z]) / 33.0f; if (p > 1) p = 1; p += age - 1; if (age < 0) p = 0;   /* (a tick behind the race, smooth between) */
+        if (p >= fly) {   /* landed */
+            unsigned s = 77u + z; float el = (p - fly) / 8.0f; if (!g_cmProg.asThHit[z] || el >= 1) continue; x = r->x + g_asB[z].tx * k; y = r->y + g_asB[z].ty * k;
+            for (i = 0; i < 12; i++) { float an = GfRnd(&s) * 6.2832f, l = q0 * (0.5f + 1.2f * GfRnd(&s)), c = cosf(an), sn = sinf(an); ExQuad(x + c * l * el * 0.6f, y + sn * l * el * 0.6f, x + c * l * (el + 0.25f), y + sn * l * (el + 0.25f), 1.2f, (SDL_FColor){ 1, 0.85f, 0.45f, 1 - el }); }
+            continue; }
+        if (!(t = HudPic("bo_spike", &pw, &ph))) continue;
+        for (i = age < 0 ? 0 : 3; i >= 0; i--) { float g = p - i * 0.25f, f; if (g < 0) { if (i) continue; g = 0; }
+            x = r->x + g_asB[z].hx * k; y = r->y + g_asB[z].hy * k; f = g / fly;
+            if (age >= 0) { if (g_cmProg.asThHit[z]) { x += (g_asB[z].tx - g_asB[z].hx) * k * f; y += (g_asB[z].ty - g_asB[z].hy) * k * f; } else x += d * g_asB[z].ppu * RraRng(RRA_BO)->speed * g * k; }
+            q.w = q0; q.h = q.w * ph / pw; q.x = x - q.w / 2; q.y = y - q.h / 2; SDL_SetTextureColorMod(t, 255, 255, 255); SDL_SetTextureAlphaMod(t, (Uint8)(i ? 80 - i * 18 : 255));
+            SDL_RenderTextureRotated(g_ren, t, NULL, &q, 0, NULL, d > 0 ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE); }
+        SDL_SetTextureAlphaMod(t, 255); } }
 static void W3TaserFind(int w, int h)
 {   int j = g_wpTzSpr, k, hand = 0; float hx = 0, hy = 0; g_wpTzSpr = -1; g_tzB.on = g_tzB.hand = 0;
     if (j >= 0 && j < g_w3ns && g_w3Pcap >= g_w3ns) { hand = 1; for (k = 0; k < 4; k++) { hx += g_w3P[8 * j + k] / 4; hy += g_w3P[8 * j + 4 + k] / 4; } }
     W3StarFind(w, h, hand, hx, hy);
+    g_zpN = 0; if (g_cmHaveProg) for (k = 0; k < g_cmProg.zapN && k < 4; k++) { float x0, y0, x1, y1;
+        if (!W3SprBox(g_cmProg.zapId[k], &x0, &y0, &x1, &y1) || x1 < 0 || x0 > w || y1 < 0 || y0 > h) continue;
+        g_zpB[g_zpN].x0 = x0; g_zpB[g_zpN].y0 = y0; g_zpB[g_zpN].x1 = x1; g_zpB[g_zpN].y1 = y1; g_zpB[g_zpN].id = g_cmProg.zapId[k]; g_zpB[g_zpN++].a = g_cmProg.zapLeft[k] < 15 ? g_cmProg.zapLeft[k] / 15.0f : 1; }
+    W3AssThrowFind(w, h);
+    for (k = 0; k < 2; k++) { float x0, y0, x1, y1; g_ctB[k].on = g_ctB[k].hit = 0; if (!g_cmHaveProg) continue;
+        if (g_cmProg.copTzId[k] && W3SprBox(g_cmProg.copTzId[k], &x0, &y0, &x1, &y1) && x1 > 0 && x0 < w && y1 > 0 && y0 < h) {
+            g_ctB[k].on = 1; g_ctB[k].h = y1 - y0; g_ctB[k].hx = g_cmProg.copTzDir[k] > 0 ? x1 - (x1 - x0) * 0.04f : x0 + (x1 - x0) * 0.04f; g_ctB[k].hy = y0 + (y1 - y0) * 0.30f; }
+        if (g_cmProg.copTzAge[k] >= 0 && W3SprBox(g_cmProg.copTzHit[k], &x0, &y0, &x1, &y1) && x1 > 0 && x0 < w && y1 > 0 && y0 < h) { g_ctB[k].hit = 1; g_ctB[k].x0 = x0; g_ctB[k].y0 = y0; g_ctB[k].x1 = x1; g_ctB[k].y1 = y1; } }
     if (!g_cmHaveProg || g_cmProg.taserAge < 0 || g_cmProg.taserAge >= 45 || !g_cmProg.taserHitId) return;
     if (!W3SprBox(g_cmProg.taserHitId, &g_tzB.x0, &g_tzB.y0, &g_tzB.x1, &g_tzB.y1) || g_tzB.x1 < 0 || g_tzB.x0 > w || g_tzB.y1 < 0 || g_tzB.y0 > h) return;
     g_tzB.on = 1;
@@ -4035,21 +4129,45 @@ static void W3TaserArc(float x0, float y0, float x1, float y1, float th, float a
 {   float px = x0, py = y0, dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy); int i, n = (int)(l / 14) + 3; if (l < 1) return; if (n > 16) n = 16;
     for (i = 1; i <= n; i++) { float f = i / (float)n, j = i < n ? (GfRnd(s) - 0.5f) * l * 0.22f : 0, x = x0 + dx * f - dy / l * j, y = y0 + dy * f + dx / l * j;
         ExQuad(px, py, x, y, th * 4.5f, (SDL_FColor){ 0.25f, 0.45f, 1, 0.22f * a }); ExQuad(px, py, x, y, th * 2.0f, (SDL_FColor){ 0.45f, 0.75f, 1, 0.65f * a }); ExQuad(px, py, x, y, th * 0.8f, (SDL_FColor){ 1, 1, 1, a }); px = x; py = y; } }
+/* where the taser strikes (user 2026-12-23 "can you do a spark when it hits"): sparks thrown off the side of him the taser is on, blue-white and a few orange, falling; one soft glow
+   that fades - el seconds after the hit */
+static void W3TaserSpark(float x, float y, float bh, float dir, float el)
+{   int i; unsigned s = 4242u; float g = 1 - el / 0.35f; if (el > 0.8f) return; if (!g_wxGlow) WxGlowMake();
+    if (g > 0) { WxSpot(x, y, bh * 0.42f, 0.35f, 0.60f, 1, 0.8f * g, SDL_BLENDMODE_ADD); WxSpot(x, y, bh * 0.14f, 1, 1, 1, g, SDL_BLENDMODE_ADD); }
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_ADD);
+    for (i = 0; i < 46; i++) { float an = (GfRnd(&s) - 0.5f) * 2.9f, v = bh * (1.0f + 2.4f * GfRnd(&s)), life = 0.15f + 0.35f * GfRnd(&s), back = 0.7f - 0.3f * GfRnd(&s), vx, vy, t0 = el - 0.055f, a, hot = GfRnd(&s);
+        if (el >= life) continue; if (t0 < 0) t0 = 0; a = 1 - el / life; a *= a; vx = (i % 4 ? -dir * back : dir * 0.5f) * cosf(an) * v; vy = sinf(an) * v - bh * 0.5f;   /* (most fly back at the shooter) */
+        ExQuad(x + vx * t0, y + vy * t0 + bh * 2.2f * t0 * t0, x + vx * el, y + vy * el + bh * 2.2f * el * el, bh * 0.007f * (0.4f + 0.6f * a) + 0.5f, hot < 0.3f ? (SDL_FColor){ 1, 0.70f, 0.30f, a } : (SDL_FColor){ 0.65f, 0.85f, 1, a }); }
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); }
+static void W3CopTaser(const SDL_FRect *r, float k)   /* the police's tasers: a spark in the hand while he aims, the two bolts to the rider he hits, sparks off him */
+{   int i, q, z; DWORD now = GetTickCount(); if (!g_wxGlow) WxGlowMake(); SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    for (z = 0; z < 2; z++) { float hx = r->x + g_ctB[z].hx * k, hy = r->y + g_ctB[z].hy * k, h = g_ctB[z].h * k, th = h * 0.010f; unsigned s; if (th < 1) th = 1; if (th > 3) th = 3;
+        if (g_ctB[z].on) { WxSpot(hx, hy, h * 0.10f, 0.35f, 0.65f, 1, 0.55f, SDL_BLENDMODE_ADD); SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); }
+        for (q = 0; q < 2; q++) { float ph = now % 4000000u / 400.0f + z * 0.37f, fr = ph - (int)ph, aq = 0.7f * (q ? fr : 1 - fr); s = ((unsigned)(int)ph + q + 1 + z * 31) * 2654435761u + 99;
+            if (g_ctB[z].on) for (i = 0; i < 3; i++) { float g = GfRnd(&s) * 6.2832f, l = h * (0.04f + 0.05f * GfRnd(&s)); W3TaserArc(hx, hy, hx + cosf(g) * l, hy + sinf(g) * l, th * 0.8f, aq, &s); }
+            if (g_ctB[z].on && g_ctB[z].hit) for (i = 0; i < 2; i++) W3TaserArc(hx, hy, r->x + (g_ctB[z].x0 + g_ctB[z].x1) * 0.5f * k, r->y + (g_ctB[z].y0 + (g_ctB[z].y1 - g_ctB[z].y0) * (i ? 0.36f : 0.26f)) * k, th * 1.2f, aq, &s); }
+        if (g_ctB[z].hit) { float bw = (g_ctB[z].x1 - g_ctB[z].x0) * k, bh = (g_ctB[z].y1 - g_ctB[z].y0) * k; int d = g_cmProg.copTzDir[z];
+            W3TaserSpark(r->x + g_ctB[z].x0 * k + bw * (d > 0 ? 0.30f : 0.70f), r->y + g_ctB[z].y0 * k + bh * 0.30f, bh, (float)d, g_cmProg.copTzAge[z] / 30.0f); } } }
 static void W3TaserBolt(const SDL_FRect *r, int w)
-{   float k = r->w / (float)w, bx, by, bw, bh, a, th; unsigned s; int i, q; static DWORD t0; static unsigned id; DWORD now = GetTickCount();
+{   float k = r->w / (float)w, bx, by, bw, bh, th; unsigned s; int i, q, z; static DWORD t0; static unsigned id; DWORD now = GetTickCount();
+    if (g_ctB[0].on || g_ctB[1].on || g_ctB[0].hit || g_ctB[1].hit) W3CopTaser(r, k);
+    if (g_asB[0].on || g_asB[1].on) W3AssThrow(r, k);
+    if (!g_tzB.on && !g_zpN) return;
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    /* the arcs keep their shape and melt into the next one, a new one every 0.4 s - they jumped every frame, a flicker (user 2026-12-23 "tone down the flash of the lightning ... epilepsy") */
+    for (z = 0; z < g_zpN; z++) { bw = (g_zpB[z].x1 - g_zpB[z].x0) * k; bh = (g_zpB[z].y1 - g_zpB[z].y0) * k; bx = r->x + g_zpB[z].x0 * k; by = r->y + g_zpB[z].y0 * k;   /* over each stunned rider, as long as he is */
+        th = bh * 0.010f; if (th < 1) th = 1; if (th > 3) th = 3;
+        for (q = 0; q < 2; q++) { float ph = now % 4000000u / 400.0f + z * 0.37f, fr = ph - (int)ph, aq = 0.7f * g_zpB[z].a * (q ? fr : 1 - fr); s = ((unsigned)(int)ph + q + 1 + z * 57) * 2654435761u + 77;
+            for (i = 0; i < 7; i++) { float x = bx + bw * (0.15f + 0.7f * GfRnd(&s)), y = by + bh * (0.08f + 0.75f * GfRnd(&s)), g = GfRnd(&s) * 6.2832f, l = bh * (0.14f + 0.20f * GfRnd(&s));
+                W3TaserArc(x, y, x + cosf(g) * l, y + sinf(g) * l, th, aq, &s); } } }
     if (!g_tzB.on) return;
     if (id != g_cmProg.taserHitId || g_cmProg.taserAge < 2) { if (id != g_cmProg.taserHitId || now - t0 > 500) t0 = now; id = g_cmProg.taserHitId; }
-    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
-    bw = (g_tzB.x1 - g_tzB.x0) * k; bh = (g_tzB.y1 - g_tzB.y0) * k; bx = r->x + g_tzB.x0 * k; by = r->y + g_tzB.y0 * k;
-    a = 0.6f * (g_cmProg.taserAge < 25 ? 1.0f : (45 - g_cmProg.taserAge) / 20.0f); th = bh * 0.010f; if (th < 1) th = 1; if (th > 3) th = 3;
-    for (q = 0; q < 2; q++) {   /* the arcs keep their shape and melt into the next one, a new one every 0.4 s - they jumped every frame, a flicker (user 2026-12-23 "tone down the flash of the
-                                   lightning ... epilepsy") */
-        float ph = (now - t0) / 400.0f, fr = ph - (int)ph, aq = a * (q ? fr : 1 - fr); s = ((unsigned)(int)ph + q + 1) * 2654435761u + 77;
-    if (g_tzB.hand) {   /* (straight out to the side: level with the hand) */
+    bw = (g_tzB.x1 - g_tzB.x0) * k; bh = (g_tzB.y1 - g_tzB.y0) * k; bx = r->x + g_tzB.x0 * k; by = r->y + g_tzB.y0 * k; th = bh * 0.010f; if (th < 1) th = 1; if (th > 3) th = 3;
+    if (g_tzB.hand) {   /* the two bolts from the prongs: straight out to the side, level with the hand */
         float ly = r->y + g_tzB.hy * k; if (ly < by + bh * 0.1f) ly = by + bh * 0.1f; if (ly > by + bh * 0.8f) ly = by + bh * 0.8f;
-        for (i = 0; i < 2; i++) W3TaserArc(r->x + g_tzB.hx * k, r->y + g_tzB.hy * k, bx + bw * 0.5f, ly + bh * (i ? 0.05f : -0.05f), th * 1.2f, aq, &s); }
-    for (i = 0; i < 5; i++) { float x = bx + bw * (0.15f + 0.7f * GfRnd(&s)), y = by + bh * (0.08f + 0.7f * GfRnd(&s)), g = GfRnd(&s) * 6.2832f, l = bh * (0.14f + 0.20f * GfRnd(&s));
-        W3TaserArc(x, y, x + cosf(g) * l, y + sinf(g) * l, th, aq, &s); } } }
+        for (q = 0; q < 2; q++) { float ph = (now - t0) / 400.0f, fr = ph - (int)ph, aq = 0.6f * (q ? fr : 1 - fr); s = ((unsigned)(int)ph + q + 1) * 2654435761u + 77;
+            for (i = 0; i < 2; i++) W3TaserArc(r->x + g_tzB.hx * k, r->y + g_tzB.hy * k, bx + bw * 0.5f, ly + bh * (i ? 0.05f : -0.05f), th * 1.2f, aq, &s); } }
+    W3TaserSpark(bx + bw * (g_wpTzDir > 0 ? 0.30f : 0.70f), by + bh * 0.30f, bh, g_wpTzDir, (now - t0) / 1000.0f); }
 static struct { float x, y, sz; int hp, gang; } g_vrLab[RRV_MAX]; static int g_vrN;   /* the VR Goggles' labels of this frame (W3Draw) */
 static int g_hrGameRow;   /* hdrider.inc: the player's colour row */
 static SDL_Texture *RcLogoTex(int *w, int *h);   /* ridercol.inc: the player's logo in his colour */

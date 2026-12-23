@@ -106,7 +106,7 @@ static void copy14(int *dst, const int *src)
 /* the track page's level panel (user, 2026-12-14: "when selecting a level it should list the level modifiers, these will change as the Level numbers go up. It should show the
    amount of riders and aggressive level of the riders. It should show the amount of cops that can pursue at once"): three lines bottom right, over the background (g_surfaceA,
    so the menu's own redraws keep them), the description's font and shadow:
-     Riders            race\rider_slots.c rr_LevelRiders: 14 23 32 40 49
+     Riders            race\rider_slots.c rr_LevelRiders: 7 14 21 28 35
      Aggression        a name for the level, with the computer riders' flat speed edge (race\ai.c rr_LevelEdgePct: +3 .. +15 %); their hits also come quicker and knock
                        the player down more often as the level rises (ai.c: 1 in 6 .. 1 in 2)
      Police at once    1, 2 at levels 4 and 5 (race\rider.c rr_ChaserSpawn, race\rider_slots.c RrCop2Wanted; user 2026-12-19)
@@ -125,7 +125,7 @@ void rr_LevelModsDraw(void)
     if (!g_surfaceA || ((MsGetDCFn)(*(void ***)g_surfaceA)[0x44 / 4])(g_surfaceA, &dc) != 0 || !dc) return;
     wsprintfA(t[0], "Riders: %d", rr_LevelRiders(lv));
     wsprintfA(t[1], "Aggression: %s (+%d%%)", agg[lv], rr_LevelEdgePct(lv));
-    {   static const char *const pol[5] = { "Low", "Low", "Medium", "High", "High" };   /* (user 2026-12-21: "just name it Police: Low vs Medium vs High - remove the percentage"; race\rules.c: how often they come, how likely one is after you, 2 at once from level 4) */
+    {   static const char *const pol[5] = { "Low", "Low", "Medium", "Aggressive (tasers)", "Aggressive (tasers)" };   /* (levels 4 and 5: the police carry tasers - user 2026-12-24, race\arsenal.c CopTaserTick) */   /* (user 2026-12-21: "just name it Police: Low vs Medium vs High - remove the percentage"; race\rules.c: how often they come, how likely one is after you, 2 at once from level 4) */
         wsprintfA(t[2], "Police: %s", pol[lv]); }
     {   /* weather and time of day by level (user, 2026-12-20 "Weather and time of day should be shown during level select as one of the difficulty modifiers"): the shim's
            roll for this level (platform\ddraw\weather.inc RR_LevelWx; nothing when Game Options > Weather by level is off) - two lines more, the panel taller */

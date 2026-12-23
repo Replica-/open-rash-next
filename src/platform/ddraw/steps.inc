@@ -89,6 +89,11 @@ static DWORD WINAPI StepThread(LPVOID p)
             if (h && g_dumpDir[0]) { char path[MAX_PATH + 64]; sprintf(path, "%s/%s.bmp", g_dumpDir, a1); AcquireSRWLockShared(&g_surfLk); if (g_lastShown) DumpBmp(g_lastShown, path); ReleaseSRWLockShared(&g_surfLk); }
             if (h) StepOut("%s %08x", a1, h); else StepOut("%s TIMEOUT", a1); }
         else if (!_stricmp(cmd, "stack")) StepStack(a1);
+        else if (!_stricmp(cmd, "mouse")) {   /* mouse <x> <y> in frame pixels: the cursor is there now (the user's own is not touched) and the window under it gets a WM_MOUSEMOVE */
+            POINT p; HWND w; int fx = atoi(a1), fy = a2;
+            if (g_hwnd) { p.x = g_wsOffX + (int)(fx * g_wsSx + 0.5f); p.y = g_wsOffY + (int)(fy * g_wsSy + 0.5f); g_miTestAt = p; g_miTest = 1;
+                w = StepChildAt(p); if (w != g_hwnd) MapWindowPoints(g_hwnd, w, &p, 1);
+                PostMessageA(w, WM_MOUSEMOVE, 0, MAKELPARAM(p.x, p.y)); Sleep(150); StepOut("mouse %d,%d -> %s", fx, fy, w == g_hwnd ? "game window" : "menu child window"); } }
         else if (!_stricmp(cmd, "click")) {   /* click <x> <y> in frame pixels: posted to the window under that point (a menu child window or the game window), in its own coordinates, as a real click arrives */
             POINT p; HWND w; int fx = atoi(a1), fy = a2;
             if (g_hwnd) { p.x = g_wsOffX + (int)(fx * g_wsSx + 0.5f); p.y = g_wsOffY + (int)(fy * g_wsSy + 0.5f);
@@ -110,7 +115,7 @@ static DWORD WINAPI StepThread(LPVOID p)
             StepOut("atpiece %d -> %d", n, g_posRoad ? *g_posRoad >> 8 : -1); }
         else if (!_stricmp(cmd, "race")) { DWORD t0 = GetTickCount(); while (!g_raceFrame0 && (int)(GetTickCount() - t0) < 120000) Sleep(50); StepOut(g_raceFrame0 ? "race_start" : "race_start TIMEOUT"); }
         else if (!_stricmp(cmd, "endrace")) {
-            DWORD t0 = GetTickCount(); while ((int)(GetTickCount() - t0) < 900000) { Sleep(50); if (g_raceFrame0 && g_lastSceneTick && (int)(GetTickCount() - g_lastSceneTick) > 600) break; }
+            DWORD t0 = GetTickCount(); while ((int)(GetTickCount() - t0) < 900000) { Sleep(50); if (g_raceFrame0 && g_raceN > 30 && g_lastSceneTick && (int)(GetTickCount() - g_lastSceneTick) > 600) break; }   /* (not the pause of a slow load after the first frame) */
             g_fhStop = 1; StepOut("race_end %lu", g_raceN); }
         else if (!_stricmp(cmd, "quit")) { StepOut("done"); Sleep(300); if (g_hwnd) PostMessageA(g_hwnd, WM_CLOSE, 0, 0); Sleep(3000); ExitProcess(0); }
     }
