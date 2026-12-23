@@ -93,7 +93,7 @@ unsigned char __fastcall rr_RidersCollisionPass(int **list)
                         ((*(unsigned char *)(b[0x2c / 4] + 0x36) & bl) & 3) != 0 &&
                         iabs(a[0x20 / 4] - b[0x20 / 4] - b[0x17c / 4] + a[0x17c / 4]) <= a[0x17c / 4] + b[0x17c / 4]) {
                         a[0x1a0 / 4] = (int)b; b[0x1a0 / 4] = (int)a;
-                        CarHitLog(a, b); PlayerHitLog(a, b);
+                        CarHitLog(a, b); PlayerHitLog(a, b); { void rr_FootTouch(int a, int b); rr_FootTouch((int)a, (int)b); }
                         RidersCollisionResolve((int)a, (int)b);
                         if (a[0x1a4 / 4]) ((void (__fastcall *)(int))a[0x1a4 / 4])((int)a);
                         if (b[0x1a4 / 4]) ((void (__fastcall *)(int))b[0x1a4 / 4])((int)b);

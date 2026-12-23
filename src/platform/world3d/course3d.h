@@ -481,6 +481,8 @@ static int C3_SideWalk(const RxAssets *ra, const RoadSection *s, int k, int h, i
     if (!ra || !ra->ext || k < 0 || k >= ra->next || C3_SideKind(ra, s, k, h, side) != SEC_PROFILE) return 0;
     return ra->ext[k].walk[h & 1][side & 1];
 }
+/* the City's footpaths (their section's height h, 20): 14 (user 2026-12-22 "make the gutter height slightly shorter for the city"; 18 before - "slightly too high") */
+static int C3_CityKerb(int h) { static int old = -1; if (old < 0) old = getenv("RR_OLDGUTTER") != NULL; return h > 0 ? (h * (old ? 9 : 7) + 5) / 10 : h; }
 static double C3_KerbH(void)   /* a footpath's kerb (the City's): 20 - the Peninsula's 12 (user 2026-12-17 "can you raise the concrete sidewalks here abit please", its city at 153;
                                   the game's ground there unchanged - the original's own; RR_OLDPENWALKH=1 20 as before) */
 {   static int old = -1; static double t = -1; if (old < 0) { const char *e = getenv("RR_KERBH"); old = getenv("RR_OLDPENWALKH") != NULL; if (e) t = atof(e); }   /* (test switch RR_KERBH=<h>: every footpath kerb h) */
@@ -812,6 +814,7 @@ static void C3_WaterRow(const RxAssets *ra, const RoadSection *sec, int k, int h
 {
     row->wm[side] = (unsigned char)C3_SideWater(ra, sec, k, h, side); row->wl[side] = row->h[side ? 14 : 0];
 }
+static double C3_GutDip(void);
 static void C3_EdgeStyle(const RxAssets *ra, int k, int h, int side, double *kmul, double *roll, double *gw, double *gd);
 /* the houses' back row (user, 2026-12-15 "where there are suburb houses can you do another set of houses behind the p1 houses to give the neighbour depth. feel free to push the
    walls out abit"): on a side with houses (the Buildings list's suburbs or houses - C3_CabCode) the ground past P2 (row points 0..2 / 12..14: P3's hedges, the walls) is pushed
@@ -862,7 +865,7 @@ static void C3_EdgeStyle(const RxAssets *ra, int k, int h, int side, double *kmu
     int g = ra && ra->ext && k >= 0 && k < ra->next ? ra->ext[k].gutter[h & 1][side & 1] : 0, ks = (g >> 2) & 7, gs = (g >> 5) & 3;
     if (ks == 5) ks = 4;   /* (ASPHALT EDGE: flush, as FOREST EDGE - C3_AsphaltEdge) */
     static const double km[5] = { 1, 0.5, 2, 1, 0 }, gws[3] = { 45, 90, 60 }, gds[3] = { 6, 6, 18 };
-    *kmul = ks < 5 ? km[ks] : 1; *roll = ks == 3 ? 45 : 0; *gw = gws[gs < 3 ? gs : 0]; *gd = gds[gs < 3 ? gs : 0];
+    *kmul = ks < 5 ? km[ks] : 1; *roll = ks == 3 ? 45 : 0; *gw = gws[gs < 3 ? gs : 0]; *gd = gs == 2 ? gds[2] : C3_GutDip();
 }
 static double C3_Lift(const RxAssets *ra, int k, int h, int side, int i) { return ra && ra->ext && k >= 0 && k < ra->next ? ra->ext[k].lift[h & 1][side & 1][i] : 0; }   /* (RrcExtra.lift) */
 
@@ -952,7 +955,9 @@ static void C3_Span(C3Course *c, int k, double u0, double h0, double u1, double 
 /* the gutter along a town street's curbs (C3_Roadside draws its concrete pan): C3_GUTW units of road beside the curb slope down to C3_GUTD below the road
    at the curb's foot (user, 2026-11-15: "make the city gutters dip a little bit") - the outermost lanes end in that slope (C3_Lanes, gut) */
 #define C3_GUTW 45.0
-#define C3_GUTD 6.0
+#define C3_GUTD 6.0        /* (C3_Lanes: the road has gutters; how deep: C3_EdgeStyle) */
+static double C3_GutDip(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDGUTTER") != NULL; return old ? C3_GUTD : 0; }   /* flat with the road (user 2026-12-22 "can you
+                                                                     remove teh dip in the gutter please"); RR_OLDGUTTER=1: 6 below it at the curb, the City's kerbs 18 high */
 #define C3_BUMPH 22.0   /* (a speed bump: its height, and its length along the road - SPDBUMP, C3_Lanes) */
 #define C3_BUMPW 90.0
 static double C3_FitMid(const C3Course *c, int k, int h); static int C3_FitInner(const C3Course *c, int k, int h);   /* (below) */
@@ -1186,6 +1191,17 @@ static int C3_PicFoot(const RxTex *tx, int ay, int *c0, int *c1)   /* a picture'
     *c0 = lo; *c1 = hi; return 1; }
 static int g_c3ObstOnRoad;   /* (1 around C3_RoadObstacles' things: meant to stand in the lanes - solid there.  The "never on A's road" rule below had made the Sierra's log piles, rocks, road
                                 works and drifts pictures you rode through: user note 2026-12-17 Sierra 242 "is this an obstacle? cant see a hitbox"; RR_OLDROADOBSTSOLID=1 as that) */
+/* where a road is kept clear of solid things at piece position p: its lanes, not the whole section - a City section's edge runs on over the footpath where the lanes narrow, so 186 bins,
+   lamp posts, hydrants, benches on the pavement (level 5) were pictures you rode through: user 2026-12-22 "alot of the obstacles on the verge arent working as obstacles properly ...
+   especially on city map".  RR_OLDOBSTEDGE=1: the section's edges, as before.  0 = no road there */
+static int C3_ObstClear(const C3Course *c, double p, int h, double *lo, double *hi)
+{   static int old = -1; int k = (int)floor(p), j; double e[2][2], t = p - k;
+    if (old < 0) old = getenv("RR_OLDOBSTEDGE") != NULL;
+    for (j = 0; j < 2; j++) { int q = j && k + 1 < c->n && c->piece[k + 1].layout == c->piece[k].layout ? k + 1 : k; const RoadSection *s = h ? &c->piece[q].halfB : &c->piece[q].halfA;
+        e[j][0] = s->edgeL; e[j][1] = s->edgeR;
+        if (!old && s->laneEdgeR > s->laneEdgeL) { if (s->laneEdgeL > e[j][0]) e[j][0] = s->laneEdgeL; if (s->laneEdgeR < e[j][1]) e[j][1] = s->laneEdgeR; } }
+    if (old) t = 0;
+    *lo = e[0][0] + (e[1][0] - e[0][0]) * t; *hi = e[0][1] + (e[1][1] - e[0][1]) * t; return *hi > *lo; }
 static void C3_Obst(C3Course *c, double p, double x, double r)   /* something solid at piece position p, lateral x, radius r (carriageway A only: c->obH) */
 {   int k = (int)floor(p); double ht = 0;
     if (g_c3Pic.on && g_c3Pic.p == p && g_c3Pic.x == x) { static int old = -1; if (old < 0) old = getenv("RR_OLDPICHIT") != NULL;   /* (the thing just drawn as a picture there) */
@@ -1193,12 +1209,13 @@ static void C3_Obst(C3Course *c, double p, double x, double r)   /* something so
         if (!old) { int sn = r >= C3_OBSNOW; ht = g_c3Pic.ht; x += g_c3Pic.off; r = (g_c3Pic.hw < 6 ? 6 : g_c3Pic.hw) + (sn ? C3_OBSNOW : 0); } }   /* (the picture's foot: where it stands; snow stays snow) */
     if ((c->obH && C3_OldObstB()) || k < 0 || k >= c->n) return;   /* (a fork's B too, tagged B - its props knocked nobody off: user 2026-12-18 "Props on road A or B should
                                                                      knock the rider off"; RR_OLDOBSTB=1 A only as before) */
-    {   static int old = -1; const RoadSection *a = c->obH && c->piece[k].layout == 2 ? &c->piece[k].halfB : &c->piece[k].halfA; if (old < 0) old = getenv("RR_OLDOBSTONROAD") != NULL;   /* (never on carriageway A's road: ground drawn over it near
+    {   static int old = -1; double l0, l1; int on = C3_ObstClear(c, p, c->obH && c->piece[k].layout == 2, &l0, &l1); if (old < 0) old = getenv("RR_OLDOBSTONROAD") != NULL;   /* (never on carriageway A's road: ground drawn over it near
                                                                      a fork - the Sierra's 192..210 - put trunks across the lanes, the riders knocked off in the middle of the road: user
                                                                      2026-12-15 "Yes, AI too") */
         static int oldRo = -1; if (oldRo < 0) oldRo = getenv("RR_OLDROADOBSTSOLID") != NULL;
-        if (!old && (!g_c3ObstOnRoad || oldRo) && a->edgeR > a->edgeL && x > a->edgeL + 10 && x < a->edgeR - 10 && r < 200) return; }
+        if (!old && (!g_c3ObstOnRoad || oldRo) && on && x > l0 + 10 && x < l1 - 10 && r < 200) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTDROPLOG") != NULL; if (lg) LOG("obstdrop: %.2f x %.0f r %.0f lanes %.0f..%.0f", p, x, r, l0, l1); return; } }   /* (test switch RR_OBSTDROPLOG=1) */
     if (!C3_ObRoom(c)) return;
+    if (c->nob[k] >= C3_NOB && getenv("RR_OBSTDROPLOG")) LOG("obstfull: %.2f x %.0f", p, x);
     if (c->nob[k] < C3_NOB) { float *e = c->ob[k][c->nob[k]++]; e[0] = (float)p; e[1] = (float)x; e[2] = (float)r; e[3] = (float)ht; e[4] = c->obH ? 1.0f : 0.0f; } }   /* (e[3]: its height, 0 not known - the Hitboxes view) */
 static int C3_ObRoom(C3Course *c)   /* (the per-piece tables: as long as the course) */
 {   if (c->obN < c->n) { void *a = realloc(c->ob, sizeof *c->ob * c->n), *b = realloc(c->nob, c->n), *l = realloc(c->lp, sizeof *c->lp * c->n), *t = realloc(c->ntr, c->n), *pc = realloc(c->pc, sizeof *c->pc * c->n), *np = realloc(c->npc, c->n), *lw = realloc(c->lw, sizeof *c->lw * c->n), *sw = realloc(c->sw, sizeof *c->sw * c->n);
@@ -2875,7 +2892,7 @@ static void C3_Strip(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int k
    piece.  Always in the mesh, vertex alpha 250: the world shader shows them only while it snows (render3d.h) */
 static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int skip)   /* (skip: a side without one - a split road's inner side, -1 none) */
 {
-    enum { NB = 4, NP = 5 }; int side, j, i, sn = -1;
+    enum { NB = 4, NP = 7 }; int side, j, i, sn = -1;
     if (g_c3PbRa && g_c3GroundTrack == 2 && g_c3PbRa->nground > 28) sn = g_c3PbRa->ground0 + 28;
     for (side = 0; side < 2; side++) {
         int ie = side ? 8 : 6, it = side ? 9 : 5;
@@ -2886,18 +2903,18 @@ static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1, in
         double s = side ? 1.0 : -1.0; float pa[NP][3], pb[NP][3];
         for (j = 0; j <= NB; j++) {
             double t = (double)j / NB, p = k + t, e = r0->u[ie] + (r1->u[ie] - r0->u[ie]) * t, top = r0->h[it] + (r1->h[it] - r0->h[it]) * t, x = p * 1.7 + side * 31.0, bump, wid;
-            static const double fu[NP] = { -60, -18, 22, 70, 110 }, fh[NP] = { 0, 0.55, 1.0, 0.7, 0 };   /* across: gutter, front, crest, back, foot */
-            bump = 16 + 30 * (0.5 + 0.25 * sin(x * 2.3) + 0.15 * sin(x * 5.1 + 1.3) + 0.1 * sin(x * 11.7 + 0.4));
+            static const double fu[NP] = { -110, -78, -44, -8, 36, 80, 115 }, fh[NP] = { 0, 0.10, 0.38, 0.80, 1.0, 0.55, 0 }, ft[NP] = { 0, 0.10, 0.45, 1, 1, 1, 1 };   /* across: out on the road, a long easy slope
+                                                     (user 2026-12-23 "smoothen out the banks ... blend more nicer with the road"), crest, back, foot; ft: how much of the curb's height is under it */
+            bump = 16 + 32 * (0.5 + 0.30 * sin(x * 2.3) + 0.12 * sin(x * 5.1 + 1.3));
             wid = 0.8 + 0.35 * (0.5 + 0.5 * sin(x * 1.1 + 2.0));
             if (top < 0) top = 0;
             for (i = 0; i < NP; i++) {
-                double u = e + s * fu[i] * wid, hh = i == 0 ? 1 : (i == NP - 1 ? top + 1 : (i == 1 ? top * 0.55 + bump * fh[i] : top + bump * fh[i]));
+                double u = e + s * fu[i] * wid, hh = i == 0 ? 1 : (i == NP - 1 ? top + 1 : 1 + top * ft[i] + bump * fh[i] * (1 + 0.07 * sin(x * 4.1 + i * 0.9)));   /* (lumps, each row its own) */
                 C3_Point(c, p, u, hh, pb[i]); }
             if (j) for (i = 0; i < NP - 1; i++) {
-                if (sn >= 0) { float uv[8]; double p0 = (k + (double)(j - 1) / NB) * c->L / 260.0, p1 = p * c->L / 260.0;   /* (the Sierra: the SNOW picture on them - user, 2026-11-30 "texture all the untextured objects") */
+                {   float uv[8]; double p0 = (k + (double)(j - 1) / NB) * c->L / 260.0, p1 = p * c->L / 260.0;   /* (the Sierra: the SNOW picture on them - user, 2026-11-30 "texture all the untextured objects") */
                     uv[0] = (float)(fu[i] / 260.0); uv[1] = (float)p0; uv[2] = (float)(fu[i + 1] / 260.0); uv[3] = (float)p0; uv[4] = uv[2]; uv[5] = (float)p1; uv[6] = uv[0]; uv[7] = (float)p1;
-                    C3_QuadTint(c, pa[i], pa[i + 1], pb[i + 1], pb[i], 0xffffffffu, sn, uv, 0xfaffffffu); }
-                else C3_Quad(c, pa[i], pa[i + 1], pb[i + 1], pb[i], 0xfaf2f4f8u); }
+                    C3_QuadTint(c, pa[i], pa[i + 1], pb[i + 1], pb[i], sn >= 0 ? 0xffffffffu : 0xfaf2f4f8u, sn, uv, 0xfaffffffu); } }   /* (u = how far across: the world shader dirties the road side) */
             memcpy(pa, pb, sizeof pa); } }
 }
 
@@ -4339,7 +4356,7 @@ static void C3_Leaves(C3Course *c, double p, double x, double half, double g, do
         double lx, lz, y, ang = C3_RND() * 6.2832, len = 18 + C3_RND() * 12, wid = len * (0.45 + C3_RND() * 0.15), ca, sa, k = 0.72 + C3_RND() * 0.42, dry = C3_RND() < 0.22 ? 0.45 : 0;
         float pt[4][3]; double ox[4], oz[4]; int j; unsigned r, gg, b;
         if (i < 20) {   /* in the gutter: along the curb's foot, spread further along the road, a drift close in */
-            double d = C3_RND(); lx = curb + dir * (2 + d * d * 34); lz = (C3_RND() - 0.5) * 2 * (half * 3.2); y = 1.0 - C3_GUTD * (1 - (2 + d * d * 34) / C3_GUTW);   /* (down in the gutter's slope) */
+            double d = C3_RND(); lx = curb + dir * (2 + d * d * 34); lz = (C3_RND() - 0.5) * 2 * (half * 3.2); y = 1.0 - C3_GutDip() * (1 - (2 + d * d * 34) / C3_GUTW);   /* (down in the gutter's slope) */
         } else {   /* on the paving / the pit: round the trunk, denser near it */
             double rr = (0.25 + C3_RND() * C3_RND() * 2.2) * rimO, a = C3_RND() * 6.2832;
             lx = x + cos(a) * rr; lz = sin(a) * rr;

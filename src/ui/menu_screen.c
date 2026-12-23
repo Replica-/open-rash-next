@@ -204,6 +204,7 @@ void __fastcall rr_MenuScreenShow(int screen)
     }
     switch (s) {
     case 8:
+        { void rr_GameModeRow(void); rr_GameModeRow(); }   /* (Continue there when there is a save: game_mode.c) */
         (*(int *)&g_menuScreens.tbl_screenGameMode) = 0xce;
         g_creditKeys = 0;
         g_creditKeysWanted = 3;

@@ -209,6 +209,7 @@ char * __fastcall rr_HeightText(int inches)
 /* load a numbered string table from the module's resources: the first string "<maxlen> <count>" sizes a pointer array and a text pool, then the
    strings (id + count down to id + 1) are loaded back to back; a string ending in 0xff continues in the string whose id is 3000 + the char before it */
 int g_newGameTextId;   /* the Restroom's "New Game" label in the main table (0 = none: another language), menutrim.c */
+int g_continueTextId;  /* the Game Mode page's "Continue" (its help the string after it; 0 = none), game_mode.c */
 int g_backTextId;      /* the character select's "Back" label (its help the string after it; 0 = none), menutrim.c CharLayout */
 int g_shopTextId;      /* The Street's "Hurt Hardware" label (its help the string after it; 0 = none), menutrim.c */
 RR_REPLACE_FAST(StringTableLoad, rr_StringTableLoad, 12);
@@ -269,12 +270,14 @@ unsigned * __fastcall rr_StringTableLoad(HINSTANCE hinst, UINT id, unsigned *poo
                             /* (and two more: The Street's Hurt Hardware, menutrim.c / race\arsenal.c; and two for the character select's Back button) */
                             static char newGame[] = "New Game", shop[] = "Hurt Hardware", shopHelp[] = "Bats, chains and bad intentions.  Buy a weapon or beef up the one you've got.";
                             static char back[] = "Back", backHelp[] = "Back to the Game Mode page.";
-                            unsigned *big = (unsigned *)MemAlloc((total + 7) * 4);
+                            unsigned *big = (unsigned *)MemAlloc((total + 9) * 4);
                             if (big != NULL) {
                                 for (i = 0; i <= total; i++) big[i] = table[i];
                                 big[total + 1] = (unsigned)newGame; big[total + 2] = table[modeHelp];
                                 big[total + 3] = (unsigned)shop; big[total + 4] = (unsigned)shopHelp;
                                 big[total + 5] = (unsigned)back; big[total + 6] = (unsigned)backHelp;
+                                { static char cont[] = "Continue", contHelp[] = "Pick up right where you left off: your last save.";   /* (the Game Mode page: game_mode.c rr_GameModeRow) */
+                                  big[total + 7] = (unsigned)cont; big[total + 8] = (unsigned)contHelp; g_continueTextId = total + 7; }
                                 g_backTextId = total + 5;
                                 g_newGameTextId = total + 1;
                                 g_shopTextId = total + 3;

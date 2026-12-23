@@ -64,18 +64,21 @@ int __fastcall rr_ScaleFar(unsigned depth)
 /* course map (road_build.c builds it): where the riders are - their distances to the finish line, which the game keeps up to date in rider + 0x1f8
    (24.8 units, 856 per hundredth of a mile; the player's rider is g_playerRider + 0x2fc, the others hang off the 15 rider slots tbl_riders1..) */
 RR_DATA(int, g_playerRider);
+RR_DATA(int, g_copRider);
 int rr_ArsenalIsTarget(int o, int *done);   /* race\arsenal.c: the bounty's target */
 const char *rr_ArsenalTargetName(void);
 void rr_ArsenalHud(RrCourseProgress *p);   /* race\arsenal.c: the Big Game item HUD */
 unsigned __fastcall rr_RiderRankSweep(int rider);   /* race\rankings.c: the rider's colour row = its gang's leader (1..8) */
-/* the VR Goggles charm: rider object o's label - its record (the 3D pass's id), health percent, gang */
-static void VrAdd(RrCourseProgress *p, int *o)
+/* the VR Goggles charm: rider object o's label - its record (the 3D pass's id), health percent, gang; the list in order of the distance to the player along the road,
+   nearest first (world3d.inc labels the first RRV_SHOWN in the picture) */
+static void VrAdd(RrCourseProgress *p, int *o, int gang)
 {
-    int mx = o[0x2ec / 4], cur = o[0x2f0 / 4], hp = mx > 0 ? cur * 100 / mx : 100; unsigned g, id = (unsigned)o[0x2fc / 4];
-    if (!id || o == (int *)g_playerRider) return;
+    int mx = o[0x2ec / 4], cur = o[0x2f0 / 4], hp = mx > 0 ? cur * 100 / mx : 100; unsigned id = (unsigned)o[0x2fc / 4];
+    if (!id || o == (int *)g_playerRider || p->vrN >= RRV_MAX) return;
     if (hp < 0) hp = 0; if (hp > 100) hp = 100;
-    g = rr_RiderRankSweep((int)o);
-    p->vrId[p->vrN] = id; p->vrHp[p->vrN] = hp; p->vrGang[p->vrN] = g >= 1 && g <= 8 ? (int)g : 0; p->vrN++;
+    {   static int dist[RRV_MAX]; int k = p->vrN++, d = o[0x1c / 4] - *(int *)(g_playerRider + 0x1c); if (d < 0) d = -d;
+        for (; k > 0 && dist[k - 1] > d; k--) { dist[k] = dist[k - 1]; p->vrId[k] = p->vrId[k - 1]; p->vrHp[k] = p->vrHp[k - 1]; p->vrGang[k] = p->vrGang[k - 1]; }
+        dist[k] = d; p->vrId[k] = id; p->vrHp[k] = hp; p->vrGang[k] = gang; }
 }
 static void CourseProgress(void)
 {
@@ -97,13 +100,20 @@ static void CourseProgress(void)
         if (!r || r == player) continue;
         if (rr_ArsenalIsTarget((int)o, &done)) { p.target = p.nRivals; p.targetDone = done; lstrcpynA(p.targetName, rr_ArsenalTargetName(), sizeof p.targetName); { int rr_ArsenalTargetChar(void); p.targetChar = rr_ArsenalTargetChar(); } }
         if (i >= g_riderCount - 1) { float dn = r[0x1f8 / 4] / 256.0f - p.player, dc = p.cop >= 0 ? p.rival[p.cop] - p.player : 0; if (dn < 0) dn = -dn; if (dc < 0) dc = -dc; if (p.cop < 0 || dn < dc) p.cop = p.nRivals; }   /* (the police: the last slot, the second police rider past it - the nearer one) */
-        if (vrOn && p.vrN < 20) VrAdd(&p, o);
+        if (vrOn) VrAdd(&p, o, RrCopBike((int)o) ? RRV_COP : rr_GangOf(i) ? rr_GangOf(i) : RrPlayerColourRow());   /* (no gang of his own: the leader of the player's, by his symbol) */
         p.rival[p.nRivals++] = r[0x1f8 / 4] / 256.0f;
     }
-    if (vrOn) { extern int rr_wingBike[3], rr_assBike[2]; int k; for (k = 0; k < 3; k++) if (rr_wingBike[k] && p.vrN < 20) VrAdd(&p, (int *)rr_wingBike[k]); for (k = 0; k < 2; k++) if (rr_assBike[k] && p.vrN < 20) VrAdd(&p, (int *)rr_assBike[k]); }
+    if (vrOn) { extern int rr_wingBike[3], rr_assBike[2]; int k; for (k = 0; k < 3; k++) if (rr_wingBike[k]) VrAdd(&p, (int *)rr_wingBike[k], RRV_OWN); for (k = 0; k < 2; k++) if (rr_assBike[k]) VrAdd(&p, (int *)rr_assBike[k], RRV_ASS); }
     if (p.ascanner) {   /* the assassin scanner's dots (user 2026-12-20): the assassins ride in slots of their own, past the field */
         extern int rr_assBike[2]; int k;
         for (k = 0; k < 2; k++) if (rr_assBike[k] && p.nRivals < 64) { int *r = (int *)((int *)rr_assBike[k])[0x2fc / 4]; if (r) { p.ass[k] = p.nRivals; p.rival[p.nRivals++] = r[0x1f8 / 4] / 256.0f; } }
+    }
+    p.chN = 0; p.meId = (unsigned)player;
+    if (p.scanner) {   /* the scanner's markers for whoever is behind him (ddraw\gpuscene.inc GpuChaserHud) */
+        extern int rr_cop2, rr_assBike[2]; int c[4], k; c[0] = g_copRider; c[1] = rr_cop2; c[2] = rr_assBike[0]; c[3] = rr_assBike[1];
+        for (k = 0; k < 4; k++) { int *o = (int *)c[k], *me = (int *)g_playerRider;
+            if (!o || !o[0x2fc / 4]) continue;
+            p.chId[p.chN] = (unsigned)o[0x2fc / 4]; p.chKind[p.chN] = k >= 2; p.chM[p.chN] = (int)((double)(me[0x1c / 4] - o[0x1c / 4]) * 1609.0 / 85600.0); p.chDx[p.chN] = (o[0x28 / 4] - me[0x28 / 4]) / 16; p.chN++; }
     }
     g_gpuProgress(&p);
 }

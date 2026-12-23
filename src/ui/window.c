@@ -384,16 +384,7 @@ LRESULT __stdcall rr_MainWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_CHAR: case WM_SYSCHAR:
             if (g_editing == 0) {
                 CheatKeyTyped((char)wp);
-                if (wp == '+') {
-                    if (g_billboardFlags < 0x11) return 0;
-                    g_billboardFlags = (g_billboardFlags & 0xffffffefu) >> 1;
-                    return 0;
-                }
-                if (wp == '-') {
-                    if (g_billboardFlags > 0x3f) return 0;
-                    g_billboardFlags = (g_billboardFlags | 8) * 2;
-                    return 0;
-                }
+                /* (the original's + / - here stepped the texture detail - gone 2026-12-22: keypad + is the taser) */
                 if (wp != '/') return 0;
                 g_paused = 0;
                 g_opponentList = g_opponentList == 0;

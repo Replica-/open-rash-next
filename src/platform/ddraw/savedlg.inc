@@ -12,6 +12,7 @@
  * Keys come from the thread's message queue (real keyboard, or the scripted/injected keys of the test harness).
  * Save file (src\system\savegame.c, RrnFile): 0x00 magic "RRN1", 0x10 = the player block g_playerRecord: +1 character (1..8), +2 level (0 = 1), +3 the races won at this level (bit 0 City .. bit 4 Pacific Highway), +4 bike (0..14), +8 cash, +0xc typed name.
  */
+static int g_scOn;   /* savecard.inc: the last save's card is up */
 #define SD_MAX 200
 typedef struct SdEntry { char name[48]; int valid; unsigned char chr, level, won, bike; unsigned cash; char player[24]; FILETIME ft; } SdEntry;
 
@@ -21,7 +22,7 @@ __declspec(dllexport) unsigned char * __stdcall RR_DecodeJpeg(const void *data, 
 __declspec(dllexport) void __stdcall RR_FreeImage(void *p);
 
 /* the riders (character 1..8: the game's picture names Chars/<name>-N, rr_PlayerTitleName string table 0x20..0x27) and the bikes (pit message table, rr_CommentaryText) */
-static const char *const g_sdChar[8] = { "Mike","Jim","Rhonda","Pearl","Jon","Cydney","Bose","Axle" };
+static const char *const g_sdChar[8] = { "Axle","Bose","Cydney","Jon","Pearl","Rhonda","Jim","Mike" };
 static const char *const g_sdBike[15][2] = { {"Rat","Banzai"},{"Rat","Corsair"},{"Rat","Kamikaze"},{"Rat","Perro"},{"Rat","Killer"},
     {"Sport","Diablo"},{"Sport","Kamikaze"},{"Sport","Stiletto"},{"Sport","DMG"},{"Sport","Perro"},
     {"Super","Banzai"},{"Super","Diablo"},{"Super","Stiletto"},{"Super","Corsair"},{"Super","Kamikaze"} };
@@ -79,7 +80,7 @@ static void SdBlit(Surf *s,const SdPic *p,int x,int y)
 #define SD_TRGAP 5
 static const SdPic *SdFace(int chr)
 {   char p[64]; if(chr<1 || chr>8) return NULL; _snprintf(p,sizeof p,"Images\\Chars\\%s-N.RRI",g_sdChar[chr-1]); p[sizeof p-1]=0;
-    {   static const short at[8][2] = { {300,40},{240,30},{320,20},{240,0},{40,0},{20,20},{20,40},{40,0} };   /* where each rider's face is in the 640 x 480 picture (a 320 x 320 square) */
+    {   static const short at[8][2] = { {40,0},{20,40},{20,20},{40,0},{240,0},{320,20},{240,30},{300,40} };   /* where each rider's face is in the 640 x 480 picture (a 320 x 320 square) */
         SdLoadPic(&g_sdFace[chr-1],p,at[chr-1][0],at[chr-1][1],320,320,SD_FACE,SD_FACE,100); }
     return g_sdFace[chr-1].px?&g_sdFace[chr-1]:NULL; }
 /* the five races (bit 0..4 of the races won): the photo of each track's postcard (Images\Postcard\<name>.RRI, 397 x 480), bright when the race is

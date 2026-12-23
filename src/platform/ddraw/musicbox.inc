@@ -17,7 +17,7 @@ static const char *const g_sgTrackName[14] = { "HB_TRIP", "HB_PASS", "MM_DINO", 
 /* not on the opening splash: the game reports every menu screen (src\ui\menu_screen.c); the songs may start once a screen other than the credits splash
    (7, and its auto-advance 0x23) is up, or a race runs that was not started from the splash (RR_AUTORACE launches) - after that they keep playing */
 static volatile LONG g_sgScreen = -1; static volatile LONG g_sgPastSplash;
-__declspec(dllexport) void __stdcall RR_MenuScreen(int s) { g_sgScreen = s; if (s != 7 && s != 0x23) g_sgPastSplash = 1; }
+__declspec(dllexport) void __stdcall RR_MenuScreen(int s) { g_sgScreen = s; if (s != 8) g_scOn = 0; if (s != 7 && s != 0x23) g_sgPastSplash = 1; }
 static int SgSongsOn(void)
 {   const char *e = getenv("RR_SONGS");
     if (!g_sgPastSplash && g_sgScreen < 0 && g_lastSceneTick && GetTickCount() - g_lastSceneTick < 500) g_sgPastSplash = 1;   /* (a race with no menu before it) */

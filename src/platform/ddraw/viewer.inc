@@ -58,7 +58,7 @@ static void ViewerEdits(void)
         for (h = 0; h < (p->layout == 2 ? 2 : 1); h++) { RoadSection *s = h ? &p->halfB : &p->halfA; const RoadSection *e = (const RoadSection *)(h ? pm[k].b : pm[k].a);
             if (e->curve != s->curve || e->hill != s->hill) refr = 1;
             memcpy((unsigned char *)s + 0x2c, (const unsigned char *)e + 0x2c, RRV_SEC - 0x2c);   /* (from the lanes on: as an edited course file, road\course_edit.c) */
-            if (g_w3hdTrack == 1 && s->kind == SEC_OPEN) { int sd; for (sd = 0; sd < 2; sd++) if (s->shoulderH[sd] > 0) s->shoulderH[sd] = (s->shoulderH[sd] * 9 + 5) / 10; } }   /* (the City's footpaths, as loaded) */
+            if (g_w3hdTrack == 1 && s->kind == SEC_OPEN) { int sd; for (sd = 0; sd < 2; sd++) s->shoulderH[sd] = C3_CityKerb(s->shoulderH[sd]); } }   /* (the City's footpaths, as loaded) */
         if (p->layout != 2) p->halfB = p->halfA;
         if (g_w3l.piece) g_w3l.piece[k] = *p;
         if (!g_w3a.ext && (g_w3a.ext = (RrcExtra *)calloc(n, sizeof(RrcExtra))) != NULL) g_w3a.next = n;   /* (the painted terrain bands: course3d.h C3_ProfileTex) */

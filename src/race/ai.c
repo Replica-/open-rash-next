@@ -507,6 +507,7 @@ RR_REPLACE_FAST(AiSteerBackToLane, rr_AiSteerBackToLane, 4);
 void __fastcall rr_AiSteerBackToLane(int o)
 {
     int rec = I32(I32(o, 0x2fc), 0x1d8);
+    { int RrWingBike(int b); if (RrWingBike(o)) { AiLookaheadGoal(o); return; } }   /* (in his place through the bends too) */
     if ((I32(o, 0x1c) >> 8) - (I32(rec, 0x198) >> 8) != -0x3c0) {
         int seg = I32(o, 0x2c);
         int avg = (int)RoadAngleAverage(seg, 8);
@@ -594,6 +595,7 @@ void __fastcall rr_AiLookaheadGoal(int obj)
     I32(rec, 0x198) = I32(obj, 0x1c) + 0x3c0;
     avg = RoadAngleAverage(node, 8);
     I32(rec, 0x194) = ((avg + ((avg >> 31) & 7)) >> 3) + g + I32(rec, 400);
+    { int rr_WingLane(int r, int *lat), wl; if (rr_WingLane(obj, &wl)) I32(rec, 0x194) = ((avg + ((avg >> 31) & 7)) >> 3) + wl; }   /* (a wingman: his place in the formation - rules.c) */
     {   int sx, ss, half = *(char *)(node + 0x36) & 3; static int old = -1; char e[4];   /* on a Course Editor fork's road the goal kept on it, 60 in from its lane edges: a road half as wide as
                                                                                             the one the bends' lead (avg / 8, up to ~200) was made for - Pacific Highway fork 2's A, the rider
                                                                                             carried over its edge in a bend and down (2026-12-13, its roads made both ways).  RR_OLDAIGOAL=1: as before */
@@ -658,11 +660,17 @@ int __fastcall rr_AiRidersInteract(int a, int b)
 
 /* ---- AI / state ---- */
 /* find a free slot among types 8 / 0x38 of the state list; mirror its link into the sub-record and return the new one (or 0) */
+int RrWingBike(int b);
+/* a wingman never attacks the player or another wingman (user 2026-12-23): the game gave a swing that lands to whoever is nearest (AiStateSlotAlloc), the player as well when
+   the swing was at a rival next to him.  His target stays the foe rules.c WingTick gave him; a friend as the target = nobody, no swing (AiTargetUpdate, AiAttackTick) */
+static int WingFriend(int a, int b) { return b != 0 && RrWingBike(a) && (b == g_playerRider || RrWingBike(b)); }
 RR_REPLACE_FAST(AiStateSlotAlloc, rr_AiStateSlotAlloc, 4);
 int * __fastcall rr_AiStateSlotAlloc(int obj)
 {
     int owner = I32(obj, 0x2fc);
-    int *found = (int *)NearestBothSides(owner, 8, 0x1e0);
+    int *found;
+    if (RrWingBike(obj)) { int pl = I32(owner, 0x1d8); if (WingFriend(obj, I32(pl, 0x168))) I32(pl, 0x168) = 0; return NULL; }
+    found = (int *)NearestBothSides(owner, 8, 0x1e0);
     if (found == NULL) {
         found = (int *)NearestBothSides(owner, 0x38, 0x1e0);
         I32(I32(owner, 0x1d8), 0x168) = 0;
@@ -734,12 +742,26 @@ void rr_DuelPlayerAttack(int ab)
             dl = lg ? (void (__stdcall *)(const char *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_DbgLog") : 0;
             if (dl) { wsprintfA(m, "aikick: the duel's player, pinned by his verge, %s", I32(own, 0x1d4) == 3 ? "kicks back for the middle" : "swings"); dl(m); } } }
     { unsigned s = (unsigned)AiStateSlotAlloc(p); RRF_AiTargetUpdate(p, (int)s, 0); } }
+/* a wingman b beside his foe (rules.c WingTick, every tick): he swings his weapon, or one time in five kicks, 24 ticks or more after his last - the riders' own way (the state 3
+   roll, rr_AiRidersInteract) hardly ever came up for him: he rode alongside and did nothing (2026-12-23); and the blow resolved while it is out, unless state 3 does it */
+void rr_WingAttack(int k, int b, int foe)
+{   static unsigned last[3]; unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime); int own = I32(b, 0x2fc), pl, fo, dz, dx, reach;
+    int rr_ArsenalStaggered(int o);
+    if (!own || !(fo = I32(foe, 0x2fc)) || !(pl = I32(own, 0x1d8)) || I32(pl, 0x160) == 3) return;
+    if ((char)RRF_RiderInLaneSlots(b)) { RRF_AiAttackResolve(b); return; }
+    if (last[k] > t) last[k] = 0;   /* (another race) */
+    reach = I32(own, 0x1c8) == 0 ? 78 : 108;   /* (rr_RidersAlongside: fists 5, a club 7, a chain 8 x 0x1000) */
+    dz = I32(fo, 0x1c) - I32(b, 0x1c); dx = (I32(fo, 0x28) - I32(b, 0x28)) >> 8;
+    if (dz < -0x3c || dz > 0x3c || dx < -reach || dx > reach || t < last[k] + 24 || rr_ArsenalStaggered(b) || AkRnd(4)) return;
+    last[k] = t; I32(own, 0x1d4) = AkRnd(5) == 0 && dx > -76 && dx < 76 ? 3 : I32(own, 0x1c8);
+    RRF_AiTargetUpdate(b, 0, 0); }
 RR_REPLACE_FAST(AiAttackTick, rr_AiAttackTick, 4);
 void __fastcall rr_AiAttackTick(int self)
 {
     int ebx = I32(self, 0x2fc);
     int edi = I32(ebx, 0x1d8);
-    { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(self)) { I32(ebx, 0x1d4) = I32(ebx, 0x1c8); return; } }   /* (parried: reeling - no swing, no steering, arsenal.c) */
+    { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(self)) { I32(ebx, 0x1d4) = I32(ebx, 0x1c8); return; } }
+    if (RrWingBike(self) && (I32(edi, 0x168) == 0 || WingFriend(self, I32(edi, 0x168)))) { I32(edi, 0x168) = 0; AiLookaheadGoal(self); RRF_RiderSteerToRoad(self); return; }   /* (nobody to fight: his place) */   /* (parried: reeling - no swing, no steering, arsenal.c) */
     RRF_AiCatchUpSteer(self);
     if ((char)RRF_RiderInLaneSlots(self) == 0) {
         unsigned flag;
@@ -802,6 +824,7 @@ void __fastcall rr_AiTargetUpdate(int a, int b, unsigned char kind)
     int cmp, side;
     char lane;
     int expected;
+    if (WingFriend(a, other) || WingFriend(a, b)) return;
     if (b == 0) {
         if (other == 0) side = (-1 < I32(a, 0x60));
         else            side = I32(a, 0x28) < I32(I32(other, 0x2fc), 0x28);
@@ -865,7 +888,7 @@ void __fastcall rr_AiAttackResolve(int a)
     obj = (int *)AiStateSlotAlloc(a);
     b = *(int *)(b + 0x168);
     { static int hl = -1; if (hl < 0) { char e[4]; hl = GetEnvironmentVariableA("RR_HITLOG", e, sizeof e) > 0; }   /* (test switch RR_HITLOG=1: every blow resolved - who on whom) */
-      if (hl) { char m[120]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "hitlog a %08x b %08x player %08x cls %d", a, b, g_playerRider, *(int *)(pa + 0x1d4));
+      if (hl) { char m[120]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "hitlog a %08x b %08x player %08x cls %d%s%s", a, b, g_playerRider, *(int *)(pa + 0x1d4), RrWingBike(a) ? " by a wingman" : "", b == g_playerRider ? " at the player" : "");
           dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); } }
     if (a == g_playerRider || b == g_playerRider) {
         if (*(int *)(pa + 0x1d4) == 1) SfxEventQueue(7, a + 0x1c, a + 0xec);
@@ -1066,6 +1089,100 @@ void __fastcall rr_AiCatchUpSteer(int p)
     RiderSteerToRoad(p);
 }
 
+/* ---- a rider on foot (user 2026-12-22: "when riders fall off their bikes their bikes are no further than 5 seconds away from them ... other opponents should do their best to
+   avoid the player and cars should stop and not hit the player while they are walking back to their bike").  Off the bike (+0x2f4 1 tumbling, 2 walking back, 3 getting on) the
+   rider's record is the figure on foot, the rider object the bike.  He walks at 0x4b0 (rr_RiderLeanNoop): 0x4b0 / 256 road units each step unit (+0x18), 60 units a second.
+   RR_OLDONFOOT=1: all three as before; RR_FOOTLOG=1: each fall, the walk back and what touched the player on foot, in the shim's log */
+#define FOOT_MAX 260   /* 0.9 s of walking after the 2.2 s he takes to get up: 3 s from where he stopped (user 2026-12-23 "reduce the walk distance to the bike to 3 seconds the
+                          bike should always be close to where the rider stopped"; 1290 before, 4.6 s of walking and the getting up on top) */
+static int FootOld(void) { static int old = -1; if (old < 0) old = GetEnvironmentVariableA("RR_OLDONFOOT", 0, 0) > 0; return old; }
+static int FootTestFall(void) { static int on = -1; if (on < 0) on = GetEnvironmentVariableA("RR_TESTFALL", 0, 0) > 0; return on; }   /* (player_control.c: Up held by the script does not walk him away) */
+static int FootLogOn(void) { static int on = -1; if (on < 0) on = GetEnvironmentVariableA("RR_FOOTLOG", 0, 0) > 0; return on; }
+static void FootSay(const char *m)
+{   void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+static int FootRoot(int v) { int lo = 0, hi = 46340; while (lo < hi) { int m = (lo + hi + 1) / 2; if (m * m <= v) lo = m; else hi = m - 1; } return lo; }
+static int FootHalf(int o) { int s = I32(o, 0x2c); return (unsigned)s >= 0x10000u ? *(unsigned char *)(s + 0x36) & 3 : 0; }   /* (1 / 2: a split's road A / B; else the whole road) */
+static int FootSameRoad(int a, int b) { int x = FootHalf(a), y = FootHalf(b); return x == y || x == 0 || y == 0 || x == 3 || y == 3; }
+
+/* the bike p and its thrown rider, each tick after the bike has moved: whichever is ahead of the other goes no faster than leaves them FOOT_MAX apart - eased, no jerk */
+void rr_FootGap(int p)
+{
+    int f = I32(p, 0x2fc), st = I32(p, 0x2f4), d, lat, room, lead, trail, s, vl, vt, top;
+    static struct { int p, st, t; } w[24]; int i;
+    if (!f || st == 0) { if (FootLogOn()) for (i = 0; i < 24; i++) if (w[i].p == p) w[i].p = 0; return; }
+    d = I32(p, 0x1c) - I32(f, 0x1c); lat = (I32(p, 0x28) - I32(f, 0x28)) >> 8;
+    if (FootLogOn()) { char m[160];
+        for (i = 0; i < 24 && w[i].p != p; i++) ;
+        if (i == 24) { for (i = 0; i < 23 && w[i].p; i++) ; w[i].p = p; w[i].st = 0; w[i].t = 0; }
+        if (st != w[i].st) { wsprintfA(m, "foot: %s %x state %d->%d after %d, bike %d along %d across, piece %d", p == g_playerRider ? "PLAYER" : "rider", p, w[i].st, st, w[i].t, d, lat, I32(f, 0x1c) >> 8); FootSay(m); w[i].st = st; w[i].t = 0; }
+        w[i].t += I32(p, 0x18); }
+    if (FootOld() || st == 3) return;
+    if (lat < 0) lat = -lat;
+    if (lat > FOOT_MAX * 3 / 4) lat = FOOT_MAX * 3 / 4;
+    room = FootRoot(FOOT_MAX * FOOT_MAX - lat * lat) - (d < 0 ? -d : d);
+    s = d < 0 ? -1 : 1; lead = p; trail = f;
+    if (st == 1 && I32(f, 0xec) * s < 0) { lead = f; trail = p; s = -s; }   /* (the figure going the other way) */
+    if (st == 1 && d < 0 && I32(f, 0xec) > I32(p, 0xec)) { lead = f; trail = p; s = 1; }   /* (the figure slides on past the bike) */
+    vl = I32(lead, 0xec) * s; vt = st == 1 ? I32(trail, 0xec) * s : 0;
+    if (vt < 0) vt = 0;
+    top = vt + (room > 0 ? room * 8 : 0);
+    if (vl > top) I32(lead, 0xec) = top * s;
+}
+
+/* how far a traffic car (o, going `dir`) may go before the player on foot or his bike: big = nothing in its way.  It minds the whole strip he walks across to the bike */
+int rr_FootCarStep(int o, int step)
+{
+    int pl = g_playerRider, f, k, x, lo, hi, dir = step > 0 ? 1 : -1, best = 0x7fffffff, cap, n = I32(o, 0x18);
+    if (step == 0 || !pl || I32(pl, 0x2f4) == 0 || FootOld() || (f = I32(pl, 0x2fc)) == 0) return step;
+    x = I32(o, 0x28) >> 8; lo = I32(pl, 0x28) >> 8; hi = I32(f, 0x28) >> 8;
+    if (lo > hi) { k = lo; lo = hi; hi = k; }
+    k = ((I32(o, 0x174) + I32(f, 0x174)) >> 8) + 40;
+    if (x < lo - k || x > hi + k) return step;
+    for (k = 0; k < 2; k++) { int q = k ? pl : f, g = (I32(q, 0x1c) - I32(o, 0x1c)) * dir;
+        if (g <= 0 || g > 0x1400 || !FootSameRoad(o, q)) continue;
+        g -= I32(o, 0x178) + I32(q, 0x178) + 0x50; if (g < 0) g = 0;
+        if (g < best) best = g; }
+    if (best == 0x7fffffff) return step;
+    if (n < 1) n = 1;
+    cap = best * n / 24; if (cap == 0 && best > 12) cap = 1;   /* (eased to a stand over the last few pieces) */
+    return step * dir > cap ? cap * dir : step;
+}
+
+/* a computer rider (not the police: they come to arrest him) coming up to the player on foot: its goal moved to pass him and his bike on the side it is on, if the road has the
+   room there, else on the other; still on course for him close up, it brakes */
+static void FootSteer(int self, int *goal, int *lim)
+{
+    int pl = g_playerRider, f, x, g, m, lo, hi, sec, el, er, t, da, db, v, near_;
+    if (!pl || self == pl || I32(pl, 0x2f4) == 0 || I32(self, 0x2f4) != 0 || FootOld() || RrCopBike(self) || (f = I32(pl, 0x2fc)) == 0) return;
+    da = I32(f, 0x1c) - I32(self, 0x1c); db = I32(pl, 0x1c) - I32(self, 0x1c); m = I32(self, 0x178) + I32(f, 0x178);
+    if (da < -m || da > 0x2000 || !FootSameRoad(self, f)) da = -1; else if (da < 0) da = 0;
+    if (db < -m || db > 0x2000 || !FootSameRoad(self, pl)) db = -1; else if (db < 0) db = 0;
+    if (da < 0 && db < 0) return;
+    x = I32(self, 0x28) >> 8; g = *goal >> 8; m = ((I32(self, 0x174) + I32(f, 0x174)) >> 8) + 60;
+    lo = hi = (da >= 0 ? I32(f, 0x28) : I32(pl, 0x28)) >> 8; near_ = da >= 0 ? da : db;
+    if (da >= 0 && db >= 0) { int b = I32(pl, 0x28) >> 8; if (b < lo) lo = b; if (b > hi) hi = b; if (db < near_) near_ = db; }   /* (he walks across from the one to the other) */
+    lo -= m; hi += m;
+    sec = I32(self, 0x2c); if ((unsigned)sec < 0x10000u) return;
+    el = I32(sec, 0xe0) + 40; er = I32(sec, 0xe4) - 40;
+    t = x < (lo + hi) / 2;   /* (1: past him on the left) */
+    if (t && lo < el && hi <= er) t = 0; else if (!t && hi > er && lo >= el) t = 1;
+    if (t) { if (g > lo) g = lo; } else if (g < hi) g = hi;
+    *goal = g << 8;
+    v = I32(self, 0xec); if (v < 1) v = 1;
+    if (x > lo + 30 && x < hi - 30 && near_ < v * 70 / 256 && *lim > 12) *lim = 12;   /* (still in his way with about a second to go) */
+}
+
+/* test log (RR_FOOTLOG): what touches the player on foot */
+void rr_FootTouch(int a, int b)
+{
+    int f, o; char m[160]; static int last, lastO;
+    if (!FootLogOn() || !g_playerRider || I32(g_playerRider, 0x2f4) == 0 || (f = I32(g_playerRider, 0x2fc)) == 0) return;
+    if (a == f || a == g_playerRider) o = b; else if (b == f || b == g_playerRider) { o = a; a = b; } else return;
+    if (o == f || o == g_playerRider || (lastO == o && g_raceTime_as_int - last < 20)) return;
+    last = g_raceTime_as_int; lastO = o;
+    wsprintfA(m, "foot: TOUCH player's %s state %d by kind %d%s speed %d at piece %d", a == f ? "body" : "bike", I32(g_playerRider, 0x2f4), I32(o, 0xc4), I32(o, 0xc4) == 4 && RrCopBike(o) ? " (police)" : "", I32(o, 0xec), I32(a, 0x1c) >> 8); FootSay(m);
+}
+
 /* decides how a rider steers back towards the road: derives a lateral target from the rider's position, hands it to RiderLeanToLateral when needed, then picks the lean mode (0/1/2) with RiderLeanMode */
 RR_REPLACE_FAST(RiderSteerToRoad, rr_RiderSteerToRoad, 4);
 void __fastcall rr_RiderSteerToRoad(int self)
@@ -1074,7 +1191,7 @@ void __fastcall rr_RiderSteerToRoad(int self)
     int *road = (int *)((int *)s[0x2fc / 4])[0x1d8 / 4];
     int mode = s[0x324 / 4];
     int fast = (signed char)*(char *)(self + 0x164) > 0x28;
-    int a, e, ecx, ebp, tgt;
+    int a, e, ecx, ebp, tgt, goal, slim;
     int cond;
     if (mode == -1) return;
     { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(self)) return; }   /* (parried: no steering for a moment - arsenal.c) */
@@ -1096,14 +1213,20 @@ void __fastcall rr_RiderSteerToRoad(int self)
     ebp = -1 - ((a + (a < 0 ? 7 : 0)) >> 3);
     ebp = ebp * (fast ? 4 : 1);
     ebp = (int)(((unsigned)ebp * (unsigned)s[0x288 / 4]) << 2);
-    ebp = ebp - s[0x28 / 4] + road[0x194 / 4];
+    {   /* test switch RR_TESTFALLAI=<ticks>: every computer rider near the player knocked off after riding that long, again and again (no damage) */
+        static int tf = -1; static struct { int p, n; } w[24]; char ev[12]; int i;
+        if (tf < 0) { char *q = ev; tf = 0; if (GetEnvironmentVariableA("RR_TESTFALLAI", ev, sizeof ev) > 0) while (*q >= '0' && *q <= '9') tf = tf * 10 + *q++ - '0'; }
+        if (tf > 0 && self != g_playerRider && s[0x2f4 / 4] == 0 && s[0xec / 4] > 2000) { for (i = 0; i < 23 && w[i].p && w[i].p != self; i++) ; w[i].p = self;
+            if (++w[i].n >= tf + i * 7) { w[i].n = 0; RiderCollide(self, 0x2000000, 0, 2); return; } } }
+    goal = road[0x194 / 4]; slim = road[0x19c / 4]; FootSteer(self, &goal, &slim);   /* (round the player on foot) */
+    ebp = ebp - s[0x28 / 4] + goal;
     e = (ebp + (ebp < 0 ? 0xff : 0)) >> 8;
     tgt = (int)((unsigned)(VectorAngle(ecx, e) & 0xff) << 16);
     if (tgt >= 0x800000) tgt -= 0x1000000;
     if (s[0x160 / 4] != 0 || (s[0x60 / 4] < 0 ? -s[0x60 / 4] : s[0x60 / 4]) >= 0xe)
         RiderLeanToLateral(self, tgt * 8, 0);
     {
-        int v = s[0xec / 4], lim = road[0x19c / 4];
+        int v = s[0xec / 4], lim = slim;
         ebp = (v >> 12) + (v >> 7) + (v >> 9);
         if (ebp < lim) {
             if (fast && ((lim - (lim >> 31)) >> 1) <= ebp) RiderLeanMode(self, 0);
@@ -1348,7 +1471,7 @@ void __fastcall rr_AiBehaviourTick(int p)
             I32(p, 0x2f4) = 3;
             return;
         }
-        if (((*(int *)&rec_featureAccum1.g_inputBits) & 0x7800) && g_playerRider == p && g_demoMode == 0 && rec_sndPlayerEngine.g_raceState == 1) {
+        if (((*(int *)&rec_featureAccum1.g_inputBits) & 0x7800) && !FootTestFall() && g_playerRider == p && g_demoMode == 0 && rec_sndPlayerEngine.g_raceState == 1) {
             if (((*(int *)&rec_featureAccum1.g_inputBits) & 0x1000) && dx < 0) dx = -1;
             else if (((*(int *)&rec_featureAccum1.g_inputBits) & 0x800) && dx > 0) dx = 1;
             else dx = 0;

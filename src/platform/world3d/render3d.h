@@ -61,11 +61,13 @@ static const char r3_hlsl[] =
     "float N(float2 p) { float2 f = frac(p), q = floor(p); f = f * f * (3 - 2 * f); return lerp(lerp(H(q), H(q + float2(1, 0)), f.x), lerp(H(q + float2(0, 1)), H(q + 1), f.x), f.y); }\n"
     "float Hu(float2 q) { uint2 u = (uint2)(int2)q; uint h = u.x * 374761393u + u.y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; return (h & 65535u) / 65535.0; }\n"   /* integer hash noise: the same */
     "float Nu(float2 p) { float2 f = frac(p), q = floor(p); f = f * f * (3 - 2 * f); return lerp(lerp(Hu(q), Hu(q + float2(1, 0)), f.x), lerp(Hu(q + float2(0, 1)), Hu(q + 1), f.x), f.y); }\n"   /* in C (world3d.inc W3PuddleAt) */
+    "float SnH(float2 p, float d) { return Nu(p / 330 + 3.1) * 34 + Nu(p / 74 + 6.7) * 11 + (d < 2600 ? Nu(p / 19 + 1.3) * 3.2 * saturate(1 - d / 2600) : 0) + (d < 900 ? Nu(p / 4.5 + 9.1) * 0.9 * saturate(1 - d / 900) : 0); }\n"   /* the snow's relief: drifts, lumps, clods, grain (the fine ones near only), its slope */
+    "float3 SnN(float2 p, float d) { if (d > 9000) return 0; float e = 1.5 + d * 0.006, h = SnH(p, d); return float3(h - SnH(p + float2(e, 0), d), 0, h - SnH(p + float2(0, e), d)) / e * 1.4 * saturate(1 - d / 9000); }\n"
     "float4 psmain(VO i) : SV_Target { float2 sz, dx = ddx(i.t), dy = ddy(i.t), uv = i.t; float3 n = cross(ddx(i.w), ddy(i.w)); T.GetDimensions(sz.x, sz.y);\n"
     "  if (abs(i.c.a - 0.984) < 0.002) { float2 o1 = (abs(dx) + abs(dy)) * 1.5; float s = (T.SampleGrad(S, i.t, dx, dy).a * 2 + T.SampleGrad(S, i.t + o1, dx, dy).a + T.SampleGrad(S, i.t - o1, dx, dy).a\n"   /* a shadow (vertex alpha 251, world3d.inc */
     "    + T.SampleGrad(S, i.t + float2(o1.x, -o1.y), dx, dy).a + T.SampleGrad(S, i.t - float2(o1.x, -o1.y), dx, dy).a) / 6; if (s < 0.2) discard;\n"                                   /* W3Shadows): the sprite's coverage, a */
     "    return float4(0, 0, 0, saturate(s * 1.4) * i.c.r * (1 - Fog(i.d, i.w))); }\n"                                                                                                 /* little soft; i.c.r = how dark */
-    "  if (abs(i.c.a - 0.980) < 0.0015 && lit.y <= 0) discard;\n"   /* a snow bank by the road (vertex alpha 250, course3d.h C3_SnowBank): only while it snows */
+    "  if (abs(i.c.a - 0.980) < 0.0015 && (lit.y <= 0 || lit.y * 2.4 < Nu(i.w.xz / 170 + 4.7) * 0.75 + Nu(i.w.xz / 31 + 1.1) * 0.25)) discard;\n"   /* a snow bank by the road (vertex alpha 250, course3d.h C3_SnowBank): only while it snows (as it comes on: in patches first) */
     "  if (right.w > 0) { float2 tc = i.t * sz; float m = max(length(dx * sz), length(dy * sz));\n"   /* right.w = crisp: a magnified texel (bigger than a pixel) */
     "    uv = lerp(i.t, (floor(tc) + 0.5) / sz, saturate((1 - m) * 4)); dx *= 0.4; dy *= 0.4; }\n"       /* in its own colour, as the game draws (unfiltered); minified: a sharper mip (the game */
                                                                                                        /* has none: its ground's grain is the full texture's) */
@@ -180,9 +182,9 @@ static const char r3_hlsl[] =
     "  if (opt.x > 0 && gut) { float u = i.t.x, pc = floor(i.t.y), fv = frac(i.t.y), gh = Hu(float2(pc, 3.7)), run = Hu(float2(floor(pc / 6), 9.1)) < 0.25 ? 1 : 0, glo = Hu(float2(pc, 5.3)) > 0.4 ? 0.02 : 0.16;\n"   /* the gutter (u 0 at the curb .. 1 out, v = piece) */
     "    float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y; float3 wu = (ddx(i.w) * tv.y - ddy(i.w) * tu.y) / (abs(det) < 1e-14 ? 1 : det), du = normalize(wu + 1e-6);\n"   /* (world direction of u) */
     "    float3 p = float3(0.40, 0.40, 0.41) * (0.94 + 0.10 * Nu(i.w.xz / 9 + 1.3)) * (1 - 0.22 * smoothstep(0.35, 0.0, u));\n"   /* a pan in the asphalt's grey, grimy at the curb, */
-    "    float step0 = smoothstep(0.84, 0.97, u), sh = (1 - step0) * smoothstep(0.70, 0.86, u), dish = sin(saturate(u / 0.86) * 3.1416);\n"   /* recessed: a shallow dish, then a step up to */
-    "    p *= (1 - 0.18 * exp(-pow((u - 0.12) / 0.05, 2))) * (1 - 0.10 * dish) * (1 - 0.25 * sh) * (1 + 0.10 * step0 * (1 - step0) * 4); gloss = 0.35;\n"   /* the road (its shade, a lit lip); a damp line */
-    "    rn = normalize(float3(0, 1, 0) + du * (0.9 * (step0 * (1 - step0) * 4) - 0.12 * cos(saturate(u / 0.86) * 3.1416)));\n"   /* (the normal: the dish's slopes, the step) */
+    "    p *= (1 - 0.18 * exp(-pow((u - 0.12) / 0.05, 2))) * (1 - 0.16 * exp(-pow((u - 0.93) / 0.03, 2))); gloss = 0.35; rn = float3(0, 1, 0);\n"   /* flat with the road (user 2026-12-22: no dip): a damp line, the joint */
+
+
     "    if (run > 0 && u > 0.14 && u < 0.86) { float gu = (u - 0.14) / 0.72, fr = gu < 0.08 || gu > 0.92 ? 1 : 0, bar = step(0.5, frac(fv * 24));\n"   /* some stretches: a slot grate along the whole */
     "      p = fr > 0 ? float3(0.30, 0.29, 0.28) : bar > 0 ? float3(0.23, 0.21, 0.19) * (0.9 + 0.2 * Hu(floor(i.w.xz))) : float3(0.025, 0.025, 0.03); gloss = fr > 0 || bar > 0 ? 0.8 : 0; }\n"   /* gutter */
     "    else if (gh > 0.55 && fv > 0.38 && fv < 0.62 && u > glo && u < 0.86) { float gv = (fv - 0.38) / 0.24, gu = (u - glo) / (0.86 - glo), fr = gv < 0.09 || gv > 0.91 || gu < 0.08 || gu > 0.92 ? 1 : 0;\n"   /* else a drain on about */
@@ -198,8 +200,37 @@ static const char r3_hlsl[] =
     "    c.rgb *= (0.78 + 0.32 * st.x + 0.14 * st.y) * (1 - 0.55 * cr);\n"
     "    c.rgb = lerp(c.rgb, c.rgb * float3(1.12, 1.08, 0.95) + 0.05, saturate((ny - 0.35) * 3)); }\n"                                                     /* ledges catching the light */
     "  if (lit.z > 0) {\n"
-    "    if (lit.y > 0 && abs(i.c.a - 0.976) > 0.0015) { float up = saturate((abs(normalize(n).y) - 0.55) * 4) * lit.y * (0.8 + 0.2 * N(i.w.xz / 260)), tr = saturate(K.SampleLevel(S, i.w.xz * trk.x, 0).r * (0.85 + 0.3 * N(i.w.xz / 23))) * trk.y;\n"   /* a light, patchy snow on what faces up */
-    "      c.rgb = lerp(c.rgb, float3(0.93, 0.95, 1.0) * (0.72 + 0.28 * y), up * (1 - tr)); }\n"   /* ... except in the tracks the riders / cars leave (the tracks map, world x / z) */
+    /* snow (user 2026-12-23 "improve the snow on the road look and on the sides of the road, it looks very plain"): SnN's relief lit on every surface; the road ploughed by the
+       traffic - wet asphalt in the wheel ruts, slush, packed snow between, powder blowing over; the footpath trodden down the middle; the open ground patchy; the banks
+       (vertex alpha 250, u = across: course3d.h C3_SnowBank) lumpy, dirty where the road throws slush on them; the grass tufts frosted */
+    "    if (lit.y > 0 && abs(i.c.a - 0.9294) < 0.0015) c.rgb = lerp(c.rgb, float3(0.86, 0.90, 0.97), lit.y * (0.30 + 0.45 * smoothstep(0.22, 0.5, y)) * (0.6 + 0.6 * Nu(i.w.xz / 130)));\n"
+    "    else if (lit.y > 0 && abs(i.c.a - 0.976) > 0.0015) { float3 gn = normalize(n); if (gn.y < 0) gn = -gn; bool bank = abs(i.c.a - 0.980) < 0.0015; float up = bank ? 1 : saturate((gn.y - 0.55) * 4);\n"
+    "      if (up > 0) { float2 p = i.w.xz; float hv = lit.y > 0.88 ? (lit.y - 0.88) * 2.4 : (lit.y - 0.88) * 0.72, pt = 0, nr = saturate(1 - i.d / 2200), tr = saturate(K.SampleLevel(S, p * trk.x, 0).r * (0.85 + 0.3 * Nu(p / 23))) * trk.y;\n"
+    "        float n1 = Nu(p / 210 + 5.3), n2 = Nu(p / 58 + 2.1), n3 = Nu(p / 11 + 8.7), g, sl = 0;\n"
+    "        bool roof = i.t.x == 0 && i.t.y == 0; float ac = bank ? (roof ? 0.6 : saturate((i.t.x * 260 + 110) / 225)) : 0;\n"
+    "        if (bank && !roof) { if (ac < 0.24 * (Nu(p / 2.3 + 3.3) * 0.42 * nr + Nu(p / 6.1 + 7.9) * 0.33 + n3 * 0.25) - 0.02) discard; gn = normalize(lerp(float3(0, 1, 0), gn, 0.72 * smoothstep(0.04, 0.40, ac) * smoothstep(1.0, 0.82, ac))); }\n"   /* (the foot thins out grain by grain into the road's snow, lit as it is) */
+    "        float3 sn = normalize(gn + SnN(p, i.d) * (bank ? lerp(0.55, 0.85, ac) : road ? 0.55 : 1)), ld = sun.w > 0 ? sun.xyz : normalize(float3(0.55, 0.60, 0.35));\n"
+    "        if (trk.y > 0 && nr > 0) { float tx = K.SampleLevel(S, (p + float2(5, 0)) * trk.x, 0).r - K.SampleLevel(S, (p - float2(5, 0)) * trk.x, 0).r, tz = K.SampleLevel(S, (p + float2(0, 5)) * trk.x, 0).r - K.SampleLevel(S, (p - float2(0, 5)) * trk.x, 0).r;\n"
+    "          sn = normalize(sn + float3(tx, 0, tz) * 0.5 * nr); }\n"
+    "        float df = saturate(dot(sn, ld)) / max(ld.y, 0.3);\n"
+    "        float3 sc = lerp(float3(0.50, 0.59, 0.75), float3(0.93, 0.95, 0.98), smoothstep(0.35, 1.15, df)) * (0.95 + 0.05 * n1);\n"
+    "        sc += step(0.9965, Hu(floor(p / 1.3))) * 0.10 * saturate(1 - i.d / 700);\n"
+    "        float3 sk = float3(0.46, 0.47, 0.49) * (0.80 + 0.35 * n3), wet = c.rgb * 0.66 + 0.03 + fogc.rgb * 0.16 * pow(1 - saturate(normalize(eye.xyz - i.w).y), 3);\n"
+    "        if (bank) { float dt = roof ? 0 : smoothstep(0.04, 0.20, ac + (n2 - 0.5) * 0.10) * smoothstep(0.62, 0.22, ac + (n2 - 0.5) * 0.22) * (0.45 + 0.35 * n3) * saturate(1 - hv * 2.2);\n"   /* the road's snow at the foot, a soft
+                                                     band of slush up the slope, clean snow on top (heavy snow: hardly any) */
+    "          c.rgb = lerp(sc * lerp(0.90, 1, smoothstep(0.05, 0.5, ac)), sk * (0.80 + 0.45 * df), dt); }\n"
+    "        else { if (road) { float u = frac(i.t.x) + (Nu(p / 640 + 1.9) - 0.5) * 0.10, ru = exp(-pow((u - 0.28) / 0.115, 2)) + exp(-pow((u - 0.72) / 0.115, 2));\n"
+    "            float pw = Nu(float2(dot(p, float2(0.8, 0.6)) / 520 - fad.w * 0.45, dot(p, float2(-0.6, 0.8)) / 46)) * Nu(p / 300 + float2(-fad.w * 0.25, 7));\n"
+    "            pt = smoothstep(0.42, 0.55, y) + saturate((c0.r - c0.b) * 4 - 0.4); pt = saturate(pt);\n"
+    "            g = 0.76 - 0.44 * ru * (0.75 + 0.35 * n1) + (n2 - 0.5) * 0.24 + ((n3 - 0.5) * 0.30 + (i.d < 1200 ? (Nu(p / 3.7 + 4.2) - 0.5) * 0.26 * (1 - i.d / 1200) : 0)) * nr - tr * 0.75 + hv + 0.22 * smoothstep(0.35, 0.65, pw); }\n"
+    "          else if (walk) g = 0.86 - 0.42 * exp(-pow((i.t.x - 0.52) / 0.20, 2)) * (0.5 + 0.7 * n2) + (n3 - 0.5) * 0.30 * nr + hv - tr * 0.5;\n"
+    "          else if (gut) g = 0.74 + (n2 - 0.5) * 0.24 + (n3 - 0.5) * 0.24 * nr + hv - tr * 0.5;\n"
+    "          else g = 0.42 + 0.62 * (n1 * 0.55 + n2 * 0.45) + (n3 - 0.5) * 0.20 * nr + hv - tr * 0.35;\n"
+    "          bool hard = road || walk || gut || kerb; float a1 = smoothstep(0.18, 0.44, g), a2 = smoothstep(0.38, 0.72, g) * (1 - 0.62 * pt * (0.6 + 0.6 * n2));\n"
+    "          float3 gr = hard ? lerp(wet, lerp(sk * (0.80 + 0.35 * df), c.rgb, pt), a1 * 0.9) : c.rgb * 0.80;\n"
+    "          if (!hard) gr = lerp(c.rgb, gr, saturate(lit.y * 1.3)); float thin = saturate((0.80 - lit.y) * 2);\n"
+    "          if (hard) gr = lerp(gr, lerp(c.rgb, sc, 0.55 * a1 * (0.5 + n3)), thin);\n"   /* (snow coming on: a dusting, not slush yet) */
+    "          c.rgb = lerp(c.rgb, lerp(gr, sc * (road ? 0.90 : 1), hard ? a2 : smoothstep(0.38, 0.60, g)), up); } } }\n"
     "    [loop] for (k = 0; k < 16; k++) { if (k >= (int)lit.x) break; { float3 d = lp[k].xyz - i.w; float q = saturate(1 - dot(d, d) / (lp[k].w * lp[k].w)); a += lc[k].rgb * q * q; } }\n"   /* point lights (lamps, police) */
     "    [loop] for (k = 0; k < 6; k++) { if (k >= (int)trk.z) break; { float3 d = i.w - spP[k].xyz; float l = length(d), q = saturate(1 - l / spP[k].w);\n"
     "      a += spC[k].rgb * q * q * smoothstep(spD[k].w, spC[k].w, dot(d, spD[k].xyz) / max(l, 1)); } } }\n"   /* the headlights' cones */

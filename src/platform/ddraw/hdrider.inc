@@ -32,7 +32,7 @@ static int g_hrNWork;               /* worker threads (HrWorker): the CPU's thre
 #define HR_LOADED 96                /* pictures held decoded, ~0.6 MB each (a 32-bit process: the least recently used is dropped, read again when needed) */
 #define HR_RIDERS 128
 #define HR_FOOTREF (-26.9)          /* (HrQuad: the upright pose's tyre this many road units from the road line W3OrigAt gives) */
-typedef struct HrPic { int w, h, ox, oy; DWORD *px; BYTE *lab; int bad; unsigned used; int foot; float lean; float wpa[8]; int busy;
+typedef struct HrPic { int w, h, ox, oy; DWORD *px; BYTE *lab; int bad; unsigned used; int foot; float tyx, tyy; float lean; float wpa[8]; int busy;
     BYTE *mkb; float bka[6]; SDL_Texture *mkt; } HrPic;   /* (mkb: the pose's mask, 2w x 2h bytes, and mkt its texture; bka: the back's place - HrMaskBuild, weapons.inc WpBackAnchor / WpHandMask) */   /* (lean: how far the lowest row of the picture lies from the tile's middle, in sprite pixels - the leaning poses' tyre is out to one side: HrFootFind) */   /* (wpa: where the stop sign hangs on the back - weapons.inc WpBackDraw / WpBackSign) */   /* (foot: 1 + the lowest opaque row of px under its middle - the tyre; 0 not known) */   /* w, h, ox, oy in sprite pixels; px / lab: 4w x 4h */
 static int RcPartPick(int part, unsigned *rgb);   /* ridercol.inc */
 typedef struct HrMid { short a, b, n; HrPic pic[3]; } HrMid;
@@ -49,7 +49,8 @@ static void HrIndex(void)
     _snprintf(p, sizeof p - 1, "%s\\hdrider.txt", g_hrDir); p[sizeof p - 1] = 0;
     if (!(f = fopen(p, "r"))) return;
     while (fgets(l, sizeof l, f)) { int a, b, n, ox, oy, w, h; float y;
-        if (sscanf(l, "sprite %d %d %d", &a, &w, &h) == 3 && a >= 0 && a < HR_SPR) { g_hrSpr[a].w = w; g_hrSpr[a].h = h; }
+        ox = oy = 0;   /* (a picture on a canvas larger than the game's tile, the tile at ox, oy: the foot on the ground, 47 / 54 / 60 - analysis\rider_hd\boot\boot.py) */
+        if (sscanf(l, "sprite %d %d %d %d %d", &a, &w, &h, &ox, &oy) >= 3 && a >= 0 && a < HR_SPR) { g_hrSpr[a].w = w; g_hrSpr[a].h = h; g_hrSpr[a].ox = ox; g_hrSpr[a].oy = oy; }
         else if (sscanf(l, "yref %d %f", &a, &y) == 2 && a > 0 && a < HR_PARTS && y > 0.02f) g_hrYref[a] = y;
         else if (sscanf(l, "mid %d %d %d %d %d %d %d", &a, &b, &n, &ox, &oy, &w, &h) == 7 && g_hrNMid < HR_MIDS && n >= 1 && n <= 3) {
             HrMid *m = &g_hrMid[g_hrNMid++]; m->a = (short)a; m->b = (short)b; m->n = (short)n;
@@ -96,7 +97,21 @@ static void HrFootFind(HrPic *p)
     {   int wr = 0, yy, xx, nc = 0; double sx2 = 0;   /* the lean: the middle of the lowest 3 opaque rows across the whole width, its distance from the tile's middle (sprite pixels) */
         for (yy = H - 1; yy >= 0 && !wr; yy--) for (xx = 0; xx < W; xx++) if ((p->px[yy * W + xx] >> 24) > 128) { wr = yy + 1; break; }
         if (wr >= 3) for (yy = wr - 3; yy < wr; yy++) for (xx = 0; xx < W; xx++) if ((p->px[yy * W + xx] >> 24) > 128) { sx2 += xx; nc++; }
-        p->lean = nc ? (float)(fabs(sx2 / nc - W / 2.0) / 4.0) : 0; } }
+        p->lean = nc ? (float)(fabs(sx2 / nc - W / 2.0) / 4.0) : 0;
+        {   int x0 = W, x1 = -1, c0 = nc ? (int)(sx2 / nc) : W / 2;   /* the back tyre on the road: the middle of the lowest 12 rows (3 sprite pixels) within 40 of the lowest row's own middle (not a kicking boot
+                                                                         beside it), 0..1 of the canvas - HrQuad's pivot.  The lowest thing in every on-bike picture, the attacks' too (all 119 looked at) */
+            for (yy = wr > 12 ? wr - 12 : 0; yy < wr; yy++) for (xx = c0 > 40 ? c0 - 40 : 0; xx < W && xx <= c0 + 40; xx++) if ((p->px[yy * W + xx] >> 24) > 128) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; }
+            p->tyx = x1 >= x0 ? (x0 + x1 + 1) / (2.0f * W) : 0.5f; p->tyy = wr / (float)H; } } }
+static int HrRiding(int spr) { return (spr >= 0 && spr <= 240) || (spr >= 252 && spr <= 255); }   /* (on the bike: the riding poses, upright to laid over, and the attacks - punches, kicks, grabs, weapons, the guard, user
+                                                       2026-12-22 "do the rest of the frames - all the attacking frames"; not the falls, 241.., nor the climb back on, 309..) */
+/* the screen place of point (X, Y) (0..1) of a w x h picture on quad q */
+static void HrPoint(const RrGpuQuad *q, int w, int h, float X, float Y, float *px, float *py)
+{   float x[4] = { 0 }, y[4] = { 0 }, uL = q->u[0], uR = q->u[0], vT = q->v[0], vB = q->v[0], S, V; int k;   /* (corners: (s, t) at s + 2t) */
+    for (k = 1; k < 4; k++) { if (q->u[k] < uL) uL = q->u[k]; if (q->u[k] > uR) uR = q->u[k]; if (q->v[k] < vT) vT = q->v[k]; if (q->v[k] > vB) vB = q->v[k]; }
+    for (k = 0; k < 4; k++) { int c = (q->u[k] > (uL + uR) * 0.5f) + 2 * (q->v[k] > (vT + vB) * 0.5f); x[c] = q->x[k]; y[c] = q->y[k]; }
+    S = uR - uL > 0.5f ? (X * w - uL) / (uR - uL) : 0.5f; V = vB - vT > 0.5f ? (Y * h - vT) / (vB - vT) : 1;
+    *px = (1 - S) * (1 - V) * x[0] + S * (1 - V) * x[1] + (1 - S) * V * x[2] + S * V * x[3];
+    *py = (1 - S) * (1 - V) * y[0] + S * (1 - V) * y[1] + (1 - S) * V * y[2] + S * V * y[3]; }
 /* the part map's rim (user note 2026-12-22 track 1 piece 59 "theres some random bits of pink on the riders uniform"): along the silhouette the maps leave a pixel or two
    as 0 (keep) where the art is still its own red suit / blue helmet - repainted white, those showed as pink edging at the shoulders and knees.  A coloured keep pixel (its
    channels > 50 apart) goes to the part 4 around it whose mean colour is nearest its own (the bike, 5, one of them: a red speck by the green fairing is suit, a green one
@@ -121,6 +136,24 @@ static void HrLabRim(const DWORD *px, BYTE *lab, int W, int H)
                                                                     amber indicators by the knees, as near in colour to the art's orange suit, went white with it - user 2026-12-22 "you broke the
                                                                     yellow indicator light"; analysis\shop\rim_changes.py RIMSHARE=0.4 shows what changes) */
     free(o); }
+/* the suit's edges the maps missed (user 2026-12-22 "on the rider theres alot of white now on it and the jacket has lost abit of detail"): the maps stop in blocks short of the arms' and
+   thighs' outline, and what they leave keeps the art's own white leather - white patches down the arms of every rider.  Grown out from the jacket over pale keep pixels (brightest
+   channel 115 up, channels within 60 - not the bars, gloves, tyres), at most 18 pixels, then from the trousers / yoke (4) over washed-out red ones - not amber: the indicators.
+   RR_NOLABPALE=1: as before */
+static void HrLabPale(const DWORD *px, BYTE *lab, int W, int H)
+{   int x, y, i, j, part, n, m, k, pass; int *q;
+    if (getenv("RR_NOLABPALE") || !(q = (int *)malloc((size_t)W * H * sizeof *q))) return;
+    for (part = 2; part <= 4; part += 2) { n = 0;
+        for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) { DWORD s = px[y * W + x]; int r = (s >> 16) & 255, g = (s >> 8) & 255, b = s & 255, mx, mn;
+            if (lab[y * W + x] || !(s >> 24)) continue;
+            mx = r > g ? (r > b ? r : b) : (g > b ? g : b); mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            if (part == 2 ? mx >= 115 && mx - mn <= 60 : mx >= 70 && r - b > 20 && r - g > 20 && g - b < 35) q[n++] = y * W + x; }
+        for (pass = 0; pass < (part == 2 ? 18 : 24) && n; pass++) {   /* (a ring a pass: marked 0x80 first, so a pass goes one pixel only) */
+            for (k = m = 0, i = n; k < i; k++) { int c = 0, a, o = q[k]; for (j = -W; j <= W; j += W) for (a = -1; a <= 1; a++) c += lab[o + j + a] == part;
+                if (c >= (part == 2 ? 3 : 2)) { lab[o] = (BYTE)(part | 0x80); m++; } }
+            if (!m) break;
+            for (k = 0, n = 0; k < i; k++) if (lab[q[k]] & 0x80) lab[q[k]] = (BYTE)part; else q[n++] = q[k]; } }
+    free(q); }
 static int HrLoad(HrPic *p, const char *pic, const char *lab)   /* (worker) 1 = loaded (a missing / wrong file is not tried again) */
 {   char a[MAX_PATH + 32], b[MAX_PATH + 32]; DWORD *l; int i, n;
     if (p->px) { p->used = ++g_hrClock; return 1; }
@@ -132,11 +165,15 @@ static int HrLoad(HrPic *p, const char *pic, const char *lab)   /* (worker) 1 = 
     if (!(p->px = HdLoad(a, p->w, p->h))) { p->bad = 1; return 0; }
     if (!(l = HdLoad(b, p->w, p->h)) || !(p->lab = (BYTE *)malloc((size_t)16 * p->w * p->h))) { free(l); free(p->px); p->px = NULL; p->bad = 1; return 0; }
     for (i = 0, n = 16 * p->w * p->h; i < n; i++) { int v = ((l[i] & 255) + 20) / 40; p->lab[i] = (BYTE)(v < HR_PARTS ? v : 0); }
-    HrLabRim(p->px, p->lab, 4 * p->w, 4 * p->h);
+    HrLabRim(p->px, p->lab, 4 * p->w, 4 * p->h); HrLabPale(p->px, p->lab, 4 * p->w, 4 * p->h);
     free(l); if (!p->foot) HrFootFind(p); p->used = ++g_hrClock; g_hrLoaded[g_hrNLoaded++] = p;
     return 1; }
 static HrMid *HrMidFor(int a, int b)
-{   int i; for (i = 0; i < g_hrNMid; i++) if (g_hrMid[i].a == a && g_hrMid[i].b == b) return &g_hrMid[i]; return NULL; }
+{   int i;
+    if (a == 21 && b == 20) {   /* (laid over -> the steepest lean: the two pictures do not overlap well, the blend is a patchwork of the rider's and the bike's colours - a cut instead, user 2026-12-22
+                                   "can you fix the glitch please".  Its slot in the table stays: the ids of the cached pictures count on it.  RR_OLDMID2120=1 as before) */
+        static int old = -1; if (old < 0) old = getenv("RR_OLDMID2120") != NULL; if (!old) return NULL; }
+    for (i = 0; i < g_hrNMid; i++) if (g_hrMid[i].a == a && g_hrMid[i].b == b) return &g_hrMid[i]; return NULL; }
 
 /* ---- colours */
 static unsigned HrHsv(float h, float s, float v)
@@ -166,9 +203,10 @@ static unsigned HrScheme(int r, int part)
 __declspec(dllexport) int __stdcall RR_GangColours(int row, unsigned *rgb){ int p; if(!rgb) return 0; for(p=1;p<HR_PARTS;p++) rgb[p-1]=HrScheme(row,p); return 1; }
 static unsigned HrPlayerColour(int row, int p)   /* the player's part p (1..5): Change clothes - a custom colour as it is, a scheme / own as that row's bright scheme */
 {   unsigned rgb = 0; int k = RcPartPick(p - 1, &rgb); return k == 15 ? rgb : HrScheme(k >= 0 && k < 15 ? k : row, p); }
+static int g_hrGameRow;   /* (below) */
 static void HrColours(const RrGpuQuad *q, unsigned *c)   /* c[1..5] */
 {   int p, row = q->riderRow >= 0 ? q->riderRow : 0;
-    int pl = q->objKind == RRO_PLAYER || (q->objFlags & RRQ_MYBIKE);   /* (the player's: him, or his bike left lying when he is thrown off - an object of its own, which came in the
+    int pl = q->objKind == RRO_PLAYER || (q->objFlags & RRQ_MYBIKE) || (q->riderRow > 0 && q->riderRow == g_hrGameRow);   /* (or a wingman: only they share his colour row - user 2026-12-23 "your wingmen should match your colours") */   /* (the player's: him, or his bike left lying when he is thrown off - an object of its own, which came in the
                                                                     scheme's colours: user note 2026-12-13 Pacific Highway 2924 "the bike is the wrong colour here") */
     for (p = 1; p < HR_PARTS; p++) c[p] = pl ? HrPlayerColour(row, p) : HrScheme(row, p); }
 /* the picture in the rider's colours: a part's pixel = its colour shaded by the picture's brightness there (brighter than the part's mean: towards white);
@@ -177,6 +215,7 @@ static void HrShade(DWORD s, int k, const unsigned *c, float Y, float *r, float 
 {   unsigned cc; float f;
     if (!k) { *r += (s >> 16) & 255; *g += (s >> 8) & 255; *b += s & 255; return; }
     cc = c[k]; f = Y / g_hrYref[k];
+    if (k == 2 && f < 1 && f > 0) f = powf(f, 2.4f);   /* (the jacket: the art's is white leather, its creases and seams only a few shades under it - lost in a bright colour; deepened) */
     if (f <= 1) { *r += ((cc >> 16) & 255) * f; *g += ((cc >> 8) & 255) * f; *b += (cc & 255) * f; }
     else { float t = (f - 1) * 0.6f; if (t > 1) t = 1;
         *r += ((cc >> 16) & 255) + (255 - ((cc >> 16) & 255)) * t; *g += ((cc >> 8) & 255) + (255 - ((cc >> 8) & 255)) * t; *b += (cc & 255) + (255 - (cc & 255)) * t; } }
@@ -384,7 +423,7 @@ static const DWORD *HrPreview(int spr, int row, int *w, int *h)
     if (!(p.px = HdLoad(a, p.w, p.h))) return NULL;
     if (!(l = HdLoad(b, p.w, p.h)) || !(p.lab = (BYTE *)malloc((size_t)16 * p.w * p.h))) { free(l); free(p.px); return NULL; }
     for (i = 0, n = 16 * p.w * p.h; i < n; i++) { int v = ((l[i] & 255) + 20) / 40; p.lab[i] = (BYTE)(v < HR_PARTS ? v : 0); }
-    HrLabRim(p.px, p.lab, 4 * p.w, 4 * p.h);
+    HrLabRim(p.px, p.lab, 4 * p.w, 4 * p.h); HrLabPale(p.px, p.lab, 4 * p.w, 4 * p.h);
     free(l);
     i = next; next = (next + 1) % 8; free(kept[i].px);
     kept[i].spr = spr; kept[i].key = key; kept[i].px = HrPaint(&p, c);
@@ -505,6 +544,41 @@ static void HrMaskWrite(void)
     ok = ok && fflush(f) == 0 && fseek(f, 0, SEEK_SET) == 0 && fwrite(&mg, 4, 1, f) == 1;
     ok = (fclose(f) == 0) && ok;
     if (!ok) { LOG("hdrider: masks: cannot write %s", path); DeleteFileA(path); } }
+/* every picture's tyre (HrFootFind: foot, tyx / tyy, lean), known before the race: it came with the decoded picture only - with the player's textures read from the disk cache (every race
+   but the first in his colours) no picture is decoded, the tyre was not known and HrQuad left the pose where the game has it (2026-12-22, a kick).  Worked out once (~1 s, 6 threads),
+   kept in tyres.hrm beside the masks, same stamp.  HRT_MAGIC: bump when HrFootFind changes */
+#define HRT_MAGIC 0x32545248
+static volatile LONG g_htNext;
+static HrPic *HrTyrePic(int i, char *pic, char *lab)   /* the i-th picture: the sprites, then the in-betweens (3 a set); NULL none */
+{   if (i < HR_SPR) { sprintf(pic, "s%03d", i); sprintf(lab, "l%03d", i); return g_hrSpr[i].w > 0 ? &g_hrSpr[i] : NULL; }
+    { HrMid *m = &g_hrMid[(i - HR_SPR) / 3]; int k = (i - HR_SPR) % 3; sprintf(pic, "m%03d_%03d_%d", m->a, m->b, k); sprintf(lab, "n%03d_%03d_%d", m->a, m->b, k); return k < m->n && m->pic[k].w > 0 ? &m->pic[k] : NULL; } }
+static DWORD WINAPI HrTyreThread(void *arg)
+{   int i, n = HR_SPR + 3 * g_hrNMid; (void)arg;
+    while ((i = (int)InterlockedIncrement(&g_htNext) - 1) < n) { char s[24], l[24], a[MAX_PATH + 32], b[MAX_PATH + 32]; HrPic *p = HrTyrePic(i, s, l), q; DWORD *lp; int W = 0, H = 0, Wl = 0, Hl = 0, j;
+        if (!p || p->foot) continue;
+        _snprintf(a, sizeof a - 1, "%s\\%s.png", g_hrDir, s); a[sizeof a - 1] = 0; _snprintf(b, sizeof b - 1, "%s\\%s.png", g_hrDir, l); b[sizeof b - 1] = 0;
+        memset(&q, 0, sizeof q); q.w = p->w; q.h = p->h; q.px = HdDecode(a, &W, &H); lp = HdDecode(b, &Wl, &Hl);
+        if (q.px && W == 4 * q.w && H == 4 * q.h) {
+            if (lp && Wl == W && Hl == H && (q.lab = (BYTE *)malloc((size_t)W * H)) != NULL) for (j = 0; j < W * H; j++) { int v = ((lp[j] & 255) + 20) / 40; q.lab[j] = (BYTE)(v < HR_PARTS ? v : 0); }
+            HrFootFind(&q); p->tyx = q.tyx; p->tyy = q.tyy; p->lean = q.lean; p->foot = q.foot; }
+        free(q.px); free(q.lab); free(lp); }
+    return 0; }
+static void HrTyresLoad(void)
+{   char path[MAX_PATH + 32], s[24], l[24]; FILE *f; DWORD hd[3]; int i, n = HR_SPR + 3 * g_hrNMid, got = 0, known = 0; DWORD t0 = GetTickCount(); struct { int foot; float v[3]; } e;
+    if (g_hrCacheRoot[0]) { _snprintf(path, sizeof path - 1, "%s\\tyres.hrm", g_hrCacheRoot); path[sizeof path - 1] = 0; } else path[0] = 0;
+    if (path[0] && (f = fopen(path, "rb")) != NULL) {
+        if (fread(hd, 4, 3, f) == 3 && hd[0] == HRT_MAGIC && hd[1] == g_hrStamp && hd[2] == (DWORD)n) for (got = 1, i = 0; i < n; i++) { HrPic *p = HrTyrePic(i, s, l);
+            if (fread(&e, sizeof e, 1, f) != 1) { got = 0; break; }
+            if (p && e.foot) { p->tyx = e.v[0]; p->tyy = e.v[1]; p->lean = e.v[2]; p->foot = e.foot; } }
+        fclose(f); }
+    if (!got) { HANDLE th[6]; SYSTEM_INFO si; int nt; GetSystemInfo(&si); nt = (int)si.dwNumberOfProcessors - 1; if (nt < 1) nt = 1; if (nt > 6) nt = 6;
+        g_htNext = 0; for (i = 0; i < nt; i++) th[i] = CreateThread(NULL, 0, HrTyreThread, NULL, 0, NULL);
+        for (i = 0; i < nt; i++) if (th[i]) { WaitForSingleObject(th[i], INFINITE); CloseHandle(th[i]); } else HrTyreThread(NULL);
+        if (path[0] && (f = fopen(path, "wb")) != NULL) { DWORD mg = HRT_MAGIC; int ok; hd[0] = 0; hd[1] = g_hrStamp; hd[2] = (DWORD)n; ok = fwrite(hd, 4, 3, f) == 3;   /* (the magic last, as the masks') */
+            for (i = 0; i < n && ok; i++) { HrPic *p = HrTyrePic(i, s, l); memset(&e, 0, sizeof e); if (p) { e.foot = p->foot; e.v[0] = p->tyx; e.v[1] = p->tyy; e.v[2] = p->lean; } ok = fwrite(&e, sizeof e, 1, f) == 1; }
+            ok = ok && fflush(f) == 0 && fseek(f, 0, SEEK_SET) == 0 && fwrite(&mg, 4, 1, f) == 1; ok = fclose(f) == 0 && ok; if (!ok) DeleteFileA(path); } }
+    for (i = 0; i < n; i++) { HrPic *p = HrTyrePic(i, s, l); known += p && p->foot > 0; }
+    LOG("hdrider: %d pictures' tyres (%s) in %lu ms", known, got ? "from the cache" : "made now", (unsigned long)(GetTickCount() - t0)); }
 static void HrMasksLoad(void)   /* (game thread, the race load: before the player's pictures) */
 {   int i, k, n = 0, made = 0, up = 0; DWORD t0 = GetTickCount();
     if (g_hrMasksDone || !HrWanted()) return;
@@ -517,7 +591,7 @@ static void HrMasksLoad(void)   /* (game thread, the race load: before the playe
         if (g_hrMid[i].pic[k].w <= 0) continue;
         j->p = &g_hrMid[i].pic[k]; j->kind = 2; j->spr = g_hrMid[i].b; j->id = 1000 + i * 4 + k;
         sprintf(j->pic, "m%03d_%03d_%d", g_hrMid[i].a, g_hrMid[i].b, k); sprintf(j->lab, "n%03d_%03d_%d", g_hrMid[i].a, g_hrMid[i].b, k); n++; }
-    g_hmN = n; HrCacheRootInit();
+    g_hmN = n; HrCacheRootInit(); HrTyresLoad();
     if (!HrMaskRead()) { HANDLE th[6]; int nt = 0; SYSTEM_INFO si; GetSystemInfo(&si); nt = (int)si.dwNumberOfProcessors - 1; if (nt < 1) nt = 1; if (nt > 6) nt = 6;
         g_hmNext = 0; for (i = 0; i < nt; i++) th[i] = CreateThread(NULL, 0, HrMaskThread, NULL, 0, NULL);
         for (i = 0; i < nt; i++) if (th[i]) { WaitForSingleObject(th[i], INFINITE); CloseHandle(th[i]); } else HrMaskThread(NULL);
@@ -595,7 +669,7 @@ static int HrQuad(const RrGpuQuad *q)
     gr = gs == HR_GUARD_R;   /* (the mirrored picture) */
     if (gs < 0 && !HrOn()) return 0;
     ps = gs >= 0 ? gs : q->riderSprite;   /* the picture drawn */
-    if (q->w != g_hrSpr[q->riderSprite].w || q->h != g_hrSpr[q->riderSprite].h) return 0;   /* (another sprite set than the pictures': LoBob) */
+    { const HrPic *hp = &g_hrSpr[q->riderSprite]; if (q->w != hp->w - 2 * hp->ox || q->h != hp->h - hp->oy) return 0; }   /* (another sprite set than the pictures': LoBob) */
     if (q->objKind == RRO_PLAYER) { static int lg = -1, last = -1, m; if (lg < 0) lg = getenv("RR_WPPOSELOG") != NULL; if (lg && q->riderSprite != last && m++ < 400) { last = q->riderSprite; LOG("hrpose frame %lu spr %d", (unsigned long)g_gpuFrame, q->riderSprite); } }   /* (test switch RR_WPPOSELOG=1) */
     if (q->riderSprite >= 319 && q->riderSprite <= 322) { static int lg = -1, m; int pl = q->objKind == RRO_PLAYER || (q->objFlags & RRQ_MYBIKE);   /* (test switch RR_SHOT_BIKEALONE=1: a bike left lying -
                                                                     whose colours, and the frame saved: rrddraw.c) */
@@ -638,6 +712,18 @@ static int HrQuad(const RrGpuQuad *q)
         DWORD t0 = GetTickCount(); DWORD key = HrKey(c, ps, wpn);
         while (!tx && GetTickCount() - t0 < 80) { Sleep(1); tx = HrSpriteTex(ps, key, c, wpn, 1); if (g_hrSpr[ps].bad) break; }
         if (g_pfOn > 0) LOG("hdrider: waited %lu ms for the player's pose %d (%s)", (unsigned long)(GetTickCount() - t0), ps, tx ? "made" : "not ready"); }   /* (RR_PROFILE / RR_FRAMELOG: frame pacing) */
+    {   /* the field at the start line: the race's first scenes wait for the other riders' pictures (behind the first frame, the countdown not begun) - they stood there as the game's own
+           tiles, blurry, thicker, in other colours, until the workers had them (user 2026-12-22 "weird popin first time load where the biker image looks bigger than what it is then
+           fixes itself").  And each one's upright pose kept for the race: what a pose not made yet falls back to (below).  RR_OLDSTARTPOP=1: as before */
+        static int old = -1, gen = -1; static unsigned f0; static double spent; static struct { unsigned id; DWORD key; } up[24]; static int nup;
+        if (old < 0) old = getenv("RR_OLDSTARTPOP") != NULL;
+        if (gen != g_w3texGen) { gen = g_w3texGen; f0 = g_gpuFrame; spent = 0; nup = 0; }
+        if (!old && gs < 0 && q->objKind == RRO_RIDER) { DWORD k3 = HrKey(c, 3, 0); int u; GpuTex *t3;
+            if (!tx && g_gpuFrame - f0 < 12 && spent < 3000) { LARGE_INTEGER a, z, fq; QueryPerformanceCounter(&a); QueryPerformanceFrequency(&fq); z = a;
+                while (!tx && !g_hrSpr[ps].bad && (z.QuadPart - a.QuadPart) * 1000.0 / fq.QuadPart < 400) { Sleep(1); tx = HrSpriteTex(ps, HrKey(c, ps, wpn), c, wpn, 1); QueryPerformanceCounter(&z); }
+                spent += (z.QuadPart - a.QuadPart) * 1000.0 / fq.QuadPart; g_pausedQpc += z.QuadPart - a.QuadPart; }
+            for (u = 0; u < nup && !(up[u].id == q->objId && up[u].key == k3); u++) ;
+            if (u == nup && nup < 24 && g_hrSpr[3].w > 0 && !g_hrSpr[3].bad && (t3 = HrSpriteTex(3, k3, c, 0, 0)) != NULL) { HrKeep(t3); up[nup].id = q->objId; up[nup++].key = k3; } } }
     if (gs < 0 && (ch || (g_gpuFrame & 15) == 0)) HrPrefetch(q->riderSprite, c);
     static int oldKat = -1; if (oldKat < 0) oldKat = getenv("RR_OLDKAT") != NULL;   /* (test switch RR_OLDKAT=1: as before - not asked for ahead, not kept) */
     if (q->objKind == RRO_RIDER && q->riderRow == 15 && !oldKat) { int k2;   /* an assassin: his 8 swing pictures with the club cut out asked for / kept, every scene he is drawn - a swing is a few
@@ -686,7 +772,27 @@ static int HrQuad(const RrGpuQuad *q)
         static int on = -1; double ocx, ory, osc;
         if (on < 0) { const char *e = getenv("RR_HRDROP"); on = !(e && *e == '0'); }
         /* (the tyre row: HrFootFind, on the worker) */
-        if (on && p->foot > 0 && q->objKind == RRO_PLAYER && W3OrigAt(q->objDepth, &ocx, &ory, &osc)) {
+        /* the riding poses turn about the back tyre (user 2026-12-22 "these all need to be aligned from the tyre"): its contact point - HrPic.tyx / tyy, the picture's own - stands at one
+           height under the road line in every pose (the upright one's, HR_FOOTREF), at the bike's lateral (W3Place: it was the tail lamp, level with the tyre only upright) and the
+           shadow starts there (W3Sprites).  Before: the row under the picture's middle + lean x 0.4 - the tyre went 28 (upright) .. 58 units (20) down the road with the lean, up to 50 pixels
+           across it.  Each pose's own offset is its mean, the frame to frame bounce kept.  RR_OLDTYREPIVOT=1 as before */
+        static int oldP = -1; int spB = q->riderSprite, own;
+        if (oldP < 0) oldP = getenv("RR_OLDTYREPIVOT") != NULL;
+        own = dspr >= 0;   /* (a pose's own picture, or the guard's / a long weapon's on its canvas; else an in-between) */
+        if (on && !oldP && q->objKind == RRO_PLAYER && !(q->objFlags & RRQ_SHADOW) && HrRiding(spB) && p->foot > 0 && (own || (m && HrRiding(m->a)))
+            && W3OrigAt(q->objDepth, &ocx, &ory, &osc) && osc > 0) {
+            static float mn[HR_SPR]; static int nm[HR_SPR]; float bx, by, tx2, ty2, b, dy;
+            HrPoint(q, q->w, q->h, 0.5f, 1, &bx, &by);   /* (the game's own tile: its bottom is the tyre in every pose) */ HrPoint(&q2, p->w, p->h, p->tyx, p->tyy, &tx2, &ty2);
+            b = (by - (float)ory) / (float)osc;   /* (units under the road line) */
+            if (b > -20 && b < 70) { mn[spB] = nm[spB] ? mn[spB] + (b - mn[spB]) * (nm[spB] < 20 ? 1.0f / (nm[spB] + 1) : 0.05f) : b; if (nm[spB] < 1000) nm[spB]++; }
+            dy = nm[spB] ? (float)-HR_FOOTREF + (b - mn[spB]) - (ty2 - (float)ory) / (float)osc : 0; if (dy > 30) dy = 30; if (dy < -30) dy = -30;
+            for (k = 0; k < 4; k++) q2.y[k] += dy * (float)osc;
+            g_hrTyU = p->tyx; g_hrTyV = p->tyy;
+            { static int lg = -1; if (lg < 0) lg = getenv("RR_HRFOOTLOG") != NULL; if (lg) LOG("hrtyre spr %d%s at %.3f,%.3f under %.1f mean %.1f moved %+.1f", spB, own ? gs >= 0 ? " (guard)" : "" : " (in-between)", p->tyx, p->tyy, b, mn[spB], dy); }
+            { static int init = 0, left[HR_SPR]; static unsigned long lastf[HR_SPR];   /* (test switch RR_POSESHOT, as below) */
+              if (!init) { const char *e = getenv("RR_POSESHOT"); init = 1; while (e && *e) { int v2 = atoi(e); if (v2 >= 0 && v2 < HR_SPR) left[v2] = 4; e = strchr(e, ','); if (e) e++; } }
+              if (left[spB] > 0 && (lastf[spB] == 0 || (unsigned long)g_gpuFrame - lastf[spB] > 8)) { lastf[spB] = (unsigned long)g_gpuFrame; left[spB]--; g_hrReactShot = 1; } } }
+        else if (on && p->foot > 0 && q->objKind == RRO_PLAYER && W3OrigAt(q->objDepth, &ocx, &ory, &osc)) {
             float y0 = q2.y[0], y1 = q2.y[0], ty, d; for (k = 1; k < 4; k++) { if (q2.y[k] < y0) y0 = q2.y[k]; if (q2.y[k] > y1) y1 = q2.y[k]; }
             ty = y0 + (y1 - y0) * (float)p->foot / (4.0f * p->h); d = (float)ory - ty;
             { static int lg = -1; if (lg < 0) lg = getenv("RR_HRFOOTLOG") != NULL; if (lg) LOG("hrfoot spr %d foot %d/%d tile %.1f..%.1f tyre %.1f road %.1f sc %.4f -> %+.1f u %+.2f", q->riderSprite, p->foot, 4 * p->h, y0, y1, ty, ory, osc, d, d / osc); }
@@ -730,5 +836,5 @@ static int HrQuad(const RrGpuQuad *q)
                                                                      the old guard's weapon, up from across - 0 level, 90 straight up) */
             WpGuardWeapon(gr, guardW, p->w, p->h, g_wpgFist[0], g_wpgFist[1], sh ? 90 : tilt, sh); } }
     if ((lw & 0xff00) && !(q->objFlags & RRQ_SHADOW)) WpNunOverlay(q->riderSprite, q->w, q->h);   /* (the nunchucks: drawn live over him, weapons.inc) */
-    if (q->objKind == RRO_PLAYER && !(q->objFlags & RRQ_SHADOW)) WpTaserOverlay(q->riderSprite);   /* (the taser in the arm-out punch frames, and its bolt - weapons.inc) */
+    if (q->objKind == RRO_PLAYER && !(q->objFlags & RRQ_SHADOW)) { WpTaserOverlay(q->riderSprite, pi); WpBrassOverlay(q->riderSprite, pi); }   /* (the taser in the arm-out punch frames, and its bolt - weapons.inc) */
     return 1; }

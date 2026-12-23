@@ -4,7 +4,7 @@
 param([string[]]$Files = @(), [switch]$Shim)
 . "$PSScriptRoot\common.ps1"
 $out = "$Build\ng"
-Get-Process OpenRash -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process OpenRash -ErrorAction SilentlyContinue | Where-Object { $_.Path -notlike '*\build\play\*' } | Stop-Process -Force   # (the copy being played runs from its own folder: left open)
 Enter-RrVcVars
 New-Item -ItemType Directory -Force $out | Out-Null
 $all = Get-ChildItem $Src -Recurse -Filter *.c | Where-Object { $_.FullName -notlike "*\src\platform\*" -and $_.FullName -notlike "*\src\editor\*" }

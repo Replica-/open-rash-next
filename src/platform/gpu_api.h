@@ -76,16 +76,22 @@ typedef struct RrCourseProgress {
     int targetChar;                         /* the target's character 1..8 = its gang's symbol (data\mod\shop\gang_<n>.png), 0 = none */
     int medikits;                           /* Big Game supplies on board (-1 = not a Big Game: no item HUD) */
     int nitro;                              /* nitro charges left (-1 = no nitro on this bike) */
+    int autoMed;                            /* the auto medikit is fitted */
     int medKey;                             /* the medikit key's letter */
     int adrenaline, adrKey;                 /* adrenaline shots left, their key */
     int adrLeft;                            /* race ticks of the running shot (0 = none) */
     int healAge;                            /* race ticks since the last medikit (-1 = none) */
     int scanner;                            /* a police scanner works this race */
     int cop;                                /* the rival[] entry of the police (-1 = none) */
-    int vrN;                                /* the VR Goggles charm (user 2026-12-20): the riders to label - their records (RrGpuQuad.objId), health percent and gang (1..8, 0 = none) */
-    unsigned vrId[20]; int vrHp[20], vrGang[20];
-    int taserAge;                           /* ticks since the last taser shot (-1 = none this race): the bolt is drawn for a moment after it */
-    int taser, taserMax;                   /* the taser out: its charges left / the most (user 2026-12-21; -1 = not carried) */
+    int vrN;                                /* the VR Goggles charm (user 2026-12-20): the riders to label - their records (RrGpuQuad.objId), health percent and gang (1..8, 0 = none, RRV_*) */
+#define RRV_SHOWN 5   /* labelled at most: the nearest to the player (user 2026-12-23 "only show the closest ones to the player maybe 5 at most") */
+#define RRV_MAX 72   /* (the whole field - 50 - , the police, wingmen and assassins; 20 until 2026-12-23: riders past the 20th had no label) */
+#define RRV_COP 9
+#define RRV_ASS 10
+#define RRV_OWN 11   /* the player's own gang: his logo */
+    unsigned vrId[RRV_MAX]; int vrHp[RRV_MAX], vrGang[RRV_MAX];
+    int taserAge;                           /* ticks since the taser last hit someone (-1 = not this race): the lightning is drawn for a moment after it */
+    int taser, taserMax;                   /* the taser: its charges left / the most (-1 = not owned) */
     int ascanner;                          /* the assassin scanner works this race (user 2026-12-20) */
     int ass[2];                             /* the rival[] entries of the assassins on the course (-1 = none) */
     int blockKey;                           /* the block / parry key's letter (every race; 0 = no guard HUD) */
@@ -94,16 +100,27 @@ typedef struct RrCourseProgress {
     int wpnCond;                            /* the carried weapon's condition, percent (0 = broken; -1 = none: bare knuckles, not a Big Game) */
     int wpnAge, wpnEvent;                   /* race ticks since the last weapon event (-1 = none): 1 broke, 2 stolen, 3 not taken (owned), 4 not taken (two carried) */
     char wpnName[24];                       /* the weapon of the condition / the event */
-    int wpnIdx, brass;                      /* the weapon carried (arsenal_api.h g_rraWeapons; its picture), 1 = brass knuckles */
-    int itemSel;                            /* the item HUD's selection: 0 medikit, 1 adrenaline */
+    int wpnAlt[2];                          /* the two other choices of the weapon switch - of fists and the two weapons at hand (-1 = none) */
+    int wpnIdx, brass;                      /* the weapon carried (arsenal_api.h g_rraWeapons; its picture), the brass knuckles' level (0 none, 1..3) */
+    int itemSel;                            /* the item HUD's selection: 0 medikit, 1 adrenaline, 2 repair kit */
+    int repairKits, repairAge;              /* repair kits left; race ticks since the last one was used (-1 = none) */
     int useKey, nextKey;                    /* Use item / Next item keys */
     int itemNoAge;                          /* race ticks since a Use item found nothing to use (-1 = none) */
-    int nitroPacks, jailCards;              /* the other things on board */
+    int nitroExtra, ammoGain;             /* the charges from nitro packs left, used after the bike's own (they are in `nitro` too) / the shots an ammo charm just gave back (0 = none lately) */
     int rulesAge;                           /* race ticks since the rules' message (race\rules.c: an assassin, a bribe, a grudge; -1 = none) */
     char rulesMsg[64];
     int guardSide;                          /* the guard pose (ddraw\hdrider.inc): -1 the nearest rival on the left, 1 on the right (race\arsenal.c) */
     int guardHits, guardHitsMax;            /* blows blocked within the last 5 s, and how many break the guard */
     int guardBroken;                        /* race ticks the guard stays broken (0 = not broken) */
+    int taserOut;                           /* 1 = the player is firing the taser (it is in his hand) */
+    unsigned taserHitId;                    /* the rider it hit last (his record, RrGpuQuad.objId): the lightning runs over him while taserAge is small */
+    int ranged;                             /* the ranged weapon equipped (arsenal_api.h RRA_TASER / RRA_STARS; 0 = none): taser / taserMax / taserOut / taserNoAge are its */
+    int starAge, starFly;                   /* race ticks since a ninja star left the hand (-1 = none in the air) / ticks it flies (it is drawn a few more: the impact) */
+    unsigned starId;                        /* the rider it hit (his record, RrGpuQuad.objId; 0 = nobody, so far) */
+    int taserNoAge;                         /* race ticks since the taser key did nothing - empty, or nobody in reach (-1 = none) */
+    int chN;                                /* the scanner's chasers (user 2026-12-23): the police riders and the assassins on the course, 0 without a scanner */
+    unsigned chId[4], meId;                 /* their records (RrGpuQuad.objId), the player's own */
+    int chKind[4], chM[4], chDx[4];         /* 0 police / 1 assassin; metres behind the player (negative = ahead); how far to his right, x 1/256 of 0x1000 across the road */
 } RrCourseProgress;
 
 /* True-3D world (analysis\TRUE3D_PROJECT.md M4; game side src\render\world3d_feed.c, shim src\platform\ddraw\world3d.inc).

@@ -23,6 +23,7 @@ typedef struct WxState {
     float hor[3], glint, rain;             /* the colour low in the sky (haze; fog, what water reflects), sun glints on water, rain (puddles) */
 } WxState;
 static WxState g_wx;
+#define WX_FLASH 0.09f   /* how much a strike lights the view up at its height, 0..1 */
 static int g_wxBoltN;   /* lightning strikes so far (the bolt's shape) */
 static float g_wxBolt = 6, g_wxFlashT = 9, g_wxThunderIn, g_wxThunderAmp;   /* seconds to the next lightning, since the last one; to its thunder, how loud */
 /* the weather's sound (dsound.dll RR_Ambience / RR_Thunder, synthesised there): kind 0 / 1 rain / 2 snow with a volume, or kind -1 = a thunder of strength v */
@@ -178,10 +179,11 @@ static void WxCompute1(float dt)
         if (WxHeavy()) { for (i = 0; i < 3; i++) { w->skyTop[i] *= 0.72f; w->skyHor[i] *= 0.8f; w->tint[i] *= 0.85f; w->cloud[i] *= 0.75f; } memcpy(w->fog, w->skyHor, sizeof w->fog);   /* heavy rain: darker, closer fog */
                          w->fogStart = 1.5f; w->fogEnd = 38; w->fogMax = 0.9f; if (w->dark < 0.5f) w->dark = 0.5f; }
         g_wxBolt -= dt; g_wxFlashT += dt;
-        if (getenv("RR_WX_BOLT") && g_wxFlashT > 1.0f) g_wxBolt = 0;   /* test switch RR_WX_BOLT=1: a strike every second */
-        if (g_wxBolt <= 0) { static unsigned s = 77; g_wxFlashT = 0; g_wxBoltN++; g_wxBolt = WxHeavy() ? 2.5f + 7 * WxRf(&s) : 5 + 14 * WxRf(&s); g_wxThunderIn = 0.4f + 2.2f * WxRf(&s); g_wxThunderAmp = 0.5f + 0.5f * WxRf(&s); }
+        if (getenv("RR_WX_BOLT") && g_wxFlashT > 2.0f) g_wxBolt = 0;   /* test switch RR_WX_BOLT=1: a strike every two seconds */
+        if (g_wxBolt <= 0) { static unsigned s = 77; g_wxFlashT = 0; g_wxBoltN++; g_wxBolt = WxHeavy() ? 8 + 8 * WxRf(&s) : 10 + 14 * WxRf(&s); g_wxThunderIn = 0.4f + 2.2f * WxRf(&s); g_wxThunderAmp = 0.5f + 0.5f * WxRf(&s); }
         if (g_wxThunderIn > 0 && (g_wxThunderIn -= dt) <= 0) WxSound(-1, g_wxThunderAmp);   /* the thunder follows the flash (sound is slower than light) */
-        {   float f = g_wxFlashT; w->flash = f < 0.07f ? 1 : f < 0.15f ? 0.25f : f < 0.22f ? 0.8f : (f < 0.6f ? 0.55f * (1 - (f - 0.22f) / 0.38f) : 0); } }
+        {   float f = g_wxFlashT; f = f < 0.3f ? f / 0.3f : f < 1.4f ? 1 - (f - 0.3f) / 1.1f : 0; w->flash = WX_FLASH * f * f * (3 - 2 * f); } }   /* one soft swell, no
+                                                  flicker (user 2026-12-23 "tone down the flash of the lightning please i dont want to induce epilepsy"; it was full white, dark, white again within 0.2 s) */
     else w->flash = 0;
     if (wx == 2) {   /* snow: pale overcast, white fog, cold colours, snow cover */
         static const float sTop[3] = { 0.66f, 0.69f, 0.74f }, sHor[3] = { 0.82f, 0.84f, 0.88f }, sTint[3] = { 0.90f, 0.93f, 1.0f };
@@ -467,6 +469,7 @@ static WxP g_wxp[WX_NP]; static int g_wxpKind = -1; static unsigned g_wxpSeed = 
 #define WX_ZF 7000.0f
 #define WX_XW 5000.0f
 #define WX_YT 3200.0f
+#define WX_FAST 22000.0f   /* the ride (world units / s) at which the rain comes hardest at the camera */
 static void WxPSpawn(WxP *p, float ground, int back)
 {   p->x = (WxRf(&g_wxpSeed) * 2 - 1) * WX_XW; p->ph = WxRf(&g_wxpSeed) * 6.283f;
     p->z = WX_ZN + WxRf(&g_wxpSeed) * (WX_ZF - WX_ZN); p->y = ground + WxRf(&g_wxpSeed) * (WX_YT - ground); (void)back; }   /* evenly through the whole volume */
@@ -484,7 +487,7 @@ static void WxWind(float dt, double hd, float *wx, float *wz)
     *wx = base * sinf(dir - (float)hd); *wz = base * cosf(dir - (float)hd); }
 static void WxParticles(int fw, int fh)
 {   static double lastT = -1; static int lastPos; static double lastHd; static SDL_Vertex *vx; static int *ix, cap;
-    int kind = WxWeather(), n = kind == 1 ? (WxTorrent() ? 9600 : WxHeavy() ? 3200 : 1400) : (WxHeavy() ? 2800 : 1200), i, nq = 0; float dt, F, cx, hy, ground, fall, speed, dh, ca, sa; double hd;
+    int kind = WxWeather(), n = kind == 1 ? (WxTorrent() ? 9600 : WxHeavy() ? 3200 : 1400) : (WxHeavy() ? 2800 : 1200), i, nq = 0; float dt, F, cx, hy, ground, fall, speed, dh, ca, sa, rush, back; double hd;
     (void)fw; (void)fh;
     if (!g_vid.wxfx) { g_wxpKind = -1; return; } if (g_vid.wxfx == 1) n = n * 2 / 5;   { float sh = WxSnowShare() * 1.4f; if (sh < 1) n = (int)(n * sh); }   /* (a course's snow coming on: fewer flakes) */   /* (True 3D detail > Weather particles: off / low 40 % / high) */
     if (!g_w3On || !g_w3HaveCam || !kind) { g_wxpKind = -1; return; }
@@ -500,6 +503,14 @@ static void WxParticles(int fw, int fh)
     dh = lastT < 0 ? 0 : (float)(hd - lastHd); if (dh > 0.3f || dh < -0.3f) dh = 0;
     lastT = g_wxTime; lastPos = g_w3cam.viewPos; lastHd = hd;
     g_wxShelter += ((g_w3InTunnel ? 1.0f : 0.0f) - g_wxShelter) * (dt * 4 > 1 ? 1 : dt * 4);   /* (in a tunnel: none falls - faded over ~0.25 s) */
+    {   /* rain and the ride (user 2026-12-22 "the faster i ride the faster the rain should appear to the camera maybe more heading into the camera"): the speed smoothed over ~0.15 s
+           (the road position moves in the game's steps: streaks of one frame long, the next none), then up to 2.5 times it at full speed - the drops come at the camera out of the
+           distance, their streaks fanned out from the road ahead.  Snow the same, half as strong.  RR_OLDRAINSPEED=1 as before */
+        static float vs; static int old = -1; if (old < 0) old = getenv("RR_OLDRAINSPEED") != NULL;
+        if (dt > 0) vs += (speed / dt - vs) * (dt * 7 > 1 ? 1 : dt * 7);
+        rush = old ? 0 : vs / WX_FAST; if (rush > 1) rush = 1; if (rush < 0) rush = 0;
+        if (!old) speed = vs * dt * (1 + (kind == 1 ? 1.5f : 0.75f) * rush);
+        back = old ? speed : vs * (1 + 1.5f * rush) * (1 + rush) / 30.0f; }   /* (how much further off the streak's tail is: 1/30 s of it, to 1/15 s at full speed) */
     fall = kind == 1 ? 2600.0f : 230.0f; ca = (float)cos(dh); sa = (float)sin(dh);
     {   float wcx = 0, wcz = 0; if (kind == 1) WxWind(dt, hd, &wcx, &wcz); g_wxWx = wcx; g_wxWz = wcz; }   /* rain: blown by the wind (WxWind) */
     if (cap < n) { cap = n; vx = (SDL_Vertex *)realloc(vx, sizeof(SDL_Vertex) * 4 * cap); ix = (int *)realloc(ix, sizeof(int) * 6 * cap); if (!vx || !ix) { cap = 0; return; } }
@@ -516,9 +527,9 @@ static void WxParticles(int fw, int fh)
         sx0 = cx + F * p->x / p->z; sy0 = hy - F * p->y / p->z;
         if (sx0 < g_gpuClip[0] - 20 || sx0 > g_gpuClip[2] + 20 || sy0 < g_gpuClip[1] - 40 || sy0 > g_gpuClip[3] + 40) continue;
         if (kind == 1) {   /* a streak: where the drop was 1/30 s ago (higher, further) to where it is */
-            float zb = p->z + speed * 1.0f + 1 - g_wxWz / 30.0f, yb = p->y + fall / 30.0f, xb = p->x - g_wxWx / 30.0f, dx, dy, l;   /* (along its real path: fall, wind, the ride) */
+            float zb = p->z + back + 1 - g_wxWz / 30.0f, yb = p->y + fall / 30.0f, xb = p->x - g_wxWx / 30.0f, dx, dy, l;   /* (along its real path: fall, wind, the ride) */
             if (zb < WX_ZN) zb = WX_ZN; sx1 = cx + F * xb / zb; sy1 = hy - F * yb / zb;
-            wd = F * 2.6f / p->z; if (wd < 0.45f) wd = 0.45f; if (wd > 1.8f) wd = 1.8f;
+            wd = F * 2.6f / p->z; if (wd < 0.45f) wd = 0.45f; if (wd > 1.8f + 1.4f * rush) wd = 1.8f + 1.4f * rush;
             a = (0.30f + 0.25f * (1 - p->z / WX_ZF)) * (1 - g_wxShelter); c.r = 0.78f; c.g = 0.82f; c.b = 0.92f; c.a = a;
             dx = sx1 - sx0; dy = sy1 - sy0; l = (float)sqrt(dx * dx + dy * dy); if (l < 0.5f) { dx = 0; dy = -0.5f; l = 0.5f; }
             dx = -dy / l * wd * 0.5f; dy = (sx1 - sx0) / l * wd * 0.5f;
@@ -608,7 +619,7 @@ static SDL_Texture *g_ppTex; static char g_ppKey[96]; static SDL_FRect g_ppRect;
    paused race (user, 2026-12-14: "remove all the in-game bike gameplay options please and put the system / video / keys options instead" - the time of day /
    weather / fog / weapon rows are gone; their video.ini values still apply): SYSTEM = Sound Mix, VIDEO = Video Options, KEYS = Configure Input
    (race_session.c rr_PromptKey opens them: RR_PauseKey / RR_PauseMouse answer 4 + row) */
-enum { WX_NROW = 3, WX_PW = 900, WX_BY = 66 + WX_NROW * 58 + 12, WX_BH = 56, WX_B0 = 50, WX_B1 = 470, WX_BW = 380, WX_KY = WX_BY + WX_BH + 22, WX_KH = 42 + 8 * 30 + 8,
+enum { WX_NROW = 3, WX_PW = 900, WX_BY = 66 + WX_NROW * 58 + 12, WX_BH = 56, WX_B0 = 50, WX_B1 = 470, WX_BW = 380, WX_KY = WX_BY + WX_BH + 22, WX_KH = 42 + 10 * 30 + 8,
        WX_PH = WX_KY + WX_KH + 64 };   /* (screen rows, then the buttons, then the controls preview - inputcfg.inc IcControlsPreview) */
 static int IcControlsPreview(HDC dc, int x, int y, int w, HFONT fTitle, HFONT fRow);   /* (inputcfg.inc) */
 static void WxText(HDC dc, int x, int y, const char *t, COLORREF c, UINT al) { SetTextColor(dc, c); SetTextAlign(dc, al); TextOutA(dc, x, y, t, (int)strlen(t)); SetTextAlign(dc, TA_LEFT | TA_TOP); }
@@ -684,7 +695,7 @@ __declspec(dllexport) int __stdcall RR_PauseMouse(const MSG *m)
     return 1; }
 
 /* a lightning strike's bolt in the sky (HsDraw: over the clouds, behind the skyline): a jagged line from the cloud base down to the horizon with a branch or
-   two, white with a blue glow, flickering with the flash */
+   two, white with a blue glow, swelling and fading with the flash */
 static void WxBoltSeg(SDL_Vertex *v, int *ix, int *n, float x0, float y0, float x1, float y1, float wd, float r, float g, float b, float a)
 {   float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy), nx, ny; int q, k = *n;
     if (l < 0.01f) return; nx = -dy / l * wd * 0.5f; ny = dx / l * wd * 0.5f;
@@ -694,8 +705,8 @@ static void WxBoltSeg(SDL_Vertex *v, int *ix, int *n, float x0, float y0, float 
     ix[k / 4 * 6] = k; ix[k / 4 * 6 + 1] = k + 1; ix[k / 4 * 6 + 2] = k + 2; ix[k / 4 * 6 + 3] = k + 1; ix[k / 4 * 6 + 4] = k + 3; ix[k / 4 * 6 + 5] = k + 2; *n = k + 4; }
 static void WxBolt(int P, int R, int y0, int y1)
 {   static SDL_Vertex v[4 * 3 * 64]; static int ix[6 * 3 * 64]; float px[64], py[64]; int n = 0, np = 0, i, br; unsigned s = 9001u + (unsigned)g_wxBoltN * 7919u;
-    float f = g_wx.flash, x, y, step = R * 0.07f, bottom = g_hsTop + R * 0.86f; (void)P;
-    if (!g_w3On || WxWeather() != 1 || f < 0.12f || g_wxFlashT > 0.35f) return;
+    float f = g_wx.flash / WX_FLASH * 0.6f, x, y, step = R * 0.07f, bottom = g_hsTop + R * 0.86f; (void)P;
+    if (!g_w3On || WxWeather() != 1 || f < 0.02f) return;
     x = g_gpuClip[0] + (0.15f + 0.7f * WxRf(&s)) * (g_gpuClip[2] - g_gpuClip[0]); y = (float)(y0 > g_hsTop ? y0 : g_hsTop) + R * 0.04f;
     while (y < bottom && np < 40) { px[np] = x; py[np] = y; np++; x += (WxRf(&s) * 2 - 1) * R * 0.05f; y += step * (0.6f + 0.8f * WxRf(&s)); }
     px[np] = x; py[np] = bottom; np++;

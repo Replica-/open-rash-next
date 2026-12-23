@@ -666,6 +666,7 @@ void __fastcall rr_MenuItemDraw(unsigned *it, unsigned *it2)
         else col = 0x3264ff;
     } else {
         unsigned f2;
+        { void rr_ContinueCard(void *it); rr_ContinueCard(it); }   /* (Game Mode > Continue highlighted: the last save's card - game_mode.c) */
         if ((it[9] & 1) != 0) MenuTextDrawId((int)it[2], it[0xd]);
         else if ((it[9] & 2) != 0) MenuTextDrawId((int)it[0xc], it[0xd]);
         if ((it[9] & 0x2000) != 0) {

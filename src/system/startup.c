@@ -376,8 +376,9 @@ int __fastcall rr_WindowsCreate(HINSTANCE inst, int created, int cmdShow)
     {   /* automated runs (RR_HEADLESS=1/2, the test scripts): the original's topmost popup took the focus from whatever the user was doing as soon as it was
            shown - here a tool window that never activates, shown without activation (the ddraw shim then moves it off-screen) */
         char hl[4]; int quiet = GetEnvironmentVariableA("RR_HEADLESS", hl, sizeof hl) > 0 && (hl[0] == '1' || hl[0] == '2');
-        g_mainWindow = CreateWindowExA(quiet ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 8, &s_RashRoot, &s_Road_Rash, 0x80000000, 0, 0, 0x280, 0x1e0, 0, 0, 0, 0);
+        g_mainWindow = CreateWindowExA(quiet ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT : 8, &s_RashRoot, &s_Road_Rash, 0x80000000, 0, 0, 0x280, 0x1e0, 0, 0, 0, 0);
         if (!g_mainWindow) return 0;
+        if (quiet) SetLayeredWindowAttributes(g_mainWindow, 0, 0, LWA_ALPHA);   /* (invisible from the start: it flashed up in the corner until the shim hid it - user 2026-12-23 "test headless please i saw it pop up") */
         ShowWindow(g_mainWindow, quiet ? SW_SHOWNOACTIVATE : cmdShow); }
     UpdateWindow(g_mainWindow);
     return DirectDrawStart();

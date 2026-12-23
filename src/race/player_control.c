@@ -119,8 +119,22 @@ void __fastcall rr_PlayerControlTick(int self)
         if (oldB < 0) oldB = getenv("RR_OLDOBSTB") != NULL;
         if (!looked) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); obst = sh ? (int (__stdcall *)(unsigned, int))GetProcAddress(sh, "RR_ObstacleAt") : 0;
             obstB = sh ? (int (__stdcall *)(unsigned, int, int))GetProcAddress(sh, "RR_ObstacleAtB") : 0; looked = 1; }
-        if (obst && !rr_PlayerGhost() && I32(ctl, 0x2f4) == 0 && (!PlayerOnB(ctl) || (!oldB && obstB)) && (old || !back || now - backAt >= 150)
-            && (PlayerOnB(ctl) ? obstB((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, 0) : obst((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8))) {
+        /* the whole way since the last tick checked, not the bike's place now alone: at speed it goes 0.2 of a piece (133 units) a tick, a lamp post, a sign or a parking meter
+           is solid for 102 at most (45 either side of it) and less passed off its middle - ridden straight through as often as not (user 2026-12-22 "alot of the obstacles on
+           the verge arent working as obstacles properly ... especially on city map").  Every 14 / 256 of a piece (36 units).  RR_OLDOBSTSTEP=1: the one place, as before */
+        static unsigned sweepP; static int sweepX, sweepB = -1, oldStep = -1; int hitS = 0;
+        if (oldStep < 0) oldStep = getenv("RR_OLDOBSTSTEP") != NULL;
+        static int gl = -1; int ghost; if (gl < 0) gl = getenv("RR_OBSTGHOST") != NULL; ghost = gl || rr_PlayerGhost();   /* (test switch RR_OBSTGHOST=1: the scenery ridden through, what would have been hit logged) */
+        if (obst && (!ghost || gl) && I32(ctl, 0x2f4) == 0 && (!PlayerOnB(ctl) || (!oldB && obstB)) && (old || !back || now - backAt >= 150)) {
+            unsigned pos = (unsigned)I32(self, 0x44); int x = I32(self, 0x50) >> 8, onB = PlayerOnB(ctl) != 0, d = (int)(pos - sweepP), n = 1, i;
+            if (!oldStep && sweepB == onB && d > 14 && d <= 0x200) n = (d + 13) / 14; else { d = 0; sweepX = x; }   /* (a jump - a new race, put back on the road: only where it is) */
+            for (i = 1; i <= n && !hitS; i++) { unsigned q = pos - (unsigned)(d - d * i / n); int u = sweepX + (x - sweepX) * i / n; hitS = onB ? obstB(q, u, 0) : obst(q, u); }
+            if (ghost) { static int in; if (hitS && !in) { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "ghost hit: piece %d.%02d lat %d step %d", pos >> 8, (pos & 255) * 100 / 256, x, (int)(pos - sweepP));
+                    dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+                in = hitS; hitS = 0; }
+            sweepP = pos; sweepX = x; sweepB = onB; }
+        else sweepB = -1;
+        if (hitS) {
             /* knocked off (the full knock), but only an ordinary crash's damage to the bike meter: the original's, by the speed of the hit (rr_ObstacleDamage; it was an eighth
                of a full meter at any speed) - the full 0x2000000 emptied the meter = a wrecked bike = the race over (user, 2026-12-03: "crashing in the bushes in sierra nevada
                results in a game over? thats not correct") */
@@ -130,6 +144,15 @@ void __fastcall rr_PlayerControlTick(int self)
                 if (now != lastSkip + 1) { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "remount: rode through a solid thing at tick %u (back on at %u)", now, backAt);
                     dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
                 lastSkip = now; } }   /* (test switch RR_OBSTLOG: the hits the grace let through, one line per run of them) */
+    }
+    {   /* the snow bank beside the road (the shim's RR_SnowBankAt: 0 .. 256, how deep the tyres are in it): it drags on the bike, a little (user 2026-12-23 "slow the player down
+           abit").  Test switch RR_BANKLOG=1: the speed, twice a second */
+        static int (__stdcall *bank)(unsigned, int, int); static int lookedS, lg; static unsigned tick;
+        if (!lookedS) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); lookedS = 1; bank = sh ? (int (__stdcall *)(unsigned, int, int))GetProcAddress(sh, "RR_SnowBankAt") : 0; lg = getenv("RR_BANKLOG") != NULL; }
+        if (bank && I32(ctl, 0x2f4) == 0) { int v = I32(ctl, 0xec), s = bank((unsigned)I32(self, 0x44), I32(self, 0x50) >> 8, PlayerOnB(ctl) != 0);
+            if (s > 0 && v > 5000) { v -= (v - 5000) * s / 256 * 3 / 200; I32(ctl, 0xec) = v; }
+            if (lg && !(tick++ % 15)) { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "snow bank: piece %d lat %d depth %d speed %d", I32(self, 0x44) >> 8, I32(self, 0x50) >> 8, s, v);
+                dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); } }
     }
     {   /* cobbles (road\course_edit.c rr_CourseEditCobble): their rattle while the player rides on them (rrdsound.dll RR_Cobble, synthesised there; the speed
            +0xec, 0 .. ~16000 at full) */
@@ -167,6 +190,11 @@ void __fastcall rr_PlayerControlTick(int self)
         RRF_RiderCrashTick(self);
         return;
     }
+    {   /* test switch RR_TESTFALL=<ticks>: the player knocked off after riding that long, again and again (no damage) */
+        static int tf = -1, n; char ev[12];
+        if (tf < 0) { char *q = ev; tf = 0; if (GetEnvironmentVariableA("RR_TESTFALL", ev, sizeof ev) > 0) while (*q >= '0' && *q <= '9') tf = tf * 10 + *q++ - '0'; }
+        if (tf > 0 && I32(ctl, 0xec) > 2000 && ++n >= tf) { n = 0; RiderCollide(ctl, 0x2000000, 0, 2); return; }
+    }
     guard = rr_ArsenalGuarding();   /* (the block key held: no swing starts - arsenal.c) */
     if ((char)RRF_RiderInLaneSlots(ctl) == 0) {
         in = (*(unsigned *)&rec_featureAccum1.g_inputBits);
@@ -191,7 +219,7 @@ void __fastcall rr_PlayerControlTick(int self)
             RRF_AiTargetUpdate(ctl, (int)p, 1);
         }
     }
-    if ((char)RRF_RiderInLaneSlots(ctl)) RRF_AiAttackResolve(ctl);
+    { int rr_ArsenalTasing(void); if ((char)RRF_RiderInLaneSlots(ctl) && !rr_ArsenalTasing()) RRF_AiAttackResolve(ctl); }   /* (the taser out: it deals with its own hit - arsenal.c) */
 
     in = (*(unsigned *)&rec_featureAccum1.g_inputBits);
     if ((in & 0x100) && I32(ctl, 0x2f4) == 0 && I32(ctl, 0xec) < 0x3e8) {

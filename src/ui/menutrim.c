@@ -112,23 +112,7 @@ void rr_MenuTrimInit(void)
     *(&tbl_menuEnable + 2 * 0x38 + 0x28) = 0;
     *(&tbl_gameModeMenu + 2 * 0x38 + 0x28) = 1;
     *(unsigned *)(&tbl_gameModeMenu + 2 * 0x38 + 0x2c) = (unsigned)rr_GameModeLoad;
-    {   /* the Game Mode row: Big Game Mode, Load Game, Restroom.  Thrash Mode is gone: record 0 (first, where the cursor starts) becomes
-           Big Game Mode (target +4 the character select, label +8, action +0x2c); record 1 (the original Big Game Mode; Custom Race until 2026-11-21, user:
-           every race is True 3D) is off, below the screen, and no link leads to it.  The three left are spread over the row: x +0x0c, width +0x14, keyboard
-           links +0x1c left, +0x1d right, +0x20 next, +0x21 previous */
-        static const int rec[3] = { 0, 2, 3 }, x[4] = { 0, 260, 480, 640 };   /* (the labels sit at the left of their box: Restroom stays where the original had it) */
-        int __fastcall rr_BigGameModePick(int item);
-        unsigned char *gm = &tbl_gameModeMenu;
-        int k;
-        *(int *)(gm + 4) = 14; *(int *)(gm + 8) = 4; *(int *)(gm + 0x30) = 5; *(unsigned *)(gm + 0x2c) = (unsigned)rr_BigGameModePick; gm[0x28] = 1;   /* (+0x30: the help string) */
-        *(int *)(gm + 0x38 + 0x10) = 520; gm[0x38 + 0x28] = 0;
-        for (k = 0; k < 3; k++) {
-            unsigned char *r = gm + rec[k] * 0x38;
-            *(int *)(r + 0x0c) = x[k]; *(int *)(r + 0x14) = x[k + 1] - x[k];
-            r[0x1c] = r[0x21] = (unsigned char)rec[(k + 2) % 3];
-            r[0x1d] = r[0x20] = (unsigned char)rec[(k + 1) % 3];
-        }
-    }
+    { void rr_GameModeRow(void); rr_GameModeRow(); }   /* the Game Mode page: game_mode.c */
     *(unsigned *)(&tbl_menuEnable + 7 * 0x38 + 4) = 0;   /* (no target screen: the action returns it) */
     *(unsigned *)(&tbl_menuEnable + 7 * 0x38 + 0x2c) = (unsigned)rr_RestroomMods;
     *(&tbl_menuEnable + 7 * 0x38 + 0x28) = 1;

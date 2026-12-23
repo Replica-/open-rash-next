@@ -668,7 +668,7 @@ static HWND g_segEdit;   /* ("Start race from this segment": its number box) */
 enum { ID_RWEAPON = 4010, ID_RASS, ID_RPOLICE };
 static HWND g_rWeapon, g_rAss, g_rPolice;   /* (the Race options window's, while it is open) */
 static int g_roWeapon, g_roAss, g_roPolice, g_roDone;   /* the choices - kept from one drive to the next */
-static const char *const g_rWeaponNames[] = { "Game setting", "Fists", "Claw hammer", "Tire iron", "Pool cue", "Baseball bat", "Nunchucks", "Stop sign", "Sledgehammer", "Wrench", "Katana" };   /* (item k >= 1:
+static const char *const g_rWeaponNames[] = { "Game setting", "Fists", "Claw hammer", "Tire iron", "Pool cue", "Baseball bat", "Mace", "Stop sign", "Sledgehammer", "Wrench", "Katana", "Hockey stick" };   /* (item k >= 1:
                                                                      RR_WEAPON k - 1 - the shim's weapons.inc WpList numbers) */
 static const char *const g_rPoliceNames[] = { "As the race level (Drive L)", "None", "Level 1", "Level 2", "Level 3", "Level 4", "Level 5" };
 static void SelectPiece(int k, int extend)   /* extend: the range from the anchor (the piece a choice started at) to k */

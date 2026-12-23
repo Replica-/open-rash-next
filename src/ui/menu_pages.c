@@ -350,14 +350,6 @@ int __fastcall rr_BikeShopBuy(int *item)
             cost = ((unsigned)(*(unsigned char *)&rec_playerRecord.g_playerLevel) * 5 + 5) * 5 << 4;
             fmt = (const char *)I32(g_configBlock, 0x314);
         }
-        {   int rr_ArsenalJailCard(void), card = item[2] == 0xC3 ? rr_ArsenalJailCard() : 0;   /* (a bust: a Get Out of Jail Free card instead of the fine - race\arsenal.c) */
-            if (card) {
-                sprintf(&(*(char *)&rec_menuTextBuf.g_menuTextBuf), "%s, you've been busted - but you flash a Get Out of Jail Free card and the cops let you go.  No fine!  (%d card%s left)",
-                        (const char *)PlayerDisplayName(), card - 1, card - 1 == 1 ? "" : "s");
-                rec_demoPage.tbl_levelPage[0] = 1;
-                return 0x21;
-            }
-        }
         { unsigned rr_ArsenalInsure(unsigned cost, int bust); cost = rr_ArsenalInsure(cost, item[2] == 0xC3); }   /* (insurance: the player pays the excess at most - race\arsenal.c) */
         sprintf(&(*(char *)&rec_menuTextBuf.g_menuTextBuf), fmt, (const char *)PlayerDisplayName(), cost);
         if ((*(unsigned *)&rec_playerRecord.g_playerCash) < cost) {

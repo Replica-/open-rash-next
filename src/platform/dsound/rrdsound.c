@@ -70,20 +70,24 @@ __declspec(dllexport) void __stdcall RR_Asphalt(float speed){ g_asSpd=speed<0?0:
    click), the front tyre then the rear 40 ms on, 6 .. 28 joints a second with speed, over a low hollow drone; it fades out when the calls stop (~0.15 s) */
 static volatile float g_plSpd; static volatile DWORD g_plT;
 __declspec(dllexport) void __stdcall RR_Planks(float speed){ g_plSpd=speed<0?0:(speed>1?1:speed); g_plT=GetTickCount(); }
-/* a tram's bell (the ddraw shim's world3d.inc, a tram near the player - user, 2026-11-20 "when its near the player it should make a ding ding noise"): RR_Ding(volume
-   0..1, pan 0 left .. 1 right) - two strikes 0.32 s apart, each a struck bell: inharmonic partials of ~1.1 kHz, the higher ones dying faster */
-static volatile float g_dingVol, g_dingPan=0.5f; static volatile LONG g_dingReq;
-__declspec(dllexport) void __stdcall RR_Ding(float vol,float pan){ g_dingVol=vol<0?0:(vol>1?1:vol); g_dingPan=pan<0?0:(pan>1?1:pan); InterlockedExchange(&g_dingReq,1); }
 /* a blow turned by the player's guard (race\arsenal.c rr_ArsenalDefend - user, 2026-12-04 "should have a richochet effect with a sound"): RR_Clang(volume 0..1,
    pan 0 left .. 1 right, kind) - 1 blocked: a dull clank (low struck-metal partials, quickly damped, a thud of noise); 2 parried: a bright clang (high
    inharmonic partials ringing ~0.4 s) and, 40 ms on, the ricochet - a whine falling from ~3.8 to ~1.1 kHz over half a second, wavering, flying off to the side */
 static volatile float g_clVol, g_clPan=0.5f; static volatile int g_clKind; static volatile LONG g_clReq;
 __declspec(dllexport) void __stdcall RR_Clang(float vol,float pan,int kind){ g_clVol=vol<0?0:(vol>1?1:vol); g_clPan=pan<0?0:(pan>1?1:pan); g_clKind=kind; InterlockedExchange(&g_clReq,1); }
+/* the taser (race\arsenal.c - user, 2026-12-23 "i need a electricity noise"): RR_Zap(volume 0..1, pan 0 left .. 1 right, seconds) - a crackle of short sharp sparks at random
+   over a harsh 100 Hz buzz, dying away in its last third */
+static volatile float g_zapVol, g_zapPan=0.5f, g_zapSec; static volatile LONG g_zapReq;
+__declspec(dllexport) void __stdcall RR_Zap(float vol,float pan,float sec){ g_zapVol=vol<0?0:(vol>1?1:vol); g_zapPan=pan<0?0:(pan>1?1:pan); g_zapSec=sec<0.05f?0.05f:(sec>3?3:sec); InterlockedExchange(&g_zapReq,1); }
+/* the mace lands (race\arsenal.c - user, 2026-12-23 "give it a punchy sound"): RR_Punch(volume 0..1, pan 0 left .. 1 right) - a deep thump falling from ~190 to 50 Hz, a hard crack on
+   its front and a short crunch of steel */
+static volatile float g_puVol, g_puPan=0.5f; static volatile LONG g_puReq;
+__declspec(dllexport) void __stdcall RR_Punch(float vol,float pan){ g_puVol=vol<0?0:(vol>1?1:vol); g_puPan=pan<0?0:(pan>1?1:pan); InterlockedExchange(&g_puReq,1); }
 static double MasterGain(void)
 {   const BYTE *t=g_mixTab; int gv; if(!t) return 1.0; if(t[4*24+20]) return 0.0; gv=*(const int*)(t+4*24+16); if(gv<0) gv=0; if(gv>100) gv=100; return gv/100.0; }
 static void AmbMix(float *acc,int frames)
 {   static unsigned s=12345; static float lvl[3], lpL, lpR, lp2L, lp2R, drop, dropPan, br[2], bl[2], gust, gustT, th, thLp, thLp2, thEnv; static int curKind;
-    float want[3]; double mg=MasterGain(); int i, k; static float spEnv, spPan, spA, spB, spC;
+    float want[3]; double mg=MasterGain(); int i, k; static float spEnv, spPan, spA, spB, spC, thOn, zapLeft; static int oldTh=-1; if(oldTh<0) oldTh=getenv("RR_OLDTHUNDER")!=NULL;
     want[0]=0; want[1]=g_ambKind==1?g_ambVol:0; want[2]=g_ambKind==2?g_ambVol:0; (void)curKind;
     if(g_ambThunder>0){ thEnv+=g_ambThunder; if(thEnv>1.2f) thEnv=1.2f; g_ambThunder=0; }
     if(g_ambSplash>0){ if(g_ambSplash>spEnv) spEnv=g_ambSplash; spPan=g_ambSplashPan; g_ambSplash=0; }
@@ -124,13 +128,6 @@ static void AmbMix(float *acc,int frames)
                 asD+=(w-asD)*0.35f; asH+=(asD-asH)*0.12f; hi=asD-asH;                  /* the hiss */
                 v=(lo*2.6f+hi*0.10f*asL)*asG*asL*asL*0.55f;
                 acc[i*2]+=(float)(v*cg); acc[i*2+1]+=(float)(v*cg); } } }
-    {   static double ph[4], env[4], t2; static int left; static float dv, dp; static const double fr[4]={ 1120.0, 2980.0, 5540.0, 8410.0 }, dk[4]={ 1.6, 2.6, 4.6, 7.5 }, am[4]={ 0.55, 0.30, 0.16, 0.08 };   /* (the tram's bell: RR_Ding) */
-        if(InterlockedExchange(&g_dingReq,0)){ int q; dv=g_dingVol; dp=g_dingPan; for(q=0;q<4;q++) env[q]=am[q]; left=1; t2=0; }
-        if(env[0]>0.0005){ double cg=MasterGain();
-            for(i=0;i<frames;i++){ double v=0; int q;
-                if(left){ t2+=1.0/OUT_RATE; if(t2>=0.32){ for(q=0;q<4;q++) env[q]+=am[q]; left=0; } }   /* (the second strike) */
-                for(q=0;q<4;q++){ ph[q]+=fr[q]/OUT_RATE; if(ph[q]>=1) ph[q]-=1; v+=sin(ph[q]*6.283185307)*env[q]; env[q]*=1.0-dk[q]/OUT_RATE; }
-                v*=dv*0.45*cg; acc[i*2]+=(float)(v*(1.2-dp)); acc[i*2+1]+=(float)(v*(0.2+dp)); } } }
     {   static double ph[5], env[5], fr[5], dk[5], nz, rph, rt, rdel=-1, cv, cp; static unsigned cs=777; static int ck, ron;   /* (a blow on the guard: RR_Clang) */
         static const double fB[5]={ 610.0, 1470.0, 2620.0, 3910.0, 0 }, dB[5]={ 18.0, 26.0, 34.0, 45.0, 0 }, aB[5]={ 0.50, 0.32, 0.18, 0.10, 0 };
         static const double fP[5]={ 1190.0, 2960.0, 4730.0, 6840.0, 8950.0 }, dP[5]={ 5.0, 7.5, 11.0, 15.0, 22.0 }, aP[5]={ 0.42, 0.34, 0.22, 0.13, 0.07 };
@@ -148,7 +145,16 @@ static void AmbMix(float *acc,int frames)
                     r=(sin(rph*6.283185307)+0.25*sin(rph*2*6.283185307))*a*0.30; rt+=1.0/OUT_RATE; if(rt>0.6) ron=0; }
                 v*=cv*0.55*cg; r*=cv*cg; rp=cp<0.5?cp-0.35*(rt/0.6):cp+0.35*(rt/0.6); if(rp<0) rp=0; if(rp>1) rp=1;   /* (the whine flies off to the side) */
                 acc[i*2]+=(float)(v*(1.2-cp)+r*(1.2-rp)); acc[i*2+1]+=(float)(v*(0.2+cp)+r*(0.2+rp)); } } }
-    if(lvl[1]<0.0005f && lvl[2]<0.0005f && want[1]==0 && want[2]==0 && thEnv<0.001f && spEnv<0.001f) return;
+    {   static double t=1, ph, m1, m2, lp, lq, pv, pp; static unsigned ps=991;   /* (the mace: RR_Punch) */
+        if(InterlockedExchange(&g_puReq,0)){ t=0; ph=m1=m2=0; pv=g_puVol; pp=g_puPan; }
+        if(t<0.45){ double cg=MasterGain();
+            for(i=0;i<frames;i++){ double w, v, on=t<0.0008?t/0.0008:1;
+                ps=ps*1664525u+1013904223u; w=((ps>>9)&0xffff)/32768.0-1; lp+=(w-lp)*0.45; lq+=(lp-lq)*0.06;
+                ph+=(50.0+140.0*exp(-t*28.0))/OUT_RATE; if(ph>=1) ph-=1; m1+=430.0/OUT_RATE; if(m1>=1) m1-=1; m2+=1130.0/OUT_RATE; if(m2>=1) m2-=1;
+                v=sin(ph*6.283185307)*1.25*exp(-t*11.0)+w*0.75*exp(-t*260.0)+(lp-lq)*1.1*exp(-t*38.0)+(sin(m1*6.283185307)*0.22+sin(m2*6.283185307)*0.12)*exp(-t*30.0);
+                v=v*1.6/(1.0+(v<0?-v:v)*0.9)*on*pv*0.75*cg; t+=1.0/OUT_RATE;   /* (driven a little: it hits harder without being louder) */
+                acc[i*2]+=(float)(v*(1.2-pp)); acc[i*2+1]+=(float)(v*(0.2+pp)); } } }
+    if(lvl[1]<0.0005f && lvl[2]<0.0005f && want[1]==0 && want[2]==0 && thEnv<0.001f && spEnv<0.001f && !g_zapReq && zapLeft<=0) return;
     for(i=0;i<frames;i++){ float wl, wr, l=0, r=0;
         for(k=1;k<3;k++) lvl[k]+=(want[k]-lvl[k])*0.00004f;   /* ~0.5 s fades */
         s=s*1664525u+1013904223u; wl=((s>>9)&0xffff)/32768.0f-1; s=s*1664525u+1013904223u; wr=((s>>9)&0xffff)/32768.0f-1;
@@ -163,10 +169,24 @@ static void AmbMix(float *acc,int frames)
             l+=lvl[2]*bl[0]*1.6f*gust; r+=lvl[2]*bl[1]*1.6f*gust; }
         if(thEnv>0.001f){   /* thunder: a low rumble that dies away over ~3 s */
             th=th*0.999f+wl*0.03f; thLp+=(th-thLp)*0.01f; thLp2+=(thLp-thLp2)*0.02f;
-            l+=thLp2*thEnv*5.0f; r+=thLp2*thEnv*5.0f; thEnv*=0.99996f; }
+            /* swells in over ~60 ms, at a level that leaves the engine and the music their room, a little of the upper rumble with it to be heard on small speakers.  It came in at once
+               and at up to twice full scale: everything playing was cut flat with it (user 2026-12-22 "the thunder lighting seems to disturb the game sound abit like corrupt").
+               RR_OLDTHUNDER=1: as before, the limiter in MixBlock off too */
+            if(oldTh){ l+=thLp2*thEnv*5.0f; r+=thLp2*thEnv*5.0f; }
+            else { float v; thOn+=(thEnv-thOn)*0.0004f; v=(thLp2*1.5f+(thLp-thLp2)*0.9f)*thOn; l+=v; r+=v; }
+            thEnv*=0.99996f; }
+        else thOn=0;
         if(spEnv>0.001f){   /* a splash: noise in a ~0.6 .. 3 kHz band, quick swell, ~0.2 s tail, with a soft low slosh */
             spA+=(wl-spA)*0.35f; spB+=(spA-spB)*0.08f; spC+=(wr-spC)*0.004f;
             { float v=((spA-spB)*0.9f+spC*2.5f)*spEnv; l+=v*(1.2f-spPan); r+=v*(0.2f+spPan); } spEnv*=0.99988f; }
+        {   static float len, v0, pan, sp, wait, ph, hp, bz, lp; static unsigned zs=4242;   /* (the taser: RR_Zap) */
+            if(InterlockedExchange(&g_zapReq,0)){ zapLeft=len=g_zapSec*OUT_RATE; v0=g_zapVol; pan=g_zapPan; wait=0; sp=1; }
+            if(zapLeft>0){ float n, e, v, g=zapLeft/len, on=(len-zapLeft)/(0.004f*OUT_RATE); if(on>1) on=1; g=g>0.33f?1:g/0.33f; zapLeft-=1;
+                zs=zs*1664525u+1013904223u; n=(int)zs/2147483648.0f; e=n-hp; hp+=e*0.25f;   /* (hiss above ~2 kHz) */
+                if((wait-=1)<=0){ zs=zs*1664525u+1013904223u; sp=0.35f+0.65f*(zs>>16)/65536.0f; zs=zs*1664525u+1013904223u; wait=(0.003f+0.022f*(zs>>16)/65536.0f)*OUT_RATE; }   /* a spark every 3 .. 25 ms */
+                sp*=0.994f; ph+=100.0f/OUT_RATE; if(ph>=1) ph-=1;
+                bz=(ph<0.5f?1-ph*4:ph*4-3); bz=bz*bz*bz; lp+=(bz-lp)*0.5f;
+                v=(e*(sp*0.75f+0.16f*(ph<0.35f))+lp*(0.10f+0.12f*sp))*g*on*v0*1.7f; l+=v*(1.25f-pan); r+=v*(0.25f+pan); } }
         acc[i*2]+=(float)(l*mg); acc[i*2+1]+=(float)(r*mg); } }
 #include "engine_synth.inc"   /* Sound Mix > HD engine: the bikes' engines (RR_EngineVoice) */
 static void MixBlock(short *out,int frames)
@@ -187,6 +207,10 @@ static void MixBlock(short *out,int frames)
               if(bits==16){ l=((short*)p)[0]/32768.0f; r=ch>1?((short*)p)[1]/32768.0f:l; } else { l=(p[0]-128)/128.0f; r=ch>1?(p[1]-128)/128.0f:l; }
               acc[i*2]+=(float)(l*gl); acc[i*2+1]+=(float)(r*gr); b->pos+=step; } } }
     LeaveCriticalSection(&g_cs);
+    {   /* louder than full scale: the whole mix turned down for that moment and eased back over ~0.2 s, not its peaks cut off (that is the harsh crackle) */
+        static float g=1; static int old=-1; if(old<0) old=getenv("RR_OLDTHUNDER")!=NULL;
+        if(!old) for(i=0;i<frames;i++){ float a=acc[i*2]<0?-acc[i*2]:acc[i*2], c=acc[i*2+1]<0?-acc[i*2+1]:acc[i*2+1], w; if(c>a) a=c;
+            g+=(1-g)*0.00012f; w=a>0.98f?0.98f/a:1; if(w<g) g=w; acc[i*2]*=g; acc[i*2+1]*=g; } }
     for(i=0;i<frames*2;i++){ float v=acc[i]; if(v>1.0f) v=1.0f; if(v<-1.0f) v=-1.0f; out[i]=(short)(v*32767.0f); }
 }
 static void WriteWavHeader(void){ DWORD d=g_wavBytes, riff=36+d, fs=16, rate=OUT_RATE, br=OUT_RATE*4; WORD fmt=1,ch=2,ba=4,bp=16; if(!g_wav) return; fseek(g_wav,0,SEEK_SET);

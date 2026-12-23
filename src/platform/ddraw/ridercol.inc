@@ -260,6 +260,15 @@ static void RcDrawLogo(HDC dc, int x, int y, int size, unsigned bg)
     for (i = 0; i < lw * lh; i++) { unsigned a = lp[i] >> 24, cc = g_rcLogo == RC_CUSTOM ? LogoTint(lp[i], g_rcLogoRGB, c > 100) : lp[i] & 0xffffff;
         px[i] = ((((cc >> 16) & 255) * a + ((bg >> 16) & 255) * (255 - a)) / 255) << 16 | ((((cc >> 8) & 255) * a + ((bg >> 8) & 255) * (255 - a)) / 255) << 8 | (((cc & 255) * a + (bg & 255) * (255 - a)) / 255); }
     RcBlitShrunk(dc, px, lw, lh, x, y, size, size); free(px); }
+static SDL_Texture *RcLogoTex(int *w, int *h)   /* the same as a texture (the VR Goggles over his wingmen, world3d.inc); NULL = none */
+{   static SDL_Texture *t; static int tw, th, lc = -1; static unsigned lk; static SDL_Renderer *lr; int c = g_rcLogoPic ? 100 + g_rcLogoPic : RcLogoChar(), x, y; unsigned k = g_rcLogo == RC_CUSTOM ? g_rcLogoRGB : 0xffffffffu;
+    if (c != lc || k != lk || lr != g_ren) { char p[64]; SDL_Surface *s, *a; if (t && lr == g_ren) SDL_DestroyTexture(t); t = NULL; lc = c; lk = k; lr = g_ren;
+        if (c > 100) _snprintf(p, sizeof p, "mod\\shop\\logo_%02d.png", c - 100); else _snprintf(p, sizeof p, "mod\\shop\\gang_%d.png", c); p[sizeof p - 1] = 0;
+        if (c && (s = SDL_LoadPNG(p)) != NULL) { if ((a = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888)) != NULL) {
+                if (g_rcLogo == RC_CUSTOM) for (y = 0; y < a->h; y++) { DWORD *q = (DWORD *)((BYTE *)a->pixels + (size_t)y * a->pitch); for (x = 0; x < a->w; x++) q[x] = (q[x] & 0xff000000u) | (LogoTint(q[x], g_rcLogoRGB, c > 100) & 0xffffff); }
+                if ((t = SDL_CreateTextureFromSurface(g_ren, a)) != NULL) { tw = a->w; th = a->h; SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR); }
+                SDL_DestroySurface(a); } SDL_DestroySurface(s); } }
+    *w = tw; *h = th; return t; }
 /* pc >= 0: the palette is open (the keyboard's), its cursor on swatch pc - closed, it is not drawn */
 static void RcDraw(Surf *tmp, const Surf *base, int sel, int pc)
 {   HDC dc; HFONT title, rowf, fSm, fMid, old; int i, row = g_rcRow >= 0 ? g_rcRow : 0, hd = HrWanted(); unsigned cur[256]; char t[64];

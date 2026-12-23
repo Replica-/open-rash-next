@@ -22,7 +22,7 @@
 #include "../platform/playercfg_api.h"
 
 #define RRN_MAGIC     0x314E5252u   /* "RRN1" */
-#define RRN_VERSION   4          /* 4: the wrench (eleven weapons), reputation, bribes, the knockout bounty (2026-12-20, rrn_from_v3); 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
+#define RRN_VERSION   8          /* 8: fourteen weapons (the hockey stick), the repair kits (2026-12-23); 7: version 6's layout; reachLv is the durability upgrades, slot 7 (the nunchucks) is the mace (2026-12-23); 6: thirteen weapons (the bo-shuriken, the flare gun); slot 2 (the claw hammer) is the ball bearing gun (2026-12-22); 5: version 4's layout; weapon slot 6 (the wooden bat, gone since 2026-12-20) is the ninja stars (2026-12-22); 4: the wrench (eleven weapons), reputation, bribes, the knockout bounty (2026-12-20, rrn_from_v3); 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
 #define REC_COUNT     10
 #define REC_STRIDE    0x204      /* bytes between consecutive records of the 10 */
 #define REC_SIZE      12
@@ -66,7 +66,7 @@ static void rrn_from_v1(const RrnFileV1 *o, RrnFile *f)
     s->bountyChar = a->bountyChar; s->bountyBy = a->bountyBy; s->medikits = a->medikits; s->nitroPacks = a->nitroPacks;
     s->bountyReward = a->bountyReward; s->bountyPenalty = a->bountyPenalty;
     s->bootDmg = a->bootDmg; s->bootPush = a->bootPush; s->vest = a->vest; s->adrenaline = a->adrenaline; s->scanners = a->scanners;
-    s->gearBits = a->insurance; s->charms = a->charms; s->jailCards = a->jailCards;
+    s->gearBits = a->insurance; s->charms = a->charms; s->ammoCharms = 0;
 }
 
 /* version 3's arsenal (frozen: ten weapons; 68 bytes) - versions 2 and 3 are read into it, then rrn_arsenal_v3 makes today's (eleven weapons - the wrench,
@@ -86,7 +86,7 @@ static void rrn_arsenal_v3(const RrArsenalSaveV3 *a, RrArsenalSave *s)
     for (w = 0; w < 10; w++) { s->dmgLv[w] = a->dmgLv[w]; s->reachLv[w] = a->reachLv[w]; s->backLv[w] = a->backLv[w]; s->wear[w] = a->wear[w]; }
     s->bountyReward = a->bountyReward; s->bountyPenalty = a->bountyPenalty;
     s->nitroPacks = a->nitroPacks; s->bootDmg = a->bootDmg; s->bootPush = a->bootPush; s->vest = a->vest; s->adrenaline = a->adrenaline;
-    s->scanners = a->scanners; s->gearBits = a->insurance; s->charms = a->charms; s->jailCards = a->jailCards;
+    s->scanners = a->scanners; s->gearBits = a->insurance; s->charms = a->charms; s->ammoCharms = 0;
 }
 /* version 2: the arsenal without the wear (frozen: the first 53 bytes are version 3's, then 7 bytes of zero padding) */
 typedef struct RrnFileV2 {
@@ -116,6 +116,74 @@ static void rrn_from_v3(const RrnFileV3 *o, RrnFile *f)
     memcpy(f->rec, o->rec, sizeof f->rec);
     f->cfg = o->cfg;
     {   RrArsenalSaveV3 a; memcpy(&a, o->arsenal, sizeof a); rrn_arsenal_v3(&a, &f->arsenal); }
+}
+
+/* versions 4 and 5: eleven weapons (frozen) - the four lists a weapon has are two shorter, the rest is today's */
+#define V5N 11
+typedef struct RrArsenalSaveV5 {
+    unsigned short owned;
+    unsigned char equipped, bountyChar, dmgLv[V5N], reachLv[V5N], backLv[V5N], bountyBy, medikits;
+    int bountyReward, bountyPenalty;
+    unsigned char nitroPacks, bootDmg, bootPush, vest, adrenaline, scanners, gearBits, charms, jailCards, wear[V5N], pad2[3], armGuards;
+    signed char rep[8];
+    unsigned char bribes, koBy, koN, wingmen;
+    int koReward;
+} RrArsenalSaveV5;
+typedef struct RrnFileV5 {
+    uint32_t magic, version, size, checksum, player[8], rec[REC_COUNT][3];
+    RrArsenalSaveV5 arsenal;
+    RrPlayerCfg cfg;
+} RrnFileV5;
+static void rrn_from_v5(const RrnFileV5 *o, RrnFile *f)
+{
+    const RrArsenalSaveV5 *a = &o->arsenal;
+    RrArsenalSave *s = &f->arsenal;
+    int w;
+    memset(f, 0, sizeof *f);
+    memcpy(f->player, o->player, sizeof f->player);
+    memcpy(f->rec, o->rec, sizeof f->rec);
+    f->cfg = o->cfg;
+    s->owned = a->owned; s->equipped = a->equipped; s->bountyChar = a->bountyChar; s->bountyBy = a->bountyBy; s->medikits = a->medikits;
+    for (w = 0; w < V5N; w++) { s->dmgLv[w] = a->dmgLv[w]; s->reachLv[w] = a->reachLv[w]; s->backLv[w] = a->backLv[w]; s->wear[w] = a->wear[w]; }
+    s->bountyReward = a->bountyReward; s->bountyPenalty = a->bountyPenalty;
+    s->nitroPacks = a->nitroPacks; s->bootDmg = a->bootDmg; s->bootPush = a->bootPush; s->vest = a->vest; s->adrenaline = a->adrenaline;
+    s->scanners = a->scanners; s->gearBits = a->gearBits; s->charms = a->charms; s->ammoCharms = 0;
+    memcpy(s->pad2, a->pad2, sizeof s->pad2); s->armGuards = a->armGuards; memcpy(s->rep, a->rep, sizeof s->rep);
+    s->bribes = a->bribes; s->koBy = a->koBy; s->koN = a->koN; s->wingmen = a->wingmen; s->koReward = a->koReward;
+}
+
+/* versions 6 and 7: thirteen weapons (frozen) */
+#define V7N 13
+typedef struct RrArsenalSaveV7 {
+    unsigned short owned;
+    unsigned char equipped, bountyChar, dmgLv[V7N], reachLv[V7N], backLv[V7N], bountyBy, medikits;
+    int bountyReward, bountyPenalty;
+    unsigned char nitroPacks, bootDmg, bootPush, vest, adrenaline, scanners, gearBits, charms, ammoCharms, wear[V7N], pad2[3], armGuards;
+    signed char rep[8];
+    unsigned char bribes, koBy, koN, wingmen;
+    int koReward;
+} RrArsenalSaveV7;
+typedef struct RrnFileV7 {
+    uint32_t magic, version, size, checksum, player[8], rec[REC_COUNT][3];
+    RrArsenalSaveV7 arsenal;
+    RrPlayerCfg cfg;
+} RrnFileV7;
+static void rrn_from_v7(const RrnFileV7 *o, RrnFile *f)
+{
+    const RrArsenalSaveV7 *a = &o->arsenal;
+    RrArsenalSave *s = &f->arsenal;
+    int w;
+    memset(f, 0, sizeof *f);
+    memcpy(f->player, o->player, sizeof f->player);
+    memcpy(f->rec, o->rec, sizeof f->rec);
+    f->cfg = o->cfg;
+    s->owned = a->owned; s->equipped = a->equipped; s->bountyChar = a->bountyChar; s->bountyBy = a->bountyBy; s->medikits = a->medikits;
+    for (w = 0; w < V7N; w++) { s->dmgLv[w] = a->dmgLv[w]; s->reachLv[w] = a->reachLv[w]; s->backLv[w] = a->backLv[w]; s->wear[w] = a->wear[w]; }
+    s->bountyReward = a->bountyReward; s->bountyPenalty = a->bountyPenalty;
+    s->nitroPacks = a->nitroPacks; s->bootDmg = a->bootDmg; s->bootPush = a->bootPush; s->vest = a->vest; s->adrenaline = a->adrenaline;
+    s->scanners = a->scanners; s->gearBits = a->gearBits; s->charms = a->charms; s->ammoCharms = a->ammoCharms;
+    memcpy(s->pad2, a->pad2, sizeof s->pad2); s->armGuards = a->armGuards; memcpy(s->rep, a->rep, sizeof s->rep);
+    s->bribes = a->bribes; s->koBy = a->koBy; s->koN = a->koN; s->wingmen = a->wingmen; s->koReward = a->koReward;
 }
 
 extern RrArsenal g_arsenal;      /* race\arsenal.c */
@@ -211,8 +279,8 @@ void __stdcall rr_LoadPlayerFile(void)
     DWORD got = 0;
     int i, k;
     RrnFile f;
-    union { RrnFile v2; RrnFileV1 v1; RrnFileV2 old2; RrnFileV3 old3; } raw;
-    int v1 = 0, v2 = 0, v3 = 0;
+    union { RrnFile v2; RrnFileV1 v1; RrnFileV2 old2; RrnFileV3 old3; RrnFileV5 old5; RrnFileV7 old7; } raw;
+    int v1 = 0, v2 = 0, v3 = 0, v5 = 0, v7 = 0;
 
     rr_hcDead = 0;   /* (a player loaded: saving is allowed again) */
     h = CreateFileA(&g_playerFilePath, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
@@ -227,12 +295,20 @@ void __stdcall rr_LoadPlayerFile(void)
                || !((v1 = raw.v2.version == 1 && got == sizeof raw.v1 && raw.v2.size == sizeof raw.v1)
                     || (v2 = raw.v2.version == 2 && got == sizeof raw.old2 && raw.v2.size == sizeof raw.old2)
                     || (v3 = raw.v2.version == 3 && got == sizeof raw.old3 && raw.v2.size == sizeof raw.old3)
+                    || (v5 = (raw.v2.version == 4 || raw.v2.version == 5) && got == sizeof raw.old5 && raw.v2.size == sizeof raw.old5)
+                    || (v7 = (raw.v2.version == 6 || raw.v2.version == 7) && got == sizeof raw.old7 && raw.v2.size == sizeof raw.old7)
                     || (raw.v2.version == RRN_VERSION && got == sizeof raw.v2 && raw.v2.size == sizeof raw.v2))) {   /* (an old .RRS file too) */
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c4));
     } else if (Checksum((unsigned char *)&raw + 16, raw.v2.size - 16) != raw.v2.checksum) {
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c8));
     } else {
-        if (v1) rrn_from_v1(&raw.v1, &f); else if (v2) rrn_from_v2(&raw.old2, &f); else if (v3) rrn_from_v3(&raw.old3, &f); else f = raw.v2;
+        if (v1) rrn_from_v1(&raw.v1, &f); else if (v2) rrn_from_v2(&raw.old2, &f); else if (v3) rrn_from_v3(&raw.old3, &f); else if (v5) rrn_from_v5(&raw.old5, &f); else if (v7) rrn_from_v7(&raw.old7, &f); else f = raw.v2;
+        for (i = RRA_BEARING; i <= RRA_STARS; i += RRA_STARS - RRA_BEARING) if (raw.v2.version < (i == RRA_STARS ? 5u : 6u)) {   /* (an old file's wooden bat is not the ninja stars, its claw hammer not the bearing gun) */
+            f.arsenal.owned &= (unsigned short)~(1 << i); if (f.arsenal.equipped == i) f.arsenal.equipped = 0;
+            if (i != RRA_STARS && f.arsenal.reachLv[RRA_STARS] == i) f.arsenal.reachLv[RRA_STARS] = 0;
+            f.arsenal.dmgLv[i] = f.arsenal.reachLv[i] = f.arsenal.backLv[i] = f.arsenal.wear[i] = 0; }
+        if (raw.v2.version < 7) for (i = 0; i < RRA_N; i++) if (i != RRA_STARS) f.arsenal.reachLv[i] = 0;
+        if (raw.v2.version < 7) for (i = 1; i < RRA_N; i++) if (i != f.arsenal.equipped && !RraRanged(i) && RraOwns(&f.arsenal, i)) RraSlot(&f.arsenal, 1) = (unsigned char)i;   /* (his dearest other weapon: the second at hand) */   /* (old reach upgrades are not durability; the stars' is the secondary weapon equipped) */
         SkillTablesRegenerate();
         for (i = 0; i < 8; i++)
             (&(*(uint32_t *)&rec_playerRecord.g_playerRecord))[i] = f.player[i];

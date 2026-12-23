@@ -457,7 +457,11 @@ apply:
     rec = I32(owner, 0x1e0);
     half = I32(rec, 0x34) / 2;
     if (I32(rec, 0x38) < half) I32(rec, 0x38) = half;
-    I32(I32(owner, 0x1e0), 0x3c) += dt * -0x40;
+    {   /* (the full knock, 0x2000000 x 7/4 x 64, wrapped to + 0x20000000: the first three ticks of a hit ADDED to the meter and only a fourth came round to 0 - a tree or a wall, in the way for
+           four ticks, knocked the rider off, a lamp post (two or three) never did: user 2026-12-22 "the first light post on the right in city still didnt knock me off".  Such a hit empties
+           the meter at once.  RR_OLDKNOCKWRAP=1 as before) */
+        static int old = -1; if (old < 0) old = getenv("RR_OLDKNOCKWRAP") != NULL;
+        if (dt >= 0x1000000 && !old) I32(I32(owner, 0x1e0), 0x3c) = 0; else I32(I32(owner, 0x1e0), 0x3c) += dt * -0x40; }
     if (I32(I32(owner, 0x1e0), 0x3c) < 1) I32(I32(owner, 0x1e0), 0x3c) = 0;
     if (I32(o, 0x324) == 0 ||
         ((I32(o, 0x324) == 1 || (RrCopBike(o))) &&
@@ -910,6 +914,7 @@ void __fastcall rr_RiderMoveTick(int p)
                 }
             }
         }
+        { void rr_FootGap(int p); rr_FootGap(p); }   /* (the bike never far from its thrown rider: ai.c) */
         I32(p, 0x310) += iVar11 - oldx;
         I32(p, 0x30c) += I32(p, 0x18);
         return;

@@ -8,8 +8,8 @@
 #ifndef ARSENAL_API_H
 #define ARSENAL_API_H
 
-#define RRA_N       11                      /* weapons in the shop, 0 = bare knuckles (always owned); 5.. the second counter (user, 2026-12-04) */
-#define RRA_N1      5                       /* the first counter's (WEAPONS: the original five) */
+#define RRA_N       14                      /* weapons in the shop, 0 = the knuckles (always owned) */
+/* (user 2026-12-22: the shop shows primary weapons and secondary - ranged - ones, not "weapons" and "exotic": shop.inc g_shWpOrder) */
 #define RRA_MAXLV   3                       /* upgrade levels per weapon (damage, reach) */
 #define RRA_DMGSTEP 10                      /* + percent damage per damage level */
 #define RRA_REACHSTEP 5                     /* + tenths of reach per reach level */
@@ -27,30 +27,33 @@ typedef struct RrWeaponDef {
 
 /* pic: weapons.inc g_wp - 1 hammer, 2 tire iron (drawn there), 3.. the second counter's (data\mod\shop\<key>.png, the shop's pictures too) */
 static const RrWeaponDef g_rraWeapons[RRA_N] = {
-    { "Bare Knuckles",   0, 0, 0, 100, 50, 100, "What your mother gave you.  Free, and you can't lose them." },
+    { "Knuckles",        0, 0, 0, 100, 50, 100, "What your mother gave you.  Free, and you can't lose them." },
     { "Metal Bat",     300, 1, 4, 110, 72, 105, "Aluminium and grip tape.  Heavier than a club, and it rings off a helmet." },   /* (was the Billy Club; user 2026-12-20: "make the billy club just a metal baseball bat") */
-    { "Claw Hammer",   800, 1, 1, 115, 70, 100, "Drives nails, and points home.  Hits harder than a club, and about one hit in three leaves them reeling." },   /* (the stagger: RRA_HAMMER_STAGGER_PCT) */
+    { "Bearing Gun",  1500, 1, 0,  35, 130,  60, "An air pistol full of steel ball bearings.  Quick, long-legged and plenty of shots, but each one only stings." },   /* (user 2026-12-22 "ball bearing gun"; slot 2 was the
+                                                                    claw hammer - "remove the claw hammer as a weapon outright": savegame.c clears it in files before version 6) */
     { "Tire Iron",    1600, 1, 2, 125, 80, 100, "Cast steel and a long handle: more reach, more hurt." },
     { "Bike Chain",   2600, 2, 0, 110, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
-    { "Taser",        1300, 0, 3,  45, 130, 75, "Fifty thousand volts, fired from an outstretched arm: bolts leap across the road and whoever they hit locks up for a moment - no swinging, no steering.  It barely hurts." },   /* (class 0: the punch pose, arm out - user 2026-12-21 "make the tazer shoot animation the pose where the arm is extended ... bolts half the screen length"; reach 62 -> 130; was the Pool Cue - user 2026-12-20: "remove the pool cue ... in exotic can you put taser"; a hit staggers the rider, arsenal.c) */
-    { "(retired)",       0, 1, 0, 100, 70, 100, "" },   /* (the wooden Baseball Bat, removed 2026-12-20: never for sale, never offered, hidden in the shop; a save that owned it loses it - arsenal.c rr_ArsenalSet) */
-    { "Nunchucks",    1450, 1, 5,  65, 105, 65, "Two sticks and a long chain: they snap out further than a club and before the other guy blinks - but they only sting." },   /* (reach 62 -> 105, damage 90 -> 65: user, 2026-12-04 "it has high range but low damage") */
+    { "Taser",        1300, 0, 3,  45, 130, 75, "A ranged weapon, fired on its own key beside whatever you carry.  Its charges are limited.  Hit a rider to your left or right and they are off their bike - they cannot block it.  A miss costs no charge." },   /* (class 0: the punch pose, arm out - user 2026-12-21 "make the tazer shoot animation the pose where the arm is extended ... bolts half the screen length"; reach 62 -> 130; was the Pool Cue - user 2026-12-20: "remove the pool cue ... in exotic can you put taser"; a hit staggers the rider, arsenal.c) */
+    { "Ninja Stars",   900, 1, 0,  60, 130,  75, "Thrown out to your left or right, from well out of a rider's reach.  Each one stings.  A handful a race, and every throw uses one." },   /* (user 2026-12-22 "add ninja stars to the ranged weapons"; slot 6 was the wooden bat until 2026-12-20: savegame.c clears it in files before version 5) */
+    { "Mace",         1800, 1, 5, 145,  72, 120, "A spiked steel head on a short steel shaft.  Hits hard enough to hear it, and it gets round quicker than the sledgehammer." },   /* (user 2026-12-23 "remove the nunchucks and replace with a mace": who owned them owns it) */
     { "Sledgehammer", 2400, 1, 7, 165, 72, 165, "Twelve pounds of steel.  Every hit is a wreck - if you can get it round in time." },
     { "Stop Sign",    2000, 1, 6,  60, 55,  85, "Torn off its post at the county line, bullet holes and all.  It bashes like a door, but it turns any blow: a wider parry, and a block soaks up nearly everything." },
     { "Wrench",       1700, 1, 8, 175, 68, 170, "Two feet of chrome-vanadium off a tow truck.  Lands like a truck - but it is slow to swing and you can't block with it." },   /* (user, 2026-12-20: "add a wrench as a weapon please, its slow but does alot of damage and also cant block" - rr_ArsenalGuard) */
+    { "Bo-Shuriken",  1200, 1, 0, 110, 115,  75, "Throwing spikes.  They hit nearly twice as hard as a star, but you carry fewer and they do not reach as far across." },   /* (user 2026-12-22) */
+    { "Flare Gun",    3000, 1, 0, 250, 135, 110, "A burning flare to your left or right, all the way across the road.  Whoever it hits is off their bike.  Even a block only softens it.  Only a few shots." },   /* (user 2026-12-22 "flare gun goes across the full screen, and is the most powerful") */
+    { "Hockey Stick", 1400, 1, 10, 85, 105, 105, "Ash wood and grip tape.  Nothing else you can swing reaches so far - but it stings more than it breaks." },   /* (user 2026-12-23 "add hockey stick (long weapon but low damage)") */
 };
 #define RRA_WRENCH 10   /* (9 was the Katana until 2026-12-04 - user: "get rid of the sword please. ... add shield to the list of weapons please a small one"; a save that owned it owns the shield.
         The shield was a scrap of roadworks barrier, then a stop sign - user, 2026-12-04 "can you change the shield to a stop sign please": data\mod\shop\shield.png from
         analysis\shop\stopsign.py) */
 #define RRA_SHIELD  9
-#define RRA_HAMMER  2
-#define RRA_HAMMER_STAGGER_PCT 30   /* the claw hammer's special (user, 2026-12-22 "the claw hammer should have a special property to stagger the opponent it hit % wise"): a hit
-                                       that lands staggers the rider this often - no swing, no steering, as the taser's but shorter (RRA_HAMMER_STAGGER_T ticks) */
-#define RRA_HAMMER_STAGGER_T 30
-#define RRA_NUNCHUCKS 7
+#define RRA_BEARING 2
+#define RRA_BO      11
+#define RRA_FLARE   12
+#define RRA_HOCKEY  13
+#define RRA_MACE    7
 #define RRA_TASER   5
-#define RRA_TASER_CHARGES(lv) (2 + (lv))    /* the taser's charges a race (user 2026-12-21): 2, +1 a battery upgrade (the weapon's backLv, no backhand boost on it), 5 at most */
-#define RRA_RETIRED 6                       /* weapon slot 6 is gone (the wooden bat): skipped by the shop, the loot and the saves */
+#define RRA_STARS   6
 
 /* block and parry (user, 2026-12-04: "introduce the ability to block and parry. it should be another key button. also when parried it staggers the enemy abit and
    prevents them from attacking more or turning for a short duration and should have a richochet effect with a sound"): the block key held = a rival's hit lands at
@@ -74,8 +77,8 @@ static const RrWeaponDef g_rraWeapons[RRA_N] = {
 static int RraAtkParryWin(int cls) { return cls == 3 ? 2 : cls == 1 || cls == 2 ? 1 : 0; }
 /* (user 2026-12-21: "all weapons have a block speed, unarmed is the fastest block, larger weapons have a slower block speed"): ticks from the press until the guard is up -
    a blow before that lands whole; the parry is its first RRA_PARRY_TICKS ticks up */
-static int RraBlockRaise(int w) { static const unsigned char r[11] = { 1, 3, 3, 4, 2, 1, 3, 2, 5, 3, 5 }; return w >= 0 && w < 11 ? r[w] : 3; }   /* (fists, bat, hammer, tire iron, chain,
-                                                                    taser, -, nunchucks, sledgehammer, stop sign, wrench) */
+static int RraBlockRaise(int w) { static const unsigned char r[RRA_N] = { 1, 3, 1, 4, 2, 1, 3, 4, 5, 3, 5, 1, 1, 4 }; return w >= 0 && w < RRA_N ? r[w] : 3; }   /* (fists, bat, -, tire iron, chain,
+                                                                    taser, -, mace, sledgehammer, stop sign, wrench) */
 #define RRA_RIPOSTE_TICKS   60
 #define RRA_RIPOSTE_PCT     200
 #define RRA_PARRY_SHIELD    5
@@ -113,10 +116,10 @@ typedef struct RrArsenalSave {
     unsigned char bootDmg, bootPush;        /* boots: steel toes (kick damage), spring heels (kick push), 0..RRA_MAXLV */
     unsigned char vest;                     /* body armour worn: 0 none, 1 = leather (hits -15 %), 2 = armoured vest (hits -30 %, a blade is not lethal and cuts less) - 2026-12-20; older saves' 1 (the old vest) reads as leather */
     unsigned char adrenaline;               /* adrenaline shots (the adrenaline key in a race) */
-    unsigned char scanners;                 /* the police scanner: 1 = owned, a once-off purchase (user 2026-12-20; older saves' stock of up to 5 reads as owned) */
-    unsigned char gearBits;                 /* (was the insurance plan, removed 2026-12-20: bits 0-1 always 0 now) bit 2 = assassin scanner owned, bits 3-4 = wingmen's weapon level, bits 5-6 = wingmen's armour level (0..3) - see RraGear* */
+    unsigned char scanners;                 /* the scanner (police and assassins): 1 = owned, a once-off purchase (user 2026-12-20; older saves' stock of up to 5 reads as owned) */
+    unsigned char gearBits;                 /* (was the insurance plan, removed 2026-12-20: bits 0-1 always 0 now) bit 2 = the old assassin scanner owned (merged into scanners when loaded), bits 3-4 = wingmen's weapon level, bits 5-6 = wingmen's armour level (0..3) - see RraGear* */
     unsigned char charms;                   /* bit c = charm c owned (and working) */
-    unsigned char jailCards;                /* Get Out of Jail Free cards: one is handed over at a bust instead of the fine (user, 2026-12-04) */
+    unsigned char ammoCharms;               /* bit c - RRC_BULLET = the ammo charm c owned (was the Jail Free Card's count, gone 2026-12-22: always 0 in the files from before the charms) */
     unsigned char wear[RRA_N];              /* (file version 3) weapon w's wear, 0 = like new .. RRA_WEAR_BROKEN = broken (carried as bare knuckles) */
     unsigned char pad2[3];                  /* (pad2[0]: the store's discount - shop.inc ShD) */
     unsigned char armGuards;                /* 1 = arm guards worn (user, 2026-12-20): an assassin's katana is no longer lethal (arsenal.c rr_ArsenalStrength); bare-handed parries need them (2026-12-21) - was pad2[3], 0 in older files */
@@ -127,50 +130,62 @@ typedef struct RrArsenalSave {
     unsigned char koN;
     unsigned char wingmen;                  /* gang wingmen hired at Hurt Hardware (user 2026-12-20): bought once, with the player for the whole game (was koPad: older files read 0) */
     int koReward;                           /* dollars */
+    unsigned char repairKits, pad4[3];      /* (file version 8) bike repair kits carried */
 } RrArsenalSave;
 /* wingmen: gang members riding in the player's colours, never ahead of him, never against him, defending him when he is attacked - how many a level allows (1,1,2,2,3 for
    levels 1-5) and what the next one costs (doubling: 2,500, 5,000, 10,000) */
 static __inline int RraWingMax(int lvl) { static const int m[5] = { 1, 1, 2, 2, 3 }; return m[lvl < 0 ? 0 : lvl > 4 ? 4 : lvl]; }
 static __inline int RraWingPrice(int lvl, int have) { (void)lvl; return 2500 << (have < 0 ? 0 : have > 2 ? 2 : have); }   /* ($2,500 / $5,000 / $10,000 at any level: user 2026-12-22 "make it cost at
                                                                      most $10,000 for the 3rd one"; was (2500 + 1500 a level) times the count: 2,500 / 11,000 / 25,500 as levels came) */
-#define RRA_BRIBE_PRICE 1200                /* a police bribe - "they can be quite expensive" (user, 2026-12-20) */
+/* a police bribe: 20 % of the level's first prize ($1,000 a level: menu_pages.c PrizeOf, a first win) - $200 .. $1,000 for levels 1..5 (user 2026-12-22 "police bribes seem a bit too
+   expensive ... scale up per level ... maybe 20% of the win"; was 1,200 at any level).  lvl 0..4 */
+static __inline int RraBribePrice(int lvl) { return 1000 * ((lvl < 0 ? 0 : lvl > 4 ? 4 : lvl) + 1) * 20 / 100; }
 #define RRA_BRIBE_MAX   3
 #define RRA_BRIBE_TICKS 3600                /* race ticks (30 a second): 2 minutes with no police after a bribe */
 
 /* wear (user, 2026-12-05: "weapons should deterioate and break. you can repair the weapons in the shop. you cant steal a weapon you already have and
-   you can only carry 2 weapons at a time" - at most RRA_MAXOWN weapons owned besides bare knuckles; a stolen one is kept, worn RRA_STOLEN_WEAR..+30) */
+   you can only carry 2 weapons at a time"; that limit and selling are gone since 2026-12-22, user "Once you buy something you cant sell it, you can only unequip it
+   or equip it"; a stolen one is kept, worn RRA_STOLEN_WEAR..+30) */
 #define RRA_WEAR_BROKEN 100
-#define RRA_MAXOWN      2
 #define RRA_STOLEN_WEAR 40
 /* the wear a landed hit (or a blow taken on a block / parry) puts on weapon w */
-static int RraWearPerHit(int w) { static const unsigned char k[RRA_N] = { 0, 3, 2, 1, 2, 5, 3, 3, 1, 2, 1 }; return w > 0 && w < RRA_N ? k[w] : 0; }
+static int RraWearPerHit(int w) { static const unsigned char k[RRA_N] = { 0, 3, 0, 1, 2, 0, 0, 1, 1, 2, 1, 0, 0, 3 }; return w > 0 && w < RRA_N ? k[w] : 0; }
+/* durability (user 2026-12-23 "allow the player to upgrade durability on all weapons"): 0..RRA_MAXLV a weapon that wears, + RRA_DURSTEP percent of blows before it breaks a level.  Kept where the
+   reach upgrades were (gone 2026-12-21; savegame.c clears them in files before version 7); the ninja stars' place is RraRangedSlot */
+#define RRA_DURSTEP 50
+#define RraDurLv(s, w) ((s)->reachLv[w])
+static int RraWears(int w) { return RraWearPerHit(w) > 0; }
 static int RraCondition(const RrArsenalSave *s, int w) { return w <= 0 || w >= RRA_N ? 100 : s->wear[w] >= RRA_WEAR_BROKEN ? 0 : 100 - s->wear[w]; }
 static int RraBroken(const RrArsenalSave *s, int w) { return w > 0 && w < RRA_N && s->wear[w] >= RRA_WEAR_BROKEN; }
 /* the shop's repair (back to like new) and sale prices of weapon w */
 static int RraRepairCost(const RrArsenalSave *s, int w) { int c = g_rraWeapons[w].price * s->wear[w] * 6 / 1000; c = (c + 5) / 10 * 10; return s->wear[w] && c < 20 ? 20 : c; }
-static int RraSellPrice(const RrArsenalSave *s, int w) { return g_rraWeapons[w].price * (RRA_WEAR_BROKEN - (s->wear[w] < RRA_WEAR_BROKEN ? s->wear[w] : RRA_WEAR_BROKEN) + 20) / 360 / 10 * 10; }
 
 /* supplies, gear and charms */
 #define RRA_MEDIKIT_PRICE 200
 #define RRA_MEDIKIT_MAX   5
+#define RRA_REPAIR_PRICE  600               /* a repair kit (user 2026-12-23 "add repair kit"): one use in a race mends RRA_REPAIR_PCT % of the bike's damage meter */
+#define RRA_REPAIR_MAX    3
+#define RRA_REPAIR_PCT    50
 #define RRA_NITRO_PRICE   250
 #define RRA_NITRO_MAX     9
 #define RRA_NITRO_SHOTS   3                 /* nitro charges in a pack (a nitro bike has 10 of its own per race: bike models 6..9) */
 #define RRA_ADREN_PRICE   300
 #define RRA_ADREN_MAX     3
 #define RRA_ADREN_TICKS   300               /* race ticks (30 a second) an adrenaline shot lasts: hits dealt +50 %, taken -50 % */
-#define RRA_SCAN_PRICE    600               /* once-off now (was 150 a race) */
+#define RRA_SCAN_PRICE    1200              /* once-off: the police and the assassins on one scanner (user 2026-12-22 "combine the police scanner and the assassin scanner into one"; they were 600 and 1,800) */
 #define RRA_SCAN_MAX      1
-#define RRA_JAIL_PRICE    500               /* a Get Out of Jail Free card: no fine at a bust */
-#define RRA_JAIL_MAX      3
 #define RRA_VEST_PRICE    900              /* damage taken -25 % */
 #define RRA_ARMGUARD_PRICE 1500            /* arm guards: an assassin's katana blow is an ordinary hit, not a kill (user, 2026-12-20) */
 #define RRA_BOOT_PRICE(lv) (150 * ((lv) + 1))   /* each boots upgrade */
 #define RRA_BACK_PRICE(lv) (120 * ((lv) + 1))   /* each backhand boost level */
 #define RRA_BACK_SPEED    350               /* speed (rider +0xec) a backhand hit adds per backhand level */
 
+/* the auto medikit (user 2026-12-23 "do a auto meditkit under gear which also adminsters adrenaline"): gearBits bit 7, a once-off purchase; in a race, his health at RRA_AUTOMED_PCT % or
+   less, it uses a medikit and an adrenaline shot of the ones he carries */
+#define RRA_AUTOMED_PRICE 2000
+#define RRA_AUTOMED_PCT   35
+static __inline int RraAutoMed(const RrArsenalSave *s) { return s->gearBits >> 7 & 1; }
 /* the assassin scanner and the wingmen's upgrades live in gearBits (user 2026-12-20) */
-#define RRA_ASCAN_PRICE   1800              /* once-off: the assassins' bikes on the course map */
 #define RRA_LEATHER_PRICE 500               /* body armour: leather (hits -15 %) ... */
 #define RRA_ARMOURED_PRICE 1400             /* ... upgraded to the armoured vest (hits -30 %, blades) - the upgrade's price */
 #define RRA_WINGUP_MAX    3
@@ -180,16 +195,15 @@ static int RraSellPrice(const RrArsenalSave *s, int w) { return g_rraWeapons[w].
 static __inline int RraBikeArmPrice(int lv) { return 700 * (lv + 1); }
 /* the store releases its stock by level (user 2026-12-20: "upgrades are locked behind levels ... the store will release items per level, weapons too"): the player's level
    (0..4, shown as 1..5) a weapon is for sale from, and the level an upgrade of tier lv (0..2: the tier it makes is lv + 1) needs */
-static __inline int RraWeaponReq(int w) { static const unsigned char r[11] = { 0, 0, 0, 1, 2, 1, 0, 1, 3, 2, 2 }; return w >= 0 && w < 11 ? r[w] : 0; }
+static __inline int RraWeaponReq(int w) { static const unsigned char r[RRA_N] = { 0, 0, 2, 1, 2, 3, 1, 1, 3, 2, 2, 1, 4, 1 }; return w >= 0 && w < RRA_N ? r[w] : 0; }
 static __inline int RraUpgradeReq(int lv) { return lv + 1; }
-static __inline int RraAScan(const RrArsenalSave *s) { return s->gearBits >> 2 & 1; }
 static __inline int RraWingWpn(const RrArsenalSave *s) { return s->gearBits >> 3 & 3; }
 static __inline int RraWingArm(const RrArsenalSave *s) { return s->gearBits >> 5 & 3; }
 static __inline int RraWingWpnPrice(int lv) { return 1500 * (lv + 1); }   /* wingmen's weapons: +15 % damage a level */
 static __inline int RraWingArmPrice(int lv) { return 1200 * (lv + 1); }   /* wingmen's armour: -12 % damage taken a level */
 
 /* charms: bought once, work from then on */
-enum { RRC_NITRO, RRC_BOOST, RRC_LEECH, RRC_TORCH, RRC_GOGGLES, RRC_THIEF, RRC_N };
+enum { RRC_NITRO, RRC_BOOST, RRC_LEECH, RRC_TORCH, RRC_GOGGLES, RRC_THIEF, RRC_BULLET, RRC_FEATHER, RRC_N };
 /* the Pickpocket's Glove (user 2026-12-21: "remove steal weapon by default if you have just bare fists, can you add a charm that does it please low percent chance to start
    with but can be upgraded to 3 levels to match the existing logic"): bare-handed, the player takes a rival's weapon only with the charm - level 1..3 (owned = charms
    bit RRC_THIEF, the upgrades in charms bits 6-7), RRA_THIEF_PCT(lv) of the blows that could take one (the game's own rule: every rider, 25 %).  Upgrades as the others':
@@ -204,9 +218,16 @@ static const RrCharm g_rraCharms[RRC_N] = {
     { "Rabbit's Foot", 700, "A backhand that lands kicks you forward: a burst of speed on top of any backhand upgrade." },
     { "Vampire Fang", 1100, "Each hit you land patches you up a little.  Bleed them, heal yourself." },
     { "Miner's Lamp", 600, "See further in the dark, the fog and the rain: a brighter headlight and the murk pushed back." },
-    { "VR Goggles", 1500, "Augmented-reality lenses: every rider you can see gets a health bar and his gang's symbol floating over his head." },   /* (user 2026-12-20) */
-    { "Pickpocket's Glove", 800, "Light fingers.  Swing bare-handed at an armed rider and now and then his weapon ends up in your hand.  Without it, fists just hit.  Upgrade it twice for quicker fingers." },
+    { "VR Goggles", 1500, "Augmented-reality lenses: the five riders closest to you get a health bar and their gang's symbol floating over their head." },   /* (user 2026-12-20) */
+    { "Pickpocket's Glove", 800, "Light fingers.  Swing bare-handed at an armed rider and now and then their weapon ends up in your hand.  Without it, fists just hit.  Upgrade it twice for quicker fingers." },
+    /* (user 2026-12-22 "can you make more charms to refill ammo on melee attacks from level 3 on wards": they give back shots of the secondary weapon equipped, never more than it carries) */
+    { "Lucky Bullet", 1500, "Every fourth blow you land by hand, boot or weapon puts one shot back in your secondary weapon." },
+    { "Magpie Feather", 2200, "Every second backhand that lands steals back a shot for your secondary weapon." },
 };
+#define RRA_BULLET_HITS  4                  /* Lucky Bullet: a shot back every so many blows */
+#define RRA_FEATHER_HITS 2                  /* Magpie Feather: every so many backhands */
+static __inline int RraCharm(const RrArsenalSave *s, int c) { return c < RRC_BULLET ? s->charms >> c & 1 : s->ammoCharms >> (c - RRC_BULLET) & 1; }
+static __inline void RraCharmBuy(RrArsenalSave *s, int c) { if (c < RRC_BULLET) s->charms |= (unsigned char)(1 << c); else s->ammoCharms |= (unsigned char)(1 << (c - RRC_BULLET)); }
 
 typedef struct RrArsenal {
     RrArsenalSave s;
@@ -219,17 +240,75 @@ typedef struct RrArsenal {
     char adrKey;                            /* the adrenaline key's letter */
     char blockKey;                          /* the block / parry key's letter (every race, not only a Big Game) */
     char useKey, nextKey;                   /* Use item / Next item (Configure Input) */
+    unsigned char taserKey, prevWpnKey, nextWpnKey;   /* Taser, Previous / Next weapon (Configure Input; user 2026-12-22) */
 } RrArsenal;
 
 /* the player's strength (percent of the class) and reach (tenths of 0x1000) with weapon w */
 static int RraDamage(const RrArsenalSave *s, int w) { return g_rraWeapons[w].dmg + (w ? RRA_DMGSTEP : 25) * s->dmgLv[w]; }   /* (bare knuckles: +25 % a level - brass knuckles) */
 static int RraReach(const RrArsenalSave *s, int w) { (void)s; return g_rraWeapons[w].reach; }   /* (no reach upgrades - user 2026-12-21; reachLv in old saves is ignored) */
 static int RraOwns(const RrArsenalSave *s, int w) { return w == 0 || (s->owned >> w & 1); }
-/* the weapons owned that count towards RRA_MAXOWN: the taser is a utility, owned alongside them (user, 2026-12-22 "the player can own a taser alongside a weapon") */
-static int RraOwnedCount(const RrArsenalSave *s) { int w, n = 0; for (w = 1; w < RRA_N; w++) if (w != RRA_TASER) n += s->owned >> w & 1; return n; }
-static int RraRoomFor(const RrArsenalSave *s, int w) { return w == RRA_TASER || RraOwnedCount(s) < RRA_MAXOWN; }   /* (may weapon w be added: the taser always) */
+/* ranged weapons (user 2026-12-22 "the + key fires the secondary weapon. it is a ranged weapon - limited in supply and you can only equip one ranged weapon at a time"):
+   carried beside the main weapon, never `equipped`, fired on their own key, so many shots a race.  One is equipped at a time: RraRangedSlot (the ninja stars' reach
+   byte, unused as reach is not upgraded), 255 = none equipped, 0 = nothing chosen yet: the first one owned.  A new ranged weapon: a bit in RRA_RANGED_BITS, its RraRangedShots and its shot in race\arsenal.c RangedTick */
+#define RRA_RANGED_BITS (1 << RRA_TASER | 1 << RRA_STARS | 1 << RRA_BEARING | 1 << RRA_BO | 1 << RRA_FLARE)
+#define RRA_SCREEN 72                       /* the screen's width at the player's bike, x 0x1000 across */
+#define RRA_HAND 6                          /* the stretched hand: so far out from him, x 0x1000 (a shot starts there) */
+#define RRA_BESIDE 0x40                     /* beside him: so far ahead or behind at most - as a blow (ai.c RidersAlongside) */
+typedef struct RrRangedDef {
+    const char *shots;                      /* what the shop calls them */
+    int n, step;                            /* so many a race, + step an upgrade (the weapon's backLv, 0..RRA_MAXLV) */
+    int side;                               /* how far to the left or right it reaches, x 0x1000 across the road - only riders beside the player, never ahead of him: RRA_BESIDE (user
+                                               2026-12-22 "weapons should only work on the left and right they shouldnt aim at things in front of the player").  The flare gun the whole
+                                               screen across, the taser half of it (at first a quarter: "flare gun goes across the full screen ... The tazer range is 1/4 of the screen") */
+    int speed;                              /* its flight: x 0x1000 across a race tick, straight out to the side (0: it hits at once) */
+    int blk;                                /* percent of its damage that lands through a block; -1: an ordinary block's cut, and nothing at all with arm guards */
+} RrRangedDef;
+static const RrRangedDef *RraRng(int w)
+{   static const RrRangedDef r[5] = {
+        { "Charges", 2, 1, RRA_SCREEN / 2,      0, 60 },    /* taser (user 2026-12-23: twice the quarter it was) */
+        { "Stars",   6, 2, RRA_SCREEN / 2,      5, -1 },    /* ninja stars */
+        { "Balls",  12, 4, RRA_SCREEN * 3 / 4,  9, -1 },    /* ball bearing gun */
+        { "Spikes",  4, 1, RRA_SCREEN * 3 / 8,  6, -1 },    /* bo-shuriken */
+        { "Flares",  3, 1, RRA_SCREEN,         10, 50 } };  /* flare gun (3 shots, 6 with every upgrade: user 2026-12-23 "give the flare gun more charges"; was 1 .. 4) */
+    return &r[w == RRA_TASER ? 0 : w == RRA_STARS ? 1 : w == RRA_BEARING ? 2 : w == RRA_BO ? 3 : 4]; }
+#define RRA_RANGED_NONE 255
+#define RraRangedSlot(s) ((s)->reachLv[RRA_STARS])
+#define RraShotsAt(w, lv) (RraRng(w)->n + RraRng(w)->step * (lv))
+#define RraRangedShots(s, w) RraShotsAt(w, (s)->backLv[w])   /* the shots a race */
+static __inline int RraRanged(int w) { return w > 0 && w < RRA_N && (RRA_RANGED_BITS >> w & 1); }
+static __inline int RraRangedOn(const RrArsenalSave *s)   /* the ranged weapon equipped (0 = none owned) */
+{   int w = RraRangedSlot(s); if (w == RRA_RANGED_NONE) return 0; if (RraRanged(w) && RraOwns(s, w)) return w;
+    for (w = 1; w < RRA_N; w++) if (RraRanged(w) && RraOwns(s, w)) return w; return 0; }
+/* two primary weapons at hand (user 2026-12-23 "the player should be able to equip two primary weapons and switch between them and the fists"): `equipped` is the one in his hand - 0 the
+   fists - and always one of the two.  Kept where the secondary weapons' reach upgrades were (never used; savegame.c clears them in files before version 7) */
+#define RraSlot(s, i) ((s)->reachLv[(i) ? RRA_BEARING : RRA_TASER])
+static __inline int RraCarried(const RrArsenalSave *s, int w) { return w > 0 && (RraSlot(s, 0) == w || RraSlot(s, 1) == w); }
+static __inline int RraCarry(RrArsenalSave *s, int w)   /* w in hand, in a free place - else in that of the one not in his hand, which is returned (0 none) */
+{   int i, old = 0; if (w > 0 && !RraCarried(s, w)) { i = !RraSlot(s, 0) ? 0 : !RraSlot(s, 1) ? 1 : RraSlot(s, 1) == s->equipped ? 0 : 1; old = RraSlot(s, i); RraSlot(s, i) = (unsigned char)w; }
+    s->equipped = (unsigned char)w; return old; }
+static __inline void RraPutAway(RrArsenalSave *s, int w)
+{   int i; for (i = 0; i < 2; i++) if (RraSlot(s, i) == w) RraSlot(s, i) = 0; if (s->equipped == w) s->equipped = RraSlot(s, 0) ? RraSlot(s, 0) : RraSlot(s, 1); }
+static __inline int RraNextWeapon(const RrArsenalSave *s, int d)   /* the next (d 1) / previous (-1) of fists, first, second that still works */
+{   int o[3], i, c = 0; o[0] = 0; o[1] = RraSlot(s, 0); o[2] = RraSlot(s, 1); for (i = 1; i < 3; i++) if (s->equipped && o[i] == s->equipped) c = i;
+    for (i = 0; i < 3; i++) { c = (c + d + 3) % 3; if (c == 0 || (o[c] && !RraBroken(s, o[c]))) return o[c]; } return 0; }
+/* the gang's formation (user 2026-12-23 "allow customisation of the formations"): each wingman k (0..2) has a place of his own, RRA_PLACES of them - the first three ahead of the player
+   (they fight anyone in range), the rest behind him (they take on cops, assassins and rivals who start on him).  One byte: 0 = the usual arrowhead, else 1 + p0 + 6 p1 + 36 p2; kept in
+   the bo-shuriken's unused reach upgrade (0 in every older file) */
+#define RRA_PLACES 6
+enum { RRA_PL_AHEAD, RRA_PL_AHEADL, RRA_PL_AHEADR, RRA_PL_BACKL, RRA_PL_BACKR, RRA_PL_BACK };
+#define RRA_FORMS 3
+#define RraFormByte(s) ((s)->reachLv[RRA_BO])
+static const unsigned char g_rraForm[RRA_FORMS][3] = { { RRA_PL_AHEAD, RRA_PL_BACKL, RRA_PL_BACKR }, { RRA_PL_AHEAD, RRA_PL_AHEADL, RRA_PL_AHEADR }, { RRA_PL_BACK, RRA_PL_BACKL, RRA_PL_BACKR } };
+static __inline int RraPlace(const RrArsenalSave *s, int k) { int v = RraFormByte(s); if (v < 1 || v > 216) return g_rraForm[0][k]; v--; return k == 0 ? v % 6 : k == 1 ? v / 6 % 6 : v / 36; }
+static __inline void RraFormSet(RrArsenalSave *s, int a, int b, int c) { RraFormByte(s) = (unsigned char)(1 + a + 6 * b + 36 * c); }
+static __inline int RraFormOf(const RrArsenalSave *s)   /* which of g_rraForm it is; RRA_FORMS = the player's own */
+{   int i; for (i = 0; i < RRA_FORMS; i++) if (RraPlace(s, 0) == g_rraForm[i][0] && RraPlace(s, 1) == g_rraForm[i][1] && RraPlace(s, 2) == g_rraForm[i][2]) return i; return RRA_FORMS; }
+static __inline void RraPlaceNext(RrArsenalSave *s, int k)   /* wingman k to the next place; one already there changes with him */
+{   int p[3], i, q; for (i = 0; i < 3; i++) p[i] = RraPlace(s, i); q = (p[k] + 1) % RRA_PLACES; for (i = 0; i < 3; i++) if (i != k && p[i] == q) p[i] = p[k]; p[k] = q; RraFormSet(s, p[0], p[1], p[2]); }
+/* the taser is no weapon to carry (user 2026-12-22 "the tazer doesnt count as a weapon btw, you cant block with it and you cant equip, it should just be a quick
+   fire weapon"): never `equipped`; its own key fires it (race\arsenal.c RangedTick).  whom it reaches: RraRng */
 static int RraSwing(int w) { return w >= 0 && w < RRA_N ? g_rraWeapons[w].swing : 100; }
 /* bare knuckles with damage upgrades are brass knuckles */
-static const char *RraName(const RrArsenalSave *s, int w) { static const char *const brass[4] = { "Bare Knuckles", "Brass Knuckles", "Studded Brass", "Spiked Brass" }; return w == 0 ? brass[s->dmgLv[0] < 4 ? s->dmgLv[0] : 3] : g_rraWeapons[w].name; }
+static const char *RraName(const RrArsenalSave *s, int w) { static const char *const brass[4] = { "Knuckles", "Brass Knuckles", "Studded Brass", "Spiked Brass" }; return w == 0 ? brass[s->dmgLv[0] < 4 ? s->dmgLv[0] : 3] : g_rraWeapons[w].name; }
 
 #endif

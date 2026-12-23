@@ -15,11 +15,11 @@
 static BYTE *g_icBlob, *g_icKeymap;
 __declspec(dllexport) void __stdcall RR_InputSetup(BYTE *blob, BYTE *keymap){ g_icBlob=blob; g_icKeymap=keymap; }
 
-static const int g_icSlot[IC_ROWS] = { 0,1,2,9,3,10,4,5,6,7,8,-1,-1,-1,-1,-1 };   /* (the shim's rows: not in the table) */                       /* row -> slot of the 22-byte table */
-static const BYTE g_icDefId[IC_ROWS] = { 0x94,0x96,0x93,0x95,0x84,0x81,0x6e,0x85,0x0d,0x20,0x64,0,0,0,0,0 };   /* the game's own defaults (key ids) */
-static const int g_icDefVk[IC_ROWS] = { VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_HOME,VK_PRIOR,'N',VK_INSERT,VK_RETURN,VK_SPACE,'D','B','U','I','H','J' };
-static const char *const g_icLabel[IC_ROWS] = { "Accelerate","Brake","Turn left","Turn right","Lean 1","Lean 2","Nitro boost","Swing","Kick","Backhand","Dismount","Parry / Block","Use item","Next item","Medikit","Adrenaline" };
-static const COLORREF g_icCol[IC_ROWS] = { RGB(80,200,90),RGB(220,70,60),RGB(70,150,240),RGB(240,160,50),RGB(170,110,230),RGB(220,110,200),RGB(255,230,70),RGB(60,210,210),RGB(240,120,120),RGB(150,200,60),RGB(200,200,200),RGB(120,170,255),RGB(255,255,255),RGB(170,170,190),RGB(90,230,130),RGB(255,150,40) };
+static const int g_icSlot[IC_ROWS] = { 0,1,2,9,3,10,4,5,6,7,8,-1,-1,-1,-1,-1,-1,-1,-1 };   /* (the shim's rows: not in the table) */                       /* row -> slot of the 22-byte table */
+static const BYTE g_icDefId[IC_ROWS] = { 0x94,0x96,0x93,0x95,0x84,0x81,0x6e,0x85,0x0d,0x20,0x64,0,0,0,0,0,0,0,0 };   /* the game's own defaults (key ids) */
+static const int g_icDefVk[IC_ROWS] = { VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_HOME,VK_PRIOR,'N',VK_INSERT,VK_RETURN,VK_SPACE,'D','B','U','I','H','J',VK_ADD,VK_NUMPAD1,VK_NUMPAD3 };
+static const char *const g_icLabel[IC_ROWS] = { "Accelerate","Brake","Turn left","Turn right","Lean 1","Lean 2","Nitro boost","Swing","Kick","Backhand","Dismount","Parry / Block","Use item","Next item","Medikit","Adrenaline","Ranged weapon","Prev weapon","Next weapon" };
+static const COLORREF g_icCol[IC_ROWS] = { RGB(80,200,90),RGB(220,70,60),RGB(70,150,240),RGB(240,160,50),RGB(170,110,230),RGB(220,110,200),RGB(255,230,70),RGB(60,210,210),RGB(240,120,120),RGB(150,200,60),RGB(200,200,200),RGB(120,170,255),RGB(255,255,255),RGB(170,170,190),RGB(90,230,130),RGB(255,150,40),RGB(110,240,255),RGB(200,160,120),RGB(230,200,150) };
 
 static int IcIdToVk(BYTE id)
 {   int vk, pass; if(!g_icKeymap || !id) return 0;
@@ -56,7 +56,7 @@ static void IcSetKey(IcState *s,int row,int vk)
             _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; }
         g_icOwnVk[row-IC_GAME_ROWS]=vk; return; }
     {   int ov=IcIdToVk(g_icBlob[g_icSlot[row]*2+1]);   /* a game control onto a shim row's key: that row gets the control's old key */
-        for(o=IC_GAME_ROWS;o<IC_ROWS;o++) if(g_icKeymap[g_icOwnVk[o-IC_GAME_ROWS]]==id){ g_icOwnVk[o-IC_GAME_ROWS]=ov?ov:g_icOwnDef[o-IC_GAME_ROWS]; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; } }
+        for(o=IC_GAME_ROWS;o<IC_ROWS;o++) if(g_icOwnVk[o-IC_GAME_ROWS] && g_icKeymap[g_icOwnVk[o-IC_GAME_ROWS]]==id){ g_icOwnVk[o-IC_GAME_ROWS]=ov?ov:g_icOwnDef[o-IC_GAME_ROWS]; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; } }
     for(o=0;o<IC_GAME_ROWS;o++) if(o!=row && g_icBlob[g_icSlot[o]*2+1]==id){ g_icBlob[g_icSlot[o]*2+1]=g_icBlob[g_icSlot[row]*2+1]; _snprintf(t,sizeof t,"Swapped with %s",g_icLabel[o]); IcMsg(s,t); break; }
     g_icBlob[g_icSlot[row]*2+1]=id; g_icBlob[g_icSlot[row]*2]=0; }
 static void IcSetAltKey(IcState *s,int row,int vk)   /* an action's 2nd keyboard key: not another action's 1st key; taken from another's 2nd */
@@ -179,12 +179,12 @@ static const char *IcBindName(int tab,int row,int col,char *b)   /* a binding, s
     {   int vk=col?g_icAltVk[row]:IcActVk(row); if(!vk){ strcpy(b,"-"); return b; } IcVkName(vk,b);
         if(!strcmp(b,"Left Arrow")) strcpy(b,"Left"); else if(!strcmp(b,"Right Arrow")) strcpy(b,"Right"); else if(!strcmp(b,"Up Arrow")) strcpy(b,"Up"); else if(!strcmp(b,"Down Arrow")) strcpy(b,"Down"); return b; } }
 #define IC_LY 78
-#define IC_DY 19
+#define IC_DY 17   /* (19 rows and two buttons) */
 static void IcDraw(Surf *tmp,const Surf *base,const IcState *s,DWORD now)
 {   HDC dc; HFONT title,row,fSm,fMid,old; int i; char t[96]; RECT r;
     memcpy(tmp->bits,base->bits,(size_t)tmp->pitch*tmp->h); SdDarken(tmp,0,0,tmp->w,tmp->h); SdDarken(tmp,8,8,632,472);
     S_GetDC(&tmp->itf,&dc); SetBkMode(dc,TRANSPARENT);
-    title=CreateFontA(44,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_IMPACT)); row=CreateFontA(20,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_IMPACT));
+    title=CreateFontA(44,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_IMPACT)); row=CreateFontA(18,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_IMPACT));
     fSm=CreateFontA(13,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_ARIAL)); fMid=CreateFontA(15,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,RrFont(RR_FONT_ARIAL));
     old=(HFONT)SelectObject(dc,title); IcText(dc,18,8,"Configure Input",RGB(255,96,40),TA_LEFT|TA_TOP);
     /* tabs */
@@ -283,7 +283,7 @@ __declspec(dllexport) int __stdcall RR_InputConfig(BYTE *blob, BYTE *keymap)
 
 /* race\arsenal.c (each race start): the Block row's key (a virtual key) - the controller types it for the pad's Block input */
 __declspec(dllexport) int __stdcall RR_BlockKey(void){ if(!g_ctlIniRead) CtlLoadIni(); return g_icOwnVk[0]; }
-/* race\arsenal.c (each race start): the keys of the shim's rows - 0 Block, 1 Use item, 2 Next item, 3 Medikit, 4 Adrenaline */
+/* race\arsenal.c (each race start): the keys of the shim's rows - 0 Block, 1 Use item, 2 Next item, 3 Medikit, 4 Adrenaline, 5 Taser, 6 / 7 Previous / Next weapon */
 __declspec(dllexport) int __stdcall RR_ItemKey(int k){ if(!g_ctlIniRead) CtlLoadIni(); return k>=0 && k<IC_ROWS-IC_GAME_ROWS ? g_icOwnVk[k] : 0; }
 /* gpuscene.inc (the item HUD): what to press for row r - the pad input when a pad is connected, else the key */
 static void IcHudLabel(int r, char *b, int n)
@@ -293,20 +293,20 @@ static void IcHudLabel(int r, char *b, int n)
     IcVkName(IcActVk(r),k); CharUpperA(k); lstrcpynA(b,k,n); }
 
 /* the pause panel's controls preview (weather.inc WxPanelMake; user 2026-12-22 "When pushing escape show a preview of the controller settings"): every action of Configure Input,
-   two columns of 8 - its name, the key set for it, the pad input (the first set, else the second) - drawn with GDI at (x, y), w wide; returns the height used */
+   two columns of 10 - its name, the key set for it, the pad input (the first set, else the second) - drawn with GDI at (x, y), w wide; returns the height used */
 static int IcControlsPreview(HDC dc, int x, int y, int w, HFONT fTitle, HFONT fRow)
 {   static const char *const sh[PI_N]={ "A","B","X","Y","LB","RB","LT","RT","D-UP","D-DOWN","D-LEFT","D-RIGHT","LS-UP","LS-DOWN","LS-LEFT","LS-RIGHT","RS-UP","RS-DOWN","RS-LEFT","RS-RIGHT","LS","RS","START","BACK","L4","R4" };
     int r, cw = w / 2, RH = 30; HGDIOBJ of = SelectObject(dc, fTitle);
     SetTextColor(dc, RGB(255,96,40)); SetTextAlign(dc, TA_LEFT|TA_TOP); TextOutA(dc, x + 12, y, "CONTROLS", 8);
     SelectObject(dc, fRow);
     for(r=0;r<2;r++){ int cx = x + r*cw; SetTextColor(dc, RGB(130,130,160)); SetTextAlign(dc, TA_RIGHT|TA_TOP); TextOutA(dc, cx + cw - 132, y + 10, "KEY", 3); TextOutA(dc, cx + cw - 16, y + 10, "PAD", 3); }
-    for(r=0;r<IC_ROWS;r++){ int cx = x + (r/8)*cw, ry = y + 42 + (r%8)*RH, p = g_padAct[r]>=0 ? g_padAct[r] : g_padAct2[r]; char k[40]; const char *ps = p>=0 && p<PI_N ? sh[p] : "-";
+    for(r=0;r<IC_ROWS;r++){ int cx = x + (r/10)*cw, ry = y + 42 + (r%10)*RH, p = g_padAct[r]>=0 ? g_padAct[r] : g_padAct2[r]; char k[40]; const char *ps = p>=0 && p<PI_N ? sh[p] : "-";
         if(IcActVk(r)) { IcVkName(IcActVk(r), k); CharUpperA(k); } else lstrcpyA(k, "-");
         SetTextAlign(dc, TA_LEFT|TA_TOP); SetTextColor(dc, RGB(215,215,230)); TextOutA(dc, cx + 16, ry, g_icLabel[r], lstrlenA(g_icLabel[r]));
         SetTextAlign(dc, TA_RIGHT|TA_TOP); SetTextColor(dc, RGB(255,255,255)); TextOutA(dc, cx + cw - 132, ry, k, lstrlenA(k));
         SetTextColor(dc, RGB(150,200,255)); TextOutA(dc, cx + cw - 16, ry, ps, lstrlenA(ps)); }
     SetTextAlign(dc, TA_LEFT|TA_TOP); SelectObject(dc, of);
-    return 42 + 8*RH; }
+    return 42 + 10*RH; }
 
 /* test hook: RR_TEST_INPUTCFG=1 opens the screen once, 4 s after the start of the time clock, with a built-in table when the game did not give us one */
 static void IcTestHook(void)

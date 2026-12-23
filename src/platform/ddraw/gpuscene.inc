@@ -549,6 +549,7 @@ __declspec(dllexport) void __stdcall RR_GpuSceneBegin(unsigned char *frame, int 
     { float sx=g_wsSx, sy=g_wsSy; g_gpuOutScale=(float)sqrt(sx*sy); if(g_gpuOutScale<0.25f) g_gpuOutScale=0.25f; } }
 static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx);   /* world3d.inc: into the 3D pass (with depth) */
 static int HrQuad(const RrGpuQuad *q);   /* hdrider.inc: an HD Rider tile */
+static float g_hrTyU = -1, g_hrTyV;   /* where the next quad's picture has its back tyre on the road (0..1 across / down, -1 not known): HrQuad -> W3Spr.tyu / tyv */
 static float g_hrXDrop;   /* screen pixels HrQuad lowered the next quad by on top of the tyre fit (pose 8): W3Sprite keeps it in W3Spr.xdrop - the rider's shadow ignores it (user 2026-12-21: the bike moves, its shadow stays) */
 static void WpNunOverlay(int spr, int w, int h);   /* weapons.inc: the nunchucks over the player's swing */
 static int g_w3ns;   /* (world3d.inc: the sprites queued this scene - the last is the one W3Sprite just queued) */
@@ -584,6 +585,7 @@ __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
    riders' distances to the finish line (the game's own values). */
 static float *g_cmX, *g_cmY, *g_cmBX, *g_cmBY, g_cmOff[RRC_MAX], g_cmRamp[RRC_MAX]; static unsigned char *g_cmSplit; static int g_cmN, g_cmFinish = -1;
 static RrCourseProgress g_cmProg; static int g_cmHaveProg;
+static int g_chSeen[4]; static float g_chMeX = 0.5f;   /* the scanner's chasers drawn in this frame's picture; the player's bike across it, 0..1 (world3d.inc) */
 static int CourseMapWanted(void){ char *e=getenv("RR_COURSE_MAP"); if(e && *e) return *e=='1' && GpuWanted(); return GpuWanted() && g_vid.map; }
 static int FpsWanted(void){ char *e=getenv("RR_FPS"); if(e && *e) return *e=='1'; return g_vid.fps; }
 __declspec(dllexport) int __stdcall RR_CourseMapOn(void){ return CourseMapWanted(); }
@@ -661,9 +663,9 @@ static void HudPlate(float x, float y, float w, float h, float rad, SDL_FColor f
     for (k = 1; k < n; k++) { int j = k + 1 < n ? k + 1 : 1; ExQuad(v[k].position.x, v[k].position.y, v[j].position.x, v[j].position.y, 1.2f, rim); } }
 /* the shop's picture of an item (data\mod\shop\<key>.png) as a texture, kept */
 static SDL_Texture *HudPic(const char *key, int *w, int *h)
-{   static struct { char k[24]; SDL_Texture *t; int w, h; } c[40]; static int n; int i; char p[MAX_PATH]; SDL_Surface *s;   /* (the shop's pictures and the eight gang symbols) */
+{   static struct { char k[24]; SDL_Texture *t; int w, h; } c[64]; static int n; int i; char p[MAX_PATH]; SDL_Surface *s;   /* (the shop's pictures and the eight gang symbols) */
     for (i = 0; i < n; i++) if (!strcmp(c[i].k, key)) { *w = c[i].w; *h = c[i].h; return c[i].t; }
-    if (n >= 40) return NULL;
+    if (n >= 64) return NULL;
     lstrcpynA(c[n].k, key, sizeof c[n].k); c[n].t = NULL; c[n].w = c[n].h = 1;
     _snprintf(p, sizeof p, "mod\\shop\\%s.png", key); p[sizeof p - 1] = 0;
     if ((s = SDL_LoadPNG(p)) != NULL) { c[n].t = SDL_CreateTextureFromSurface(g_ren, s); c[n].w = s->w; c[n].h = s->h; SDL_DestroySurface(s);
@@ -681,7 +683,7 @@ static void HudTile(float x, float y, float T, const char *key, int count, int s
     if (count >= 0) { _snprintf(b, sizeof b, "%d", count); b[sizeof b - 1] = 0; HudText(x + T - T * 0.06f, y + T - T * 0.42f, b, (int)(T * 0.36f), RR_FONT_IMPACT, count ? (SDL_Color){ 255, 255, 255, 255 } : (SDL_Color){ 160, 160, 170, 220 }, 2); }
     if (row >= 0) { IcHudLabel(row, b, sizeof b); HudText(x + T * 0.07f, y + T * 0.02f, b, (int)(T * 0.22f), RR_FONT_ARIAL, (SDL_Color){ 190, 215, 255, 230 }, 0); } }
 /* the Big Game item HUD (race\arsenal.c through RR_GpuCourseProgress), top left of the window (user, 2026-12-05 "introduce a hud top left corner which has items
-   listed there with their actual pictures"): a row of tiles - the weapon carried (its condition), medikits, adrenaline, nitro, jail cards, the scanner - the
+   listed there with their actual pictures"): a row of tiles - the weapon carried (its condition), medikits, adrenaline, nitro, the scanner - the
    selected one (Use item) framed in gold with the Use item / Next item inputs under it; below, the race's messages (block, parry, the bounty, the scanner) */
 static void GpuItemHud(int w, int h)
 {   const RrCourseProgress *p = &g_cmProg; float s = h / 480.0f, T, x, y, gap, ty; char b[64], k1[16], k2[16]; int n = 0, big; DWORD now = GetTickCount();
@@ -698,33 +700,44 @@ static void GpuItemHud(int w, int h)
     T = 46 * s; gap = 6 * s; x = 10 * s; y = 10 * s;
     if (big) {
         float x0 = x;
-        {   /* the weapon: its picture, the condition under it; bare knuckles: the fist */
-            static const char *const key[RRA_N] = { "bare_knuckles", "metal_bat", "claw_hammer", "tire_iron", "bike_chain", "taser", "metal_bat", "nunchucks", "sledgehammer", "shield", "wrench" };
+        static const char *const key[RRA_N] = { "bare_knuckles", "metal_bat", "bearing_gun", "tire_iron", "bike_chain", "taser", "ninja_star", "mace", "sledgehammer", "shield", "wrench", "bo_shuriken", "flare_gun", "hockey_stick" }, *const brk[4] = { "bare_knuckles", "brass_knuckles", "brass_knuckles_2", "brass_knuckles_3" };
+        {   /* the weapon: its picture, the condition under it; no weapon: the fist */
             int wi = p->wpnIdx >= 0 && p->wpnIdx < RRA_N ? p->wpnIdx : 0, broken = p->wpnCond == 0;
-            HudTile(x, y, T, wi == 0 && p->brass ? "brass_knuckles" : key[wi], -1, 0, -1, 0, broken);
+            HudTile(x, y, T, wi == 0 && p->brass ? brk[p->brass & 3] : key[wi], -1, 0, -1, 0, broken);
             if (p->wpnCond > 0) { SDL_FColor c = p->wpnCond > 50 ? (SDL_FColor){ 0.35f, 0.9f, 0.4f, 1 } : p->wpnCond > 20 ? (SDL_FColor){ 1, 0.8f, 0.2f, 1 } : (SDL_FColor){ 1, 0.25f, 0.2f, (now / 250) & 1 ? 1.0f : 0.5f };
                 ExQuad(x + T * 0.12f, y + T * 0.9f, x + T * 0.88f, y + T * 0.9f, 3.0f * s, (SDL_FColor){ 0, 0, 0, 0.7f });
                 ExQuad(x + T * 0.12f, y + T * 0.9f, x + T * (0.12f + 0.76f * p->wpnCond / 100.0f), y + T * 0.9f, 2.2f * s, c); }
             if (broken) { ExQuad(x + T * 0.2f, y + T * 0.2f, x + T * 0.8f, y + T * 0.8f, 3 * s, (SDL_FColor){ 1, 0.2f, 0.15f, 0.9f }); ExQuad(x + T * 0.8f, y + T * 0.2f, x + T * 0.2f, y + T * 0.8f, 3 * s, (SDL_FColor){ 1, 0.2f, 0.15f, 0.9f }); }
+            {   int q, any = 0; for (q = 0; q < 2; q++) if (p->wpnAlt[q] >= 0) { int aw = p->wpnAlt[q] & 0xff, sm = (int)(T * 0.48f);   /* what the weapon switch goes to: small, beside it (user 2026-12-23) */
+                    if (aw < RRA_N) { HudTile(x + T + gap * 0.6f, y + q * (T - sm), (float)sm, aw == 0 && p->brass ? brk[p->brass & 3] : key[aw], -1, 0, -1, 0, p->wpnAlt[q] >= 0x100); any = 1; } }
+                if (any) x += T * 0.48f + gap * 0.6f; }
+            x += T + gap * 2; }
+        if (p->taser >= 0) {   /* the ranged weapon equipped: its shots left, its own key (user 2026-12-22 "put a button for it") */
+            HudTile(x, y, T, key[p->ranged > 0 && p->ranged < RRA_N ? p->ranged : RRA_TASER], p->taser, 0, 16, p->taserNoAge >= 0 && p->taserNoAge < 12 ? (float)((p->taserNoAge & 2) ? 3 : -3) * s : 0, p->taser <= 0);
+            if (p->ammoGain > 0) { _snprintf(b, sizeof b, "+%d", p->ammoGain); b[sizeof b - 1] = 0; HudText(x + T - T * 0.06f, y + T + 1 * s, b, (int)(T * 0.36f), RR_FONT_IMPACT, (SDL_Color){ 115, 255, 115, 255 }, 2); }   /* (an ammo charm) */
             x += T + gap * 2; }
         {   /* medikit, adrenaline: the selectable ones */
             float sh = p->itemNoAge >= 0 && p->itemNoAge < 12 ? (float)((p->itemNoAge & 2) ? 3 : -3) * s : 0;
             HudTile(x, y, T, "medikit", p->medikits, p->itemSel == 0, 14, p->itemSel == 0 ? sh : 0, p->medikits <= 0);
+            if (p->autoMed) HudText(x + T * 0.06f, y + T - (int)(T * 0.30f), "AUTO", (int)(T * 0.26f), RR_FONT_IMPACT, (SDL_Color){ 115, 255, 115, 255 }, 0);   /* (the auto medikit) */
             if (p->healAge >= 0 && p->healAge < 45) HudPlate(x, y, T, T, T * 0.16f, (SDL_FColor){ 0.3f, 1, 0.4f, 0.35f * (1 - p->healAge / 45.0f) }, (SDL_FColor){ 0.4f, 1, 0.5f, 1 });
             x += T + gap;
             HudTile(x, y, T, "adrenaline_shot", p->adrenaline, p->itemSel == 1, 15, p->itemSel == 1 ? sh : 0, p->adrenaline <= 0 && p->adrLeft <= 0);
             if (p->adrLeft > 0) {   /* the shot running: a draining bar, the seconds */
                 float f = p->adrLeft / (float)RRA_ADREN_TICKS; HudPlate(x, y + T * (1 - f), T, T * f, 2, (SDL_FColor){ 1, 0.55f, 0.1f, (now / 200) & 1 ? 0.35f : 0.22f }, (SDL_FColor){ 1, 0.6f, 0.1f, 0 });
                 _snprintf(b, sizeof b, "%ds", (p->adrLeft + 29) / 30); b[sizeof b - 1] = 0; HudText(x + T / 2, y + T * 0.30f, b, (int)(T * 0.40f), RR_FONT_IMPACT, yel, 1); }
-            {   /* under the two: Use item / Next item */
+            x += T + gap;   /* the repair kit: picked with Next item, no key of its own */
+            HudTile(x, y, T, "repair_kit", p->repairKits, p->itemSel == 2, -1, p->itemSel == 2 ? sh : 0, p->repairKits <= 0);
+            if (p->repairAge >= 0 && p->repairAge < 45) HudPlate(x, y, T, T, T * 0.16f, (SDL_FColor){ 0.3f, 1, 0.4f, 0.35f * (1 - p->repairAge / 45.0f) }, (SDL_FColor){ 0.4f, 1, 0.5f, 1 });
+            {   /* under the three: Use item / Next item */
                 IcHudLabel(12, k1, sizeof k1); IcHudLabel(13, k2, sizeof k2);
                 _snprintf(b, sizeof b, "USE %s   NEXT %s", k1, k2); b[sizeof b - 1] = 0;
-                HudText(x - T - gap, y + T + 2 * s, b, (int)(11 * s), RR_FONT_ARIAL, gry, 0); }
+                HudText(x - 2 * (T + gap), y + T + 2 * s, b, (int)(11 * s), RR_FONT_ARIAL, gry, 0); }
             x += T + gap * 2; }
-        if (p->nitro >= 0) { HudTile(x, y, T, "nitro_pack", p->nitro, 0, -1, 0, p->nitro <= 0); x += T + gap; }
-        if (p->jailCards > 0) { HudTile(x, y, T, "jail_card", p->jailCards, 0, -1, 0, 0); x += T + gap; }
+        if (p->nitro >= 0) { HudTile(x, y, T, "nitro_pack", p->nitro - p->nitroExtra, 0, -1, 0, p->nitro <= 0);   /* the bike's own charges; under them what the packs add (user 2026-12-22) */
+            if (p->nitroExtra > 0) { _snprintf(b, sizeof b, "+%d", p->nitroExtra); b[sizeof b - 1] = 0; HudText(x + T - T * 0.06f, y + T + 1 * s, b, (int)(T * 0.36f), RR_FONT_IMPACT, yel, 2); }
+            x += T + gap; }
         if (p->scanner) { HudTile(x, y, T, "police_scanner", -1, 0, -1, 0, 0); x += T + gap; }
-        if (p->ascanner) { HudTile(x, y, T, "assassin_scanner", -1, 0, -1, 0, 0); x += T + gap; }
         (void)x0;
         ty = y + T + 16 * s; }
     else ty = y;
@@ -749,19 +762,46 @@ static void GpuItemHud(int w, int h)
                 static const char *const ev[5] = { "", "%s BROKE!", "STOLE %s", "ALREADY GOT %s", "HANDS FULL" };
                 _snprintf(b, sizeof b, ev[p->wpnEvent], p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); LINE(b, p->wpnEvent == 1 ? ((p->wpnAge / 4) & 1 ? red : wht) : p->wpnEvent == 2 ? yel : wht); }
             else if (p->wpnCond == 0) { _snprintf(b, sizeof b, "%s BROKEN", p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); { SDL_Color dr = { 200, 100, 90, 255 }; LINE(b, dr); } }
-            if (p->taser >= 0) { _snprintf(b, sizeof b, p->taser > 0 ? "TASER  %d/%d" : "TASER EMPTY", p->taser, p->taserMax); b[sizeof b - 1] = 0; LINE(b, p->taser > 0 ? blu : red); }
-            if (p->scanner) { if (p->cop >= 0 && p->cop < p->nRivals) { float d = (p->rival[p->cop] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "COP %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); } else strcpy(b, "SCANNER: NO COPS"); b[sizeof b - 1] = 0; LINE(b, blu); }
-            if (p->ascanner) {   /* the assassin scanner: the nearer assassin's distance */
-                int q, best = -1; float bd = 0; for (q = 0; q < 2; q++) { int ai = p->ass[q]; if (ai >= 0 && ai < p->nRivals) { float d = (p->rival[ai] - p->player) * 256.0f / 85600.0f, ad = d < 0 ? -d : d; if (best < 0 || ad < bd) { best = ai; bd = ad; } } }
-                if (best >= 0) { float d = (p->rival[best] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "ASSASSIN %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); } else strcpy(b, "ASSASSIN SCANNER: CLEAR");
-                b[sizeof b - 1] = 0; LINE(b, red); } }
+
+            if (p->scanner) {   /* the scanner (user 2026-12-22: one for both): a line for the cop, one for the nearer assassin; nobody about = one line */
+                int q, best = -1, any = 0; float bd = 0;
+                if (p->cop >= 0 && p->cop < p->nRivals) { float d = (p->rival[p->cop] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "COP %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); b[sizeof b - 1] = 0; LINE(b, blu); any = 1; }
+                for (q = 0; q < 2; q++) { int ai = p->ass[q]; if (ai >= 0 && ai < p->nRivals) { float d = (p->rival[ai] - p->player) * 256.0f / 85600.0f, ad = d < 0 ? -d : d; if (best < 0 || ad < bd) { best = ai; bd = ad; } } }
+                if (best >= 0) { float d = (p->rival[best] - p->player) * 256.0f / 85600.0f; _snprintf(b, sizeof b, "ASSASSIN %.1f MI %s", d < 0 ? -d : d, d < 0 ? "AHEAD" : "BEHIND"); b[sizeof b - 1] = 0; LINE(b, red); any = 1; }
+                if (!any) LINE("SCANNER: CLEAR", blu); } }
 #undef LINE
     }
     SDL_SetRenderDrawColor(g_ren, 255, 255, 255, 255); }
+/* the scanner's markers (user 2026-12-23 "show the cops when they are behind the player with a blue indicator on the bottom of the screen pointing where the cop is, same with
+   the assassin should be a black indicator with distances when the cops are out of view"): for each police rider (blue) and assassin (black) behind the player and not in the
+   picture an arrow pointing down at the bottom of the screen, as far left or right of the player's bike as he rides, his distance over it */
+static void GpuChaserHud(int w, int h)
+{   const RrCourseProgress *p = &g_cmProg; float s = h / 480.0f, usedX[4], usedY[4]; int i, j, k, n = 0, ord[4], m = p->chN > 4 ? 4 : p->chN;
+    if (!g_cmHaveProg || m <= 0) return;
+    if (s < 0.75f) s = 0.75f;
+    for (i = 0; i < m; i++) ord[i] = i;
+    for (i = 1; i < m; i++) for (j = i; j > 0 && p->chM[ord[j]] < p->chM[ord[j - 1]]; j--) { k = ord[j]; ord[j] = ord[j - 1]; ord[j - 1] = k; }   /* (the nearest first: he gets the lowest place) */
+    for (i = 0; i < m; i++) { int c = ord[i], ass = p->chKind[c] != 0, px = (int)(17 * s); float x, y, d, a = 12 * s; char b[32]; SDL_Vertex v[6]; static const int ix[6] = { 0, 1, 2, 3, 4, 5 };
+        SDL_FColor in = ass ? (SDL_FColor){ 0.02f, 0.02f, 0.03f, 1 } : (SDL_FColor){ 0.12f, 0.42f, 1, 1 }, rim = ass ? (SDL_FColor){ 0.92f, 0.92f, 0.95f, 1 } : (SDL_FColor){ 0.85f, 0.93f, 1, 1 };
+        if (p->chM[c] < -12 || g_chSeen[c]) continue;   /* (level with him but outside the picture: shown too) */
+        x = g_chMeX * w + p->chDx[c] / 256.0f * 0.0325f * h;   /* (the scale of the shots: world3d.inc g_stB.px) */
+        if (x < w * 0.05f) x = w * 0.05f; if (x > w * 0.95f) x = w * 0.95f;
+        d = (x - w * 0.5f) / (h * 0.5f); y = h * (0.79f + 0.20f * d * d); if (y > h * 0.985f) y = h * 0.985f;   /* (over the dash's curve) */
+        for (k = 0; k < n; k++) for (j = 0; j < n; j++) if (x - usedX[j] < 114 * s && usedX[j] - x < 114 * s && y - usedY[j] < 33 * s && usedY[j] - y < 33 * s) y = usedY[j] - 34 * s;   /* (two side by side: one over the
+                                   other; at most n rounds - never an endless loop) */
+        usedX[n] = x; usedY[n++] = y;
+        for (k = 0; k < 6; k++) { float e = k < 3 ? 2.2f * s : 0; int q = k % 3; v[k].position.x = x + (q == 0 ? -a - e * 1.3f : q == 1 ? a + e * 1.3f : 0); v[k].position.y = q == 2 ? y + e * 0.6f - 2 * s : y - 13 * s - e * 0.8f; v[k].color = k < 3 ? rim : in; v[k].tex_coord.x = v[k].tex_coord.y = 0; }
+        SDL_RenderGeometry(g_ren, NULL, v, 6, ix, 6);
+        if (p->chM[c] < 1000) _snprintf(b, sizeof b, "%s %d m", ass ? "ASSASSIN" : "COP", p->chM[c] < 0 ? 0 : p->chM[c]); else _snprintf(b, sizeof b, "%s %.1f MI", ass ? "ASSASSIN" : "COP", p->chM[c] / 1609.0f);
+        b[sizeof b - 1] = 0;
+        {   int tw = 0, th = 0; if (HudTextTex(b, px, RR_FONT_IMPACT, &tw, &th)) { float tx = x, ty = y - 15 * s - th; if (tx - tw / 2.0f < 6 * s) tx = 6 * s + tw / 2.0f; if (tx + tw / 2.0f > w - 6 * s) tx = w - 6 * s - tw / 2.0f;
+                if (ass) HudPlate(tx - tw / 2.0f - 4 * s, ty, tw + 8 * s, (float)th, 3 * s, (SDL_FColor){ 0.02f, 0.02f, 0.03f, 0.85f }, (SDL_FColor){ 0.92f, 0.92f, 0.95f, 0.5f });
+                HudText(tx, ty, b, px, RR_FONT_IMPACT, ass ? (SDL_Color){ 240, 240, 245, 255 } : (SDL_Color){ 120, 180, 255, 255 }, 1); } } } }
 static void W3GrPanel(int w, int h);   /* (world3d.inc: the F10 grass panel) */
 static void GpuDrawExtras(int w,int h)
 {   SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_BLEND);
     GpuItemHud(w,h);
+    GpuChaserHud(w,h);   /* the scanner: who is behind him */
     HhTextDraw();    /* the HUD's lettering (hdhud.inc) */
     HhRivalDraw();   /* the gang symbol and standing after the rider's name on the dash (hdhud.inc) */
     if(g_cmHaveProg &&(g_cmProg.wingHp[0]>=0 || g_cmProg.wingHp[1]>=0 || g_cmProg.wingHp[2]>=0)){   /* the wingmen (user 2026-12-20): distance from you and health, under the course map */

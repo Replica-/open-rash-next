@@ -590,6 +590,9 @@ void __fastcall rr_RiderApplyImpulse(int o)
         if (sig && sig((unsigned)*(int *)(o + 0x1c), *(int *)(o + 0x28) >> 8, dir, (int)rec_featureAccum1.g_raceTime, &stop) > 0) {
             int room = (stop - dir * (*(int *)(o + 0x178) + 0x20) - *(int *)(o + 0x1c)) * dir;   /* (how far it may go: its nose at the line) */
             if (room < (int)step * dir) { int ns = room > 0 ? room * dir : 0; *(int *)(o + 0xec) = (int)((__int64)*(int *)(o + 0xec) * ns / (int)step); step = (unsigned)ns; } } }
+    if (*(int *)(o + 0xc4) == 0x10 && (int)step != 0) {   /* a traffic car coming up to the player on foot, or his bike: it stops for him (ai.c rr_FootCarStep) */
+        int rr_FootCarStep(int o, int step); int ns = rr_FootCarStep(o, (int)step);
+        if (ns != (int)step) { *(int *)(o + 0xec) = (int)((__int64)*(int *)(o + 0xec) * ns / (int)step); step = (unsigned)ns; } }
     RiderScrollStep(o, (int)step, 1);
     *(int *)(o + 0x28) = *(int *)(o + 0x28) + *(int *)(o + 0x18) * *(int *)(o + 0x10c);
 }
