@@ -50,7 +50,11 @@ Every track is one long road raced at every level (each level goes further), reb
   next; **Medikit** and **Adrenaline** use one at once. By default they are on the D-pad (Up, Right, Left, Down) and on U, I, H and J.
 - **Weapons wear and break:** every hit wears your weapon down; repair it or sell it at Hurt Hardware. You carry two weapons at most, and a rival
   who knocks you off can take yours.
-- **Block and parry:** hold **Block** (B, or the right stick's click) to guard against a swing; time it to parry.
+- **Attack:** each press is a swing or a backhand, picked at random (a plain swing and a plain backhand have buttons of their own).
+- **Secondary weapon:** hold **Ranged weapon** (Space, or A) to raise your arm and aim: a reticle shows who at. Riders beside you come first, then
+  whoever is ahead - shurikens and bo-shurikens only go out to the left or right. Let go to fire; Block lowers the arm. No reticle, no shot.
+- **Police:** tougher with each level (up to half as much health again at level 5); from level 4 their batons are live tasers.
+- **Block and parry:** hold **Block** (B, or Y on a controller) to guard against a swing; time it to parry.
 - **Nitro wheelie:** a nitro shot lifts the front wheel for a moment, until you steer.
 
 ![The item HUD in a race](docs/screenshots/race_items.jpg)

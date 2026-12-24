@@ -15,7 +15,7 @@
  * of sprite NNN, exactly 4x), m<A>_<B>_<k>.png / n<A>_<B>_<k>.png (in-between k of A -> B and its part map, 4x the canvas).
  * Part maps: grey value = part * 40 (0 = keep the picture's colour, 1 helmet, 2 jacket, 3 stripes, 4 trousers, 5 bike).
  * Test switch RR_HDRIDER=0 / 1 instead of the setting; RR_HRLOG=1 logs the pictures as they are made. */
-#define HR_SPR 355                  /* (the HiBob sprites 0..325, then the guard poses HR_GUARD_L / _R: HrGuardPose, then the katana canvases 328..335: weapons.inc WP_KATSLOT,
+#define HR_SPR 542                  /* (the HiBob sprites 0..325, then the guard poses HR_GUARD_L / _R: HrGuardPose, then the katana canvases 328..335: weapons.inc WP_KATSLOT,
                                        then the weapon guard and its block reaction 336..345: HR_BLK) */
 #define HR_BLK 336                  /* the guard with a weapon (pose 176, the arm lowered 40 degrees) and the reaction to a blow turned, the left arm: 336 the guard, 337 hit (the arm
                                        level, the body leant 6 degrees away), 338 (raised, leant 12), 339 (raised, leant 6), 340 (level, upright); 341..345 the same mirrored -
@@ -23,6 +23,11 @@
 #define HR_BLK_N 5
 #define HR_KICK 346                 /* a gun's kick: the stretched arm of 178, 197, 193 (three each) driven back - the elbow down, the forearm up by 11, 21, 30 degrees, the hand back by a sixth of his reach -, the body as it was, on the same canvas -
                                        analysis\rider_hd\gunkick\bend.py */
+#define HR_GUN 388                  /* a gun in hand, the rider sitting as he rides (user 2026-12-24 "remove the pose leaning when they have a gun"): picture 3 with one arm out, a 3D arm
+                                       rendered in Blender ("would a 3d blender version of the arm make more sense"), G3_N pictures for the left arm, then the right: 0..18 aimed, 0 (to the side) .. 93 degrees round
+                                       (gun3d.inc g_g3Az); 19.. the kick, 3 strengths at every second of them; 49.. on its way up, 4 heights at every third - analysis\rider_hd\gun3d; RR_OLDGUNPOSE=1: the punch's leaning body */
+#define HR_AIM 355                  /* the arm that aims the secondary weapon (178, 197, 193: 11 each) swung from the side to straight ahead, 10 degrees a picture, the last two higher (a kick) -
+                                       analysis\rider_hd\aim\aim.py (user 2026-12-24 "dynamically raise the arm and move the arm to target whats in front") */
 #define HR_GUARD_L 326              /* the block / parry pose, the left arm up (pose 85 without its chain: analysis\rider_hd\block\block.py) */
 #define HR_GUARD_R 327              /* the same mirrored, the right arm up */
 #define HR_PARTS 6
@@ -502,7 +507,7 @@ static void HrPreload(const unsigned *c, int screen)
 #define HRM_MAGIC 0x314d5248u   /* "HRM1" */
 typedef struct HrMaskJob { HrPic *p; int kind, spr, id; char pic[24], lab[24]; } HrMaskJob;
 static HrMaskJob *g_hmJ; static int g_hmN, g_hrMasksDone; static volatile LONG g_hmNext;
-static int HrMaskKind(int spr) { return WpClubSprite(spr) ? 1 : (WpRidingPose(spr) && !WpChainPose(spr)) ? 2 : 0; }   /* 1 a swing (the fist), 2 a riding pose (the back; and the gun's kick, HrQuad's armMid), 0 none */
+static int HrMaskKind(int spr) { return WpClubSprite(spr) ? 1 : (spr >= HR_GUN || (WpRidingPose(spr) && !WpChainPose(spr))) ? 2 : 0; }   /* 1 a swing (the fist), 2 a riding pose (the back; and the gun's kick, HrQuad's armMid), 0 none */
 static void HrMaskOne(HrMaskJob *j)   /* (a mask thread) */
 {   HrPic *p = j->p; int mw = 2 * p->w, mh = 2 * p->h; BYTE *mk;
     p->bka[2] = 0; p->wpa[7] = 0;
@@ -672,6 +677,21 @@ static int HrGuardPose(const RrGpuQuad *q)
     return (side < 0) != (HrMirrored(q) != 0) ? HR_GUARD_L : HR_GUARD_R; }
 
 static volatile int g_hrReactShot;   /* (test switch RR_REACTSHOT: this frame saved - rrddraw.c) */
+/* the 3D arm's picture (HR_GUN) for the game's aim: tm = RrCourseProgress.taserMid (1 lowered, 2..4 the kick), step its aimStep (10 degrees each).  The arm eases to where the game has it, on the
+   clock - up through its four heights in 0.1 s, round a picture every 14 ms -, so it moves on every frame drawn, not on the race's 30 ticks a second */
+static int HrGunFrame(int tm, int step, int right)
+{   static double el, az, last; static int out, was = -1; static int held = -1; double now = G3Ms(), dt = now - last, to, d; int a, w = 0; last = now;
+    while (w < 18 && g_g3Az[w] < 10 * step - 3) w++;   /* the game's own angle: somebody beside him, or not on the screen */
+    if (dt > 150 || was != right) { el = 0; out = 0; held = -1; az = w; dt = 0; was = right; g_g3WantT = 0; }   /* (just drawn, or the other arm) */
+    if (g_cmProg.aimId) { if (step > 2 && now - g_g3WantT < 100) { if (held < 0 && el < 2) az = g_g3Want; held = g_g3Want; } else if (step <= 2) held = w; }   /* (at the reticle - weapons.inc WpG3Aim) */
+    if (held >= 0) w = held;   /* (nobody aimed at any more, the shot fired: it stays where it was) */
+    d = w - az; az += d > dt / 14 ? dt / 14 : d < -dt / 14 ? -dt / 14 : d;
+    if (tm != 1) out = 1; to = tm != 1 ? 4 : out ? 0 : 3;
+    d = to - el; el += d > dt / 25 ? dt / 25 : d < -dt / 25 ? -dt / 25 : d;
+    a = (int)(az + 0.5); if (a < 0) a = 0; if (a > 18) a = 18;
+    if (tm >= 2 && tm <= 4) { el = 4; a = 19 + 3 * ((a + 1) / 2) + tm - 2; }
+    else if (el < 3.99) a = 49 + 4 * ((a + 1) / 3) + (int)el;
+    return a + (right ? G3_N : 0); }
 /* RR_GpuQuad: a rider tile in an HD Rider race - drawn here (1), else the normal way (0) */
 static int HrQuad(const RrGpuQuad *q)
 {   const HrPic *p; GpuTex *tx = NULL; RrGpuQuad q2; unsigned c[HR_PARTS]; int k, wpn, lw, cut, dspr, pi, ch, j, bk, gs, ps, guardW = 0, gr, blk = -1, role, rkind, rside, armMid = 0; HrRider *r; HrMid *m; HrPic gp; double rms;
@@ -681,10 +701,15 @@ static int HrQuad(const RrGpuQuad *q)
     gr = gs == HR_GUARD_R;   /* (the mirrored picture) */
     if (gs < 0 && !HrOn()) return 0;
     ps = gs >= 0 ? gs : q->riderSprite;   /* the picture drawn */
-    if (gs < 0 && q->objKind == RRO_PLAYER && g_cmHaveProg && g_cmProg.taserMid) {   /* the ranged weapon's arm half way out or back: the backhand's lowered arm, the club cut out (race\arsenal.c RANGED_OUT) */
+    if (gs < 0 && q->objKind == RRO_PLAYER && g_cmHaveProg && (g_cmProg.taserMid || (g_cmProg.taserOut && g_cmProg.aimStep))) {   /* the ranged weapon's arm half way out or back: the backhand's lowered arm, the club cut out (race\arsenal.c RANGED_OUT) */
         armMid = q->riderSprite == 178 || q->riderSprite == 197 ? 142 : q->riderSprite == 193 ? 161 : 0;
         if (armMid && g_cmProg.taserMid > 1) armMid = g_cmProg.taserMid <= 4 ? HR_KICK + 3 * (q->riderSprite == 178 ? 0 : q->riderSprite == 197 ? 1 : 2) + g_cmProg.taserMid - 2 : 0;   /* (the gun's kick: the arm bent a little; 5: out again) */
+        if (g_cmProg.aimStep > 0 && g_cmProg.taserMid != 1) { int set = q->riderSprite == 178 ? 0 : q->riderSprite == 197 ? 1 : q->riderSprite == 193 ? 2 : -1, k = g_cmProg.aimStep - 1 + (g_cmProg.taserMid == 3 ? 1 : g_cmProg.taserMid == 4 ? 2 : 0);   /* (aimed further ahead) */
+            armMid = set < 0 ? 0 : HR_AIM + 11 * set + (k > 10 ? 10 : k); }
         if (armMid && g_hrSpr[armMid].w > 0 && !g_hrSpr[armMid].bad) ps = armMid; else armMid = 0; }
+    {   static int old = -1; int s = q->riderSprite, tm = g_cmProg.taserMid, n; if (old < 0) old = getenv("RR_OLDGUNPOSE") != NULL;   /* (a gun: upright) */
+        if (!old && gs < 0 && q->objKind == RRO_PLAYER && g_cmHaveProg && g_cmProg.taserOut && g_cmProg.ranged != RRA_STARS && g_cmProg.ranged != RRA_BO && (s == 178 || s == 197 || s == 193)) {
+            n = HR_GUN + HrGunFrame(tm, g_cmProg.aimStep, s == 193); if (g_hrSpr[n].w > 0 && !g_hrSpr[n].bad) ps = armMid = n; } }
     { const HrPic *hp = &g_hrSpr[q->riderSprite]; if (q->w != hp->w - 2 * hp->ox || q->h != hp->h - hp->oy) return 0; }   /* (another sprite set than the pictures': LoBob) */
     if (q->objKind == RRO_PLAYER) { static int lg = -1, last = -1, m; if (lg < 0) lg = getenv("RR_WPPOSELOG") != NULL; if (lg && q->riderSprite != last && m++ < 400) { last = q->riderSprite; LOG("hrpose frame %lu spr %d", (unsigned long)g_gpuFrame, q->riderSprite); } }   /* (test switch RR_WPPOSELOG=1) */
     if (q->riderSprite >= 319 && q->riderSprite <= 322) { static int lg = -1, m; int pl = q->objKind == RRO_PLAYER || (q->objFlags & RRQ_MYBIKE);   /* (test switch RR_SHOT_BIKEALONE=1: a bike left lying -
@@ -780,7 +805,11 @@ static int HrQuad(const RrGpuQuad *q)
     if (q->objKind == RRO_PLAYER) HrKeep(tx);
     if (gs >= 0 && p == &g_hrSpr[gs]) {   /* the guard picture on a canvas over the game's tile: centred across it, its bottom (the tyre) on the tile's */
         gp = *p; gp.ox = (gp.w - q->w) / 2; gp.oy = gp.h - q->h; p = &gp; }
-    if (armMid >= HR_KICK && p == &g_hrSpr[armMid]) {   /* (the same body on the same canvas: the back's place is the stretched pose's) */
+    if (armMid >= HR_GUN && p == &g_hrSpr[armMid]) {   /* (its tyre where the stretched pose's is; the weapon on his back where the riding pose has it) */
+        int rt = armMid >= HR_GUN + G3_N; gp = *p; gp.ox = (rt ? 30 : 70) - (q->riderSprite == 178 ? 82 : q->riderSprite == 197 ? 72 : 24); gp.oy = gp.h - q->h;
+        if (g_hrSpr[3].bka[2] > 0) { memcpy(gp.bka, g_hrSpr[3].bka, sizeof gp.bka); if (!rt) gp.bka[0] += 160; gp.bka[1] += 64; }   /* (the canvas: 160 more on the left arm's side, 64 on top) */
+        p = &gp; }
+    else if (armMid >= HR_KICK && p == &g_hrSpr[armMid]) {   /* (the same body on the same canvas: the back's place is the stretched pose's) */
         gp = *p; memcpy(gp.bka, g_hrSpr[q->riderSprite].bka, sizeof gp.bka); gp.mkb = g_hrSpr[q->riderSprite].mkb; gp.mkt = g_hrSpr[q->riderSprite].mkt; p = &gp; }
     else if (armMid && p == &g_hrSpr[armMid]) {   /* (the lowered arm: its tyre where the stretched one's is - the tyres' middles in sprite pixels) */
         gp = *p; gp.ox = (armMid == 142 ? 102 : 22) - (q->riderSprite == 178 ? 82 : q->riderSprite == 197 ? 72 : 24); gp.oy = gp.h - q->h;

@@ -264,7 +264,7 @@ typedef struct RrArsenal {
     char adrKey;                            /* the adrenaline key's letter */
     char blockKey;                          /* the block / parry key's letter (every race, not only a Big Game) */
     char useKey, nextKey;                   /* Use item / Next item (Configure Input) */
-    unsigned char taserKey, prevWpnKey, nextWpnKey;   /* Taser, Previous / Next weapon (Configure Input; user 2026-12-22) */
+    unsigned char taserKey, prevWpnKey, nextWpnKey, swingKey;   /* (swingKey: Swing only, user 2026-12-24) */   /* Taser, Previous / Next weapon (Configure Input; user 2026-12-22) */
 } RrArsenal;
 
 /* the player's strength (percent of the class) and reach (tenths of 0x1000) with weapon w */

@@ -357,6 +357,10 @@ static void WpNunOverlay(int spr, int w, int h)
    (arsenal_api.h) - in the punch's arm-out frames (HiBob 178 / 197: the arm to the left of the picture, 193: to the right; 176 / 177 / 191 / 192 / 195 / 196
    the wind-up and the recovery) a taser in the fist, drawn live over his picture (hdrider.inc) ---- */
 #define HR_KICK 346                 /* (hdrider.inc's: the gun's kick pictures) */
+#define HR_AIM 355                  /* (and the arm aimed ahead) */
+#include "gun3d.inc"
+#define HR_GUN 388                  /* (and all of a gun's, the rider upright: the arm and the guns made in Blender) */
+#define G3_AZ(f) g_g3Az[(f) < 19 ? (f) : (f) < 49 ? ((f) - 19) / 3 * 2 : ((f) - 49) / 4 * 3]   /* picture f of the 3D arm: how far round, degrees */
 static int WpTaserPose(int spr, float *fx, float *fy)   /* 1 = arm out (the hand's place on the picture in fx, fy), 2 = another punch frame, 0 = not a punch */
 {   if (spr == 178) { *fx = 0.040f; *fy = 0.205f; return 1; }
     if (spr == 197) { *fx = 0.050f; *fy = 0.220f; return 1; }
@@ -368,8 +372,17 @@ static int WpTaserPose(int spr, float *fx, float *fy)   /* 1 = arm out (the hand
     if (spr >= HR_KICK && spr < HR_KICK + 9) {   /* (4 = the gun's kick: the stretched arm bent - hdrider.inc HR_KICK) */
         static const float k[9][2] = { { 0.071f, 0.195f }, { 0.111f, 0.186f }, { 0.154f, 0.178f }, { 0.077f, 0.222f }, { 0.111f, 0.219f }, { 0.148f, 0.214f }, { 0.919f, 0.205f }, { 0.878f, 0.195f }, { 0.834f, 0.186f } };
         *fx = k[spr - HR_KICK][0]; *fy = k[spr - HR_KICK][1]; return 4; }
+    if (spr >= HR_GUN && spr < HR_GUN + 2 * G3_N) { int f = (spr - HR_GUN) % G3_N; float x = g_g3Hand[f][0] / 384.0f;   /* (the 3D arm: aimed, the kick, on its way up) */
+        *fx = spr >= HR_GUN + G3_N ? 1 - x : x; *fy = g_g3Hand[f][1] / 576.0f; return f < 19 ? 1 : f < 49 ? 4 : 3; }
+    if (spr >= HR_AIM && spr < HR_AIM + 33) {   /* (5 = the arm aimed ahead) */
+        static const float k[33][2] = { { 0.050f, 0.187f }, { 0.063f, 0.172f }, { 0.079f, 0.155f }, { 0.101f, 0.139f }, { 0.128f, 0.124f }, { 0.163f, 0.111f }, { 0.208f, 0.101f }, { 0.262f, 0.095f }, { 0.327f, 0.093f }, { 0.331f, 0.076f }, { 0.334f, 0.060f }, { 0.058f, 0.214f }, { 0.068f, 0.198f }, { 0.080f, 0.181f }, { 0.096f, 0.164f }, { 0.117f, 0.149f }, { 0.146f, 0.136f }, { 0.182f, 0.126f }, { 0.229f, 0.119f }, { 0.286f, 0.117f }, { 0.290f, 0.100f }, { 0.293f, 0.083f }, { 0.940f, 0.206f }, { 0.927f, 0.191f }, { 0.911f, 0.174f }, { 0.890f, 0.158f }, { 0.862f, 0.143f }, { 0.827f, 0.130f }, { 0.783f, 0.120f }, { 0.729f, 0.114f }, { 0.664f, 0.112f }, { 0.660f, 0.095f }, { 0.657f, 0.078f } };
+        *fx = k[spr - HR_AIM][0]; *fy = k[spr - HR_AIM][1]; return 5; }
+    if (spr == 191) { *fx = 0.765f; *fy = 0.128f; return 2; }
+    if (spr == 192) { *fx = 0.690f; *fy = 0.156f; return 2; }   /* (the right arm drawn back) */
+    if (spr == 195) { *fx = 0.245f; *fy = 0.208f; return 2; }
+    if (spr == 196) { *fx = 0.225f; *fy = 0.100f; return 2; }
     *fx = -1; return (spr >= 176 && spr <= 177) || (spr >= 191 && spr <= 192) || (spr >= 195 && spr <= 196) ? 2 : 0; }
-static float g_wpMzUp;   /* (world3d.inc's: how far up the gun points now) */
+static float g_wpMzUp; static int g_wpMzFwd;   /* (world3d.inc's: how far up the gun points now; it points ahead) */
 static int WpTaserOut(void)   /* the player has the taser in hand: he is firing it (race\arsenal.c RangedTick) */
 {   return g_cmHaveProg && g_cmProg.taserOut; }
 static SDL_Texture *HudPic(const char *key, int *w, int *h);   /* (gpuscene.inc: data\mod\shop\<key>.png as a texture) */
@@ -414,6 +427,55 @@ static void WpBrassOverlay(int spr, int pi)
     if (!W3TexToScreen(like.u, like.v, like.x, like.y, u0 + (u1 - u0) * fx, v0 + (v1 - v0) * fy, &hx, &hy) || !W3TexToScreen(like.u, like.v, like.x, like.y, u0 + (u1 - u0) * 0.5f, v0 + (v1 - v0) * fy, &bx, &by)) return;
     th = (y1 - y0) * 0.0367f; if (th < 2) th = 2;
     WpGunQuad(&like, 100 + lv, hx, hy, hx < bx ? -1.0f : 1.0f, th, 0, &mx, &my); }
+/* a gun in the fist of an arm aimed ahead, deg round from the side (user 2026-12-24): its side picture shorter and shorter, tilted with the arm; from 60 degrees on seen from behind
+   (<key>_rear.png - analysis\rider_hd\aim\guns.py).  g: the side picture's quad, made already; up: the kick */
+static void WpAimGun(W3Spr *g, int wpn, float hx, float hy, float dir, float th, float deg, float up, float *mx, float *my)
+{   float a = deg * 0.0174533f, cf = cosf(a), tilt = 0.30f * sinf(a) + up * (1 - 0.6f * sinf(a)), cs, sn; int k, pw, ph; SDL_Texture *t = NULL; const char *key = wpn == RRA_FLARE ? "flare_gun_rear" : wpn == RRA_BEARING ? "bearing_gun_rear" : wpn == RRA_TASER ? "taser_rear" : NULL;
+    if (deg >= 60 && key && (t = HudPic(key, &pw, &ph)) != NULL && pw > 1) {
+        float w = th * 2.3f, h = w * ph / pw, yaw = (90 - deg) / 30 * th * 0.5f;
+        for (k = 0; k < 4; k++) { float u = k == 0 || k == 3 ? 0.0f : 1.0f, v = k < 2 ? 0.0f : 1.0f; g->u[k] = u; g->v[k] = v; g->x[k] = hx + (u - 0.5f) * w + (v < 0.5f ? dir * yaw : 0); g->y[k] = hy + (v - 0.80f) * h - up * th; }
+        g->t = t; *mx = hx + dir * yaw; *my = hy - h * 0.55f - up * th; g_wpMzFwd = 1; g_wpMzUp = 0; return; }
+    if (cf < 0.45f) cf = 0.45f; cs = cosf(tilt); sn = -sinf(tilt) * dir;
+    for (k = 0; k < 4; k++) { float dx = (g->x[k] - hx) * cf, dy = g->y[k] - hy; g->x[k] = hx + dx * cs - dy * sn; g->y[k] = hy + dx * sn + dy * cs; }
+    { float dx = (*mx - hx) * cf, dy = *my - hy; *mx = hx + dx * cs - dy * sn; *my = hy + dx * sn + dy * cs; }
+    g_wpMzUp = tilt; }
+/* the gun in the 3D arm's hand (user 2026-12-24 "make more frames for the guns ... use blender ... would a 3d blender version of the arm make more sense"): its own picture for each of the arm's
+   (gun3d.inc), already cut where the glove, the sleeve and the rider are in front of it.  pi: his picture in g_w3s, spr its number (HR_GUN ..) */
+static int g_g3Pi, g_g3Spr, g_g3Want; static double g_g3WantT; static float *g_w3P; static int g_w3Pcap;   /* (his picture + 1 and its number this frame; the aimed picture that points at the target, since when) */
+static double G3Ms(void) { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return t.QuadPart * 1000.0 / f.QuadPart; }
+/* the picture whose barrel, as drawn, points at (tx, ty), the middle of the reticle (user 2026-12-24 "it looks like its pointing too far to the right": the game's own angle is on the ground,
+   the camera behind and above him sees one 15 degrees off as almost straight ahead) */
+static void WpG3Aim(float tx, float ty)
+{   int j = g_g3Pi - 1, g = g_cmProg.ranged == RRA_FLARE ? 0 : g_cmProg.ranged == RRA_BEARING ? 1 : 2, rt = g_g3Spr >= HR_GUN + G3_N, f, best = -1; float be = 1e9f; const W3Spr *s; g_g3Pi = 0;
+    if (j < 0 || j >= g_w3ns || g_w3Pcap < g_w3ns) return;
+    s = &g_w3s[j];
+    for (f = 0; f < 19; f++) { float mx, my, bx, by, e, X = g_g3Muz[g][f][0], B = g_g3Back[g][f][0]; if (rt) { X = 384 - X; B = 384 - B; }
+        if (!W3TexToScreen(s->u, s->v, g_w3P + 8 * j, g_w3P + 8 * j + 4, X / 384, g_g3Muz[g][f][1] / 576.0f, &mx, &my) || !W3TexToScreen(s->u, s->v, g_w3P + 8 * j, g_w3P + 8 * j + 4, B / 384, g_g3Back[g][f][1] / 576.0f, &bx, &by)) return;
+        {   float dx = mx - bx, dy = my - by, l = sqrtf(dx * dx + dy * dy), H = 0; int k; for (k = 1; k < 4; k++) { float q = fabsf(g_w3P[8 * j + 4 + k] - g_w3P[8 * j + 4]); if (q > H) H = q; }
+            if (l < 0.01f) continue; dx /= l; dy /= l; H *= 0.35f;   /* (seen from an arm's length behind the muzzle: a rider so near that the arm reaches past him is still in front of it) */
+            e = fabsf(atan2f(ty - (my - dy * H), tx - (mx - dx * H)) - atan2f(dy, dx)); if (e > 3.14159f) e = 6.28319f - e; }
+        if (f == g_g3Want) e -= 0.05f;   /* (no flicker between two) */
+        if (e < be) { be = e; best = f; } }
+    g_g3Want = best; g_g3WantT = G3Ms();
+    { static int lg = -1, n; if (lg < 0) lg = getenv("RR_AIMLOG") != NULL; if (lg && n++ < 400) LOG("gunaim frame %lu step %d picture %d (%.0f degrees) off %.0f spr %d", (unsigned long)g_gpuFrame, g_cmProg.aimStep, best, g_g3Az[best], be * 57.3f, g_g3Spr); } }
+static int WpGun3D(int spr, int pi)
+{   int g = g_cmProg.ranged == RRA_FLARE ? 0 : g_cmProg.ranged == RRA_BEARING ? 1 : g_cmProg.ranged == RRA_TASER ? 2 : -1, n = spr - HR_GUN, rt = n >= G3_N, f = n % G3_N, pw, ph, k; W3Spr like; SDL_Texture *t;
+    static const char *const key[3][2] = { { "flare_gun_a1", "flare_gun_a2" }, { "bearing_gun_a1", "bearing_gun_a2" }, { "taser_a1", "taser_a2" } };
+    float X[4], Y[4], x, y, x0, y0, x1, y1, mx, my, bx, by, dir;
+    if (g < 0 || n < 0 || n >= 2 * G3_N || pi < 0 || pi >= g_w3ns) return 0;
+    like = g_w3s[pi]; g_g3Pi = pi + 1; g_g3Spr = spr;
+#define G3_AT(px, py, ox, oy) W3TexToScreen(like.u, like.v, like.x, like.y, (rt ? 384.0f - (px) : (float)(px)) / 384.0f, (py) / 576.0f, ox, oy)
+    if (!G3_AT(0, 0, &x0, &y0) || !G3_AT(384, 576, &x1, &y1) || !G3_AT(g_g3Muz[g][f][0], g_g3Muz[g][f][1], &mx, &my) || !G3_AT(g_g3Back[g][f][0], g_g3Back[g][f][1], &bx, &by)) return 0;
+#undef G3_AT
+    if (!(t = HudPic(key[g][fabsf(y1 - y0) < 576 * 0.65f], &pw, &ph)) || pw <= 1) return 0;   /* (drawn small: the half-size pictures) */
+    x = g_g3Pos[g][n][0]; y = g_g3Pos[g][n][1]; if (rt) x = 384 - G3_CELL - x;
+    for (k = 0; k < 4; k++) { X[k] = (x + (k == 1 || k == 2 ? G3_CELL : 0)) / 384.0f; Y[k] = (y + (k >= 2 ? G3_CELL : 0)) / 576.0f; }
+    if (!WpLiveQuad(pi, t, X, Y, 0xffffffffu)) return 0;
+    for (k = 0; k < 4; k++) { W3Spr *s = &g_w3s[g_w3ns - 1]; s->u[k] = (n % G3_COL + (k == 1 || k == 2)) / (float)G3_COL; s->v[k] = (n / G3_COL + (k >= 2)) / (float)G3_ROW; }
+    dir = x1 > x0 ? -1.0f : 1.0f; g_wpTzDir = dir;   /* (x0: the outer end of the canvas on the arm's side) */
+    g_wpMzFwd = G3_AZ(f) >= 60; g_wpMzUp = g_wpMzFwd ? 0 : atan2f(by - my, (mx - bx) * dir);
+    WpNunQuad(&like, mx, my, mx + dir, my, 0.6f, 20, 20, 24); if (f < 49) g_wpTzSpr = g_w3ns - 1;   /* (a speck at the muzzle: the shot starts there) */
+    return 1; }
 static void WpTaserOverlay(int spr, int pi)   /* pi: his own picture in g_w3s (the last one may be the weapon on his back) */
 {   float fx, fy, umin, umax, vmin, vmax, hx, hy, bx, by, dir, th; W3Spr like, own; const float *U, *V; int k, out, half, thrown = g_cmProg.ranged == RRA_STARS || g_cmProg.ranged == RRA_BO;
     if (g_w3ns < 1 || !WpTaserOut()) return;
@@ -421,6 +483,7 @@ static void WpTaserOverlay(int spr, int pi)   /* pi: his own picture in g_w3s (t
         if (n == -1000) { const char *e = getenv("RR_TASERDUMP"); n = e ? atoi(e) : 0; }
         if (n < 0) { { const W3Spr *q = &g_w3s[g_w3ns - 1]; LOG("taserdump %d spr %d quad %.0f %.0f %.0f %.0f u %.3f %.3f", 800 - n, spr, q->x[0], q->y[0], q->x[2], q->y[2], q->u[0], q->u[2]); } g_gpuReq = 800 - n; n++; }
         else if (n > 0 && WpTaserPose(spr, &fx, &fy) == 1 && (unsigned long)g_gpuFrame > last + 20) { g_gpuReq = 800 + n; n--; last = (unsigned long)g_gpuFrame; } }
+    if (spr >= HR_GUN && !thrown) { WpGun3D(spr, pi); return; }
     if (!(k = WpTaserPose(spr, &fx, &fy)) || fx < 0) return;
     out = k == 1; half = k >= 3 ? k - 2 : 0;
     like = own = g_w3s[pi >= 0 && pi < g_w3ns ? pi : g_w3ns - 1]; U = like.u; V = like.v;
@@ -433,14 +496,20 @@ static void WpTaserOverlay(int spr, int pi)   /* pi: his own picture in g_w3s (t
         th = (y1 - y0) * 0.0367f; if (th < 3) th = 3;   /* (his height: one size in every frame) */
         /* (the bo-shuriken's lean from upright: 45 degrees out with the arm stretched; the wind-up: 5 back towards him, then straight up - user 2026-12-22) */
         if ((!thrown || (!out && !half) || g_cmProg.starAge < 0 || g_cmProg.starAge > 12) && WpGunQuad(&like, g_cmProg.ranged, hx, hy, dir, th, spr == 176 ? -5.0f : spr == 177 ? 0.0f : 45.0f, &mx, &my)) { if (thrown) { mx = hx; my = hy; }
-            g_wpMzUp = 0; if (half) { W3Spr *g = &g_w3s[g_w3ns - 1]; float up = half != 2 ? 0 : (spr - HR_KICK) % 3 == 0 ? 0.25f : (spr - HR_KICK) % 3 == 1 ? 0.50f : 0.70f, cs = half == 2 ? cosf(up) : 0.883f, sn = half == 2 ? -sinf(up) * dir : 0.469f * dir;   /* (28 degrees down, along the lowered arm, about the fist; the kick: up with the forearm and a little more, 14 / 29 / 40) */
+            g_wpMzUp = 0; g_wpMzFwd = 0;
+            if (half == 3) {   /* aimed ahead (HR_AIM) */
+                int st = (spr - HR_AIM) % 11 + 1; float deg = 10.0f * (st > 9 ? 9 : st), up = g_cmProg.taserMid == 2 ? 0.25f : g_cmProg.taserMid == 3 ? 0.50f : g_cmProg.taserMid == 4 ? 0.70f : 0;
+                if (!thrown) WpAimGun(&g_w3s[g_w3ns - 1], g_cmProg.ranged, hx, hy, dir, th, deg, up, &mx, &my);
+                WpGloveQuad(&own, umin + (umax - umin) * fx, vmin + (vmax - vmin) * fy, th * (1.6f - 0.006f * deg), th * (1.25f - 0.004f * deg));
+                WpNunQuad(&like, mx, my, mx + dir, my, 0.6f, 20, 20, 24); g_wpTzSpr = g_w3ns - 1; return; }
+            if (half) { W3Spr *g = &g_w3s[g_w3ns - 1]; int kk = (spr - HR_KICK) % 3; float up = half != 2 ? 0 : kk == 0 ? 0.25f : kk == 1 ? 0.50f : 0.70f, cs = half == 2 ? cosf(up) : 0.883f, sn = half == 2 ? -sinf(up) * dir : 0.469f * dir;   /* (28 degrees down, along the lowered arm, about the fist; the kick: up with the forearm and a little more, 14 / 29 / 40) */
                 for (k = 0; k < 4; k++) { float dx = g->x[k] - hx, dy = g->y[k] - hy; g->x[k] = hx + dx * cs - dy * sn; g->y[k] = hy + dx * sn + dy * cs; }
                 WpGloveQuad(&own, umin + (umax - umin) * fx, vmin + (vmax - vmin) * fy, th * 1.6f, th * 1.25f);
                 if (half == 2) { g_wpMzUp = up; float dx = mx - hx, dy = my - hy; mx = hx + dx * cs - dy * sn; my = hy + dx * sn + dy * cs; WpNunQuad(&like, mx, my, mx + dir, my, 0.6f, 20, 20, 24); g_wpTzSpr = g_w3ns - 1; }   /* (a slow machine that never drew the stretched arm: the shot leaves from here) */
                 return; }
             WpNunQuad(&like, mx, my, mx + dir, my, 0.6f, 20, 20, 24); if (out) g_wpTzSpr = g_w3ns - 1;
             WpGloveQuad(&own, umin + (umax - umin) * fx, vmin + (vmax - vmin) * fy, th * 1.6f, th * 1.25f); return; } }   /* (a speck at the muzzle: the shot, the lightning start there) */
-    if (!out) return;
+    if (!out && half != 3) return;
     if (thrown) { WpNunQuad(&like, hx - 1, hy, hx + 1, hy, 1, 30, 30, 34); g_wpTzSpr = g_w3ns - 1; return; }   /* (a ninja star: it leaves from here - world3d.inc W3StarDraw) */
     th = fabsf(hx - bx) * 0.105f; if (th < 3) th = 3;   /* (the stun gun: a dark body in the fist, its two prongs ahead) */
     WpNunQuad(&like, hx - dir * th * 0.9f, hy, hx + dir * th * 2.2f, hy, th * 0.62f, 28, 28, 34);
@@ -594,9 +663,9 @@ static void WpBackLive(int pi, int pw, int ph, int back, const float *a, SDL_Tex
     if (back == 1) { Lw *= 0.88f; Ww *= 1.14f; }   /* (30 % thicker for its length: user 2026-12-23 "make the bat abit thicker on the back") */   /* (the metal bat: shorter on the back - user, 2026-12-22 20 %; then the whole bat 10 % bigger, here and in the hand, 2026-12-23) */
 
     if (back == RRA_HOCKEY) { Lw *= 1.2f; Ww *= 1.2f; }   /* (the longest) */
-    if (back == RRA_SHIELD) { Lw *= 0.70f; Ww *= 0.70f; }   /* (the stop sign: on his back like the rest now, behind his helmet and arms - user, 2026-12-22 "the stop sign should be angled on
+    if (back == RRA_SHIELD) { Lw = 190; Ww = Lw * m->w / m->h; }   /* (as big as in his hand - WpSignQuad: 2 x 0.62 x the club's 37.5 sprite pixels -, over his whole back, one size in every pose: user 2026-12-24 "the stop sign on the back seems to have gone small again can you make it bigger", "way too small still") */   /* (the stop sign: on his back like the rest now, behind his helmet and arms - user, 2026-12-22 "the stop sign should be angled on
                                                                     the back, seems to be in front of the sprite not behind it"; it was hung over him, WpBackSign) */
-    if (Ww > tw * 0.9f) { Lw *= tw * 0.9f / Ww; Ww = tw * 0.9f; }   /* (a wide picture: smaller - a sledgehammer's head is the wide part) */
+    else if (Ww > tw * 0.9f) { Lw *= tw * 0.9f / Ww; Ww = tw * 0.9f; }   /* (a wide picture: smaller - a sledgehammer's head is the wide part) */
     ax = mir ? 0.64f : -0.64f; ay = 0.768f; nx = mir ? ay : -ay; ny = mir ? -ax : ax;   /* (grip -> tip: down and to the left, 40 degrees off upright - was 25: user, 2026-12-22 "angle the
                                                                     weapon abit more please its obscured by the bike; move the weapon up abit too"; mirrored: to the right, the picture flipped across) */
     if (back == 4) {   /* the bike chain: one strand of links slung over his right shoulder and down across his back to the left hip, sagging a little (user, 2026-12-22 "the bike chain
@@ -617,7 +686,7 @@ static void WpBackLive(int pi, int pw, int ph, int back, const float *a, SDL_Tex
             if (!(i & 1)) { WpNunQuad(&like, mx - ex, my - ey, mx + ex, my + ey, 4.5f * sc, 176, 179, 187); WpNunQuad(&like, mx - ex * 0.55f, my - ey * 0.55f, mx + ex * 0.55f, my + ey * 0.55f, 1.7f * sc, 40, 40, 45); }
             else WpNunQuad(&like, mx - ex, my - ey, mx + ex, my + ey, 1.8f * sc, 132, 135, 143); }
         WpOccluder(pi, mk); return; }
-    gx = cx + (mir ? -0.05f : 0.05f) * tw - ax * Lw * 0.5f; gy = top + 0.18f * th - ay * Lw * 0.5f;   /* (the middle high on the back - 0.18 of it down, was 0.30: the grip up past the right shoulder) */
+    gx = cx + (mir ? -0.05f : 0.05f) * tw - ax * Lw * 0.5f; gy = top + (back == RRA_SHIELD ? 0.30f : 0.18f) * th - ay * Lw * 0.5f;   /* (the middle high on the back - 0.18 of it down, was 0.30: the grip up past the right shoulder) */
     for (k = 0; k < 4; k++) { float t = k < 2 ? Lw : 0, s = (k == 0 || k == 3) ? -Ww * 0.5f : Ww * 0.5f;   /* (0 tip left, 1 tip right, 2 grip right, 3 grip left: u across, v from the tip) */
         X[k] = (gx + ax * t + nx * s) / W; Y[k] = (gy + ay * t + ny * s) / H; }
     if (WpLiveQuad(pi, WpTex(m), X, Y, 0xffe0e0e0u)) WpOccluder(pi, mk); }   /* (0.88 of its colours, as painted: in the jacket's shade) */

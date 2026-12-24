@@ -25,13 +25,13 @@ static int g_ctlVk[CB_N] = { 38,40,37,39, 13,27, 0,0, 9,9, 13,27,32,0x64, 40,38,
                                                                                                   LB / RB = Tab (the Configure Input screen's tabs) */
 
 /* ---- game actions that a pad input can be bound to (the rows of the "Configure Input" screen, see inputcfg.inc) ---- */
-enum { IC_ROWS = 19, IC_GAME_ROWS = 11, IC_BLOCK = 11, IC_USEITEM = 12, IC_NEXTITEM = 13, IC_MEDIKIT = 14, IC_ADREN = 15, IC_TASER = 16, IC_PREVW = 17, IC_NEXTW = 18 };
+enum { IC_ROWS = 20, IC_GAME_ROWS = 11, IC_BLOCK = 11, IC_USEITEM = 12, IC_NEXTITEM = 13, IC_MEDIKIT = 14, IC_ADREN = 15, IC_TASER = 16, IC_PREVW = 17, IC_NEXTW = 18, IC_SWINGONLY = 19, IC_ATTACK = 7, IC_BACKHAND = 9 };   /* (row 7, SWING in the files, is the Attack button since 2026-12-24: a swing or a backhand at random - arsenal.c AttackMix; the plain swing has a row of its own) */
 /* rows 0..10: the game's own controls (its 22-byte table); 11..: the shim's own, for race\arsenal.c - Block (user 2026-12-05 "the block button needs a mapping on the
    controller page"), Use item / Next item (the item HUD's selection) and the quick-use Medikit / Adrenaline (user 2026-12-05 "to use an item have an use item button,
    allow quick-use by binding it to a dial on the joystick or on the dpad (or keyboard bindings)"): their keys g_icOwnVk, saved in controller.ini (KEY_<name>) */
-static const char *const g_icIni[IC_ROWS] = { "ACCELERATE","BRAKE","TURN_LEFT","TURN_RIGHT","LEAN_1","LEAN_2","NITRO","SWING","KICK","BACKHAND","DISMOUNT","BLOCK","USE_ITEM","NEXT_ITEM","MEDIKIT","ADRENALINE","RANGED","PREV_WEAPON","NEXT_WEAPON" };
-static const int g_icOwnDef[IC_ROWS - IC_GAME_ROWS] = { 'B', 'U', 'I', 'H', 'J', VK_ADD, VK_NUMPAD1, VK_NUMPAD3 };
-static int g_icOwnVk[IC_ROWS - IC_GAME_ROWS] = { 'B', 'U', 'I', 'H', 'J', VK_ADD, VK_NUMPAD1, VK_NUMPAD3 };   /* the shim's rows' keyboard keys */
+static const char *const g_icIni[IC_ROWS] = { "ACCELERATE","BRAKE","TURN_LEFT","TURN_RIGHT","LEAN_1","LEAN_2","NITRO","SWING","KICK","BACKHAND","DISMOUNT","BLOCK","USE_ITEM","NEXT_ITEM","MEDIKIT","ADRENALINE","RANGED","PREV_WEAPON","NEXT_WEAPON","PLAIN_SWING" };
+static const int g_icOwnDef[IC_ROWS - IC_GAME_ROWS] = { 'B', 'U', 'I', 'H', 'J', VK_SPACE, VK_NUMPAD1, VK_NUMPAD3, 'K' };
+static int g_icOwnVk[IC_ROWS - IC_GAME_ROWS] = { 'B', 'U', 'I', 'H', 'J', VK_SPACE, VK_NUMPAD1, VK_NUMPAD3, 'K' };   /* the shim's rows' keyboard keys */
 /* pad inputs (what the player presses on the controller) */
 /* (PI_L4 / PI_R4: the back paddles - the Steam Deck's L4 / R4, an Elite / DualSense Edge pad's first pair - which XInput does not report: read through SDL3, CtlPaddles) */
 enum { PI_A, PI_B, PI_X, PI_Y, PI_LB, PI_RB, PI_LT, PI_RT, PI_DU, PI_DD, PI_DL, PI_DR, PI_SU, PI_SD, PI_SL, PI_SR, PI_RSU, PI_RSD, PI_RSL, PI_RSR, PI_LS, PI_RS, PI_START, PI_BACK, PI_L4, PI_R4, PI_N };
@@ -43,11 +43,11 @@ static const char *const g_piIni[PI_N] = { "A","B","X","Y","LB","RB","LT","RT","
    D-pad Up; a controller.ini from before (VERSION < 3) with the old Y = nitro / right stick click = block is moved over - CtlLoadIni).  Then (same day, "map the
    nitro buttons to the r4 l4 buttons by default"): nitro = R4, its second L4 (VERSION < 4 with nitro on the D-pad Up alone: moved over); a pad without back
    paddles (no SDL gamepad reports them - CtlPaddles) keeps nitro on the D-pad Up while nitro is bound only to paddles and the D-pad Up to nothing else */
-static const int g_padActDef[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_R4, PI_X, PI_B, PI_A, PI_LS, PI_Y, PI_RSU, PI_RSR, PI_RSL, PI_RSD, PI_RS, -1, -1 };   /* (the items on the right
+static const int g_padActDef[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_R4, PI_X, PI_B, PI_RS, PI_LS, PI_Y, PI_RSU, PI_RSR, PI_RSL, PI_RSD, PI_A, -1, -1, -1 };   /* (the items on the right
                                                                      stick since 2026-12-16 - the D-pad drives: g_padAct2Def) */   /* (Block: the right stick click; the D-pad: Up use item, Right next item, Left medikit, Down adrenaline) */   /* defaults: RT / LT = gas / brake, left stick = steer, LB / RB = lean left / right, Y = parry / block (was nitro until 2026-12-21; nitro now D-pad Up), X = punch (swing), B = kick, A = backhand, left stick click = dismount */
-static int g_padAct[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_R4, PI_X, PI_B, PI_A, PI_LS, PI_Y, PI_RSU, PI_RSR, PI_RSL, PI_RSD, PI_RS, -1, -1 };   /* action row -> pad input (-1 = none), edited on the Configure Input screen */
-static const int g_padAct2Def[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_L4, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };   /* each action's second pad input: the D-pad brakes, steers; nitro L4 (the right stick click, Block's second until 2026-12-22, fires the taser) */
-static int g_padAct2[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_L4, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static int g_padAct[IC_ROWS] = { PI_RT, PI_LT, PI_SL, PI_SR, PI_LB, PI_RB, PI_R4, PI_X, PI_B, PI_RS, PI_LS, PI_Y, PI_RSU, PI_RSR, PI_RSL, PI_RSD, PI_A, -1, -1, -1 };   /* action row -> pad input (-1 = none), edited on the Configure Input screen */
+static const int g_padAct2Def[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_L4, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };   /* each action's second pad input: the D-pad brakes, steers; nitro L4 (the right stick click, Block's second until 2026-12-22, fires the taser) */
+static int g_padAct2[IC_ROWS] = { -1, PI_DD, PI_DL, PI_DR, -1, -1, PI_L4, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 static int g_icAltVk[IC_ROWS];   /* each action's second keyboard key (0 none): held in a race, the action's first key is typed */
 static int CtlPadUser(int pi, int *col)   /* the action row holding pad input pi (its column in *col), -1 none */
 {   int r; if(pi<0) return -1; for(r=0;r<IC_ROWS;r++){ if(g_padAct[r]==pi){ if(col) *col=0; return r; } if(g_padAct2[r]==pi){ if(col) *col=1; return r; } } return -1; }
@@ -69,10 +69,10 @@ static int CtlKeyVk(const char *k)
     if(!k[1] && k[0]>='0' && k[0]<='9') return k[0];
     return KeyVk(k);
 }
-static int g_ctlIniRead;
+static int g_ctlIniRead, g_ctlOldKeys;   /* g_ctlOldKeys: the saved keys are from before version 6 (or there is no file): CtlSwapKeys */
 static void CtlLoadIni(void)
 {   FILE *f=fopen("controller.ini","r"); char line[200]; int ver=1;
-    g_ctlIniRead=1; if(!f) return;
+    g_ctlIniRead=1; g_ctlOldKeys=1; if(!f) return;
     while(fgets(line,sizeof line,f)){ char *eq,*k; int i; if(line[0]=='#'||line[0]==';') continue; eq=strchr(line,'='); if(!eq) continue; *eq=0; k=eq+1;
         { char *e=k+strlen(k); while(e>k && (e[-1]=='\n'||e[-1]=='\r'||e[-1]==' '||e[-1]=='\t')) *--e=0; while(*k==' '||*k=='\t') k++; }
         { char *e=line+strlen(line); while(e>line && (e[-1]==' '||e[-1]=='\t')) *--e=0; }
@@ -100,24 +100,30 @@ static void CtlLoadIni(void)
     if(ver<4 && g_padAct[6]==PI_DU && g_padAct2[6]<0 && CtlPadUser(PI_R4,NULL)<0 && CtlPadUser(PI_L4,NULL)<0){   /* (nitro on the D-pad Up alone: R4 / L4 now - the D-pad Up still boosts on a pad without paddles) */
         g_padAct[6]=PI_R4; g_padAct2[6]=PI_L4;
         LOG("controller: controller.ini from before version 4 - nitro on R4 / L4"); }
+    g_ctlOldKeys=ver<6;
     if(ver<5){   /* (from before the taser's own button, user 2026-12-22: the right stick click, if it is free or only Block's second input; never a key another action has) */
         int o, col=0, r; g_padAct[IC_TASER]=-1; o=CtlPadUser(PI_RS,&col);
         if(o==IC_BLOCK && col==1 && g_padAct[IC_BLOCK]>=0){ g_padAct2[IC_BLOCK]=-1; o=-1; }
         if(o<0) g_padAct[IC_TASER]=PI_RS;
         for(o=IC_TASER;o<IC_ROWS;o++) for(r=0;r<IC_TASER;r++) if(g_icAltVk[r]==g_icOwnVk[o-IC_GAME_ROWS] || (r>=IC_GAME_ROWS && g_icOwnVk[r-IC_GAME_ROWS]==g_icOwnVk[o-IC_GAME_ROWS])) g_icOwnVk[o-IC_GAME_ROWS]=0;
         LOG("controller: controller.ini from before version 5 - the taser on the right stick click: %s", g_padAct[IC_TASER]==PI_RS?"yes":"no"); }
+    if(ver<6){   /* (user 2026-12-24 "swap the secondary attack button with the backhand button"): both inputs of the two rows, and their second keys; the first keys: CtlSwapKeys */
+        int p=g_padAct[IC_BACKHAND]; g_padAct[IC_BACKHAND]=g_padAct[IC_TASER]; g_padAct[IC_TASER]=p;
+        p=g_padAct2[IC_BACKHAND]; g_padAct2[IC_BACKHAND]=g_padAct2[IC_TASER]; g_padAct2[IC_TASER]=p;
+        p=g_icAltVk[IC_BACKHAND]; g_icAltVk[IC_BACKHAND]=g_icAltVk[IC_TASER]; g_icAltVk[IC_TASER]=p;
+        LOG("controller: controller.ini from before version 6 - Backhand and Ranged weapon swapped"); }
 }
 static void CtlSaveIni(void)
 {   FILE *f; int i;
     if(!g_icPersist) return;
     f=fopen("controller.ini","w"); if(!f) return;
     fputs("# Game controller mapping, written by the Configure Input screen (Restroom). Delete a line to get its default back.\n",f);
-    fputs("VERSION=5\n",f);
+    fputs("VERSION=6\n",f);
     fputs("# Race actions: ACTION=INPUT, ACTION_2=its second INPUT   (INPUT: A B X Y LB RB LT RT LS RS START BACK L4 R4 DPAD_UP/DOWN/LEFT/RIGHT STICK_UP/DOWN/LEFT/RIGHT RSTICK_UP/DOWN/LEFT/RIGHT NONE)\n",f);
     for(i=0;i<IC_ROWS;i++) fprintf(f,"%s=%s\n%s_2=%s\n",g_icIni[i],g_padAct[i]>=0?g_piIni[g_padAct[i]]:"NONE",g_icIni[i],g_padAct2[i]>=0?g_piIni[g_padAct2[i]]:"NONE");
     fputs("# Each action's second keyboard key (decimal virtual-key code, 0 = none)\n",f);
     for(i=0;i<IC_ROWS;i++) fprintf(f,"ALTKEY_%s=%d\n",g_icIni[i],g_icAltVk[i]);
-    fputs("# The keyboard keys of Block, Use item, Next item, Medikit, Adrenaline, Ranged weapon, Previous / Next weapon (decimal virtual-key codes)\n",f);
+    fputs("# The keyboard keys of Block, Use item, Next item, Medikit, Adrenaline, Ranged weapon, Previous / Next weapon, Swing only (decimal virtual-key codes)\n",f);
     for(i=IC_GAME_ROWS;i<IC_ROWS;i++) fprintf(f,"KEY_%s=%d\n",g_icIni[i],g_icOwnVk[i-IC_GAME_ROWS]);
     fputs("# Menu navigation: NAME=KEY (key names or a decimal virtual-key code, NONE)\n",f);
     for(i=0;i<CB_N;i++){ int v=g_ctlVk[i];   /* single digits would read back as the keys 0..9 */

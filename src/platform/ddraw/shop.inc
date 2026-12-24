@@ -420,7 +420,7 @@ static const char *ShHelp(const ShState *s)   /* one line for the selected butto
     b[0] = 0;
     if (!ShIsAction(s->sel)) return b;
     if (ShWeapon(g)) { int u = j - ShWpUp(g);
-        if (j == 0) _snprintf(b, sizeof b, RraRanged(g) ? "One secondary weapon is equipped at a time, fired on its own key beside your primary weapon." : "Carry two primary weapons.  Prev / Next weapon switch between them and your fists in a race.");
+        if (j == 0) _snprintf(b, sizeof b, RraRanged(g) ? "One secondary weapon at a time, on its own button: hold it to aim at a rider beside or ahead of you, let go to fire." : "Carry two primary weapons.  Prev / Next weapon switch between them and your fists in a race.");
         else if (RraRanged(g) && ShWpOwned(g) && j == 1) _snprintf(b, sizeof b, "It does not wear out: only its shots run down, and they come back every race.");
         else if (ShWpOwned(g) && j == 1) _snprintf(b, sizeof b, "Every hit wears a weapon down; a broken one is no use until it is mended.");
         else if (RraRanged(g) && u == 1) _snprintf(b, sizeof b, "%d more a race (%d at most).  %s uses one; they come back at the next race.", RraRng(g)->step, RraShotsAt(g, RRA_MAXLV), g == RRA_TASER ? "Every hit" : "Every shot");

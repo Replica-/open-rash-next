@@ -1246,6 +1246,16 @@ void __fastcall rr_ChaserSpawn(int seg, int param_2)
         g_copRider_as_intp = obj;
         g_spawnedRider_as_intp = obj; }
     cop = obj;
+    {   /* a tougher police rider at the later levels (user 2026-12-24 "in later levels can you give the cops abit more health please scale it depending on level"): percent of the original full
+           health at levels 1..5.  The record outlives him: the original value is kept, never scaled twice */
+        static const int pct[5] = { 100, 110, 120, 135, 150 }; static int base[2], put[2]; int rr_PoliceLevel(void); int h = I32(cop[0xbf], 0x1e0), lv = rr_PoliceLevel();
+        if (lv < 0) lv = 0; if (lv > 4) lv = 4;
+        if (!base[second] || I32(h, 0x34) != put[second]) base[second] = I32(h, 0x34);
+        put[second] = base[second] / 100 * pct[lv] + base[second] % 100 * pct[lv] / 100;
+        I32(h, 0x34) = I32(h, 0x38) = I32(h, 0x3c) = put[second];
+        {   static int lg = -1; char e[4]; if (lg < 0) lg = GetEnvironmentVariableA("RR_COPTZLOG", e, sizeof e) > 0;   /* (test switch RR_COPTZLOG=1) */
+            if (lg) { void (__stdcall *dl)(const char *); char m[96]; HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
+                wsprintfA(m, "police health: rider %d level %d, %d of the original %d", second + 1, lv + 1, put[second], base[second]); if (dl) dl(m); } } }
     {   char e[4]; if (GetEnvironmentVariableA("RR_LOGPOLICE", e, sizeof e) > 0) {   /* (test switch RR_LOGPOLICE=1: which police slot each one takes) */
             void (__stdcall *dl)(const char *); char m[96]; HMODULE sh = GetModuleHandleA("rrddraw.dll"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0;
             wsprintfA(m, "police: rider %d out at race tick %u, piece %d (player %d)", second + 1, g_raceTime_as_unsigned, I32(obj, 0x1c) >> 8, I32(g_playerRider, 0x1c) >> 8); if (dl) dl(m); } }

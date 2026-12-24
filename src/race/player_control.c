@@ -214,8 +214,11 @@ void __fastcall rr_PlayerControlTick(int self)
             else if (I32(self, 0x1d4) == 2) RRF_SfxEventQueue(6, self + 0x1c, self + 0xec);
         } else RRF_AnimSetSlot(st, -1);
     } else {
+        /* the original: a backhand held started over every tick - its wind-up kept, the blow struck only once the button was let go.  Gone (user 2026-12-24 "the backhand should just
+           work like a normal attack so it should fire off as quickly as the normal attack does"); RR_OLDBACKHAND=1: as before */
+        static int old = -1; char ev[4]; if (old < 0) old = GetEnvironmentVariableA("RR_OLDBACKHAND", ev, sizeof ev) > 0;
         in = (*(unsigned *)&rec_featureAccum1.g_inputBits);
-        if ((in & 0x80) && !(in & 0x40) && !guard && (dl == 0x12 || dl == 0x13 || dl == 0x18 || dl == 0x19)) {
+        if (old && (in & 0x80) && !(in & 0x40) && !guard && (dl == 0x12 || dl == 0x13 || dl == 0x18 || dl == 0x19)) {
             unsigned p = RRF_AiStateSlotAlloc(ctl);
             RRF_AiTargetUpdate(ctl, (int)p, 1);
         }

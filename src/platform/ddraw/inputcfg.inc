@@ -15,11 +15,11 @@
 static BYTE *g_icBlob, *g_icKeymap;
 __declspec(dllexport) void __stdcall RR_InputSetup(BYTE *blob, BYTE *keymap){ g_icBlob=blob; g_icKeymap=keymap; }
 
-static const int g_icSlot[IC_ROWS] = { 0,1,2,9,3,10,4,5,6,7,8,-1,-1,-1,-1,-1,-1,-1,-1 };   /* (the shim's rows: not in the table) */                       /* row -> slot of the 22-byte table */
-static const BYTE g_icDefId[IC_ROWS] = { 0x94,0x96,0x93,0x95,0x84,0x81,0x6e,0x85,0x0d,0x20,0x64,0,0,0,0,0,0,0,0 };   /* the game's own defaults (key ids) */
-static const int g_icDefVk[IC_ROWS] = { VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_HOME,VK_PRIOR,'N',VK_INSERT,VK_RETURN,VK_SPACE,'D','B','U','I','H','J',VK_ADD,VK_NUMPAD1,VK_NUMPAD3 };
-static const char *const g_icLabel[IC_ROWS] = { "Accelerate","Brake","Turn left","Turn right","Lean 1","Lean 2","Nitro boost","Swing","Kick","Backhand","Dismount","Parry / Block","Use item","Next item","Medikit","Adrenaline","Ranged weapon","Prev weapon","Next weapon" };
-static const COLORREF g_icCol[IC_ROWS] = { RGB(80,200,90),RGB(220,70,60),RGB(70,150,240),RGB(240,160,50),RGB(170,110,230),RGB(220,110,200),RGB(255,230,70),RGB(60,210,210),RGB(240,120,120),RGB(150,200,60),RGB(200,200,200),RGB(120,170,255),RGB(255,255,255),RGB(170,170,190),RGB(90,230,130),RGB(255,150,40),RGB(110,240,255),RGB(200,160,120),RGB(230,200,150) };
+static const int g_icSlot[IC_ROWS] = { 0,1,2,9,3,10,4,5,6,7,8,-1,-1,-1,-1,-1,-1,-1,-1,-1 };   /* (the shim's rows: not in the table) */                       /* row -> slot of the 22-byte table */
+static const BYTE g_icDefId[IC_ROWS] = { 0x94,0x96,0x93,0x95,0x84,0x81,0x6e,0x85,0x0d,0x2b,0x64,0,0,0,0,0,0,0,0,0 };   /* the game's own defaults (key ids), but Backhand: Num + (Space fires the ranged weapon, user 2026-12-24) */
+static const int g_icDefVk[IC_ROWS] = { VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_HOME,VK_PRIOR,'N',VK_INSERT,VK_RETURN,VK_ADD,'D','B','U','I','H','J',VK_SPACE,VK_NUMPAD1,VK_NUMPAD3,'K' };
+static const char *const g_icLabel[IC_ROWS] = { "Accelerate","Brake","Turn left","Turn right","Lean 1","Lean 2","Nitro boost","Attack","Kick","Backhand","Dismount","Parry / Block","Use item","Next item","Medikit","Adrenaline","Ranged weapon","Prev weapon","Next weapon","Swing only" };
+static const COLORREF g_icCol[IC_ROWS] = { RGB(80,200,90),RGB(220,70,60),RGB(70,150,240),RGB(240,160,50),RGB(170,110,230),RGB(220,110,200),RGB(255,230,70),RGB(60,210,210),RGB(240,120,120),RGB(150,200,60),RGB(200,200,200),RGB(120,170,255),RGB(255,255,255),RGB(170,170,190),RGB(90,230,130),RGB(255,150,40),RGB(110,240,255),RGB(200,160,120),RGB(230,200,150),RGB(20,140,150) };
 
 static int IcIdToVk(BYTE id)
 {   int vk, pass; if(!g_icKeymap || !id) return 0;
@@ -42,6 +42,22 @@ static const char *IcVkName(int vk, char *buf)
 /* ---- state ---- */
 typedef struct IcState { int tab, sel, col, capture; DWORD msgT; char msg[96]; } IcState;   /* col: 0 the 1st binding, 1 the 2nd */
 #define IC_SEL_N (IC_ROWS+2)          /* rows + Reset + Done */
+
+/* the keys saved before version 6: Backhand's and Ranged weapon's first keys change places, once, and are saved (user 2026-12-24 "swap the secondary attack button with the backhand
+   button"); a fresh set-up has Backhand on Num + already, so Ranged weapon gets Space.  "Swing only" on K, unless another action has that key */
+static void IcSave(void);
+static void CtlSwapKeys(void)
+{   int *rv=&g_icOwnVk[IC_TASER-IC_GAME_ROWS], *sw=&g_icOwnVk[IC_SWINGONLY-IC_GAME_ROWS], bv, r;
+    if(!g_ctlOldKeys || !g_icBlob || !g_icKeymap) return;
+    g_ctlOldKeys=0; if(getenv("RR_HEADLESS") || getenv("RR_SCRIPT")) g_icPersist=0;
+    bv=IcActVk(IC_BACKHAND);
+    if(!bv || (bv!=VK_ADD && g_icKeymap[bv]==g_icKeymap[VK_ADD]) ) bv=VK_ADD;
+    if(*rv==VK_SPACE) *rv=VK_ADD;   /* (not in the file: before version 6 its default was Num +) */
+    if(bv==VK_ADD){ if(*rv==VK_ADD) *rv=VK_SPACE; }
+    else if(*rv && g_icKeymap[*rv]){ BYTE *b=&g_icBlob[g_icSlot[IC_BACKHAND]*2]; b[1]=g_icKeymap[*rv]; b[0]=0; *rv=bv; }
+    for(r=0;r<IC_ROWS;r++) if(r!=IC_SWINGONLY && *sw && (IcActVk(r)==*sw || g_icAltVk[r]==*sw)) *sw=0;
+    LOG("controller: Backhand's and Ranged weapon's keys swapped: backhand vk %d, ranged vk %d, swing only vk %d",IcActVk(IC_BACKHAND),*rv,*sw);
+    IcSave(); }
 
 static void IcMsg(IcState *s,const char *t){ strncpy(s->msg,t,sizeof s->msg-1); s->msg[sizeof s->msg-1]=0; s->msgT=GetTickCount(); }
 static void IcSetKey(IcState *s,int row,int vk)
@@ -179,7 +195,7 @@ static const char *IcBindName(int tab,int row,int col,char *b)   /* a binding, s
     {   int vk=col?g_icAltVk[row]:IcActVk(row); if(!vk){ strcpy(b,"-"); return b; } IcVkName(vk,b);
         if(!strcmp(b,"Left Arrow")) strcpy(b,"Left"); else if(!strcmp(b,"Right Arrow")) strcpy(b,"Right"); else if(!strcmp(b,"Up Arrow")) strcpy(b,"Up"); else if(!strcmp(b,"Down Arrow")) strcpy(b,"Down"); return b; } }
 #define IC_LY 78
-#define IC_DY 17   /* (19 rows and two buttons) */
+#define IC_DY 16   /* (20 rows and two buttons) */
 static void IcDraw(Surf *tmp,const Surf *base,const IcState *s,DWORD now)
 {   HDC dc; HFONT title,row,fSm,fMid,old; int i; char t[96]; RECT r;
     memcpy(tmp->bits,base->bits,(size_t)tmp->pitch*tmp->h); SdDarken(tmp,0,0,tmp->w,tmp->h); SdDarken(tmp,8,8,632,472);
@@ -260,7 +276,7 @@ __declspec(dllexport) int __stdcall RR_InputConfig(BYTE *blob, BYTE *keymap)
     if(!g_primary || !g_icBlob || !g_icKeymap || !(tmp=NewSurf(g_primary->w,g_primary->h,16))) return 0;
     base=*tmp; base.bits=(BYTE*)malloc((size_t)tmp->pitch*tmp->h); if(!base.bits){ FreeSurf(tmp); return 0; }
     { Surf *keep=g_modalSurf; g_modalSurf=NULL; SdBaseFrame(&base); g_modalSurf=keep; }
-    g_modalSurf=tmp; memset(&s,0,sizeof s); g_icPadCapture=0; CtlLoadIni(); LOG("inputcfg: open");
+    g_modalSurf=tmp; memset(&s,0,sizeof s); g_icPadCapture=0; CtlLoadIni(); CtlSwapKeys(); LOG("inputcfg: open");
     while(!done){
         while(PeekMessageA(&m,NULL,0,0,PM_REMOVE)){
             if(m.message==WM_QUIT){ PostQuitMessage((int)m.wParam); done=1; break; }
@@ -282,9 +298,9 @@ __declspec(dllexport) int __stdcall RR_InputConfig(BYTE *blob, BYTE *keymap)
     ModalEatClick(); LOG("inputcfg: closed"); return 1; }
 
 /* race\arsenal.c (each race start): the Block row's key (a virtual key) - the controller types it for the pad's Block input */
-__declspec(dllexport) int __stdcall RR_BlockKey(void){ if(!g_ctlIniRead) CtlLoadIni(); return g_icOwnVk[0]; }
-/* race\arsenal.c (each race start): the keys of the shim's rows - 0 Block, 1 Use item, 2 Next item, 3 Medikit, 4 Adrenaline, 5 Taser, 6 / 7 Previous / Next weapon */
-__declspec(dllexport) int __stdcall RR_ItemKey(int k){ if(!g_ctlIniRead) CtlLoadIni(); return k>=0 && k<IC_ROWS-IC_GAME_ROWS ? g_icOwnVk[k] : 0; }
+__declspec(dllexport) int __stdcall RR_BlockKey(void){ if(!g_ctlIniRead) CtlLoadIni(); CtlSwapKeys(); return g_icOwnVk[0]; }
+/* race\arsenal.c (each race start): the keys of the shim's rows - 0 Block, 1 Use item, 2 Next item, 3 Medikit, 4 Adrenaline, 5 Taser, 6 / 7 Previous / Next weapon, 8 Swing only */
+__declspec(dllexport) int __stdcall RR_ItemKey(int k){ if(!g_ctlIniRead) CtlLoadIni(); CtlSwapKeys(); return k>=0 && k<IC_ROWS-IC_GAME_ROWS ? g_icOwnVk[k] : 0; }
 /* gpuscene.inc (the item HUD): what to press for row r - the pad input when a pad is connected, else the key */
 static void IcHudLabel(int r, char *b, int n)
 {   static DWORD lastT; static int pad; DWORD now=GetTickCount(); char k[40];
