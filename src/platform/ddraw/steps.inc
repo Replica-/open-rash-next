@@ -12,7 +12,7 @@
  *                            stack <name>                suspend the game thread and write its registers + call stack (return addresses into the game, symbolised) to <name>_stack.txt
  *                            race                        wait for the first 3D scene of a race
  *                            gpu <n>                     RR_DUMP_GPU: read back what the window shows now (scaling, widescreen strips) -> gpu<n>.bmp
- *                            endrace                     wait until the race is over (no 3D scene for 600 ms) and log "race_end <last race frame>"
+ *                            endrace                     wait until the race is over (no 3D scene for 5 s: a freeze of the whole PC of 0.6 s used to end the test races early) and log "race_end <last race frame>"
  *                            quit                        close the game
  * Menus are driven by what is on the screen (key, then wait for the screen to settle) instead of by the clock, so a slow or loaded machine only makes a test slower, never different. */
 static unsigned SurfCrc(Surf *s)
@@ -115,7 +115,7 @@ static DWORD WINAPI StepThread(LPVOID p)
             StepOut("atpiece %d -> %d", n, g_posRoad ? *g_posRoad >> 8 : -1); }
         else if (!_stricmp(cmd, "race")) { DWORD t0 = GetTickCount(); while (!g_raceFrame0 && (int)(GetTickCount() - t0) < 120000) Sleep(50); StepOut(g_raceFrame0 ? "race_start" : "race_start TIMEOUT"); }
         else if (!_stricmp(cmd, "endrace")) {
-            DWORD t0 = GetTickCount(); while ((int)(GetTickCount() - t0) < 900000) { Sleep(50); if (g_raceFrame0 && g_raceN > 30 && g_lastSceneTick && (int)(GetTickCount() - g_lastSceneTick) > 600) break; }   /* (not the pause of a slow load after the first frame) */
+            DWORD t0 = GetTickCount(); while ((int)(GetTickCount() - t0) < 900000) { Sleep(50); if (g_raceFrame0 && g_raceN > 30 && g_lastSceneTick && (int)(GetTickCount() - g_lastSceneTick) > 5000) break; }   /* (not the pause of a slow load after the first frame) */
             g_fhStop = 1; StepOut("race_end %lu", g_raceN); }
         else if (!_stricmp(cmd, "quit")) { StepOut("done"); Sleep(300); if (g_hwnd) PostMessageA(g_hwnd, WM_CLOSE, 0, 0); Sleep(3000); ExitProcess(0); }
     }

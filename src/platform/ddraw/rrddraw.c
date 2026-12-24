@@ -214,16 +214,24 @@ static void GdiMirror(void)   /* (before SDL_RenderPresent: the back buffer read
             SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, px, &bi, DIB_RGB_COLORS); ReleaseDC(g_hwnd, dc); }
         free(px); }
     WsApplyRenderer(); }
+static int DumpStrips(FILE *f,int w,int h)   /* the output into f, 60 rows at a time: Pacific Highway leaves this 32-bit program no 15 MB in one piece for a 2560x1440 picture */
+{   int y, k; static DWORD row[7680];
+    for(y=0;y<h;y+=60){ SDL_Rect rc; SDL_Surface *a, *c; rc.x=0; rc.y=y; rc.w=w; rc.h=h-y<60?h-y:60;
+        a=SDL_RenderReadPixels(g_ren,&rc); if(!a) return -1; c=SDL_ConvertSurface(a,SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(a); if(!c) return -1;
+        for(k=0;k<rc.h;k++){ memset(row,0,sizeof row); if(k<c->h) memcpy(row,(BYTE*)c->pixels+(size_t)k*c->pitch,(size_t)(c->w<w?c->w:w)*4); fwrite(row,4,(size_t)w,f); }
+        SDL_DestroySurface(c); }
+    return 0; }
 static void DumpGpu(unsigned long label)   /* RR_DUMP_GPU: read back the SDL renderer output (the real GPU path) into a BMP */
 {   int w=g_w,h=g_h; DWORD *px; char path[MAX_PATH+16]; BITMAPFILEHEADER fh; BITMAPINFOHEADER ih; FILE *f; int full=g_mwDrawn || getenv("RR_DUMP_BARS");   /* RR_DUMP_BARS=1 (tests): always the whole window, bars included */
     if(full) SDL_SetRenderLogicalPresentation(g_ren,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);   /* widescreen menu strips (menuwide.inc): read the bars too */
     LOG("dump gpu %lu",label);   /* (marks the moment in calls.log: what the 3D world logs just before it is this picture) */
     SDL_GetCurrentRenderOutputSize(g_ren,&w,&h);   /* what the window really shows (the whole output, bars included) */
     px=(DWORD*)malloc((size_t)w*h*4);
-    if(!px){ if(full) WsApplyRenderer(); return; } { int rv;
-      rv=ReadPixelsArgb(px,w,h); if(full) WsApplyRenderer(); if(rv!=0){ LOG("DumpGpu: %s",SDL_GetError()); free(px); return; } }
+    if(px && ReadPixelsArgb(px,w,h)!=0){ free(px); px=NULL; }   /* (no room: in strips, below) */
     memset(&fh,0,sizeof fh); memset(&ih,0,sizeof ih); fh.bfType=0x4D42; fh.bfOffBits=sizeof fh+sizeof ih; fh.bfSize=fh.bfOffBits+w*h*4; ih.biSize=sizeof ih; ih.biWidth=w; ih.biHeight=-h; ih.biPlanes=1; ih.biBitCount=32; ih.biCompression=BI_RGB;
-    sprintf(path,"%s/gpu%06lu.bmp",g_dumpGpu,label); f=fopen(path,"wb"); if(f){ fwrite(&fh,sizeof fh,1,f); fwrite(&ih,sizeof ih,1,f); fwrite(px,4,(size_t)w*h,f); fclose(f); } free(px); }
+    sprintf(path,"%s/gpu%06lu.bmp",g_dumpGpu,label); f=fopen(path,"wb"); if(f){ fwrite(&fh,sizeof fh,1,f); fwrite(&ih,sizeof ih,1,f); if(px) fwrite(px,4,(size_t)w*h,f); else if(w>7680 || DumpStrips(f,w,h)!=0) LOG("DumpGpu: %s",SDL_GetError()); fclose(f); } free(px); if(full) WsApplyRenderer();
+    if(getenv("RR_SNDSTEP_HZ")){ static unsigned long (__stdcall *pos)(void); static int looked; static FILE *sf; if(!looked){ HMODULE ds=GetModuleHandleA("rrdsound.dll"); pos=ds?(unsigned long(__stdcall*)(void))GetProcAddress(ds,"RR_SndPos"):0; looked=1; sprintf(path,"%s/sync.txt",g_dumpGpu); sf=fopen(path,"w"); }
+        if(sf){ fprintf(sf,"%lu %lu\n",label,pos?pos():0UL); fflush(sf); } } }   /* (a race recorded with its sound: sync.txt = each picture and the WAV's data bytes up to its end) */
 /* P = screenshot: what the window shows now (the whole output, HUD + position overlay included) -> <RR_SHOT_DIR or screenshots>\shot_<date>_<time>.png,
    opened in the default image viewer without taking the focus from the game (the game window is brought back after the viewer starts).  Only while
    the game window has the focus; never in tests (headless / scripted).  Uses the key P (Road Rash itself does not bind it by default). */

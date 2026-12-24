@@ -72,6 +72,7 @@ typedef struct RrCourseProgress {
     int target;                             /* Big Game bounty (race\arsenal.c): the rival[] entry to take out, -1 = none in this race */
     int targetDone;                         /* 1 = taken out */
     char targetName[32];
+    float wingDx[3];                        /* how far a wingman is to the player's right, metres (the HUD's arrow) */
     int wingHp[3], wingM[3];                /* the player's wingmen (race\rules.c rr_WingInfo): health percent (-1 = not riding) and metres behind the player (negative = ahead) */
     int targetChar;                         /* the target's character 1..8 = its gang's symbol (data\mod\shop\gang_<n>.png), 0 = none */
     int medikits;                           /* Big Game supplies on board (-1 = not a Big Game: no item HUD) */
@@ -120,6 +121,7 @@ typedef struct RrCourseProgress {
     int taserNoAge;                         /* race ticks since the taser key did nothing - empty, or nobody in reach (-1 = none) */
     int chN;                                /* the scanner's chasers (user 2026-12-23): the police riders and the assassins on the course, 0 without a scanner */
     unsigned chId[4], meId;                 /* their records (RrGpuQuad.objId), the player's own */
+    int chWing[4];                          /* 1 = he is fighting one of the wingmen (user 2026-12-25) */
     int chKind[4], chM[4], chDx[4];         /* 0 police / 1 assassin; metres behind the player (negative = ahead); how far to his right, x 1/256 of 0x1000 across the road */
     int taserMid;                           /* 1 = the arm that fires is half way (on its way out or back): drawn with the lowered-arm pose (ddraw\hdrider.inc); 2..4 = the gun's kick: the arm bent a little, more, most; 5 = out again after it */
     int aimStep, aimAge; unsigned aimId;    /* the secondary weapon aimed (user 2026-12-24): how far round the arm is (0 out to the side .. 9 straight ahead, 10 degrees each); the rider aimed at (his record,

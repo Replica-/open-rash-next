@@ -322,7 +322,8 @@ void __fastcall rr_RiderSegmentCross(int o, int delta)
     if (ForkWanted() && ForkSteered(o)) ForkKeep(o, 0);
     if (o == g_playerRider) { static int px = -0x7fffffff; char e[16];   /* (test switch RR_PLAYERX=<lateral>: the player held there - the tyres' spray on sand / earth off the road, world3d.inc W3Splash) */
         if (px == -0x7fffffff) { px = -0x7ffffffe; if (GetEnvironmentVariableA("RR_PLAYERX", e, sizeof e) > 0) { int i = e[0] == '-', v = 0; for (; e[i] >= '0' && e[i] <= '9'; i++) v = v * 10 + e[i] - '0'; px = e[0] == '-' ? -v : v; } }
-        if (px != -0x7ffffffe && I32(o, 0x2f4) == 0) I32(o, 0x28) = px << 8; }   /* (on the bike only: knocked off, the rider runs back to it freely) */
+        if (px != -0x7ffffffe && I32(o, 0x2f4) == 0) { static int soft = -1; if (soft < 0) soft = GetEnvironmentVariableA("RR_PLAYEREASE", e, sizeof e) > 0;   /* (RR_PLAYEREASE=1: drawn back there, a blow still shoves him) */
+            I32(o, 0x28) += soft ? ((px << 8) - I32(o, 0x28)) / 20 : (px << 8) - I32(o, 0x28); } }   /* (on the bike only: knocked off, the rider runs back to it freely) */
     if (((newp ^ oldp) & 0xffffff00u) == 0) return;
     cur = I32(o, 0x140);
     if (o == g_playerRider && cur) { static int on = -1; char e[4], t[160]; void (__stdcall *dl)(const char *);   /* (RR_FORKLOG=1: the player each piece - lateral, its section's lane edges / outer edges, split or not) */

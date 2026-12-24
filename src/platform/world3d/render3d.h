@@ -62,7 +62,15 @@ static const char r3_hlsl[] =
     "float N(float2 p) { float2 f = frac(p), q = floor(p); f = f * f * (3 - 2 * f); return lerp(lerp(H(q), H(q + float2(1, 0)), f.x), lerp(H(q + float2(0, 1)), H(q + 1), f.x), f.y); }\n"
     "float Hu(float2 q) { uint2 u = (uint2)(int2)q; uint h = u.x * 374761393u + u.y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; return (h & 65535u) / 65535.0; }\n"   /* integer hash noise: the same */
     "float Nu(float2 p) { float2 f = frac(p), q = floor(p); f = f * f * (3 - 2 * f); return lerp(lerp(Hu(q), Hu(q + float2(1, 0)), f.x), lerp(Hu(q + float2(0, 1)), Hu(q + 1), f.x), f.y); }\n"   /* in C (world3d.inc W3PuddleAt) */
-    "float SnH(float2 p, float d) { return Nu(p / 330 + 3.1) * 34 + Nu(p / 74 + 6.7) * 11 + (d < 2600 ? Nu(p / 19 + 1.3) * 3.2 * saturate(1 - d / 2600) : 0) + (d < 900 ? Nu(p / 4.5 + 9.1) * 0.9 * saturate(1 - d / 900) : 0); }\n"   /* the snow's relief: drifts, lumps, clods, grain (the fine ones near only), its slope */
+    /* the snow's own noise (user 2026-12-25 "the tyre tracks ... looks abit pixelayted and dirty", "even the snow looks pixelated"): a random slope at each point of the grid instead of a random
+       height (Nu: squares show through), each octave turned out of line with the last; about 0 .. 1, 0.5 in the middle */
+    "float2 Hg(float2 q) { uint2 u = (uint2)(int2)q; uint h = u.x * 374761393u + u.y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; return float2(h & 255u, (h >> 8) & 255u) / 127.5 - 1; }\n"
+    "float Sg(float2 p) { float2 f = frac(p), q = floor(p), w = f * f * f * (f * (f * 6 - 15) + 10); return 0.5 + 0.85 * lerp(lerp(dot(Hg(q), f), dot(Hg(q + float2(1, 0)), f - float2(1, 0)), w.x), lerp(dot(Hg(q + float2(0, 1)), f - float2(0, 1)), dot(Hg(q + 1), f - 1), w.x), w.y); }\n"
+    "float2 R1(float2 p) { return float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80); }\n"
+    "float2 R2(float2 p) { return float2(p.x * 0.28 + p.y * 0.96, p.y * 0.28 - p.x * 0.96); }\n"
+    "float SnH(float2 p, float d) { return Sg(p / 330 + 3.1) * 34 + Sg(R1(p) / 74 + 6.7) * 11 + (d < 2600 ? Sg(R2(p) / 19 + 1.3) * 2.6 * saturate(1 - d / 2600) : 0) + (d < 900 ? Sg(R1(p) / 5.5 + 9.1) * 0.6 * saturate(1 - d / 900) : 0); }\n"   /* the snow's relief: drifts, lumps, clods, grain (the fine ones near only), its slope */
+    /* the riders' tracks (world3d.inc TkStamp, cells of 4 units): sampled smoothly between the cells, the groove's edge firm */
+    "float Tk(float2 p) { float2 t = p * trk.x * 2048 + 0.5, q = floor(t), f = t - q; f = f * f * (3 - 2 * f); return smoothstep(0.10, 0.55, K.SampleLevel(S, (q + f - 0.5) / 2048, 0).r); }\n"
     "float3 SnN(float2 p, float d) { if (d > 9000) return 0; float e = 1.5 + d * 0.006, h = SnH(p, d); return float3(h - SnH(p + float2(e, 0), d), 0, h - SnH(p + float2(0, e), d)) / e * 1.4 * saturate(1 - d / 9000); }\n"
     "float4 psmain(VO i) : SV_Target { float2 sz, dx = ddx(i.t), dy = ddy(i.t), uv = i.t; float3 n = cross(ddx(i.w), ddy(i.w)); T.GetDimensions(sz.x, sz.y);\n"
     "  if (abs(i.c.a - 0.984) < 0.002) { float2 o1 = (abs(dx) + abs(dy)) * 1.5; float s = (T.SampleGrad(S, i.t, dx, dy).a * 2 + T.SampleGrad(S, i.t + o1, dx, dy).a + T.SampleGrad(S, i.t - o1, dx, dy).a\n"   /* a shadow (vertex alpha 251, world3d.inc */
@@ -202,36 +210,44 @@ static const char r3_hlsl[] =
     "    c.rgb = lerp(c.rgb, c.rgb * float3(1.12, 1.08, 0.95) + 0.05, saturate((ny - 0.35) * 3)); }\n"                                                     /* ledges catching the light */
     "  if (lit.z > 0) {\n"
     /* snow (user 2026-12-23 "improve the snow on the road look and on the sides of the road, it looks very plain"): SnN's relief lit on every surface; the road ploughed by the
-       traffic - wet asphalt in the wheel ruts, slush, packed snow between, powder blowing over; the footpath trodden down the middle; the open ground patchy; the banks
+       traffic - wet asphalt in the wheel ruts (user 2026-12-24 "reveal more of the road where the current tyre tracks are baked in": wider, down to the bare road), slush, packed snow between, powder blowing over; the footpath trodden down the middle; the open ground patchy; the banks
        (vertex alpha 250, u = across: course3d.h C3_SnowBank) lumpy, dirty where the road throws slush on them; the grass tufts frosted */
     "    if (lit.y > 0 && abs(i.c.a - 0.9294) < 0.0015) c.rgb = lerp(c.rgb, float3(0.86, 0.90, 0.97), lit.y * (0.30 + 0.45 * smoothstep(0.22, 0.5, y)) * (0.6 + 0.6 * Nu(i.w.xz / 130)));\n"
     "    else if (lit.y > 0 && abs(i.c.a - 0.976) > 0.0015) { float3 gn = normalize(n); if (gn.y < 0) gn = -gn; bool bank = abs(i.c.a - 0.980) < 0.0015; float up = bank ? 1 : saturate((gn.y - 0.55) * 4);\n"
-    "      if (up > 0) { float2 p = i.w.xz; float hv = lit.y > 0.88 ? (lit.y - 0.88) * 2.4 : (lit.y - 0.88) * 0.72, pt = 0, nr = saturate(1 - i.d / 2200), tr = saturate(K.SampleLevel(S, p * trk.x, 0).r * (0.85 + 0.3 * Nu(p / 23))) * trk.y;\n"
-    "        float n1 = Nu(p / 210 + 5.3), n2 = Nu(p / 58 + 2.1), n3 = Nu(p / 11 + 8.7), g, sl = 0;\n"
+    "      if (up > 0) { float2 p = i.w.xz; float hv = lit.y > 0.88 ? (lit.y - 0.88) * 2.4 : (lit.y - 0.88) * 0.72, pt = 0, nr = saturate(1 - i.d / 2200), tr = Tk(p) * trk.y;\n"
+    "        float n1 = Sg(p / 210 + 5.3), n2 = Sg(R1(p) / 58 + 2.1), n3 = Sg(R2(p) / 14 + 8.7), g, sl = 0;\n"
     "        bool roof = i.t.x == 0 && i.t.y == 0; float ac = bank ? (roof ? 0.6 : saturate((i.t.x * 260 + 110) / 225)) : 0;\n"
-    "        if (bank && !roof) { if (ac < 0.24 * (Nu(p / 2.3 + 3.3) * 0.42 * nr + Nu(p / 6.1 + 7.9) * 0.33 + n3 * 0.25) - 0.02) discard; gn = normalize(lerp(float3(0, 1, 0), gn, 0.72 * smoothstep(0.04, 0.40, ac) * smoothstep(1.0, 0.82, ac))); }\n"   /* (the foot thins out grain by grain into the road's snow, lit as it is) */
-    "        float3 sn = normalize(gn + SnN(p, i.d) * (bank ? lerp(0.55, 0.85, ac) : road ? 0.55 : 1)), ld = sun.w > 0 ? sun.xyz : normalize(float3(0.55, 0.60, 0.35));\n"
+    "        if (bank && !roof) { if (ac < 0.15 * n2 - 0.01) discard;\n"
+    /* the bank lit as one round ridge, not by its flat panels (user 2026-12-25 "can you make the side banks abit nicer too ... it looks abit squarish i can see the lines very visible"): the way across it
+       from its texture u, the slope there of a smooth cross-section (up from the road, over the crest, down behind), its height rolling along the road */
+    "          float3 b1 = cross(ddy(i.w), n), b2 = cross(n, ddx(i.w)), bg = (b1 * ddx(i.t.x) + b2 * ddy(i.t.x)) * (dot(ddx(i.w), b1) < 0 ? -1 : 1); float2 bl = bg.xz / max(length(bg.xz), 1e-9);\n"
+    "          float a = i.t.x * 260, u1 = saturate((a + 110) / 140), u2 = saturate((a - 30) / 85), hb = 26 + 26 * Sg(p / 260 + 2.7), sl2 = hb * (6 * u1 * (1 - u1) / 140 - 6 * u2 * (1 - u2) / 85) * 0.92 * saturate(i.c.b * 2 - 1);\n"
+    "          gn = normalize(float3(-bl.x * sl2, 1, -bl.y * sl2)); }\n"   /* (the foot thins out grain by grain into the road's snow, lit as it is) */
+    "        float3 sn = normalize(gn + SnN(p, i.d) * (bank ? 0.60 : road ? 0.55 : 1)), ld = sun.w > 0 ? sun.xyz : normalize(float3(0.55, 0.60, 0.35));\n"
     "        if (trk.y > 0 && nr > 0) { float tx = K.SampleLevel(S, (p + float2(5, 0)) * trk.x, 0).r - K.SampleLevel(S, (p - float2(5, 0)) * trk.x, 0).r, tz = K.SampleLevel(S, (p + float2(0, 5)) * trk.x, 0).r - K.SampleLevel(S, (p - float2(0, 5)) * trk.x, 0).r;\n"
     "          sn = normalize(sn + float3(tx, 0, tz) * 0.5 * nr); }\n"
     "        if (bank && !roof) { float2 e = float2(12, 0); float hx = Fl.SampleLevel(S, (p + e) * trk.x, 0).r - Fl.SampleLevel(S, (p - e) * trk.x, 0).r, hz = Fl.SampleLevel(S, (p + e.yx) * trk.x, 0).r - Fl.SampleLevel(S, (p - e.yx) * trk.x, 0).r;\n"
     "          sn = normalize(sn + float3(hx, 0, hz) * 2.6); }\n"   /* (the walls of a ridden way through it) */
     "        float df = saturate(dot(sn, ld)) / max(ld.y, 0.3);\n"
     "        float3 sc = lerp(float3(0.50, 0.59, 0.75), float3(0.93, 0.95, 0.98), smoothstep(0.35, 1.15, df)) * (0.95 + 0.05 * n1);\n"
-    "        sc += step(0.9965, Hu(floor(p / 1.3))) * 0.10 * saturate(1 - i.d / 700);\n"
+    "        { float2 q = p / 2.2, o = Hg(floor(q)) * 0.25; sc += step(0.990, Hu(floor(q) + 71)) * smoothstep(0.24, 0.05, length(frac(q) - 0.5 - o)) * 0.14 * saturate(1 - i.d / 600); }\n"
     "        float3 sk = float3(0.46, 0.47, 0.49) * (0.80 + 0.35 * n3), wet = c.rgb * 0.66 + 0.03 + fogc.rgb * 0.16 * pow(1 - saturate(normalize(eye.xyz - i.w).y), 3);\n"
     "        if (bank) { float dt = roof ? 0 : smoothstep(0.04, 0.20, ac + (n2 - 0.5) * 0.10) * smoothstep(0.62, 0.22, ac + (n2 - 0.5) * 0.22) * (0.45 + 0.35 * n3) * saturate(1 - hv * 2.2);\n"   /* the road's snow at the foot, a soft
                                                      band of slush up the slope, clean snow on top (heavy snow: hardly any) */
     "          if (!roof) sc = lerp(sc, float3(0.64, 0.70, 0.81) * (0.86 + 0.24 * n3) * (0.72 + 0.28 * saturate(df)), 0.75 * Fl.SampleLevel(S, p * trk.x, 0).r) * (1 - 0.48 * tr);\n"   /* (packed down: duller, bluer; the tyre's groove in it) */
     "          c.rgb = lerp(sc * lerp(0.90, 1, smoothstep(0.05, 0.5, ac)), sk * (0.80 + 0.45 * df), dt); }\n"
-    "        else { if (road) { float u = frac(i.t.x) + (Nu(p / 640 + 1.9) - 0.5) * 0.10, ru = exp(-pow((u - 0.28) / 0.115, 2)) + exp(-pow((u - 0.72) / 0.115, 2));\n"
-    "            float pw = Nu(float2(dot(p, float2(0.8, 0.6)) / 520 - fad.w * 0.45, dot(p, float2(-0.6, 0.8)) / 46)) * Nu(p / 300 + float2(-fad.w * 0.25, 7));\n"
-    "            pt = smoothstep(0.42, 0.55, y) + saturate((c0.r - c0.b) * 4 - 0.4); pt = saturate(pt);\n"
-    "            g = 0.76 - 0.44 * ru * (0.75 + 0.35 * n1) + (n2 - 0.5) * 0.24 + ((n3 - 0.5) * 0.30 + (i.d < 1200 ? (Nu(p / 3.7 + 4.2) - 0.5) * 0.26 * (1 - i.d / 1200) : 0)) * nr - tr * 0.75 + hv + 0.22 * smoothstep(0.35, 0.65, pw); }\n"
+    /* the road: the wheel ruts swept down to the asphalt itself - its own bump map (rn) lit here, the sun's light being off under the snow clouds (user 2026-12-25 "the original road texture is
+       bump mapped and looks really good") -, a firm edge, fine lines along it where the tyres ran, packed snow between; no grey slush */
+    "        else { float rcl = 0; if (road) { float u = frac(i.t.x) + (Sg(p / 640 + 1.9) - 0.5) * 0.10 + (n2 - 0.5) * 0.035, wv = (Sg(R1(p) / 380 + 6.2) - 0.5) * 0.09, w2 = (Sg(R2(p) / 290 + 4.4) - 0.5) * 0.09, ru; uint rb = (uint)(i.c.g * 255 + 0.5) & 3; ru = (rb & 1 ? smoothstep(0.215 + wv, 0.055 + wv, abs(u - 0.28)) : 0) + (rb & 2 ? smoothstep(0.215 + w2, 0.055 + w2, abs(u - 0.72)) : 0);\n"
+    "            float pw = Sg(float2(dot(p, float2(0.8, 0.6)) / 520 - fad.w * 0.45, dot(p, float2(-0.6, 0.8)) / 46)) * Sg(p / 300 + float2(-fad.w * 0.25, 7)), ln = Sg(float2(i.t.x * 58, Sg(p / 700) * 2.5 + 3)) * 0.6 + Sg(float2(i.t.x * 23 + 9, Sg(p / 420 + 5) * 3)) * 0.4 - 0.5;\n"
+    "            pt = smoothstep(0.42, 0.55, y) + saturate((c0.r - c0.b) * 4 - 0.4); pt = saturate(pt); rcl = 1;\n"
+    "            g = 0.82 - 0.80 * ru * (0.72 + 0.42 * n1) + (n2 - 0.5) * 0.30 + ln * 0.62 * saturate(1 - i.d / 3500) + ((n3 - 0.5) * 0.26 + (i.d < 1200 ? (Sg(R1(p) / 4.5 + 4.2) - 0.5) * 0.20 * (1 - i.d / 1200) : 0)) * nr - tr * 0.85 + hv + 0.25 * smoothstep(0.30, 0.55, pw); }\n"
     "          else if (walk) g = 0.86 - 0.42 * exp(-pow((i.t.x - 0.52) / 0.20, 2)) * (0.5 + 0.7 * n2) + (n3 - 0.5) * 0.30 * nr + hv - tr * 0.5;\n"
     "          else if (gut) g = 0.74 + (n2 - 0.5) * 0.24 + (n3 - 0.5) * 0.24 * nr + hv - tr * 0.5;\n"
     "          else g = 0.42 + 0.62 * (n1 * 0.55 + n2 * 0.45) + (n3 - 0.5) * 0.20 * nr + hv - tr * 0.35;\n"
-    "          bool hard = road || walk || gut || kerb; float a1 = smoothstep(0.18, 0.44, g), a2 = smoothstep(0.38, 0.72, g) * (1 - 0.62 * pt * (0.6 + 0.6 * n2));\n"
+    "          bool hard = road || walk || gut || kerb; float a1 = smoothstep(0.18, 0.44, g), a2 = (road ? smoothstep(0.36, 0.62, g) : smoothstep(0.38, 0.72, g)) * (1 - 0.62 * pt * (0.6 + 0.6 * n2));\n"
     "          float3 gr = hard ? lerp(wet, lerp(sk * (0.80 + 0.35 * df), c.rgb, pt), a1 * 0.9) : c.rgb * 0.80;\n"
+    "          if (rcl > 0) { float3 Lr = normalize(float3(0.62, 0.55, 0.40)); gr = c.rgb * 0.84 * (1 + (dot(rn, Lr) - Lr.y) * 1.5) + fogc.rgb * 0.07 * pow(1 - saturate(normalize(eye.xyz - i.w).y), 3); gr = lerp(gr, sc * 0.86, 0.42 * smoothstep(0.08, 0.42, g) * (1 - pt)); }\n"
     "          if (!hard) gr = lerp(c.rgb, gr, saturate(lit.y * 1.3)); float thin = saturate((0.80 - lit.y) * 2);\n"
     "          if (hard) gr = lerp(gr, lerp(c.rgb, sc, 0.55 * a1 * (0.5 + n3)), thin);\n"   /* (snow coming on: a dusting, not slush yet) */
     "          c.rgb = lerp(c.rgb, lerp(gr, sc * (road ? 0.90 : 1), hard ? a2 : smoothstep(0.38, 0.60, g)), up); } } }\n"

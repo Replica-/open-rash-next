@@ -91,7 +91,7 @@ static void CourseProgress(void)
     p.miles = player[0x1f8 / 4] / 85600.0f;
     p.nRivals = 0;
     p.target = -1; p.targetDone = 0; p.targetName[0] = 0; p.targetChar = 0;
-    { int rr_WingInfo(int k, int *metres, int *hp); int k; for (k = 0; k < 3; k++) { int m = 0, hp = 0; if (rr_WingInfo(k, &m, &hp)) { p.wingHp[k] = hp; p.wingM[k] = m; } else { p.wingHp[k] = -1; p.wingM[k] = 0; } } }
+    { int rr_WingInfo(int k, int *metres, int *hp, float *dx); int k; for (k = 0; k < 3; k++) { int m = 0, hp = 0; if (rr_WingInfo(k, &m, &hp, &p.wingDx[k])) { p.wingHp[k] = hp; p.wingM[k] = m; } else { p.wingHp[k] = -1; p.wingM[k] = 0; } } }
     rr_ArsenalHud(&p); p.cop = -1; p.ass[0] = p.ass[1] = -1; vrOn = p.vrN != 0; p.vrN = 0;
     for (i = 1; i < RrFieldN() && p.nRivals < 64; i++) {   /* (every slot, the police last, then the second police rider: race\rider_slots.c) */
         int *o = (int *)RrRiderAt(i), *r, done;
@@ -110,10 +110,10 @@ static void CourseProgress(void)
     }
     p.chN = 0; p.meId = (unsigned)player;
     if (p.scanner) {   /* the scanner's markers for whoever is behind him (ddraw\gpuscene.inc GpuChaserHud) */
-        extern int rr_cop2, rr_assBike[2]; int c[4], k; c[0] = g_copRider; c[1] = rr_cop2; c[2] = rr_assBike[0]; c[3] = rr_assBike[1];
+        extern int rr_cop2, rr_assBike[2]; int rr_FightsWingman(int o); int c[4], k; c[0] = g_copRider; c[1] = rr_cop2; c[2] = rr_assBike[0]; c[3] = rr_assBike[1];
         for (k = 0; k < 4; k++) { int *o = (int *)c[k], *me = (int *)g_playerRider;
             if (!o || !o[0x2fc / 4]) continue;
-            p.chId[p.chN] = (unsigned)o[0x2fc / 4]; p.chKind[p.chN] = k >= 2; p.chM[p.chN] = (int)((double)(me[0x1c / 4] - o[0x1c / 4]) * 1609.0 / 85600.0); p.chDx[p.chN] = (o[0x28 / 4] - me[0x28 / 4]) / 16; p.chN++; }
+            p.chId[p.chN] = (unsigned)o[0x2fc / 4]; p.chKind[p.chN] = k >= 2; p.chWing[p.chN] = k >= 2 && rr_FightsWingman((int)o); p.chM[p.chN] = (int)((double)(me[0x1c / 4] - o[0x1c / 4]) * 1609.0 / 85600.0); p.chDx[p.chN] = (o[0x28 / 4] - me[0x28 / 4]) / 16; p.chN++; }
     }
     g_gpuProgress(&p);
 }

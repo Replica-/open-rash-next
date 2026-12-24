@@ -464,6 +464,19 @@ static void HrPrefetch(int cur, const unsigned *c)
 static int g_hrGameRow = -1;   /* the player's colour row as the game gave it at this race's start (ridercol.inc RR_RiderRow, race\rider.c RaceSpawnRiders) */
 static int g_hrPreGen = -1; static DWORD g_hrPreCol; static int g_hrPreFresh;   /* (fresh: that set was all painted now, none read from the disk) */
 typedef struct HrPre { short spr, mid; int wpn; DWORD key; } HrPre;
+/* an assassin's swing pictures with the club cut out (his katana is drawn live over them): made at the load too, right after the player's, and kept for the race - asked for only when
+   he came into sight, his first swings could be there before them (his last pose stands in for one, never the game's club) */
+static void HrPreloadAssassin(void)
+{   unsigned c[HR_PARTS]; int p, k, left = WP_KATN, made = 0; char done[WP_KATN] = { 0 }; DWORD t0 = GetTickCount();
+    if (getenv("RR_OLDKAT")) return;
+    memset(c, 0, sizeof c); for (p = 1; p < HR_PARTS; p++) c[p] = HrScheme(15, p);   /* (HrColours: his colour row, 15) */
+    while (left && GetTickCount() - t0 < 5000) {
+        for (k = 0; k < WP_KATN; k++) if (!done[k]) { int ks = g_wpKatBase[k]; GpuTex *t = HrSpriteTex(ks, HrKey(c, ks, 1), c, 1, 1);
+            if (t) { HrKeep(t); done[k] = 1; left--; made++; } else if (g_hrSpr[ks].bad || g_hrSpr[ks].w <= 0) { done[k] = 1; left--; } }
+        if (left) Sleep(1); }
+    while (g_hrSpr[3].w > 0 && !g_hrSpr[3].bad && GetTickCount() - t0 < 5000) { GpuTex *t = HrSpriteTex(3, HrKey(c, 3, 0), c, 0, 1); if (t) { HrKeep(t); break; } Sleep(1); }   /* (and upright: what a pose not made yet falls back
+                                                                    to - his first picture in sight was the game's own tile, a rider in white, red and blue) */
+    LOG("hdrider: preloaded %d of %d assassin swings in %lu ms", made, WP_KATN, (unsigned long)(GetTickCount() - t0)); }
 static void HrPreload(const unsigned *c, int screen)
 {   HrPre *L; char *done; int n = 0, cap, i, k, left, made = 0, lim, ncut = 0; LARGE_INTEGER q0, q1, fq; MSG msg; const char *e; char nm[48];
     g_hrPreGen = g_w3texGen; g_hrPreCol = HrKey(c, 0, 0);
@@ -492,6 +505,7 @@ static void HrPreload(const unsigned *c, int screen)
         if (screen) LsStep(970 + 29 * (n - left) / (n > 0 ? n : 1), NULL);   /* (the loading screen's bar: 97 .. 99 %) */
         PeekMessageA(&msg, NULL, 0, 0, PM_NOREMOVE);   /* (the window answers: no "not responding") */
         if (!got) Sleep(1); }
+    HrPreloadAssassin();
     QueryPerformanceCounter(&q1); if (!screen) g_pausedQpc += q1.QuadPart - q0.QuadPart;
     LOG("hdrider: preloaded %d of %d player pictures (%d swings with the club cut out) in %.0f ms, %d workers; disk cache %s: %ld read, %ld written (%ld MB)",
         made, n, ncut, (q1.QuadPart - q0.QuadPart) * 1000.0 / fq.QuadPart, g_hrNWork, g_hrCacheDir[0] ? g_hrCacheDir : "off", (long)g_hrCacheHits, (long)g_hrCacheWrites, (long)(g_hrCacheKb / 1024));
@@ -635,7 +649,7 @@ static int HrReactOf(unsigned id, int *role, int *kind, int *side, double *ms)
 {   int i, best = -1; double now = W3Ms(), bt = 1e18;
     if (!id) return 0;
     for (i = 0; i < 4; i++) { const W3React *r = &g_rcReact[i]; double d = now - r->t0;
-        if ((r->obj == id || r->by == id) && r->t0 > 0 && d >= 0 && d < 700 && d < bt) { bt = d; best = i; } }
+        if ((r->obj == id || r->by == id) && r->t0 > 0 && d >= 0 && d < (r->by == id && r->kind >= 2 ? 1200 : 700) && d < bt) { bt = d; best = i; } }
     if (best < 0) return 0;
     *role = g_rcReact[best].obj == id ? 0 : 1; *kind = g_rcReact[best].kind; *side = g_rcReact[best].side; *ms = bt; return 1; }
 /* the weapon guard's picture (HR_BLK + 0..4) at ms into the reaction: hit - the arm knocked level, up beside the visor (held: a parry longer), back down level, the guard */
@@ -661,6 +675,9 @@ static float HrReactTilt(int role, int kind, int side, double ms)
 {   double amp = role == 0 ? (kind >= 2 ? 3 : 7) : 5, hold = 160, f;   /* (kind 3: a parry made with an attack - as a parry; the parried attacker 5 degrees held 160 ms as a
                                                                     block's - 13 held 300 was too much with the shove's own lean: user 2026-12-21 "the parry is too extreme ... the bike angle") */
     if (!side) return 0;
+    if (role == 1 && kind >= 2) {   /* (the parried attacker reels: rocked away from the parrier, back past upright and out again, dying away over 1.2 s - user 2026-12-24 "the parry effect should stagger the enemy") */
+        double s = ms / 1000, on = ms < 70 ? ms / 70 : 1, end = ms > 1000 ? (1200 - ms) / 200 : 1;
+        return end <= 0 ? 0 : (float)(8.5 * side * on * end * exp(-1.9 * s) * cos(6.283185307 * 1.35 * s)); }
     f = ms < 70 ? ms / 70 : ms < hold ? 1 : ms < hold + 300 ? 1 - (ms - hold) / 300 : 0; f = f * f * (3 - 2 * f);
     if (role == 0 && kind >= 2) return (float)(amp * f * side);   /* (a parry: the parrier leans into it, towards the attacker - he pushes, he is not pushed) */
     return (float)(amp * f * (role == 0 ? -side : side)); }
@@ -747,7 +764,7 @@ static int HrQuad(const RrGpuQuad *q)
         tx = HrMidTex(m, j, HrKey(c, 1000 + (int)(m - g_hrMid) * 4 + j, 0), c, 1); p = &m->pic[j]; if (tx) dspr = -1; }
     if (!tx) { tx = HrSpriteTex(ps, HrKey(c, ps, wpn), c, wpn, 1); p = &g_hrSpr[ps]; }
     static unsigned waited[HR_SPR];   /* (when it last waited for that pose: never twice within 60 scenes - a texture table with no slot free would wait every frame) */
-    if (!tx && q->objKind == RRO_PLAYER && !g_hrSpr[ps].bad && (!waited[ps] || g_gpuFrame - waited[ps] > 60) && (waited[ps] = g_gpuFrame | 1)) {   /* the player's pose not made yet: waited for (~12 ms, once a pose a race) - the game's tile is in the
+    if (!tx && (q->objKind == RRO_PLAYER || (wpn && q->objKind == RRO_RIDER && q->riderRow == 15)) && !g_hrSpr[ps].bad && (!waited[ps] || g_gpuFrame - waited[ps] > 60) && (waited[ps] = g_gpuFrame | 1)) {   /* the player's pose not made yet: waited for (~12 ms, once a pose a race) - the game's tile is in the
                                                                               original's colours, not the player's: a pink and yellow rider for the first 2..3 frames of every new
                                                                               lean and of a crash (user, 2026-12-03 "check if it looks a bit floaty", each frame checked) */
         DWORD t0 = GetTickCount(); DWORD key = HrKey(c, ps, wpn);
@@ -770,7 +787,7 @@ static int HrQuad(const RrGpuQuad *q)
     if (q->objKind == RRO_RIDER && q->riderRow == 15 && !oldKat) { int k2;   /* an assassin: his 8 swing pictures with the club cut out asked for / kept, every scene he is drawn - a swing is a few
                                                                      frames and comes seconds apart: the picture was not made in time, or had gone to another rider after 120 scenes unused, and the
                                                                      game's club tile was drawn instead (user, 2026-12-20 "after awhile it reverts back to a club") */
-        for (k2 = 0; k2 < 8; k2++) { int ks = g_wpKatBase[k2]; if (g_hrSpr[ks].w > 0) HrSpriteTex(ks, HrKey(c, ks, 1), c, 1, 0); } }
+        for (k2 = 0; k2 < WP_KATN; k2++) { int ks = g_wpKatBase[k2]; if (g_hrSpr[ks].w > 0) { GpuTex *kt = HrSpriteTex(ks, HrKey(c, ks, 1), c, 1, 0); if (kt) HrKeep(kt); } } }
     if (!tx && q->objKind == RRO_RIDER && q->riderRow == 15 && WpClubSprite(q->riderSprite)) { static int lg = -1; if (lg < 0) lg = getenv("RR_KATLOG") != NULL;
         if (lg) LOG("katana: scene %lu an assassin's swing %d drawn as the game's club (picture not ready)", (unsigned long)g_gpuFrame, q->riderSprite); }   /* (test switch RR_KATLOG=1) */
     {   static int old = -1; if (old < 0) old = getenv("RR_OLDHRFALLBACK") != NULL;   /* a computer rider's pose not made yet (or its texture gone to another rider): his last pose that is,
@@ -791,7 +808,7 @@ static int HrQuad(const RrGpuQuad *q)
             if (tx && r) r->ok = ps + 1; }
         if (!tx && q->objKind == RRO_RIDER && gs < 0 && !old) { int cand[3], n = 0, i2; nMiss++;   /* (his last pose drawn from a picture, the one before, the upright riding pose 3) */
             int rs = q->riderSprite; if (r && r->ok > 0) cand[n++] = r->ok - 1; if (r) cand[n++] = r->prev; cand[n++] = 3;
-            if (wpn && g_hrSpr[rs].w > 0 && (tx = HrTexPeek(&g_hrSpr[rs], rs, HrKey(c, rs, 0))) != NULL) { p = &g_hrSpr[rs]; cut = 0; dspr = rs; nSaved++; }   /* (first his own pose with the game's
+            if (wpn && q->riderRow != 15 && g_hrSpr[rs].w > 0 && (tx = HrTexPeek(&g_hrSpr[rs], rs, HrKey(c, rs, 0))) != NULL) { p = &g_hrSpr[rs]; cut = 0; dspr = rs; nSaved++; }   /* (first his own pose with the game's
                                                                     club - the cut one is the one most often not made yet: no weapon of his own over it then) */
             for (i2 = 0; i2 < n && !tx; i2++) { int pv = cand[i2], kk;
                 if (pv < 0 || pv >= HR_SPR || pv == ps || g_hrSpr[pv].w <= 0 || (HrRiding(pv) && !HrRiding(ps))) continue;   /* (never the riding pose for a fall) */

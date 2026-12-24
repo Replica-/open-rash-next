@@ -1643,7 +1643,7 @@ static void W3SceneBegin(void) { g_w3ns = 0; }
    in (RrGpuQuad.depth; the segment's near edge, so a sprite never sinks into the road under it), in the game's order, depth-tested against the world:
    whatever stands in front of them in 3D (a building on a curve) hides them ---- */
 typedef struct W3Spr { float x[4], y[4], u[4], v[4]; SDL_Texture *t; unsigned rgba; float depth, objDepth; double dObj;
-                       int kind; float yaw, lat; unsigned id; const GpuTex *tx; char name[8]; unsigned oflags; float xdrop, tyu, tyv; SDL_Texture *mk; } W3Spr;   /* kind .. oflags: RrGpuQuad.objKind .. objFlags;
+                       int kind; float yaw, lat; unsigned id; const GpuTex *tx; char name[8]; unsigned oflags; float xdrop, tyu, tyv; SDL_Texture *mk; char kat; } W3Spr;   /* kind .. oflags: RrGpuQuad.objKind .. objFlags;
                                                                     mk: a masked overlay's mask (hdrider.inc HrOccluder: drawn only where its alpha is set - vertex alpha 226, render3d.h) */
 static W3Spr *g_w3s; static int g_w3scap;
 static int g_w3NoShadow;   /* test switch RR_W3NOSHADOW=1: the game's own rider shadows (W3Sprites) */
@@ -1692,6 +1692,7 @@ static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx)
     s = &g_w3s[g_w3ns++];
     for (k = 0; k < 4; k++) { s->x[k] = q->x[k]; s->y[k] = q->y[k]; s->u[k] = tx ? q->u[k] / tx->w : 0; s->v[k] = tx ? q->v[k] / tx->h : 0; }
     s->t = tx ? tx->lv[0] : NULL; s->depth = q->depth; s->objDepth = q->objDepth; s->rgba = 0xffffffffu; s->mk = NULL;
+    s->kat = q->objKind == RRO_RIDER && q->riderRow == 15 && WpClubSprite(q->riderSprite);   /* (an assassin swinging his katana: W3KatFront) */
     s->kind = q->objDepth >= 0 ? q->objKind : RRO_NONE; s->yaw = q->objYaw; s->lat = q->objLat; s->id = q->objId; s->tx = tx; memcpy(s->name, q->name, sizeof s->name); s->oflags = q->objFlags; s->xdrop = g_hrXDrop; g_hrXDrop = 0; s->tyu = g_hrTyU; s->tyv = g_hrTyV; g_hrTyU = -1;
     if (s->kind == RRO_PLAYER) WpSeePlayer(tx);   /* (weapons.inc: test log) */    if (!tx) { PALETTEENTRY c; memset(&c, 0, sizeof c); if (g_primary && g_primary->pal) c = g_primary->pal->e[q->colour & 255];
         s->rgba = 0xff000000u | ((unsigned)c.peBlue << 16) | ((unsigned)c.peGreen << 8) | c.peRed; }
@@ -2670,8 +2671,21 @@ static void W3CopPair(void)
         if (W3OrigAt(c.objDepth, &cx, &ry, &sc)) for (k = 0; k < 4; k++) c.x[k] += (float)(du * sc);   /* (near the camera the game's own place is used: moved across there too) */
         c.lat += (float)du; c.objDepth += 0.4f; c.depth += 0.4f; c.id ^= 0x2c0b5a11u;
         g_w3s[g_w3ns++] = c; } }
+/* an assassin striking at the player beside him: his polygons after the player's, so the blade is seen across the player - riding a little ahead he was drawn first, and the
+   katana went in behind the player's back, only its tip out on the other side (user 2026-12-24 "the sword should be visible in both properly"); W3Place gives them the player's
+   depth.  Returns the player's first polygon, -1 = nobody strikes at him */
+static int W3KatFront(void)
+{   static W3Spr *tmp; static int cap; int i, n = 0, pl = -1, end = -1, at = 0;
+    for (i = 0; i < g_w3ns; i++) if (g_w3s[i].kind == RRO_PLAYER && g_w3s[i].objDepth >= 0) { if (pl < 0) pl = i; end = i; }
+    if (pl < 0) return -1;
+    for (i = 0; i < g_w3ns; i++) if (g_w3s[i].kat) { if (fabsf(g_w3s[i].objDepth - g_w3s[pl].objDepth) > 0.35f) g_w3s[i].kat = 0; else if (i < end) n++; else at++; }
+    if (!n) return at ? pl : -1;
+    if (cap < n) { W3Spr *t = (W3Spr *)realloc(tmp, sizeof(W3Spr) * n * 2); if (!t) return -1; tmp = t; cap = n * 2; }
+    for (i = 0, n = 0, at = 0; i <= end; i++) { if (g_w3s[i].kat) tmp[n++] = g_w3s[i]; else { if (i == pl) pl = at; g_w3s[at++] = g_w3s[i]; } }
+    memcpy(g_w3s + at, tmp, sizeof(W3Spr) * n);
+    return pl; }
 static void W3Place(int w, int h, const float *m, double vp)
-{   float *P; double *D; int i, k; static int mapOff = -1;
+{   float *P; double *D; int i, k, kat = W3KatFront(); static int mapOff = -1;
     if (mapOff < 0) mapOff = getenv("RR_W3NOMAP") != NULL;   /* test switch: objects where the game put them */
     if (g_w3Pcap < g_w3ns) { int nc = g_w3ns * 2; float *np = (float *)realloc(g_w3P, sizeof(float) * 8 * nc); double *nd;
         if (!np) return; g_w3P = np; if (!(nd = (double *)realloc(g_w3D, sizeof(double) * nc))) return; g_w3D = nd; g_w3Pcap = nc; }
@@ -2739,7 +2753,8 @@ static void W3Place(int w, int h, const float *m, double vp)
     for (i = 0; i < g_w3ns; i++) if (g_w3s[i].objDepth >= 0) {   /* one depth for all the polygons of an object (bike, rider, shadow): the game's order decides between them */
         int j; double dm = D[i];
         for (j = 0; j < g_w3ns; j++) if (g_w3s[j].objDepth == g_w3s[i].objDepth && D[j] < dm) dm = D[j];
-        g_w3s[i].dObj = dm; } }
+        g_w3s[i].dObj = dm; }
+    if (kat >= 0) for (i = 0; i < g_w3ns; i++) if (g_w3s[i].kat && g_w3s[i].dObj > g_w3s[kat].dObj) g_w3s[i].dObj = g_w3s[kat].dObj; }
 static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, const float *m, double vp, const R3Frame *wf)
 {   static R3Vert *v; static R3Batch *b; static int *bm, bmCap; static int cap; float *P = g_w3P; double *D = g_w3D; R3Frame f; int i, k, nb = 0, nv = 0, last = -2, lastMk = -1;
     const double zn = W3_ZN, zf = W3Far();
@@ -3465,7 +3480,7 @@ static volatile unsigned g_pfObj[4], g_pfBy[4]; static volatile int g_pfKind[4];
    attacker's side (-1 left, 1 right, 0 not known), when (W3Ms) - read by hdrider.inc HrReactOf */
 typedef struct W3React { unsigned obj, by; int kind, side; double t0; } W3React;
 static W3React g_rcReact[4]; static LONG g_rcN;
-static double W3Ms(void) { static LARGE_INTEGER f; LARGE_INTEGER c; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return c.QuadPart * 1000.0 / f.QuadPart; }
+static double W3Ms(void) { static LARGE_INTEGER f; LARGE_INTEGER c; if (!f.QuadPart) QueryPerformanceFrequency(&f); FilmQpc(&c); return c.QuadPart * 1000.0 / f.QuadPart; }
 __declspec(dllexport) void __stdcall RR_ParryFx(unsigned obj, unsigned by, int kind)   /* (kind + 0x10 the attacker on the left, 0x20 on the right: race\arsenal.c GuardFx) */
 {   LONG i = InterlockedIncrement(&g_pfN) - 1; W3React *r = &g_rcReact[(g_rcN++) & 3];
     if (i < 4) { g_pfObj[i] = obj; g_pfBy[i] = by; g_pfKind[i] = kind & 0x73; }
@@ -4096,17 +4111,34 @@ static void W3StarDraw(const SDL_FRect *r, int w)   /* the shot, then a gun's mu
 static struct { float x0, y0, x1, y1, a; unsigned id; } g_zpB[4]; static int g_zpN;   /* the stunned riders on the picture (RrCourseProgress.zapId) */
 static struct { float hx, hy, ex, ey, h, x0, y0, x1, y1; int on, hit; } g_ctB[2];   /* (hx, hy .. ex, ey: his baton, tip to grip; on 2 = he strikes with it) */   /* the police's tasers (RrCourseProgress.copTz*): the hand that holds it, the rider hit */
 static struct { float hx, hy, h, tx, ty, ppu; int on; } g_asB[2];   /* the assassins' bo-shurikens (RrCourseProgress.asTh*): the hand, where it goes, pixels per x 0x1000 across */
+static int W3TexToScreen(const float *u, const float *v, const float *x, const float *y, float U, float V, float *ox, float *oy);
+static int WpTaserPose(int spr, float *fx, float *fy);   /* (weapons.inc) */
+static int W3ThrowFist(unsigned id, float *hx, float *hy)   /* where rider id's fist is on the screen in a punch pose (the throw's), 0 = not one: the spike sat at a share of his box - across the
+                                                                    helmet, the fist below it (seen 2026-12-24 with the katana's missing poses) */
+{   static const struct { int spr; float x, y; } more[] = { { 194, 0.09f, 0.205f }, { 198, 0.87f, 0.135f }, { 179, 0.92f, 0.200f }, { 213, 0.09f, 0.158f }, { 214, 0.25f, 0.040f }, { 215, 0.035f, 0.210f },
+        { 216, 0.83f, 0.128f }, { 217, 0.765f, 0.165f }, { 218, 0.59f, 0.083f }, { 219, 0.957f, 0.238f }, { 220, 0.15f, 0.180f } };   /* (178 / 193's kind seen from the side: fists by eye on the HD pictures) */
+    int j, k, n; for (j = g_w3ns - 1; j >= 0; j--) if (g_w3s[j].id == id && g_w3s[j].tx && !W3IsGameShadow(&g_w3s[j])) {
+        const float *U = g_w3s[j].u, *V = g_w3s[j].v; float fx = -1, fy = 0, a = U[0], b = U[0], c = V[0], d = V[0]; int spr = g_w3s[j].tx->rspr;
+        for (n = 0; n < (int)(sizeof more / sizeof more[0]); n++) if (more[n].spr == spr) { fx = more[n].x; fy = more[n].y; }
+        if (fx < 0 && (spr < 176 || spr > 197 || !WpTaserPose(spr, &fx, &fy) || fx < 0)) continue;
+        for (k = 1; k < 4; k++) { if (U[k] < a) a = U[k]; if (U[k] > b) b = U[k]; if (V[k] < c) c = V[k]; if (V[k] > d) d = V[k]; }
+        return W3TexToScreen(U, V, g_w3P + 8 * j, g_w3P + 8 * j + 4, a + (b - a) * fx, c + (d - c) * fy, hx, hy); }
+    return 0; }
 static void W3AssThrowFind(int w, int h)
 {   int k; for (k = 0; k < 2; k++) { float x0, y0, x1, y1, u0, v0, u1, v1, c; int d = g_cmProg.asThDir[k]; g_asB[k].on = 0;
         if (!g_cmHaveProg || !g_cmProg.asThId[k] || !W3SprBox(g_cmProg.asThId[k], &x0, &y0, &x1, &y1) || !W3SprBox(g_cmProg.asThTgt[k], &u0, &v0, &u1, &v1) || x1 < 0 || x0 > w || y1 < 0 || y0 > h) continue;
         c = (x0 + x1) * 0.5f; g_asB[k].h = y1 - y0; { int in = g_cmProg.asThAge[k] < 0; g_asB[k].hx = c + d * (x1 - x0) * (in ? 0.30f : 0.42f); g_asB[k].hy = y0 + (y1 - y0) * (in ? 0.13f : 0.28f); }   /* (drawn back: the fist up at his shoulder) */
+        {   static struct { unsigned id; float x, y; } was[2]; float fx, fy, bh = g_asB[k].h;   /* (in the fist, its point out; thrown: from where the fist last was on his box - it fell to his hip for a picture) */
+            if (g_cmProg.asThAge[k] < 0) { was[k].id = 0; if (W3ThrowFist(g_cmProg.asThId[k], &fx, &fy)) { g_asB[k].hx = fx + d * bh * 0.04f; g_asB[k].hy = fy; was[k].id = g_cmProg.asThId[k]; was[k].x = (g_asB[k].hx - c) / bh; was[k].y = (fy - y0) / bh; } }
+            else if (was[k].id == g_cmProg.asThId[k]) { g_asB[k].hx = c + was[k].x * bh; g_asB[k].hy = y0 + was[k].y * bh; } }
         g_asB[k].tx = (u0 + u1) * 0.5f - d * (u1 - u0) * 0.15f; g_asB[k].ty = v0 + (v1 - v0) * 0.32f;
         g_asB[k].ppu = fabsf((u0 + u1) * 0.5f - c) / (g_cmProg.asThLat[k] > 1 ? g_cmProg.asThLat[k] : 1); g_asB[k].on = 1; } }
 static void W3AssThrow(const SDL_FRect *r, float k)   /* the spike in his hand as he draws back, its flight across to the player, sparks where it lands */
 {   int z, i, pw, ph; DWORD now = GetTickCount(); static int la[2]; static DWORD lt[2]; SDL_Texture *t;
     for (z = 0; z < 2; z++) { int age = g_cmProg.asThAge[z], fly = g_cmProg.asThFly[z] > 0 ? g_cmProg.asThFly[z] : 1, d = g_cmProg.asThDir[z]; float p, q0, x, y; SDL_FRect q;
         if (age != la[z]) { la[z] = age; lt[z] = now; } if (!g_asB[z].on) continue;
-        q0 = g_asB[z].h * k * 0.34f; if (q0 < r->h * 0.045f) q0 = r->h * 0.045f; SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+        q0 = g_asB[z].h * k * 0.18f; if (q0 < r->h * 0.028f) q0 = r->h * 0.028f;   /* (0.34, 0.045 before: as long as a club in his hand, the katana still on his back - user 2026-12-24
+            "while the assassin was attacking the weapon was still on his back and i think it was a bat") */ SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
         p = (now - lt[z]) / 33.0f; if (p > 1) p = 1; p += age - 1; if (age < 0) p = 0;   /* (a tick behind the race, smooth between) */
         if (p >= fly) {   /* landed */
             unsigned s = 77u + z; float el = (p - fly) / 8.0f; if (!g_cmProg.asThHit[z] || el >= 1) continue; x = r->x + g_asB[z].tx * k; y = r->y + g_asB[z].ty * k;

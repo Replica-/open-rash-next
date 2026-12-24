@@ -779,7 +779,7 @@ void __fastcall rr_AiAttackTick(int self)
         if (!RrCopRec(ebx) && !RrAssassinRec(ebx)) calm = AiChooseAgainstPlayer(self, calm);   /* (against the player: the weapon to hit back, the boot towards the verge) */
         if (calm || (RrCopRec(ebx)) || RrAssassinRec(ebx)) {   /* (an assassin: always the katana, never a kick - user 2026-12-20 "thats their weapon") */
             I32(I32(self, 0x2fc), 0x1d4) = I32(I32(self, 0x2fc), 0x1c8);
-            flag = ((int)Random() % S8(edi, 0x1d1)) == 0;
+            flag = ((int)Random() % S8(edi, 0x1d1)) == 0; if (RrAssassinRec(ebx)) { int rr_AssassinBackhand(void), m = rr_AssassinBackhand(); if (m >= 0) flag = m; }
         } else {
             I32(I32(self, 0x2fc), 0x1d4) = 3;
             flag = 0;
@@ -946,6 +946,7 @@ void __fastcall rr_AiAttackResolve(int a)
         { void rr_ArsenalBlood(int a, int b); rr_ArsenalBlood(a, b); }   /* (and blood out of b's far side, carried back by the wind: the shim - drawing only) */
         {   extern int rr_duelDmg; int dl = rr_DuelPair(a, b);   /* (the duel test: both invulnerable - rider.c spares the meter, the loss counted) */
             rr_duelDmg = 0;
+            { void rr_ArsenalBlade(int a, int b, int guard); rr_ArsenalBlade(a, b, guard); }   /* (a katana on leather: arsenal.c) */
             RiderHitBonus(a, b);
             if (dl) rr_DuelBlow(a, b, guard ? 1 : 0, rr_duelDmg); }
         { int rr_ArsenalLethal(int a, int b); if (b == g_playerRider && *(int *)(pa + 0x1d4) == 1 && rr_ArsenalLethal(a, b)) { if (rr_DuelPair(a, b)) rr_DuelBlow(a, b, 4, 0); else RiderCollide(b, 0x2000000, 1, 2); } }   /* (an assassin's
@@ -988,7 +989,7 @@ void __fastcall rr_RiderHitBonus(int a, int b)
         case 3: ev = ((*(unsigned *)&rec_featureAccum1.g_raceTime) & 1) + 10; break;
         default: goto skip;
         }
-        SfxEventQueue(ev, a + 0x1c, a + 0xec);
+        { extern int rr_bladeHit; if (!rr_bladeHit) SfxEventQueue(ev, a + 0x1c, a + 0xec); rr_bladeHit = 0; }
     }
 skip:
     bonus = 0;

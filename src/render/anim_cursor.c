@@ -565,7 +565,8 @@ static void TownPeds(const int *cur, int obj)
     for (sd = 0; sd < 2; sd++) {
         unsigned h = (unsigned)(ab >> 8) * 2654435761u ^ (unsigned)sd * 0x27d4eb2du ^ 0x51ed270bu; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
         {   tk = spot(ab, sd, &lat); if (tk <= 0) continue; if (tk != 6) g_tpTrack = tk;
-            if (tk == 6 && rate == TP_RATE) { if (((ab >> 8) + 2 * sd) & 3) continue; }   /* (a jogger stretch: one every 4th piece a side, the sides staggered - they run across the road) */
+            if (tk == 6 && rate == TP_RATE) { unsigned jp = (unsigned)(ab >> 8) + 6u * sd, jb = jp / 12u * 2654435761u ^ (unsigned)sd * 0x27d4eb2du; jb ^= jb >> 15; if (jp % 12u != jb % 4u) continue; }   /* (a jogger stretch: one in every 12 pieces a side, its place in them 0 .. 3 at random - 9 pieces apart at least -, the sides staggered;
+                                                                     one every 4th before: user 2026-12-25 "on pacific highway can you make sure the joggers are spaced apart please they are too concentrated") */
             else if (tk == 3 && rate == TP_RATE) { if (((ab >> 8) + sd) & 1) continue; }   /* (the Peninsula: one every other piece, the sides staggered - more, and evenly spaced, not in clumps;
                                                                      user, 2026-12-05 "can you add abit more pedistrains space them out abit") */
             else if (tk == 1 && rate == TP_RATE) { if (h % (unsigned)TownPedsCityRate()) continue; }   /* (The City's levels 4 - 5: its own pedestrians + 30 % - TP_CITY) */

@@ -1083,6 +1083,10 @@ static void C3_Lanes(C3Course *c, int k, const RoadSection *s0, double o0, const
                 C3_QuadT(c, a, b, cc, d, C3_Colour(M_ROAD, 0, k), tex, uv); }
 #undef C3_LU
 #undef C3_LUF
+            {   /* which of the lane's two wheel ruts (70 and 180 units across it: render3d.h, the snow) lie by the road's edge, under the snow bank: none there - the low two bits of the vertex
+                   green, set = a rut as ever, clear = none (user 2026-12-25 "remove the tyre path under the snowbank please, its partially visible") */
+                int z, m = 3; if (x0 + 70 - el0 < 115 || er0 - x0 - 70 < 115) m &= ~1; if (x0 + 180 - el0 < 115 || er0 - x0 - 180 < 115) m &= ~2;
+                for (z = m0; z < c->nv; z++) c->v[z].rgba = (c->v[z].rgba & ~0x300u) | ((unsigned)m << 8); }
             if (cob == 1 || cob == 2) C3_Mark(c, m0, cob == 2 ? 0xeb : 0xf0);
             if (cob == 4) {   /* a speed bump in the game: a hump C3_BUMPH high over the band, C3_BUMPW long, across the lane */
                 double dp = C3_BUMPW * 0.5 / c->L, pm = k + 0.5, ua = (n0 + f0) * 0.5, ub = (n1 + f1) * 0.5, om = (o0 + o1) * 0.5; float q[3][2][3]; int r;
@@ -2890,6 +2894,16 @@ static void C3_Strip(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int k
 
 /* snow banks along both road edges (piece k .. k + 1, rows r0 / r1): a bumpy ridge from the gutter over the curb onto the sidewalk / verge, 4 bumps a
    piece.  Always in the mesh, vertex alpha 250: the world shader shows them only while it snows (render3d.h) */
+static int C3_InnerSide(const C3Course *c, int k, int h);
+static int C3_BankOn(const C3Course *c, int kk, int from, int side)   /* does piece kk carry on the snow bank of piece from (its half c->obH) on this side: not a cross street, a tunnel, a dirt verge, a split road's inner side */
+{   int h = c->obH & 1; const RoadSection *s;
+    if (kk < 0 || kk >= c->n) return 1;   /* (the course's ends: as they are) */
+    if (c->piece[kk].layout != 2) h = 0;
+    else if (c->piece[from].layout != 2) h = C3_InnerSide(c, kk, 0) == side ? 1 : 0;   /* (a fork begins: the road with this outer side) */
+    if (c->piece[kk].layout == 2 && C3_InnerSide(c, kk, h) == side) return 0;
+    s = h ? &c->piece[kk].halfB : &c->piece[kk].halfA;
+    if (s->kind == SEC_WALL_SPLIT || (s->kind == SEC_OPEN && (s->kindFlags & 0x20))) return 0;
+    return !(g_c3PbRa && g_c3PbRa->ext && kk < g_c3PbRa->next && g_c3PbRa->ext[kk].cell[h][side][0] == (RRC_BAND | RRC_GEN | 23u)); }
 static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1, int skip)   /* (skip: a side without one - a split road's inner side, -1 none) */
 {
     enum { NB = 4, NP = 7 }; int side, j, i, sn = -1;
@@ -2901,22 +2915,28 @@ static void C3_SnowBank(C3Course *c, int k, const C3Row *r0, const C3Row *r1, in
                                                        Sierra 2704 "can you put the side of the roads dirt on both sides please": B's right was a snow bank).  Test switch RR_OLDDIRTBANK=1: as before */
             if (!od && g_c3PbRa && g_c3PbRa->ext && k < g_c3PbRa->next && g_c3PbRa->ext[k].cell[c->obH & 1][side][0] == (RRC_BAND | RRC_GEN | 23u)) continue; }
         double s = side ? 1.0 : -1.0; float pa[NP][3], pb[NP][3], ha[NP], hb[NP];   /* (ha / hb: how high the snow stands over what is under it) */
+        int en = !C3_BankOn(c, k - 1, k, side), ef = !C3_BankOn(c, k + 1, k, side); double tp = 1, tq = 1;   /* (the bank stops at that end: it runs out to nothing over the piece - user 2026-12-25, a bank cut off
+                                                     square at a side street, City: "is there a gap ... on the snow bend") */
         for (j = 0; j <= NB; j++) {
             double t = (double)j / NB, p = k + t, e = r0->u[ie] + (r1->u[ie] - r0->u[ie]) * t, top = r0->h[it] + (r1->h[it] - r0->h[it]) * t, x = p * 1.7 + side * 31.0, bump, wid;
-            static const double fu[NP] = { -110, -78, -44, -8, 36, 80, 115 }, fh[NP] = { 0, 0.10, 0.38, 0.80, 1.0, 0.55, 0 }, ft[NP] = { 0, 0.10, 0.45, 1, 1, 1, 1 };   /* across: out on the road, a long easy slope
+            static const double fu[NP] = { -110, -78, -44, -8, 36, 80, 115 }, fh[NP] = { 0, 0.14, 0.46, 0.84, 1.0, 0.42, 0 }, ft[NP] = { 0, 0.10, 0.45, 1, 1, 1, 1 };   /* across: out on the road, a long easy slope
                                                      (user 2026-12-23 "smoothen out the banks ... blend more nicer with the road"), crest, back, foot; ft: how much of the curb's height is under it */
-            bump = 16 + 32 * (0.5 + 0.30 * sin(x * 2.3) + 0.12 * sin(x * 5.1 + 1.3));
-            wid = 0.8 + 0.35 * (0.5 + 0.5 * sin(x * 1.1 + 2.0));
+            bump = 16 + 32 * (0.5 + 0.26 * sin(x * 1.3) + 0.08 * sin(x * 2.9 + 1.3));   /* (longer swells: four steps a piece could not draw the short ones round) */
+            wid = 0.90 + 0.16 * (0.5 + 0.5 * sin(x * 1.1 + 2.0));   /* (0.8 + 0.35 before: the outline stepped in and out) */
             if (top < 0) top = 0;
+            tq = tp; tp = 1; if (en) tp = t; if (ef && 1 - t < tp) tp = 1 - t; tp = tp * tp * (3 - 2 * tp); if (en && ef) tp *= 1.4; bump *= tp; wid *= 0.70 + 0.30 * tp;
             for (i = 0; i < NP; i++) {
-                double u = e + s * fu[i] * wid, hh = i == 0 ? 1 : (i == NP - 1 ? top + 1 : 1 + top * ft[i] + bump * fh[i] * (1 + 0.07 * sin(x * 4.1 + i * 0.9)));   /* (lumps, each row its own) */
-                hb[i] = i == 0 || i == NP - 1 ? 0 : (float)(hh - 1 - top * ft[i]);
+                double u = e + s * fu[i] * wid, fc = i < 3 ? ft[i] * (tp > 1 ? 1 : tp) : ft[i] /* (run out: flat on the road up to the curb) */, hh = i == 0 ? 1 : (i == NP - 1 ? top + 1 : 1 + top * fc + bump * fh[i] * (1 + 0.04 * sin(x * 1.9 + i * 0.5)));   /* (lumps, each row its own) */
+                hb[i] = i == 0 || i == NP - 1 ? 0 : (float)(hh - 1 - top * fc);
                 C3_Point(c, p, u, hh, pb[i]); }
             if (j) for (i = 0; i < NP - 1; i++) {
                 {   float uv[8]; /* u = how far across (the shader's slush), v = the snow's height there: the world shader presses it down where a wheel has gone
                                           (user 2026-12-23 "flatten the banks where the riders have gone"; its own snow drawn over any picture, so v is free) */
                     uv[0] = (float)(fu[i] / 260.0); uv[1] = ha[i]; uv[2] = (float)(fu[i + 1] / 260.0); uv[3] = ha[i + 1]; uv[4] = uv[2]; uv[5] = hb[i + 1]; uv[6] = uv[0]; uv[7] = hb[i];
-                    C3_QuadTint(c, pa[i], pa[i + 1], pb[i + 1], pb[i], sn >= 0 ? 0xffffffffu : 0xfaf2f4f8u, sn, uv, 0xfaffffffu); } }   /* (u = how far across: the world shader dirties the road side) */
+                    C3_QuadTint(c, pa[i], pa[i + 1], pb[i + 1], pb[i], sn >= 0 ? 0xffffffffu : 0xfaf2f4f8u, sn, uv, 0xfaffffffu);
+                    {   static const char far_[6] = { 0, 1, 0, 0, 1, 1 }; int z; for (z = 0; z < 6; z++) { double w = far_[z] ? tp : tq; C3Vert *v = &c->v[c->nv - 6 + z];   /* (how much of the ridge is left, 0 .. 1, in the vertex blue's
+                                                     upper half: the shader's round light on it flattens with it) */
+                            v->rgba = (v->rgba & 0xff00ffffu) | ((unsigned)(128 + 127 * (w > 1 ? 1 : w)) << 16); } } } }   /* (u = how far across: the world shader dirties the road side) */
             memcpy(pa, pb, sizeof pa); memcpy(ha, hb, sizeof ha); } }
 }
 

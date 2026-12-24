@@ -18,3 +18,6 @@ RR_Clang=_RR_Clang@12 @114
 RR_Planks=_RR_Planks@4 @115
 RR_Zap=_RR_Zap@12 @116
 RR_Punch=_RR_Punch@8 @117
+RR_Gun=_RR_Gun@12 @118
+RR_SndPos=_RR_SndPos@0 @119
+RR_Leather=_RR_Leather@12 @120

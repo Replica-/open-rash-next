@@ -114,7 +114,10 @@ static void WpRowStep(int d)
 static const struct { int spr, sw, sh; float gx, gy, tx, ty; } g_wpClub[] = {
     { 140,  64, 162,  6, 22, 36,  0 }, { 141,  56, 156, 12, 14, 43,  0 }, { 142, 130, 132, 38, 48,  0, 38 },
     { 159,  62, 152, 49, 20, 16,  0 }, { 160,  60, 152, 36, 10,  0,  1 }, { 161, 128, 132, 94, 47, 126, 37 },
-    { 143,  70, 138, 50, 29, 68,  0 }, { 162,  76, 138, 19, 32,  1,  1 } };   /* (the grips moved onto the middle of each fist, frame by frame - user, 2026-12-20 "place the weapons
+    { 143,  70, 138, 50, 29, 68,  0 }, { 162,  76, 138, 19, 32,  1,  1 },
+    { 155,  62, 154,  9, 21, 42,  1 }, { 156,  60, 152, 18, 13, 60,  2 }, { 157, 126, 130, 33, 32,  0, 19 }, { 158,  82, 142, 62, 28, 80,  0 } };   /* (155..158: 140..143 seen a little
+                                                                    from the side - they were missing, and a swing flickered between the rider's weapon and the game's club as the view of him
+                                                                    turned: user 2026-12-24 "the assassin is using a bat to attack the player with instead of the sword") */   /* (the grips moved onto the middle of each fist, frame by frame - user, 2026-12-20 "place the weapons
                                                                     better into the hands per sprite": analysis\rider_hd\scripts\grip_sheet.py close-ups + grip_find.py; 141's was in the air, 142's / 161's at
                                                                     the club's end past the fist) */   /* (143 / 162: the backhand's wind-up, the club up behind the shoulder - user, 2026-12-05: with the
                                                                     nunchucks "sometimes it switches to the bat" when attacking; ends picked by eye: rider_club.ps1's fit is pulled off by the bike there) */
@@ -122,7 +125,8 @@ static const struct { int spr, sw, sh; float gx, gy, tx, ty; } g_wpClub[] = {
    g_wpKatBase[k] with WP_KATPAD sprite pixels of room on every side (analysis\rider_hd\scripts\katana_canvas.py; hdrider.inc HR_KAT0) */
 #define WP_KATSLOT 328
 #define WP_KATPAD 40
-static const int g_wpKatBase[8] = { 140, 141, 142, 143, 159, 160, 161, 162 };
+#define WP_KATN 12
+static const int g_wpKatBase[WP_KATN] = { 140, 141, 142, 143, 159, 160, 161, 162, 155, 156, 157, 158 };   /* (the last four have no canvas) */
 static int WpKatSlot(int spr) { int k; for (k = 0; k < 8; k++) if (g_wpKatBase[k] == spr) return WP_KATSLOT + k; return -1; }
 static int WpClubSprite(int spr) { int i; for (i = 0; i < (int)(sizeof g_wpClub / sizeof g_wpClub[0]); i++) if (g_wpClub[i].spr == spr) return 1; return 0; }
 /* the swings' weapons are drawn live (user, 2026-12-22 "can you avoid painting it directly please it makes no sense they should all be live drawn overlays"): the picture

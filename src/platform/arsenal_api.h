@@ -32,7 +32,7 @@ typedef struct RrWeaponDef {
 static const RrWeaponDef g_rraWeapons[RRA_N] = {
     { "Knuckles",        0, 0, 0, 100, 50, 100, "What your mother gave you.  Free, and you can't lose them." },
     { "Metal Bat",     300, 1, 4, 110, 72, 105, "Aluminium and grip tape.  Heavier than a club, and it rings off a helmet." },   /* (was the Billy Club; user 2026-12-20: "make the billy club just a metal baseball bat") */
-    { "Bearing Gun",   750, 1, 0,  35, 130,  60, "An air pistol full of steel ball bearings.  Quick, long-legged and plenty of shots, but each one only stings." },   /* (user 2026-12-22 "ball bearing gun"; slot 2 was the
+    { "Bearing Gun",   750, 1, 0,  42, 130,  60, "An air pistol full of steel ball bearings.  Quick, long-legged and plenty of shots, but each one only stings." },   /* (user 2026-12-22 "ball bearing gun"; damage 35 before: user 2026-12-25 "maybe 20%" more, the price kept; slot 2 was the
                                                                     claw hammer - "remove the claw hammer as a weapon outright": savegame.c clears it in files before version 6) */
     { "Tire Iron",    1600, 1, 2, 125, 80, 100, "Cast steel and a long handle: more reach, more hurt." },
     { "Bike Chain",   2600, 2, 0, 110, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
@@ -82,7 +82,7 @@ static int RraAtkParryWin(int cls) { return cls == 3 ? 2 : cls == 1 || cls == 2 
    a blow before that lands whole; the parry is its first RRA_PARRY_TICKS ticks up */
 static int RraBlockRaise(int w) { static const unsigned char r[RRA_N] = { 1, 3, 1, 4, 2, 1, 3, 4, 5, 3, 5, 1, 1, 4 }; return w >= 0 && w < RRA_N ? r[w] : 3; }   /* (fists, bat, -, tire iron, chain,
                                                                     taser, -, mace, sledgehammer, stop sign, wrench) */
-#define RRA_RIPOSTE_TICKS   60
+#define RRA_RIPOSTE_TICKS   120             /* (2 s: 60 ticks a second - it was written for 30) */
 #define RRA_RIPOSTE_PCT     200
 #define RRA_PARRY_SHIELD    5
 #define RRA_BLOCK_PCT       40              /* percent of a hit's strength that still lands through a block */
@@ -93,8 +93,11 @@ static int RraBlockRaise(int w) { static const unsigned char r[RRA_N] = { 1, 3, 
    break idea"): after a block, for RRA_BLOCK_LOCK ticks - the block's reaction, hdrider.inc HrBlockFrame (320 ms) - no block or guard parry, the next blow lands whole
    (a kick blocked stays blocked through its shove); the opponents' block the same */
 #define RRA_BLOCK_LOCK      10              /* race ticks (30 a second) */
-#define RRA_STAGGER_TICKS   40
-#define RRA_STAGGER_SHIELD  60
+/* (user 2026-12-24: "the parry effect should stagger the enemy and push them in the opposite direction of the rider who parried"): 40 / 60 before - at 60 ticks a second only 0.7 / 1 s */
+#define RRA_STAGGER_TICKS   78              /* 1.3 s */
+#define RRA_STAGGER_SHIELD  108
+#define RRA_PUSH_TICKS      34              /* the parried rider is driven sideways, away from the parrier, for this long: hard at first, dying away */
+#define RRA_PUSH_PCT        80              /* ... at first this much of his full lean's sideways speed */
 
 /* the price of the next upgrade from level lv (0..2) of weapon w */
 static int RraUpgradeCost(int w, int lv)
@@ -233,25 +236,28 @@ static const RrCharm g_rraCharms[RRC_N] = {
 #define RRA_BULLET_HITS  4                  /* Lucky Bullet: a shot back every so many blows */
 #define RRA_FEATHER_HITS 2                  /* Magpie Feather: every so many backhands */
 static __inline int RraCharm(const RrArsenalSave *s, int c) { return c < RRC_BULLET ? s->charms >> c & 1 : s->ammoCharms >> (c - RRC_BULLET) & 1; }
-/* three charms at most are worn at once (user 2026-12-24 "can you allow only 3 charms at once"): the others are owned but do nothing.  Worn = pad4[0..1], bit 15 = the player's own choice
-   (a file from before: RraCharmFix wears the dearest three he owns) */
-#define RRA_CHARM_MAX 3
+/* as many charms as the player's level are worn at once, 1 .. 5 (user 2026-12-25 "the charm limit should be based on the level so 5 charms for level 5"; three at any level before): the others
+   are owned but do nothing.  Worn = pad4[0..1], bit 15 = the player's own choice (a file from before: RraCharmFix wears the dearest he owns).  max = RraCharmMax(level 0..4) */
+#define RRA_CHARM_TOP 5
+static __inline int RraCharmMax(int lvl) { return lvl < 0 ? 1 : lvl >= RRA_CHARM_TOP ? RRA_CHARM_TOP : lvl + 1; }
 static __inline int RraCharmMask(const RrArsenalSave *s) { return s->pad4[0] | s->pad4[1] << 8; }
 static __inline void RraCharmMaskSet(RrArsenalSave *s, int m) { m |= 0x8000; s->pad4[0] = (unsigned char)m; s->pad4[1] = (unsigned char)(m >> 8); }
 static __inline int RraCharmWorn(const RrArsenalSave *s, int c) { return RraCharm(s, c) && (RraCharmMask(s) >> c & 1); }   /* owned and worn: it works */
 static __inline int RraCharmsOn(const RrArsenalSave *s) { int c, n = 0; for (c = 0; c < RRC_N; c++) n += RraCharmWorn(s, c); return n; }
-static __inline int RraCharmWear(RrArsenalSave *s, int c, int on)   /* 0 = three are worn already */
-{   if (on && !RraCharmWorn(s, c) && RraCharmsOn(s) >= RRA_CHARM_MAX) return 0;
+static __inline int RraCharmWear(RrArsenalSave *s, int c, int on, int max)   /* 0 = as many as he may are worn already */
+{   if (on && !RraCharmWorn(s, c) && RraCharmsOn(s) >= max) return 0;
     RraCharmMaskSet(s, on ? RraCharmMask(s) | 1 << c : RraCharmMask(s) & ~(1 << c)); return 1; }
-static __inline int RraCharmBuy(RrArsenalSave *s, int c)   /* owned from now on, and worn if there is room (1) */
+static __inline int RraCharmBuy(RrArsenalSave *s, int c, int max)   /* owned from now on, and worn if there is room (1) */
 {   if (c < RRC_BULLET) s->charms |= (unsigned char)(1 << c); else s->ammoCharms |= (unsigned char)(1 << (c - RRC_BULLET));
-    return RraCharmWear(s, c, 1); }
-static __inline void RraCharmFix(RrArsenalSave *s)   /* a file just loaded */
+    return RraCharmWear(s, c, 1, max); }
+static __inline void RraCharmTrim(RrArsenalSave *s, int max)   /* no more worn than the level allows */
+{   int c; for (c = RRC_N - 1; c >= 0 && RraCharmsOn(s) > max; c--) if (RraCharmWorn(s, c)) RraCharmWear(s, c, 0, max); }
+static __inline void RraCharmFix(RrArsenalSave *s, int max)   /* a file just loaded */
 {   int c, b, own = 0, m = RraCharmMask(s), had = m & 0x8000;
     for (c = 0; c < RRC_N; c++) if (RraCharm(s, c)) own |= 1 << c;
     RraCharmMaskSet(s, had ? m & own : 0);
-    if (!had) for (;;) { for (b = -1, c = 0; c < RRC_N; c++) if ((own >> c & 1) && !RraCharmWorn(s, c) && (b < 0 || g_rraCharms[c].price > g_rraCharms[b].price)) b = c; if (b < 0 || !RraCharmWear(s, b, 1)) break; }
-    while (RraCharmsOn(s) > RRA_CHARM_MAX) for (c = RRC_N - 1; c >= 0; c--) if (RraCharmWorn(s, c)) { RraCharmWear(s, c, 0); break; } }
+    if (!had) for (;;) { for (b = -1, c = 0; c < RRC_N; c++) if ((own >> c & 1) && !RraCharmWorn(s, c) && (b < 0 || g_rraCharms[c].price > g_rraCharms[b].price)) b = c; if (b < 0 || !RraCharmWear(s, b, 1, max)) break; }
+    RraCharmTrim(s, max); }
 
 typedef struct RrArsenal {
     RrArsenalSave s;

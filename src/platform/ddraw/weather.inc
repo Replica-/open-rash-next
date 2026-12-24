@@ -21,6 +21,7 @@ typedef struct WxState {
     float fog[3], fogStart, fogEnd, fogMax, mist;   /* fog colour, start / full in segments, strength; 1 = it lies low (ground mist) */
     float snow, flash;                     /* snow cover; lightning 0..1 */
     float hor[3], glint, rain;             /* the colour low in the sky (haze; fog, what water reflects), sun glints on water, rain (puddles) */
+    float red, redPm;                      /* the red sky of dawn / sunset 0..1 (WxRedSky), and which: 0 morning, 1 evening */
 } WxState;
 static WxState g_wx;
 #define WX_FLASH 0.09f   /* how much a strike lights the view up at its height, 0..1 */
@@ -196,6 +197,18 @@ static void WxCompute1(float dt)
         if (wx) memcpy(w->hor, w->skyHor, sizeof w->hor); else WxL3(w->hor, w->skyHor, haze, w->day);
         if (!wx) memcpy(w->fog, w->hor, sizeof w->fog);
         w->glint = wx ? 0 : w->day; w->rain = wx == 1 ? 1.0f : 0.0f; }
+    {   /* a red sky (user 2026-12-24, with a picture of violet and coral clouds: "for dawn the sky should be like that cool red colour etc for all courses and it should really
+           impact the entire view", "do the same for sunrise please too"): from the first light (about 4.30) through sunrise to about 8, and at sunset the same, more orange.  The
+           clouds are a picture of their own (WxRedSky); here the world's light, the haze and what water reflects.  Overcast: only a little of the light.  RR_OLDDAWN=1: as before */
+        static const float rT[2][3] = { { 1.06f, 0.70f, 0.76f }, { 1.08f, 0.68f, 0.52f } }, rF[2][3] = { { 0.93f, 0.57f, 0.56f }, { 0.98f, 0.52f, 0.33f } }, rTop[2][3] = { { 0.40f, 0.33f, 0.62f }, { 0.36f, 0.25f, 0.50f } };
+        static int old = -1; float m = WxS(0.170f, 0.215f, t) * (1 - WxS(0.285f, 0.335f, t)), v = WxS(0.665f, 0.715f, t) * (1 - WxS(0.785f, 0.830f, t)), r = m > v ? m : v, lum = 0.50f + 0.50f * WxS(-0.42f, 0.05f, w->e), a; int q = v > m;
+        if (old < 0) old = getenv("RR_OLDDAWN") != NULL; if (old) r = 0;
+        w->redPm = (float)q; w->red = wx ? 0 : r; a = wx ? 0.30f * r : 0.92f * r;
+        if (r > 0) { for (i = 0; i < 3; i++) w->tint[i] = wx ? w->tint[i] * WxL(1, rT[q][i], a) : WxL(w->tint[i], rT[q][i] * lum, a);
+            if (!wx) { w->sat = WxL(w->sat, 1.12f, r); w->stars *= 1 - r; w->skyA = WxL(w->skyA, 1, r); if (w->fogMax < 0.62f * r) w->fogMax = 0.62f * r; w->fogStart = WxL(w->fogStart, 8, r); w->fogEnd = WxL(w->fogEnd, 135, r);
+                for (i = 0; i < 3; i++) { float fc = rF[q][i] * (0.35f + 0.65f * lum); w->fog[i] = WxL(w->fog[i], fc, r); w->hor[i] = WxL(w->hor[i], fc, r); w->skyHor[i] = WxL(w->skyHor[i], fc, r); w->skyTop[i] = WxL(w->skyTop[i], rTop[q][i] * lum, r);
+                    w->cloud[i] = WxL(w->cloud[i], rT[q][i] * lum, r); }
+                w->cloudA = 1 - 0.85f * r; } } }
     w->mist = 0;
     if (WxFog() == 1) w->fogMax = 0;   /* the pause's Fog setting */
     else if (WxFog() >= 2) {   /* a fog setting: its distances, and the sky hazes over towards the fog's colour too */
@@ -205,7 +218,7 @@ static void WxCompute1(float dt)
             static const float pale[3] = { 0.80f, 0.83f, 0.88f }; float L2 = WxL(0.12f, 1, w->day); w->mist = 1;
             for (i = 0; i < 3; i++) w->fog[i] = WxL(w->fog[i], pale[i] * L2, 0.6f); }
         for (i = 0; i < 3; i++) { w->skyTop[i] = WxL(w->skyTop[i], w->fog[i], k2); w->skyHor[i] = WxL(w->skyHor[i], w->fog[i], k2); }
-        if (w->skyA < k2) w->skyA = k2; w->stars *= 1 - k2; w->cloudA = 1 - k2 * 0.8f; }
+        if (w->skyA < k2) w->skyA = k2; w->stars *= 1 - k2; w->cloudA = 1 - k2 * 0.8f; w->red *= 1 - k2; }
     if (WxTorrent()) {   /* torrential rain: pea-soup fog whatever the Fog setting, and everything 20 % darker */
         float k2 = g_wxFogSet[6].sky; w->fogStart = g_wxFogSet[6].start * 1.1f; w->fogEnd = g_wxFogSet[6].end * 1.1f; w->fogMax = g_wxFogSet[6].max; w->mist = 0;   /* (seen 10 % further than the pea-soup setting: user 2026-12-24) */
         for (i = 0; i < 3; i++) { w->skyTop[i] = WxL(w->skyTop[i], w->fog[i], k2); w->skyHor[i] = WxL(w->skyHor[i], w->fog[i], k2); }
@@ -245,7 +258,7 @@ static void WxCompute(float dt)
 /* once per composed frame of a GPU race (GpuCompose) */
 static void WxUpdate(void)
 {   LARGE_INTEGER n, fq; double dt;
-    QueryPerformanceCounter(&n); QueryPerformanceFrequency(&fq);
+    FilmQpc(&n); QueryPerformanceFrequency(&fq);
     dt = g_wxLast.QuadPart ? (double)(n.QuadPart - g_wxLast.QuadPart) / fq.QuadPart : 0; g_wxLast = n;
     if (dt < 0 || dt > 0.25) dt = 0;
     if (!g_w3On) { WxSound(0, 0); return; }
@@ -349,10 +362,42 @@ static float WxOnce(float u, int P, int threeD, float b)
     for (k = -1; k <= 2; k++) { float X = g_hsLeft + u + g_hsX + (float)k * P; if (fabsf(X - c) < fabsf(best - c)) best = X; }
     return best; }
 #define WX_WRAP(u, ...) { int kk_; for (kk_ = -1; kk_ <= 2; kk_++) { float X = g_hsLeft + (u) + g_hsX + (float)kk_ * P; if (X < g_gpuClip[0] - 64 || X > g_gpuClip[2] + 64) continue; __VA_ARGS__ } }
+/* the red sky's clouds (user 2026-12-24): banks of violet cloud lit coral and gold from under by a sun at the horizon, thinning into streaks low down over a strip of clear pale
+   sky.  Worked out once a run (value noise, wraps round the panorama), [0] morning: violet and coral, [1] evening: plum and orange */
+#define RED_W 1536
+#define RED_H 384
+static SDL_Texture *g_wxRed[2];
+static float RedN(float x, float y, int per, unsigned seed)   /* value noise, x wrapping every per cells */
+{   int xi = (int)floorf(x), yi = (int)floorf(y), k; float fx = x - xi, fy = y - yi, c[4]; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    for (k = 0; k < 4; k++) { int a = (xi + (k & 1)) % per; unsigned h; if (a < 0) a += per; h = (unsigned)a * 374761393u + (unsigned)(yi + (k >> 1)) * 668265263u + seed * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; c[k] = ((h ^ (h >> 16)) & 0xffff) / 65535.0f; }
+    return WxL(WxL(c[0], c[1], fx), WxL(c[2], c[3], fx), fy); }
+static float RedF(float x, float y, int per, int oct, unsigned seed)
+{   float a = 0.5f, o = 0, n = 0; while (oct--) { o += a * RedN(x, y, per, seed); n += a; a *= 0.52f; x *= 2; y *= 2; per *= 2; seed += 17; } return o / n; }
+static void WxRedMake(void)
+{   static const float gap[2][3][3] = { { { 0.42f, 0.40f, 0.72f }, { 0.58f, 0.60f, 0.88f }, { 0.74f, 0.84f, 0.92f } }, { { 0.32f, 0.30f, 0.58f }, { 0.60f, 0.50f, 0.70f }, { 0.98f, 0.82f, 0.62f } } },
+        lit[2][3][3] = { { { 0.86f, 0.44f, 0.62f }, { 1.00f, 0.50f, 0.42f }, { 1.00f, 0.80f, 0.55f } }, { { 0.84f, 0.34f, 0.40f }, { 1.00f, 0.44f, 0.22f }, { 1.00f, 0.74f, 0.32f } } },
+        shade[2][3] = { { 0.44f, 0.32f, 0.58f }, { 0.38f, 0.22f, 0.40f } };
+    int x, y, q, i; DWORD *px[2]; px[0] = (DWORD *)malloc(RED_W * RED_H * 8); if (!px[0]) return; px[1] = px[0] + RED_W * RED_H;
+    for (y = 0; y < RED_H; y++) { float v = (y + 0.5f) / RED_H, py = 5.6f / (1.34f - v), cov = WxL(0.35f, 0.54f, WxS(0.70f, 1.0f, v)), dy = 0.13f + 0.10f * v, pt = v / 0.80f > 1 ? 1 : v / 0.80f;   /* (py: the banks flatten towards the horizon) */
+        for (x = 0; x < RED_W; x++) { float u = (float)x / RED_W * 8, X = u + (RedF(u, py, 8, 3, 5) - 0.5f) * 0.45f, Y = py * 1.15f + (RedF(u, py + 9, 8, 3, 71) - 0.5f) * 0.40f, det, f, g, d, l, c;
+            det = RedF(X * 4, Y * 4, 32, 5, 131); f = RedF(X, Y * 0.8f, 8, 3, 41) * 0.62f + det * 0.38f; g = RedF(X, (Y + dy) * 0.8f, 8, 3, 41) * 0.62f + RedF(X * 4, (Y + dy * 0.5f) * 4, 32, 4, 131) * 0.38f;   /* (py grows downwards: g = the cloud just below) */
+            d = WxS(cov, cov + 0.19f, f); l = 0.52f + (f - g) * 5.0f + (det - 0.5f) * 1.7f + 0.36f * WxS(0.15f, 0.62f, v) - 0.75f * WxS(0.52f, 0.74f, f) * (1 - 0.4f * v); l = WxS(-0.05f, 1.05f, l);
+            for (q = 0; q < 2; q++) { DWORD o = 0xff000000u; for (i = 0; i < 3; i++) { float t = pt * 2, A, B; int k = t >= 1; t -= k;
+                    A = WxL(gap[q][k][i], gap[q][k + 1][i], t); B = WxL(shade[q][i], WxL(lit[q][k][i], lit[q][k + 1][i], t), l); c = WxL(A, B, d * 0.94f); if (c > 1) c = 1; if (c < 0) c = 0; o |= (DWORD)(c * 255 + 0.5f) << (16 - 8 * i); }
+                px[q][y * RED_W + x] = o; } } }
+    for (q = 0; q < 2; q++) { g_wxRed[q] = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, RED_W, RED_H);
+        if (g_wxRed[q]) { SDL_UpdateTexture(g_wxRed[q], NULL, px[q], RED_W * 4); SDL_SetTextureBlendMode(g_wxRed[q], SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(g_wxRed[q], SDL_SCALEMODE_LINEAR); } }
+    free(px[0]); }
+static void WxRedSky(int P, int R)   /* over the graded sky, turning with the panorama; its foot at the horizon */
+{   const WxState *w = &g_wx; SDL_Texture *t = g_wxRed[w->redPm > 0.5f]; float lum = 0.55f + 0.45f * WxS(-0.42f, -0.06f, w->e), top = (float)g_gpuClip[1], bot = g_hsTop + R * 0.88f; int k; SDL_FRect d;
+    if (!t || w->red < 0.004f || P <= 0) return; if (top > g_hsTop) top = (float)g_hsTop;
+    SDL_SetTextureColorModFloat(t, lum, lum, lum); SDL_SetTextureAlphaModFloat(t, w->red);
+    for (k = -2; k <= 3; k++) { d.x = (float)(g_hsLeft + g_hsX + k * P); d.y = top; d.w = (float)P; d.h = bot - top; if (d.x > g_gpuClip[2] || d.x + d.w < g_gpuClip[0]) continue; SDL_RenderTexture(g_ren, t, NULL, &d); } }
 static void WxSky(int P, int R, int y0, int y1, int fore, const SDL_Rect *cr)
 {   const WxState *w = &g_wx; SDL_Rect vr; SDL_FRect fr; SDL_Vertex v[6]; static const int ix[12] = { 0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4 };
     float ym = y0 + (y1 - y0) * 0.6f, aBot = w->skyA * (fore ? 1.0f : 0.3f), aMid = w->skyA * (fore ? 1.0f : 0.85f), hr = g_hsTop + R * 0.80f; int i;
     if (!g_wxGlow) WxGlowMake();
+    if (!g_wxRed[0]) WxRedMake();
     vr.x = g_gpuClip[0]; vr.y = g_gpuClip[1]; vr.w = g_gpuClip[2] - g_gpuClip[0]; vr.h = g_gpuClip[3] - g_gpuClip[1] + 1;   /* the whole background darkened / coloured */
     SDL_SetRenderClipRect(g_ren, &vr); SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_MOD);
     SDL_SetRenderDrawColorFloat(g_ren, w->tint[0] > 1 ? 1 : w->tint[0], w->tint[1] > 1 ? 1 : w->tint[1], w->tint[2] > 1 ? 1 : w->tint[2], 1);
@@ -364,6 +409,7 @@ static void WxSky(int P, int R, int y0, int y1, int fore, const SDL_Rect *cr)
             v[i].color.r = WxL(w->skyTop[0], w->skyHor[0], t * 1.6f > 1 ? 1 : t * 1.6f); v[i].color.g = WxL(w->skyTop[1], w->skyHor[1], t * 1.6f > 1 ? 1 : t * 1.6f); v[i].color.b = WxL(w->skyTop[2], w->skyHor[2], t * 1.6f > 1 ? 1 : t * 1.6f);
             v[i].color.a = as[r]; v[i].tex_coord.x = v[i].tex_coord.y = 0; }
         SDL_RenderGeometry(g_ren, NULL, v, 6, ix, 12); }
+    WxRedSky(P, R);
     if (w->stars > 0.01f) {   /* fixed stars on the panorama (they turn with it), twinkling */
         static SDL_Vertex sv[WX_NSTAR * 4]; static int si[WX_NSTAR * 6]; int n = 0; unsigned s = 4242; float hmax = (fore ? 0.75f : 0.45f) * R;
         for (i = 0; i < WX_NSTAR; i++) { float u = WxRf(&s) * P, vv = WxRf(&s) * hmax, b = 0.45f + 0.55f * WxRf(&s), tw = 0.7f + 0.3f * (float)sin(g_wxTime * (1.5 + 3 * WxRf(&s)) + i), sz = b > 0.93f ? 1.6f : (b > 0.7f ? 1.1f : 0.8f), a = w->stars * b * tw;

@@ -71,10 +71,10 @@ __declspec(dllexport) void __stdcall RR_Asphalt(float speed){ g_asSpd=speed<0?0:
 static volatile float g_plSpd; static volatile DWORD g_plT;
 __declspec(dllexport) void __stdcall RR_Planks(float speed){ g_plSpd=speed<0?0:(speed>1?1:speed); g_plT=GetTickCount(); }
 /* a blow turned by the player's guard (race\arsenal.c rr_ArsenalDefend - user, 2026-12-04 "should have a richochet effect with a sound"): RR_Clang(volume 0..1,
-   pan 0 left .. 1 right, kind) - 1 blocked: a dull clank (low struck-metal partials, quickly damped, a thud of noise); 2 parried: a bright clang (high
-   inharmonic partials ringing ~0.4 s) and, 40 ms on, the ricochet - a whine falling from ~3.8 to ~1.1 kHz over half a second, wavering, flying off to the side */
-static volatile float g_clVol, g_clPan=0.5f; static volatile int g_clKind; static volatile LONG g_clReq;
-__declspec(dllexport) void __stdcall RR_Clang(float vol,float pan,int kind){ g_clVol=vol<0?0:(vol>1?1:vol); g_clPan=pan<0?0:(pan>1?1:pan); g_clKind=kind; InterlockedExchange(&g_clReq,1); }
+   pan 0 left .. 1 right, kind - not used) - a dull clank (low struck-metal partials, quickly damped, a thud of noise), a parry's too: it had a clang and a ricochet of its own
+   until 2026-12-24 (user "the parry sound should be just a block sound") */
+static volatile float g_clVol, g_clPan=0.5f; static volatile LONG g_clReq;
+__declspec(dllexport) void __stdcall RR_Clang(float vol,float pan,int kind){ g_clVol=vol<0?0:(vol>1?1:vol); g_clPan=pan<0?0:(pan>1?1:pan); (void)kind; InterlockedExchange(&g_clReq,1); }
 /* the taser (race\arsenal.c - user, 2026-12-23 "i need a electricity noise"): RR_Zap(volume 0..1, pan 0 left .. 1 right, seconds) - a crackle of short sharp sparks at random
    over a harsh 100 Hz buzz, dying away in its last third */
 static volatile float g_zapVol, g_zapPan=0.5f, g_zapSec; static volatile LONG g_zapReq;
@@ -83,6 +83,59 @@ __declspec(dllexport) void __stdcall RR_Zap(float vol,float pan,float sec){ g_za
    its front and a short crunch of steel */
 static volatile float g_puVol, g_puPan=0.5f; static volatile LONG g_puReq;
 __declspec(dllexport) void __stdcall RR_Punch(float vol,float pan){ g_puVol=vol<0?0:(vol>1?1:vol); g_puPan=pan<0?0:(pan>1?1:pan); InterlockedExchange(&g_puReq,1); }
+/* a gun goes off (race\arsenal.c - user, 2026-12-24 "replace the sound of the gun firing to something better please like an actual gun shot"): RR_Gun(volume 0..1,
+   pan 0 left .. 1 right, kind) - kind 0 the ball-bearing gun: a hard crack, the blast behind it, a short boom and the shot rolling back off the surroundings; 1 the flare gun: a
+   deeper, hollow thump and the flare's fizz as it flies off.  Worked out once, at the first shot (GunMake) */
+#define GUN_LEN (OUT_RATE*9/5)
+static volatile float g_gnVol, g_gnPan=0.5f; static volatile int g_gnKind; static volatile LONG g_gnReq;
+__declspec(dllexport) void __stdcall RR_Gun(float vol,float pan,int kind){ g_gnVol=vol<0?0:(vol>1?1:vol); g_gnPan=pan<0?0:(pan>1?1:pan); g_gnKind=kind==1; InterlockedExchange(&g_gnReq,1); }
+/* a blow on the riders' leathers (race\arsenal.c - user, 2026-12-24 "the sword hitting should have a sword hitting leather sound effect, also when a bb gun hits an enemy it should have
+   a ball bearing hitting leather sound effect"): RR_Leather(volume 0..1, pan 0 left .. 1 right, kind) - kind 0 a blade: the edge ringing a moment, the leather sliced open (noise,
+   falling, a little ragged) and the body behind it; 1 a ball bearing: a tick and a short hard smack, no ring.  Mono, worked out once (LeatherMake); each kind its own voice */
+#define LTH_LEN (OUT_RATE/2)
+static volatile float g_lthVol[2], g_lthPan[2]; static volatile LONG g_lthReq[2];
+__declspec(dllexport) void __stdcall RR_Leather(float vol,float pan,int kind){ kind=kind==1; g_lthVol[kind]=vol<0?0:(vol>1?1:vol); g_lthPan[kind]=pan<0?0:(pan>1?1:pan); InterlockedExchange(&g_lthReq[kind],1); }
+static float *LeatherMake(int kind)
+{   static float *made[2]; float *o; int i; unsigned s=kind?5531u:9127u; double lp=0, bp=0, b2=0, ph=0, pk=1e-6, rag=0, rt=1; static const double ring[5]={2310,3790,5230,6870,8440};
+    if(made[kind]) return made[kind];
+    if(!(o=(float*)calloc(LTH_LEN,sizeof(float)))) return NULL;
+    for(i=0;i<LTH_LEN;i++){ double t=(double)i/OUT_RATE, w, v, fc, q, on=t<0.0004?t/0.0004:1; int k;
+        s=s*1664525u+1013904223u; w=((s>>9)&0xffff)/32768.0-1;
+        if(kind){
+            fc=700.0+2600.0*exp(-t*160.0); q=2*sin(3.14159265*fc/OUT_RATE); lp+=q*bp; bp+=q*(w-lp-0.9*bp);      /* (a band of noise: the smack) */
+            ph+=(95.0+190.0*exp(-t*70.0))/OUT_RATE; if(ph>=1) ph-=1;
+            v=w*0.9*exp(-t*1500.0)+bp*1.9*exp(-t*62.0)+sin(ph*6.283185307)*0.85*exp(-t*36.0); }
+        else {
+            if(i%110==0){ s=s*1664525u+1013904223u; rt=0.45+0.55*(((s>>9)&0xffff)/65536.0); } rag+=(rt-rag)*0.03;    /* (ragged: the hide giving way) */
+            fc=900.0+4300.0*exp(-t*17.0); q=2*sin(3.14159265*fc/OUT_RATE); lp+=q*bp; bp+=q*(w-lp-0.55*bp); b2+=(lp-b2)*0.10;
+            ph+=(72.0+110.0*exp(-t*45.0))/OUT_RATE; if(ph>=1) ph-=1;
+            v=w*0.7*exp(-t*900.0)+bp*1.25*rag*(t<0.006?t/0.006:1)*exp(-t*17.0)+b2*1.6*exp(-t*26.0)+sin(ph*6.283185307)*0.95*exp(-t*24.0);
+            for(k=0;k<5;k++) v+=sin(6.283185307*ring[k]*t+k)*(0.17-0.025*k)*exp(-t*(19.0+5.0*k)); }
+        v=tanh(v*1.3)*on*(t>0.4?(0.5-t)*10:1); o[i]=(float)v; if(fabs(v)>pk) pk=fabs(v); }
+    for(i=0;i<LTH_LEN;i++) o[i]=(float)(o[i]/pk);
+    return made[kind]=o; }
+static float *GunMake(int kind)   /* GUN_LEN stereo frames */
+{   static float *made[2]; float *o, *dry; int i, e; unsigned s=kind?77123u:40961u; double ph=0, lp=0, lp2=0, hp=0, tl=0, tr=0, fz=0, fz2=0, pk=0;
+    static const struct { float t, l, r; } echo[6]={ {0.031f,0.30f,0.16f}, {0.047f,0.14f,0.28f}, {0.118f,0.20f,0.10f}, {0.163f,0.09f,0.19f}, {0.281f,0.11f,0.07f}, {0.392f,0.05f,0.09f} };
+    if(made[kind]) return made[kind];
+    o=(float*)calloc(GUN_LEN*2,sizeof(float)); dry=(float*)calloc(GUN_LEN,sizeof(float)); if(!o||!dry){ free(o); free(dry); return NULL; }
+    for(i=0;i<GUN_LEN;i++){ double t=(double)i/OUT_RATE, w, v, c, f;
+        s=s*1664525u+1013904223u; w=((s>>9)&0xffff)/32768.0-1;
+        c=kind?(300.0+3200.0*exp(-t*45.0)):(480.0+11500.0*exp(-t*34.0));   /* the blast: noise, its top going first */
+        f=1.0-exp(-6.283185307*c/OUT_RATE); lp+=(w-lp)*f; lp2+=(lp-lp2)*f; hp+=(w-hp)*0.35;
+        ph+=(kind?(62.0+150.0*exp(-t*30.0)):(48.0+210.0*exp(-t*42.0)))/OUT_RATE; if(ph>=1) ph-=1;
+        v=(w-hp)*(kind?0.5:1.5)*exp(-t*(kind?420.0:300.0))                                    /* the crack */
+         +lp2*(kind?3.2:3.4)*(0.78*exp(-t*(kind?26.0:30.0))+0.22*exp(-t*8.5))                /* the blast */
+         +sin(ph*6.283185307)*(kind?1.7:1.25)*exp(-t*(kind?15.0:19.0));                       /* the boom */
+        v*=t<0.0003?t/0.0003:1; dry[i]=(float)tanh(v*1.7); }
+    for(i=0;i<GUN_LEN;i++){ double t=(double)i/OUT_RATE, l=dry[i], r=dry[i], wl, wr, a, end=GUN_LEN-i<OUT_RATE/10?(double)(GUN_LEN-i)*10/OUT_RATE:1;
+        for(e=0;e<6;e++){ int k=i-(int)(echo[e].t*OUT_RATE); if(k>=2){ double q=(dry[k]+dry[k-1]+dry[k-2])/3; l+=q*echo[e].l; r+=q*echo[e].r; } }
+        s=s*1664525u+1013904223u; wl=((s>>9)&0xffff)/32768.0-1; s=s*1664525u+1013904223u; wr=((s>>9)&0xffff)/32768.0-1;
+        a=0.045+0.05*exp(-t*3.0); tl+=(wl-tl)*a; tr+=(wr-tr)*a; a=(t<0.05?t/0.05:1)*exp(-t*(kind?4.6:3.7))*(kind?0.55:0.95); l+=tl*a; r+=tr*a;   /* it rolls away */
+        if(kind){ fz+=(wl-fz)*0.55; fz2+=(fz-fz2)*0.12; a=(t<0.09?t/0.09:1)*exp(-t*2.6)*0.30; l+=(fz-fz2)*a; r+=(fz-fz2)*a; }   /* the flare burning away */
+        o[i*2]=(float)(l*end); o[i*2+1]=(float)(r*end); if(fabs(l)>pk) pk=fabs(l); if(fabs(r)>pk) pk=fabs(r); }
+    for(i=0;i<GUN_LEN*2;i++) o[i]=(float)(o[i]/pk);
+    free(dry); return made[kind]=o; }
 static double MasterGain(void)
 {   const BYTE *t=g_mixTab; int gv; if(!t) return 1.0; if(t[4*24+20]) return 0.0; gv=*(const int*)(t+4*24+16); if(gv<0) gv=0; if(gv>100) gv=100; return gv/100.0; }
 static void AmbMix(float *acc,int frames)
@@ -128,23 +181,17 @@ static void AmbMix(float *acc,int frames)
                 asD+=(w-asD)*0.35f; asH+=(asD-asH)*0.12f; hi=asD-asH;                  /* the hiss */
                 v=(lo*2.6f+hi*0.10f*asL)*asG*asL*asL*0.55f;
                 acc[i*2]+=(float)(v*cg); acc[i*2+1]+=(float)(v*cg); } } }
-    {   static double ph[5], env[5], fr[5], dk[5], nz, rph, rt, rdel=-1, cv, cp; static unsigned cs=777; static int ck, ron;   /* (a blow on the guard: RR_Clang) */
+    {   static double ph[5], env[5], fr[5], dk[5], nz, cv, cp; static unsigned cs=777;   /* (a blow on the guard: RR_Clang) */
         static const double fB[5]={ 610.0, 1470.0, 2620.0, 3910.0, 0 }, dB[5]={ 18.0, 26.0, 34.0, 45.0, 0 }, aB[5]={ 0.50, 0.32, 0.18, 0.10, 0 };
-        static const double fP[5]={ 1190.0, 2960.0, 4730.0, 6840.0, 8950.0 }, dP[5]={ 5.0, 7.5, 11.0, 15.0, 22.0 }, aP[5]={ 0.42, 0.34, 0.22, 0.13, 0.07 };
-        if(InterlockedExchange(&g_clReq,0)){ int q; ck=g_clKind; cv=g_clVol; cp=g_clPan;
-            for(q=0;q<5;q++){ fr[q]=(ck==2?fP[q]:fB[q])*(0.97+0.06*((cs=cs*1664525u+1013904223u)>>24)/255.0); dk[q]=ck==2?dP[q]:dB[q]; env[q]=ck==2?aP[q]:aB[q]; }
-            nz=ck==2?0.55:0.8; ron=0; rt=0; rdel=ck==2?0.04:-1; }
-        if(env[0]>0.0005 || nz>0.0005 || rdel>=0 || ron){ double cg=MasterGain(); static double lp;
-            for(i=0;i<frames;i++){ double v=0, w, r=0, rp; int q;
+        if(InterlockedExchange(&g_clReq,0)){ int q; cv=g_clVol; cp=g_clPan;
+            for(q=0;q<5;q++){ fr[q]=fB[q]*(0.97+0.06*((cs=cs*1664525u+1013904223u)>>24)/255.0); dk[q]=dB[q]; env[q]=aB[q]; }
+            nz=0.8; }
+        if(env[0]>0.0005 || nz>0.0005){ double cg=MasterGain(); static double lp;
+            for(i=0;i<frames;i++){ double v=0, w; int q;
                 for(q=0;q<5;q++) if(env[q]>0.00001){ ph[q]+=fr[q]/OUT_RATE; if(ph[q]>=1) ph[q]-=1; v+=sin(ph[q]*6.283185307)*env[q]; env[q]*=1.0-dk[q]/OUT_RATE; }
-                cs=cs*1664525u+1013904223u; w=((cs>>9)&0xffff)/32768.0-1; lp+=(w-lp)*(ck==2?0.6:0.15);   /* (the strike's noise: bright for a parry, a thud for a block) */
-                v+=lp*nz; nz*=1.0-(ck==2?90.0:60.0)/OUT_RATE;
-                if(rdel>=0){ rdel-=1.0/OUT_RATE; if(rdel<0){ ron=1; rt=0; } }
-                if(ron){ double f=1100.0+2700.0*exp(-rt*5.5), a=rt<0.03?rt/0.03:exp(-(rt-0.03)*4.2);   /* the ricochet: falling, wavering */
-                    f*=1.0+0.035*sin(rt*6.283185307*23.0); rph+=f/OUT_RATE; if(rph>=1) rph-=1;
-                    r=(sin(rph*6.283185307)+0.25*sin(rph*2*6.283185307))*a*0.30; rt+=1.0/OUT_RATE; if(rt>0.6) ron=0; }
-                v*=cv*0.55*cg; r*=cv*cg; rp=cp<0.5?cp-0.35*(rt/0.6):cp+0.35*(rt/0.6); if(rp<0) rp=0; if(rp>1) rp=1;   /* (the whine flies off to the side) */
-                acc[i*2]+=(float)(v*(1.2-cp)+r*(1.2-rp)); acc[i*2+1]+=(float)(v*(0.2+cp)+r*(0.2+rp)); } } }
+                cs=cs*1664525u+1013904223u; w=((cs>>9)&0xffff)/32768.0-1; lp+=(w-lp)*0.15;   /* (the strike's noise: a thud) */
+                v+=lp*nz; nz*=1.0-60.0/OUT_RATE;
+                v*=cv*0.55*cg; acc[i*2]+=(float)(v*(1.2-cp)); acc[i*2+1]+=(float)(v*(0.2+cp)); } } }
     {   static double t=1, ph, m1, m2, lp, lq, pv, pp; static unsigned ps=991;   /* (the mace: RR_Punch) */
         if(InterlockedExchange(&g_puReq,0)){ t=0; ph=m1=m2=0; pv=g_puVol; pp=g_puPan; }
         if(t<0.45){ double cg=MasterGain();
@@ -154,6 +201,14 @@ static void AmbMix(float *acc,int frames)
                 v=sin(ph*6.283185307)*1.25*exp(-t*11.0)+w*0.75*exp(-t*260.0)+(lp-lq)*1.1*exp(-t*38.0)+(sin(m1*6.283185307)*0.22+sin(m2*6.283185307)*0.12)*exp(-t*30.0);
                 v=v*1.6/(1.0+(v<0?-v:v)*0.9)*on*pv*0.75*cg; t+=1.0/OUT_RATE;   /* (driven a little: it hits harder without being louder) */
                 acc[i*2]+=(float)(v*(1.2-pp)); acc[i*2+1]+=(float)(v*(0.2+pp)); } } }
+    {   static float *ls[2]; static int lpos[2]={LTH_LEN,LTH_LEN}; static double lv[2], lpn[2]; int k;   /* (a blow on leather: RR_Leather) */
+        for(k=0;k<2;k++){ if(InterlockedExchange(&g_lthReq[k],0)){ ls[k]=LeatherMake(k); lpos[k]=0; lv[k]=g_lthVol[k]; lpn[k]=g_lthPan[k]; }
+            if(ls[k] && lpos[k]<LTH_LEN){ double cg=MasterGain()*lv[k];
+                for(i=0;i<frames && lpos[k]<LTH_LEN;i++,lpos[k]++){ acc[i*2]+=(float)(ls[k][lpos[k]]*(1.2-lpn[k])*cg); acc[i*2+1]+=(float)(ls[k][lpos[k]]*(0.2+lpn[k])*cg); } } } }
+    {   static float *gs; static int gp=GUN_LEN; static double gv, gpn;   /* (a gun: RR_Gun) */
+        if(InterlockedExchange(&g_gnReq,0)){ gs=GunMake(g_gnKind); gp=0; gv=g_gnVol; gpn=g_gnPan; }
+        if(gs && gp<GUN_LEN){ double cg=MasterGain()*gv;
+            for(i=0;i<frames && gp<GUN_LEN;i++,gp++){ acc[i*2]+=(float)(gs[gp*2]*(1.2-gpn)*cg); acc[i*2+1]+=(float)(gs[gp*2+1]*(0.2+gpn)*cg); } } }
     if(lvl[1]<0.0005f && lvl[2]<0.0005f && want[1]==0 && want[2]==0 && thEnv<0.001f && spEnv<0.001f && !g_zapReq && zapLeft<=0) return;
     for(i=0;i<frames;i++){ float wl, wr, l=0, r=0;
         for(k=1;k<3;k++) lvl[k]+=(want[k]-lvl[k])*0.00004f;   /* ~0.5 s fades */
@@ -218,7 +273,8 @@ static void WriteWavHeader(void){ DWORD d=g_wavBytes, riff=36+d, fs=16, rate=OUT
     fwrite(&br,4,1,g_wav); fwrite(&ba,2,1,g_wav); fwrite(&bp,2,1,g_wav); fwrite("data",1,4,g_wav); fwrite(&d,4,1,g_wav); fseek(g_wav,0,SEEK_END); }
 static volatile int g_frameMode;   /* set by RR_SndStep: the game thread drives the mixer one video frame at a time (deterministic tests) */
 static DWORD WINAPI MixThread(LPVOID p)
-{   short blk[BLOCK*2]; DWORD next=GetTickCount(); int n=0; (void)p;
+{   short blk[BLOCK*2]; DWORD next; int n=0; (void)p;
+    GunMake(0); GunMake(1); LeatherMake(0); LeatherMake(1); next=GetTickCount();   /* (the shots worked out now, not in the race) */
     {   char *e=getenv("RR_AUDIO_DUMP"); char sp[MAX_PATH+8]; FILE *f; FILETIME ft;   /* <wav>.start: the wall-clock time of the WAV's first sample (Unix seconds), for muxing it with a */
         if(g_wav && e && strlen(e)<MAX_PATH){ GetSystemTimePreciseAsFileTime(&ft);                /* screen recording (analysis\record_road_rash.ps1); the blocks below keep a 10 ms wall-clock pace */
             sprintf(sp,"%s.start",e); if((f=fopen(sp,"w"))){ fprintf(f,"%.6f\n",((((unsigned long long)ft.dwHighDateTime<<32)|ft.dwLowDateTime)-116444736000000000ULL)/1e7); fclose(f); } } }
@@ -235,10 +291,14 @@ static DWORD WINAPI MixThread(LPVOID p)
  * per call, synchronously on the game thread, so the playback position the game polls (GetStatus / GetCurrentPosition: countdown beeps, "sound finished" tests) no longer depends
  * on wall-clock time or thread scheduling. */
 __declspec(dllexport) void __stdcall RR_SndRealtime(void){ g_frameMode=0; }   /* end of the frame-locked race: the mixer thread runs on the wall clock again (the end-of-race screens wait for sounds to finish) */
+__declspec(dllexport) unsigned long __stdcall RR_SndPos(void){ return g_frameMode?g_wavBytes:0; }   /* the recorded WAV's data bytes so far, 0 outside a frame-locked race (rrddraw.c DumpGpu: sync.txt, each dumped picture's sound) */
 __declspec(dllexport) void __stdcall RR_SndStep(void)
 {   static double acc; static short blk[BLOCK*2]; int n; static unsigned long calls; if(!g_started) return;
-    if(!g_frameMode){ Buf *b; EnterCriticalSection(&g_cs); for(b=g_bufs;b;b=b->next){ if(b->primary) continue; b->pos=0; if(!b->looping) b->playing=0; } LeaveCriticalSection(&g_cs); g_frameMode=1; acc=0; }   /* deterministic start: whatever was playing at a wall-clock dependent position is rewound / stopped once */
-    acc+=OUT_RATE/60.0; n=(int)acc; acc-=n; calls++;
+    if(!g_frameMode){ Buf *b; EnterCriticalSection(&g_cs); for(b=g_bufs;b;b=b->next){ if(b->primary) continue; b->pos=0; if(!b->looping) b->playing=0; } LeaveCriticalSection(&g_cs); g_frameMode=1; acc=0;
+        { char *e=getenv("RR_AUDIO_DUMP"), sp[MAX_PATH+8]; FILE *f; if(g_wav && e && getenv("RR_SNDSTEP_HZ") && strlen(e)<MAX_PATH){ sprintf(sp,"%s.race",e); if((f=fopen(sp,"w"))){ fprintf(f,"%lu\n",(unsigned long)g_wavBytes); fclose(f); } } }   /* (<wav>.race: the WAV's data bytes before the race's first frame) */
+    }   /* deterministic start: whatever was playing at a wall-clock dependent position is rewound / stopped once */
+    {   static double hz; if(hz==0){ char *e=getenv("RR_SNDSTEP_HZ"); hz=e?atof(e):60; if(hz<10||hz>240) hz=60; } acc+=OUT_RATE/hz; }   /* (test switch RR_SNDSTEP_HZ=30: a race recorded frame by frame, a frame = a race tick, with its sound in step) */
+    n=(int)acc; acc-=n; calls++;
     while(n>0){ int c=n>BLOCK?BLOCK:n; MixBlock(blk,c);
         if(g_wav){ fwrite(blk,4,c,g_wav); g_wavBytes+=c*4; if(calls%50==0){ WriteWavHeader(); fflush(g_wav); } }
         if(g_dev && SDL_GetAudioStreamQueued(g_dev)<OUT_RATE*4/5) SDL_PutAudioStreamData(g_dev,blk,c*4); n-=c; } }

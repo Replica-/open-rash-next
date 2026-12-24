@@ -122,7 +122,7 @@ static const char *const g_shForm[RRA_FORMS] = { "3 front", "3 back", "1 front 2
 static int ShWpOwned(int g) { return g > 0 && g < RRA_N && RraOwns(&g_ars->s, g); }
 static int ShWpUp(int g) { return ShWpOwned(g) ? 2 : 1; }
 static void ShCharmWearAct(const RrArsenalSave *a, int c, char *t, char *pr)   /* a charm owned: Wear it / Take it off, how many are worn */
-{   _snprintf(t, 48, RraCharmWorn(a, c) ? "Take it off" : "Wear it"); _snprintf(pr, 16, "%d/%d worn", RraCharmsOn(a), RRA_CHARM_MAX); }
+{   _snprintf(t, 48, RraCharmWorn(a, c) ? "Take it off" : "Wear it"); _snprintf(pr, 16, "%d/%d worn", RraCharmsOn(a), RraCharmMax(g_ars->level)); }
 static int ShActions(int g, char t[SH_NA][48], char pr[SH_NA][16], int en[SH_NA])
 {   const RrArsenalSave *a = &g_ars->s; int n = 0, i, k;
     for (i = 0; i < SH_NA; i++) t[i][0] = pr[i][0] = 0;
@@ -434,7 +434,7 @@ static const char *ShHelp(const ShState *s)   /* one line for the selected butto
     else if (g == G_AUTO) _snprintf(b, sizeof b, "Works at %d%% health or less.  No supplies on you, nothing to use: stock up under Supplies.", RRA_AUTOMED_PCT);
     else if (g == G_MED || g == G_ADR) _snprintf(b, sizeof b, "Carried until used: press %c in a race.", g == G_MED ? (g_ars->medKey ? g_ars->medKey : 'H') : (g_ars->adrKey ? g_ars->adrKey : 'J'));
     else if (g == G_KIT) _snprintf(b, sizeof b, "Carry up to %d.  Fixes %d%% of the bike each - it cannot save a bike already wrecked.", RRA_REPAIR_MAX, RRA_REPAIR_PCT);
-    else if (ShCharm(g)) _snprintf(b, sizeof b, g == G_CH0 + RRC_THIEF && j == 1 ? "Quicker fingers: more of your bare-handed swings take a weapon." : "Only the charms you wear work: %d at once.", RRA_CHARM_MAX);
+    else if (ShCharm(g)) _snprintf(b, sizeof b, g == G_CH0 + RRC_THIEF && j == 1 ? "Quicker fingers: more of your bare-handed swings take a weapon." : "Only the charms you wear work: %d at once at your level.", RraCharmMax(g_ars->level));
     else if (g == G_BRIBE) _snprintf(b, sizeof b, "Carry up to %d.  Used when the police catch you: no bust, no police for 2 minutes.", RRA_BRIBE_MAX);
     b[sizeof b - 1] = 0; return b; }
 
@@ -602,15 +602,15 @@ static int ShActivate(ShState *s, int sel)   /* 1 = leave */
         if (j == 1) a->gearBits = (unsigned char)((a->gearBits & ~(3 << 3)) | ((lv + 1) << 3)); else a->gearBits = (unsigned char)((a->gearBits & ~(3 << 5)) | ((lv + 1) << 5));
         _snprintf(t, sizeof t, j == 1 ? "Your gang is better armed now." : "Your gang is better armoured now."); }
     else if (g == G_WING) { if (a->wingmen >= RraWingMax(g_ars->level)) { _snprintf(t, sizeof t, "No more wingmen at your level."); } else { if (!ShPay(s, RraWingPrice(g_ars->level, a->wingmen))) return 0; a->wingmen++; _snprintf(t, sizeof t, "Hired.  You have %d wingm%s now - they ride with you from the next race.", a->wingmen, a->wingmen == 1 ? "an" : "en"); } }
-    else if (ShCharm(g) && j == 0 && RraCharm(a, g - G_CH0)) {   /* a charm owned: on / off, three at most */
+    else if (ShCharm(g) && j == 0 && RraCharm(a, g - G_CH0)) {   /* a charm owned: on / off, as many as his level */
         int c = g - G_CH0, on = !RraCharmWorn(a, c);
-        if (!RraCharmWear(a, c, on)) { _snprintf(t, sizeof t, "You already wear %d charms.  Take one off first.", RRA_CHARM_MAX); t[sizeof t - 1] = 0; ShMsg(s, t); return 0; }
+        if (!RraCharmWear(a, c, on, RraCharmMax(g_ars->level))) { int mx = RraCharmMax(g_ars->level); _snprintf(t, sizeof t, "You can wear %d charm%s at level %d.  Take one off first.", mx, mx == 1 ? "" : "s", mx); t[sizeof t - 1] = 0; ShMsg(s, t); return 0; }
         g_ars->unsaved = 1; _snprintf(t, sizeof t, on ? "You wear the %s now." : "You took off the %s.", ShName(g)); }
     else if (g == G_CH0 + RRC_THIEF) { int lv = RraThief(a); if (lv >= RRA_THIEF_MAX || !ShPay(s, RraThiefPrice(lv))) return 0;
-        if (!lv) RraCharmBuy(a, RRC_THIEF); else a->charms = (unsigned char)((a->charms & ~0xc0) | (lv << 6));
+        if (!lv) RraCharmBuy(a, RRC_THIEF, RraCharmMax(g_ars->level)); else a->charms = (unsigned char)((a->charms & ~0xc0) | (lv << 6));
         if (lv) _snprintf(t, sizeof t, "Quicker fingers: %d%% of your bare-handed swings at an armed rider take their weapon.", RRA_THIEF_PCT(lv + 1));
         else _snprintf(t, sizeof t, "The %s is yours: now and then a bare-handed swing takes a rider's weapon.", ShName(g)); }
-    else { if (!ShPay(s, g_rraCharms[g - G_CH0].price)) return 0; _snprintf(t, sizeof t, RraCharmBuy(a, g - G_CH0) ? "The %s is yours, and you wear it." : "The %s is yours.  You wear three already: take one off to wear it.", ShName(g)); }
+    else { if (!ShPay(s, g_rraCharms[g - G_CH0].price)) return 0; _snprintf(t, sizeof t, RraCharmBuy(a, g - G_CH0, RraCharmMax(g_ars->level)) ? "The %s is yours, and you wear it." : "The %s is yours.  You wear all you can at your level: take one off to wear it.", ShName(g)); }
     t[sizeof t - 1] = 0; ShMsg(s, t); LOG("shop: %s: %s %s (cash %d)", ShName(g), at[j], pr[j], ShCash());
     return 0; } }
 static int ShKeyDown(ShState *s, int vk)
