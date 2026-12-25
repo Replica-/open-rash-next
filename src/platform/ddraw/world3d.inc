@@ -986,7 +986,8 @@ typedef struct W3GrSp { float x, y, z, th, dens, sz, htf; unsigned rgba; int fli
 static W3GrSp **g_grSp[2]; static int *g_grSpN[2], g_grSpCap[2], g_grSpLo = 0, g_grSpHi = 0; static float g_grSpKey = -1;
 /* the course's tufts, all worked out once (W3GrBake: at load, and again when a grass setting changes) - by road piece and side, a chunk each (W3GrChunk: its tufts'
    bounding sphere): each frame only the chunks in reach and in view are looked at (user, 2026-12-01: "hardcode the amount of tuffs and their position per tile") */
-typedef struct W3GrChunk { float x, y, z, r; int first, n; } W3GrChunk;
+typedef struct W3GrChunk { float x, y, z, r; int first, n, nA; } W3GrChunk;   /* (nA: of a split piece, the first nA lie nearer road A, the rest nearer B) */
+static int g_grBkVer;   /* (+1 each bake: W3GrassGpu's copy on the graphics card) */
 static W3GrSp *g_grBk; static W3GrChunk *g_grCk; static int g_grBkN, g_grCkN; static float g_grBkKey = -1e30f; static void W3GrBake(void);   /* (below) */
 static void W3GrSpFree(int set, int i) { if (i < g_grSpCap[set] && g_grSpN[set][i] >= 0) { free(g_grSp[set][i]); g_grSp[set][i] = NULL; g_grSpN[set][i] = -1; } }
 static void W3GrSpFlush(int set) { int i; for (i = 0; i < g_grSpCap[set]; i++) W3GrSpFree(set, i); if (!set) g_grSpLo = g_grSpHi = 0; }
@@ -1120,6 +1121,7 @@ static void W3GrBake(void)   /* every tuft of the course worked out (W3GrSpots, 
     QueryPerformanceCounter(&t0);
     W3GrSpFlush(0); W3GrSpFlush(1); g_grSpKey = W3GrKeyNow(); g_grBkKey = g_grSpKey;
     free(g_grBk); g_grBk = NULL; g_grBkN = 0; free(g_grCk); g_grCk = NULL; g_grCkN = 0;
+    g_grBkVer++;
     if (!g_w3ngr || g_w3c.n <= 0 || lowF <= 0) return;
     if (W3GrSpRoom(0, g_w3ngr)) { float q[2]; const W3GrSp *S; q[0] = lowF; q[1] = share; (void)W3OldForkTuft(); (void)W3SierraTufts();   /* (their switches read here once) */
         if (W3GrDensMax(&g_w3gr[0], lowF, share) > 0) W3GrSpots(0, 0, &g_w3gr[0], lowF, share, &S);
@@ -1137,7 +1139,11 @@ static void W3GrBake(void)   /* every tuft of the course worked out (W3GrSpots, 
     if (nt && (g_grCk = (W3GrChunk *)calloc(g_grCkN + 1, sizeof(W3GrChunk))) != NULL && (g_grBk = (W3GrSp *)malloc(sizeof(W3GrSp) * nt)) != NULL) {
         for (i = 0; i < nt; i++) g_grCk[cid[i]].n++;   /* (by chunk, in the order made within one) */
         for (k = 0, i = 0; k < g_grCkN; k++) { g_grCk[k].first = i; i += g_grCk[k].n; g_grCk[k].n = 0; }
-        for (i = 0; i < nt; i++) { W3GrChunk *C = &g_grCk[cid[i]]; g_grBk[C->first + C->n++] = tmp[i]; }
+        {   int side, q; for (side = 0; side < 2; side++) { for (i = 0; i < nt; i++) { W3GrChunk *C = &g_grCk[cid[i]]; int nearB = 0; q = cid[i] >> 1;   /* (a split piece's tufts: road A's first, then B's) */
+                if (g_w3c.frameB && q < g_w3c.n && g_w3c.piece[q].layout == 2) { const C3Frame *Fa = &g_w3c.frame[q], *Fb = &g_w3c.frameB[q];
+                    double la = fabs((tmp[i].x - Fa->x) * cos(Fa->heading) - (tmp[i].z - Fa->z) * sin(Fa->heading)), lb = fabs((tmp[i].x - Fb->x) * cos(Fb->heading) - (tmp[i].z - Fb->z) * sin(Fb->heading)); nearB = !(la < lb); }
+                if (nearB == side) g_grBk[C->first + C->n++] = tmp[i]; }
+              if (!side) for (k = 0; k < g_grCkN; k++) g_grCk[k].nA = g_grCk[k].n; } }
         g_grBkN = nt;
         for (k = 0; k < g_grCkN; k++) { W3GrChunk *C = &g_grCk[k]; float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }, r2 = 0;
             if (!C->n) continue;
@@ -1233,6 +1239,41 @@ static int W3Grass(R3Vert *o, int cap, const float *eye)
             aC = aE = mx = 0; nf2 = aNc = aT = aCand = 0; } }
     if (getenv("RR_W3LOGGR")) { static int nf; if (++nf % 200 == 0) LOG("w3grass frame: %d tufts (%d chunks in view, %d tried, %d out of view), furthest %.0f of %.0f, share drawn %.3f; bands %d %d %d %d %d", tufts, nTri, nCand, nCull, maxD, D, share, bandN[0], bandN[1], bandN[2], bandN[3], bandN[4]); }
     return n; }
+/* the tufts drawn by the GPU (render3d.h vsgrass; user 2026-12-25 "I want to do more tuffs drawing distance to remove the popin on both steam deck and pc"): all the course's are on the card, each
+   frame only the runs of chunks in reach and in view are named - no limit on their number, next to no work here.  They reach to where a tuft is a pixel or so high (by the picture's own
+   pixels: ~44000 at 1440p, ~16000 on a Steam Deck; it was 23000 and 1900, by the effects distance), and come in from there over more than half of the way.  g_grReach (F10) = times that.
+   0 = not possible: W3Grass's (test switch RR_OLDTUFTS=1: that one, its old reach) */
+#define W3_GRRUNS 1024
+static float W3GrReach(void) { float d = 45.0f * g_w3fpxT / 1.3f, m = (float)(W3Far() * 0.9); if (d < 12000) d = 12000; d *= g_grReach / 0.42f; return d > m ? m : d; }
+static int W3GrassGpu(R3Frame *f, const float *eye)
+{   static int old = -1, ver = -1, gp = -1, run[W3_GRRUNS][2]; int nr = 0, k, lo, hi, kc, nT = 0; float D; LARGE_INTEGER q0, q1, fr;
+    if (old < 0) { old = getenv("RR_OLDTUFTS") != NULL; gp = getenv("RR_GRPROF") != NULL; }
+    if (old || !g_w3r.psGrass || !g_w3r.ilGrass || !g_w3r.cbGrass) return 0;
+    if (!g_vid.grass) return 1;
+    QueryPerformanceCounter(&q0);
+    if (W3GrKeyNow() != g_grBkKey) W3GrBake();
+    if (ver != g_grBkVer) { R3Tuft *t = g_grBkN ? (R3Tuft *)malloc(sizeof(R3Tuft) * g_grBkN) : NULL; if (g_grBkN && !t) return 0;
+        for (k = 0; k < g_grBkN; k++) { const W3GrSp *P = &g_grBk[k]; R3Tuft *o = &t[k]; int dry = P->flip & 2;   /* (dry scrub on the dirt: low, slim) */
+            o->x = P->x; o->y = P->y; o->z = P->z; o->rgba = P->rgba; o->th = P->th; o->dens = P->dens; o->sz = P->sz * (dry ? 0.65f : 1) * (P->flip & 1 ? -1 : 1); o->htf = P->htf * (dry ? 0.8f / 0.65f : 1); }
+        k = R3_SetGrass(&g_w3r, t, g_grBkN); free(t); ver = g_grBkVer; if (g_grBkN && !k) { LOG("world3d: the tufts are not on the graphics card"); return 0; } }
+    if (!g_grBkN || !g_w3r.vbGrass) return g_grBkN ? 0 : 1;
+    D = W3GrReach(); kc = (g_w3cam.viewPos - g_w3Piece0) >> 8; lo = kc - 8; hi = kc + (int)(D / W3_L) + 4; if (lo < 0) lo = 0; if (hi > g_w3c.n) hi = g_w3c.n;
+    for (k = 2 * lo; k < 2 * hi && k < g_grCkN; k++) { const W3GrChunk *C = &g_grCk[k]; float cx, cz; int a, n, pc = k >> 1;
+        if (!C->n) continue;
+        cx = C->x - eye[0]; cz = C->z - eye[2]; if (cx * cx + cz * cz > (D + C->r) * (D + C->r)) continue;
+        if (!W3InView(C->x, C->y + 40, C->z, C->r + 110)) continue;
+        a = C->first; n = C->n;
+        if (g_w3l.piece && g_w3c.frameB && pc < g_w3l.n && pc < g_w3c.n && g_w3c.piece[pc].layout == 2) {   /* (the road the live stretch leaves out: not its tufts either - W3Grass) */
+            if (C3_HideHalf(&g_w3l, pc, 0)) { a += C->nA; n -= C->nA; } else if (C3_HideHalf(&g_w3l, pc, 1) && !(g_w3c.bdead && g_w3c.bdead[pc])) n = C->nA; }
+        if (n <= 0) continue;
+        nT += n;
+        if (nr && run[nr - 1][0] + run[nr - 1][1] == a) run[nr - 1][1] += n;
+        else if (nr < W3_GRRUNS) { run[nr][0] = a; run[nr][1] = n; nr++; } }
+    f->grass = run; f->nGrass = nr; f->grassTex = W3GrassTex(); f->grassP[0] = D; f->grassP[1] = D * 0.42f; f->grassP[2] = g_grMinPx / g_w3fpxT; f->grassP[3] = 0;
+    QueryPerformanceCounter(&q1); QueryPerformanceFrequency(&fr); g_grLast = nT; g_grLastMs = (float)((q1.QuadPart - q0.QuadPart) * 1000.0 / fr.QuadPart);
+    if (gp) { static double a, mx; static int n, t, rs; a += g_grLastMs; if (g_grLastMs > mx) mx = g_grLastMs; t += nT; rs += nr;
+        if (++n == 300) { LOG("grprof: gpu tufts %.3f ms (slowest %.3f), %d tufts in %d runs, reach %.0f, %.0f px", a / 300, mx, t / 300, rs / 300, D, g_w3fpxT); a = mx = 0; n = t = rs = 0; } }
+    return 1; }
 static unsigned W3Rgba(float r, float g, float b, float a)
 {   int R = (int)(r * 255), G = (int)(g * 255), B = (int)(b * 255), A = (int)(a * 255);
     if (R > 255) R = 255; if (G > 255) G = 255; if (B > 255) B = 255; if (A > 255) A = 255; if (R < 0) R = 0; if (G < 0) G = 0; if (B < 0) B = 0; if (A < 0) A = 0;
@@ -1454,7 +1495,7 @@ typedef struct GrRow { const char *name; float *v; float step, lo, hi, def; cons
 static GrRow g_grRows[] = {
     { "Density (share of spots)", &g_grShare, 0.01f, 0, 1, 0.08f, "%.2f" }, { "Strip density (a cell)", &g_grStrip, 0.1f, 0, 5, 0.3f, "%.1f" },
     { "Strip width", &g_grStripW, 50, 0, 3000, 2250, "%.0f" }, { "Thick out to (from centre)", &g_grFull, 100, 0, 8000, 0, "%.0f" },
-    { "Fall-off beyond it", &g_grFall, 50, 50, 4000, 600, "%.0f" }, { "Reach (x effects distance)", &g_grReach, 0.05f, 0.05f, 1.8f, 0.42f, "%.2f" },
+    { "Fall-off beyond it", &g_grFall, 50, 50, 4000, 600, "%.0f" }, { "Reach (0.42 = normal)", &g_grReach, 0.05f, 0.05f, 1.8f, 0.42f, "%.2f" },
     { "Tuft size", &g_grSize, 0.1f, 0.2f, 4, 3.0f, "%.1f" }, { "Smallest (pixels)", &g_grMinPx, 0.25f, 0, 4, 1.0f, "%.2f" },
     { "Far alpha boost", &g_grMip, 0.1f, 0, 3, 0.6f, "%.1f" }, { "Cap (tufts)", &g_grCap, 1000, 0, W3_GRMAX, 8000, "%.0f" } };
 #define GR_NROW ((int)(sizeof g_grRows / sizeof g_grRows[0]))
@@ -1480,7 +1521,7 @@ static void W3GrPanel(int w, int h)   /* (gpuscene.inc GpuDrawExtras, each frame
             _snprintf(t, sizeof t - 1, "%c %-27s %s", i == g_grSel ? '>' : ' ', R->name, val); t[sizeof t - 1] = 0;
             if (i == g_grSel) SDL_SetRenderDrawColor(g_ren, 255, 235, 80, 255); else SDL_SetRenderDrawColor(g_ren, 225, 225, 235, 255);
             SDL_RenderDebugText(g_ren, x + 6, y + 21 + 14 * i, t); }
-        _snprintf(t, sizeof t - 1, "  %s: %d tufts, %.2f ms CPU, reach %.0f", (const char *[]){ "Off", "Low", "Medium", "High" }[g_vid.grass & 3], g_grLast, g_grLastMs, W3FxDist() * g_grReach * (0.5f + 0.5f * W3GrLevel())); t[sizeof t - 1] = 0;
+        _snprintf(t, sizeof t - 1, "  %s: %d tufts, %.2f ms CPU, reach %.0f", (const char *[]){ "Off", "Low", "Medium", "High" }[g_vid.grass & 3], g_grLast, g_grLastMs, W3GrReach()); t[sizeof t - 1] = 0;
         SDL_SetRenderDrawColor(g_ren, 140, 230, 160, 255); SDL_RenderDebugText(g_ren, x + 6, y + 21 + 14 * GR_NROW + 6, t); (void)w; } }
 static int W3GrPanelOpen(void) { return g_grOpen && g_w3On; }   /* (the jukebox leaves F10 to it in True 3D races) */
 static int W3MeshLoad(const char *path, unsigned long long key)   /* 1 = g_w3c's mesh, g_w3cb / g_w3nb from the compiled file */
@@ -4495,7 +4536,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         float a[3]; C3_PointF(&g_w3c, W3Fr(), p + 2.0, g_w3camB ? W3MidB(p + 2.0) : C3_RoadMid(&g_w3c, p + 2.0), 0, a); f.reflect = 1; f.reflectY = a[1]; }
     {   /* per-frame geometry of the world pass: trams, then the light halos (their point lights into f) */
         static R3Vert *cv; static int ccap; static R3Batch cb[68 + 256]; int i, nb = 0, nv = 0, need, nh;
-        static int grRoom = 24000; int grN = g_w3ngr && g_vid.grass ? grRoom : 0;   /* (room for the grass, doubled when a frame fills it - the furthest tufts wait for the next: it was W3_GRMAX always, 130 MB in one block - on Pacific Highway,
+        static int grRoom = 24000; int grN = g_w3ngr && g_vid.grass && !W3GrassGpu(&f, eye) ? grRoom : 0;   /* (room for the grass, doubled when a frame fills it - the furthest tufts wait for the next: it was W3_GRMAX always, 130 MB in one block - on Pacific Highway,
                                                                     whose course nearly fills a 32-bit game's memory, sometimes not to be had: no gulls, shadows, halos that race; 2026-12-25) */
         need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + grN * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000 + (W3ObstShowOn() ? W3_OBSTVX : 0);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke; the hitboxes) */
         W3HydCheck(p);   /* (a rider on a fire hydrant breaks it) */

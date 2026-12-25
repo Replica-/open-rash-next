@@ -64,6 +64,8 @@ Each row: what it looks like / what caused it before / where to look.
     PCH 1350, Peninsula 3381. Look: C3_ForkGore, C3_GuardRail.
 12. **Grass tufts missing on B** (or on one side). Before: tuft density and the >9000 cut-off
     measured from A only (a0801f4). Look: W3GrLatMin, T->fork in world3d.inc.
+    Tufts of the road left out hanging in the air (PCH fork 2, 2972): W3GrassGpu, W3GrChunk.nA (a
+    split piece's tufts are kept A's first, then B's; the hidden road's part is not drawn).
 13. **Inner side wrong** (lawn instead of pavement on a street fork, snow bank on the inner side,
     footpath / kerb on a merging side). Look: CE_FORKCITY, C3_InnerClamp.
 14. **Sky / far land wrong on B** (sky follows A's heading). Before: PCH fork 2 (9ef8c72).

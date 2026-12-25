@@ -36,6 +36,7 @@ typedef struct R3 {
     ID3D11ShaderResourceView *white;
     ID3D11ShaderResourceView *waterN;   /* the sea's bump map (R3_WaterNormals), t4 */
     ID3D11Texture2D *shTex; ID3D11DepthStencilView *shDsv; ID3D11ShaderResourceView *shSrv; ID3D11SamplerState *smpCmp; ID3D11VertexShader *vsSh; ID3D11PixelShader *psSh;   /* the sun's shadow map (R3Frame.shadow) */
+    ID3D11VertexShader *vsGrass; ID3D11PixelShader *psGrass; ID3D11InputLayout *ilGrass; ID3D11Buffer *vbGrass, *cbGrass;   /* the grass tufts (R3_SetGrass) */
     ID3D11VertexShader *vsRain, *vsSpray; ID3D11PixelShader *psRain, *psSpray; ID3D11Buffer *cbRain;   /* the rain (R3_Rain) */
     ID3D11Query *qDis[4], *qTs[4][6]; int qi, qMade;   /* GPU timestamps of the passes (RR_PROFILE: R3_GpuTimes) */
     char err[512];
@@ -43,6 +44,7 @@ typedef struct R3 {
     D3D11_SAMPLER_DESC smpDesc; float lodUp;   /* smp as made; the mip bias added now (R3_LodUp) */
 } R3;
 
+typedef struct R3Tuft { float x, y, z; unsigned rgba; float th, dens, sz, htf; } R3Tuft;   /* a grass tuft (r3_hlsl vsgrass): sz < 0 = mirrored */
 typedef struct R3Batch { int first, count, tex; int alpha; } R3Batch;   /* tex = index from R3_Texture (-1 = flat colour); alpha = blended, depth not written (3 = added: light halos; 4 = a shadow: darkens, once per pixel - stencil) */
 
 static const char r3_hlsl[] =
@@ -68,6 +70,16 @@ static const char r3_hlsl[] =
     "  else if (eye.w > 0 && abs(i.c.a - 0.984) < 0.002) { float3 d = w - eye.xyz; float l = length(d); w = eye.xyz + d * (max(l - 160, l * 0.7) / l); }\n"   /* a shadow on the ground (world3d.inc): a little nearer too - the hillside beside the road rises above the caster's foot */
     "  if (abs(i.c.a - 0.980) < 0.0015 && lit.y > 0) w.y -= i.t.y * 0.88 * Fl.SampleLevel(S, i.p.xz * trk.x, 0).r;\n"   /* a snow bank: ridden flat along the wheels' way (Fl: world3d.inc TbStamp; t.y = its height) */
     "  o.p = mul(float4(w, 1), vp); o.t = i.t; o.c = i.c; o.d = o.p.w; o.w = w; return o; }\n"
+    /* the grass tufts (user 2026-12-25 "I want to do more tuffs drawing distance to remove the popin on both steam deck and pc"): all the course's in one buffer, one instance each (R3Tuft), six
+       corners made here.  gP = the reach, where it starts to thin out, the least half width per unit of distance.  Thinning: fewer and fewer towards the reach's end, a tuft growing up out of the
+       ground to its size as the density climbs past its own threshold (g.x; g.y = the most there) */
+    "cbuffer Gr : register(b1) { float4 gP; };\n"
+    "struct GI { float3 p : POSITION; float4 c : COLOR; float4 g : TEXCOORD0; uint k : SV_VertexID; };\n"
+    "VO vsgrass(GI q) { VO o; VI i; float d = length(q.p.xz - eye.xz), dn = q.g.y * saturate((gP.x - d) / (gP.x - gP.y)), sz = max(abs(q.g.z), d * gP.z), ht = sz * q.g.w;\n"
+    "  if (q.g.x >= dn) { o.p = float4(0, 0, -1, 1); o.t = 0; o.c = 0; o.d = 0; o.w = 0; return o; }\n"
+    "  if (dn < q.g.y) { float g = smoothstep(0, 1, (dn - q.g.x) / (0.3 * q.g.y)); ht *= g; sz *= 0.5 + 0.5 * g; }\n"
+    "  bool lf = q.k == 0 || q.k == 1 || q.k == 4, bt = q.k == 0 || q.k == 2 || q.k == 3; i.p = q.p - float3(0, 1, 0); i.o = float2(lf ? -sz : sz, bt ? 0.01 : ht);\n"
+    "  i.t = float2(lf == (q.g.z < 0) ? 1 : 0, bt ? 1 : 0); i.c = q.c; i.k = 0; return vsmain(i); }\n"
     "float H(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }\n"
     "float Fog(float d, float3 w) { float f = saturate((d - fogp.x) * fogp.y) * fogp.z; if (fogc.w != 0) f *= saturate((eye.y + fogc.w - w.y) / 420) * 0.85 + saturate((d - fogp.x) * fogp.y * 0.25) * 0.15; return f; }\n"   /* fogc.w != 0: ground mist, lying up to fogc.w over the eye (a little haze above it far off) */
     "float N(float2 p) { float2 f = frac(p), q = floor(p); f = f * f * (3 - 2 * f); return lerp(lerp(H(q), H(q + float2(1, 0)), f.x), lerp(H(q + float2(0, 1)), H(q + 1), f.x), f.y); }\n"
@@ -90,7 +102,8 @@ static const char r3_hlsl[] =
     "    [branch] if (d < 2600) { e *= 3.9; k = Sd(R2(p) / 19 + 1.3) * (2.6 / 19) * saturate(1 - d / 2600) / (1 + e * e); g += float2(k.x * 0.28 - k.y * 0.96, k.y * 0.28 + k.x * 0.96); }\n"
     "    [branch] if (d < 900) { k = Sd(R1(p) / 5.5 + 9.1) * (0.6 / 5.5) * saturate(1 - d / 900) * 0.8; g += float2(k.x * 0.80 + k.y * 0.60, k.y * 0.80 - k.x * 0.60); } }\n"
     "  return float3(-g.x, 0, -g.y) * 1.4 * saturate(1 - d / 9000); }\n"
-    "float4 psmain(VO i) : SV_Target { float2 sz, dx = ddx(i.t), dy = ddy(i.t), uv = i.t; float3 n = cross(ddx(i.w), ddy(i.w)); T.GetDimensions(sz.x, sz.y);\n"
+    "float4 psmain(VO i) : SV_Target {\n#if TUFT\n  i.c.a = 237.0 / 255;\n#endif\n"   /* (psgrass: this shader for tufts alone - all the rest of it falls away) */
+    "  float2 sz, dx = ddx(i.t), dy = ddy(i.t), uv = i.t; float3 n = cross(ddx(i.w), ddy(i.w)); T.GetDimensions(sz.x, sz.y);\n"
     "  if (abs(i.c.a - 0.984) < 0.002) { float2 o1 = (abs(dx) + abs(dy)) * 1.5; float s = (T.SampleGrad(S, i.t, dx, dy).a * 2 + T.SampleGrad(S, i.t + o1, dx, dy).a + T.SampleGrad(S, i.t - o1, dx, dy).a\n"   /* a shadow (vertex alpha 251, world3d.inc */
     "    + T.SampleGrad(S, i.t + float2(o1.x, -o1.y), dx, dy).a + T.SampleGrad(S, i.t - float2(o1.x, -o1.y), dx, dy).a) / 6; if (s < 0.2) discard;\n"                                   /* W3Shadows): the sprite's coverage, a */
     "    return float4(0, 0, 0, saturate(s * 1.4) * i.c.r * (1 - Fog(i.d, i.w))); }\n"                                                                                                 /* little soft; i.c.r = how dark */
@@ -98,7 +111,7 @@ static const char r3_hlsl[] =
     "  if (right.w > 0) { float2 tc = i.t * sz; float m = max(length(dx * sz), length(dy * sz));\n"   /* right.w = crisp: a magnified texel (bigger than a pixel) */
     "    uv = lerp(i.t, (floor(tc) + 0.5) / sz, saturate((1 - m) * 4)); dx *= 0.4; dy *= 0.4; }\n"       /* in its own colour, as the game draws (unfiltered); minified: a sharper mip (the game */
                                                                                                        /* has none: its ground's grain is the full texture's) */
-    "  if (abs(i.c.a - 0.9098) < 0.0015) { float m = 0.5 * max(abs(dx.y), abs(dy.y)) + 0.5 / sz.y; uv.y = clamp(uv.y, m, 1 - m); }\n"   /* a cut-out picture standing up (vertex alpha 232, course3d.h C3_CUTV): v kept a footprint off its top / bottom - the wrap took the other edge's texels in (a thin dark line over far hedges) */
+    "  if (abs(i.c.a - 0.9098) < 0.0015 || abs(i.c.a - 0.9294) < 0.0015) { float m = 0.5 * max(abs(dx.y), abs(dy.y)) + 0.5 / sz.y; uv.y = clamp(uv.y, m, 1 - m); }\n"   /* a cut-out picture standing up (vertex alpha 232, course3d.h C3_CUTV): v kept a footprint off its top / bottom - the wrap took the other edge's texels in (a thin dark line over far hedges) */
     "  if (abs(i.c.a - 0.9137) < 0.0015) uv.y -= fad.w * 0.55;\n"   /* a waterfall (vertex alpha 233, course3d.h C3_Waterfalls): its streaks run down (and out, across the stream) */
     "  float4 c = T.SampleGrad(S, uv, dx, dy) * i.c;\n"
     "  if (abs(i.c.a - 0.8863) < 0.0015) { if (Mk.SampleGrad(S, i.t, dx, dy).a < 0.5) discard; c.a = T.SampleGrad(S, uv, dx, dy).a; }\n"   /* a masked overlay (vertex alpha 226, the sprites pass: R3Frame.dynMasks): a rider's picture again over his weapon, only where the
@@ -397,7 +410,7 @@ typedef HRESULT (WINAPI *R3Compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MA
 
 /* the compiled shaders kept in cache\shaders (2026-12-25, user "speed up loading of the course": compiling them was 3.3 s of the first race's load, every time the game was started).  The
    name has the source's checksum, so a changed shader is compiled again; the older ones of that name go.  Test switch RR_NOSHADERCACHE=1 */
-#define R3_NWARM 13
+#define R3_NWARM 15
 static volatile LONG r3_warmAt, r3_warmNew; static void (*r3_warmTell)(void);   /* the shader R3_Warm's thread is at (1..R3_NWARM, 0 = not running); 1 = one had to be compiled, not only read; told at each step */
 static CRITICAL_SECTION r3_shCs; static int r3_shCsOn;   /* (R3_Warm's thread and the race load: one compiles, the other waits and reads) */
 static ID3DBlob *R3_CompileNow(R3 *r, R3Compile cc, const char *entry, const char *target);
@@ -434,7 +447,7 @@ static ID3DBlob *R3_Compile(R3 *r, R3Compile cc, const char *entry, const char *
 static DWORD WINAPI R3_WarmThread(void *arg)
 {
     static const char *const s[R3_NWARM][2] = { { "vsmain", "vs_4_0" }, { "psmain", "ps_4_0" }, { "psglow", "ps_4_0" }, { "pslens", "ps_4_0" }, { "vsshadow", "vs_4_0" }, { "psshadow", "ps_4_0" },
-        { "vsrain", "vs_4_0" }, { "psrain", "ps_4_0" }, { "vsspray", "vs_4_0" }, { "psspray", "ps_4_0" },
+        { "vsrain", "vs_4_0" }, { "psrain", "ps_4_0" }, { "vsspray", "vs_4_0" }, { "psspray", "ps_4_0" }, { "vsgrass", "vs_4_0" }, { "psgrass", "ps_4_0" },
         { "psworld1", "ps_4_0" }, { "psworld2", "ps_4_0" }, { "psworld3", "ps_4_0" } };   /* (psworld<n>: psmain with VAR n) */
     static R3 r; int i; HMODULE dc = LoadLibraryA("rr_d3dcompiler_47.dll"); R3Compile cc; (void)arg;
     if (!dc) dc = LoadLibraryA("d3dcompiler_47.dll");
@@ -452,9 +465,9 @@ static void R3_Warm(void)
 static ID3DBlob *R3_CompileNow(R3 *r, R3Compile cc, const char *entry, const char *target)
 {
     ID3DBlob *code = NULL, *msg = NULL; if (!cc) return NULL;
-    D3D_SHADER_MACRO mac[3] = { { "NEONRAW", getenv("RR_OLDNEON") ? "0" : "1" }, { "VAR", strncmp(entry, "psworld", 7) ? "0" : entry + 7 }, { NULL, NULL } };   /* (a neon tube's colour from its texel as painted - at night the light's blue had
+    D3D_SHADER_MACRO mac[4] = { { "NEONRAW", getenv("RR_OLDNEON") ? "0" : "1" }, { "VAR", strncmp(entry, "psworld", 7) ? "0" : entry + 7 }, { "TUFT", strcmp(entry, "psgrass") ? "0" : "1" }, { NULL, NULL } };   /* (a neon tube's colour from its texel as painted - at night the light's blue had
                                                                        turned every tube blue: user 2026-12-19 "at night make sure the ones that are supposed to be lit up are neon lit up"; RR_OLDNEON=1 as before) */
-    HRESULT hr = cc(r3_hlsl, sizeof r3_hlsl - 1, "world3d", mac, NULL, strncmp(entry, "psworld", 7) ? entry : "psmain", target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &msg);
+    HRESULT hr = cc(r3_hlsl, sizeof r3_hlsl - 1, "world3d", mac, NULL, strncmp(entry, "psworld", 7) && strcmp(entry, "psgrass") ? entry : "psmain", target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &msg);
     if (FAILED(hr)) {
         if (msg) { lstrcpynA(r->err, (const char *)ID3D10Blob_GetBufferPointer(msg), sizeof r->err); ID3D10Blob_Release(msg); }
         return NULL;
@@ -619,6 +632,14 @@ static int R3_Init(R3 *r, ID3D11Device *dev)
     ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psLens); ID3D10Blob_Release(psb);
     if ((vsb = R3_Compile(r, cc, "vsshadow", "vs_4_0")) != NULL) { ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), NULL, &r->vsSh); ID3D10Blob_Release(vsb); }
     if ((psb = R3_Compile(r, cc, "psshadow", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psSh); ID3D10Blob_Release(psb); }
+    if ((vsb = R3_Compile(r, cc, "vsgrass", "vs_4_0")) != NULL) {
+        static const D3D11_INPUT_ELEMENT_DESC ge[3] = { { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1 }, { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 12, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+            { "TEXCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D11_INPUT_PER_INSTANCE_DATA, 1 } }; D3D11_BUFFER_DESC gb; memset(&gb, 0, sizeof gb);
+        ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), NULL, &r->vsGrass);
+        ID3D11Device_CreateInputLayout(dev, ge, 3, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), &r->ilGrass); ID3D10Blob_Release(vsb);
+        gb.ByteWidth = 16; gb.Usage = D3D11_USAGE_DYNAMIC; gb.BindFlags = D3D11_BIND_CONSTANT_BUFFER; gb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE; ID3D11Device_CreateBuffer(dev, &gb, NULL, &r->cbGrass);
+        if ((psb = R3_Compile(r, cc, "psgrass", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psGrass); ID3D10Blob_Release(psb); } }
+    if (!r->psGrass) LOG("grass shader: %s", r->err);
     if ((vsb = R3_Compile(r, cc, "vsrain", "vs_4_0")) != NULL) { ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), NULL, &r->vsRain); ID3D10Blob_Release(vsb); } else LOG("rain shader: %s", r->err);
     if ((psb = R3_Compile(r, cc, "psrain", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psRain); ID3D10Blob_Release(psb); } else LOG("rain shader: %s", r->err);
     if ((vsb = R3_Compile(r, cc, "vsspray", "vs_4_0")) != NULL) { ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), NULL, &r->vsSpray); ID3D10Blob_Release(vsb); } else LOG("spray shader: %s", r->err);
@@ -682,6 +703,16 @@ static ID3D11Buffer *R3_Buffer(R3 *r, const R3Vert *v, int n, int dynamic)
     return b;
 }
 
+/* the course's grass tufts (world3d.inc W3GrBake); n = 0: none */
+static int R3_SetGrass(R3 *r, const R3Tuft *t, int n)
+{
+    D3D11_BUFFER_DESC bd; D3D11_SUBRESOURCE_DATA sd;
+    if (r->vbGrass) { ID3D11Buffer_Release(r->vbGrass); r->vbGrass = NULL; }
+    if (n <= 0 || !t) return 0;
+    memset(&bd, 0, sizeof bd); bd.ByteWidth = (UINT)(sizeof(R3Tuft) * n); bd.BindFlags = D3D11_BIND_VERTEX_BUFFER; bd.Usage = D3D11_USAGE_IMMUTABLE;
+    sd.pSysMem = t; sd.SysMemPitch = sd.SysMemSlicePitch = 0;
+    return SUCCEEDED(ID3D11Device_CreateBuffer(r->dev, &bd, &sd, &r->vbGrass));
+}
 /* the static world (course mesh) */
 static void R3_SetStatic(R3 *r, const R3Vert *v, int n)
 {
@@ -740,6 +771,7 @@ typedef struct R3Frame {
     const R3Batch *liveBatches; int nLive;   /* the live part (R3_SetLive) */
     const R3Vert *dyn; int nDyn; const R3Batch *dynBatches; int nDynBatches;   /* per-frame geometry (billboards) */
     const int *dynMasks;                /* per dyn batch: the mask texture (R3_External) of a masked overlay (vertex alpha 226), -1 none; NULL = none at all */
+    const int (*grass)[2]; int nGrass, grassTex; float grassP[4];   /* grass tufts (R3_SetGrass): runs { first, count } of them; the picture; r3_hlsl gP */
 } R3Frame;
 
 static void R3_DrawPassM(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb, int pass, const int *mk)   /* mk: per batch the mask texture (t5) of a masked overlay, -1 none (NULL: no masks) */
@@ -885,7 +917,7 @@ static void R3_Var(R3 *r, const R3Frame *f)
 }
 /* the world's batches into the bound target, viewport vpt: the opaque batches of both parts, the background (skirts), the translucent ones (they test
    the depth the others wrote), then the per-frame geometry (dyn: uploaded already) */
-static void R3_DrawWorld(R3 *r, const R3Frame *f, const D3D11_VIEWPORT *vpt, int dyn)
+static void R3_DrawWorld(R3 *r, const R3Frame *f, const D3D11_VIEWPORT *vpt, int dyn, int mirror)
 {
     int k; static const int order[3] = { 0, 2, 1 };
     for (k = 0; k < 3; k++) { int pass = order[k];
@@ -899,6 +931,16 @@ static void R3_DrawWorld(R3 *r, const R3Frame *f, const D3D11_VIEWPORT *vpt, int
         if (r->vbStatic && f->nStatic) R3_DrawPass(r, r->vbStatic, f->staticBatches, f->nStatic, pass);
         if (r->vbLive && f->nLive) R3_DrawPass(r, r->vbLive, f->liveBatches, f->nLive, pass);
         if (pass == 2) ID3D11DeviceContext_RSSetViewports(r->ctx, 1, vpt);
+    }
+    if (f->nGrass > 0 && !mirror && r->vbGrass && r->psGrass && r->ilGrass && r->cbGrass && f->grassTex >= 0 && f->grassTex < r->ntex) {   /* the tufts: over the opaque world (it hides most of those behind it) */
+        D3D11_MAPPED_SUBRESOURCE m; UINT st = sizeof(R3Tuft), of = 0;
+        if (SUCCEEDED(ID3D11DeviceContext_Map(r->ctx, (ID3D11Resource *)r->cbGrass, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, f->grassP, 16); ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)r->cbGrass, 0); }
+        ID3D11DeviceContext_IASetInputLayout(r->ctx, r->ilGrass); ID3D11DeviceContext_IASetVertexBuffers(r->ctx, 0, 1, &r->vbGrass, &st, &of);
+        ID3D11DeviceContext_VSSetShader(r->ctx, r->vsGrass, NULL, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psGrass, NULL, 0); ID3D11DeviceContext_VSSetConstantBuffers(r->ctx, 1, 1, &r->cbGrass);
+        ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 1, &r->tex[f->grassTex]);
+        ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsOff, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsOn, 0);
+        for (k = 0; k < f->nGrass; k++) ID3D11DeviceContext_DrawInstanced(r->ctx, 6, f->grass[k][1], 0, f->grass[k][0]);
+        ID3D11DeviceContext_IASetInputLayout(r->ctx, r->il); ID3D11DeviceContext_VSSetShader(r->ctx, r->vs, NULL, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psNow, NULL, 0);
     }
     if (dyn) { ID3D11ShaderResourceView *none = NULL; R3_DrawPassM(r, r->vbDyn, f->dynBatches, f->nDynBatches, -1, f->dynMasks); if (f->dynMasks) ID3D11DeviceContext_PSSetShaderResources(r->ctx, 5, 1, &none); }
 }
@@ -964,7 +1006,7 @@ static int R3_Render(R3 *r, const R3Frame *f)
         hs.left = f->x / 2; hs.top = f->y / 2; hs.right = (f->x + f->w + 1) / 2; hs.bottom = (f->y + f->h + 1) / 2;
         ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 1, &r->rfRtv, r->rfDsv);
         ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &hv); ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &hs);
-        R3_DrawWorld(r, f, &hv, 0);   /* (the world only: no cars, no light halos) */
+        R3_DrawWorld(r, f, &hv, 0, 1);   /* (the world only: no cars, no light halos) */
         ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 0, NULL, NULL);
         ID3D11DeviceContext_PSSetShaderResources(r->ctx, 2, 1, &r->rfSrv);
         rfl[1] = 0; rfl[2] = 1.0f / td.Width; rfl[3] = 1.0f / td.Height;
@@ -980,7 +1022,7 @@ static int R3_Render(R3 *r, const R3Frame *f)
     ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 1, &rtv, r->dsv);
     ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &vpt);
     ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &sc);
-    R3_DrawWorld(r, f, &vpt, dyn);
+    R3_DrawWorld(r, f, &vpt, dyn, 0);
     if (!f->clipSpace) R3_GpuMark(r, 3);
     ID3D11DeviceContext_PSSetShaderResources(r->ctx, 2, 1, &none); ID3D11DeviceContext_PSSetShaderResources(r->ctx, 3, 1, &none);
     if (r->deferred) {
