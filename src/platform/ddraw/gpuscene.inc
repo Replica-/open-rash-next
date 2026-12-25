@@ -558,6 +558,7 @@ __declspec(dllexport) void __stdcall RR_GpuSceneBegin(unsigned char *frame, int 
     { float sx=g_wsSx, sy=g_wsSy; g_gpuOutScale=(float)sqrt(sx*sy); if(g_gpuOutScale<0.25f) g_gpuOutScale=0.25f; } }
 static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx);   /* world3d.inc: into the 3D pass (with depth) */
 static int HrQuad(const RrGpuQuad *q);   /* hdrider.inc: an HD Rider tile */
+static float g_hrWhU = -1, g_hrWhV;   /* the same for every rider's on-bike picture (the spray off the tyre: world3d.inc W3Splash) -> W3Spr.whu / whv */
 static float g_hrTyU = -1, g_hrTyV;   /* where the next quad's picture has its back tyre on the road (0..1 across / down, -1 not known): HrQuad -> W3Spr.tyu / tyv */
 static float g_hrXDrop;   /* screen pixels HrQuad lowered the next quad by on top of the tyre fit (pose 8): W3Sprite keeps it in W3Spr.xdrop - the rider's shadow ignores it (user 2026-12-21: the bike moves, its shadow stays) */
 static void WpNunOverlay(int spr, int w, int h);   /* weapons.inc: the nunchucks over the player's swing */

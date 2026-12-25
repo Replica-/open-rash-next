@@ -902,6 +902,7 @@ static int HrQuad(const RrGpuQuad *q)
     if (!(q->objFlags & RRQ_SHADOW)) { float a = HrZapTilt(q->objId) * 0.0174533f, cx = 0, by = q2.y[0], cs = cosf(a), sn = sinf(a);   /* stunned by the taser: bike and rider heeled over */
         for (k = 0; k < 4; k++) { cx += q2.x[k] * 0.25f; if (q2.y[k] > by) by = q2.y[k]; }
         if (a != 0) for (k = 0; k < 4; k++) { float dx = q2.x[k] - cx, dy = q2.y[k] - by; q2.x[k] = cx + dx * cs - dy * sn; q2.y[k] = by + dx * sn + dy * cs; } }
+    if (!(q->objFlags & RRQ_SHADOW) && p->foot > 0 && HrRiding(q->riderSprite)) { g_hrWhU = p->tyx; g_hrWhV = p->tyy; }
     if (!W3Sprite(&q2, tx)) return 0;
     pi = g_w3ns - 1;
     if (!(q->objFlags & RRQ_SHADOW)) {   /* the weapons, live over his picture (weapons.inc): in his hand on a swing (the picture has the club cut out), on his back - each with the pose's mask */

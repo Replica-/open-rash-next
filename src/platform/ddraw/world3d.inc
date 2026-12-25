@@ -1643,7 +1643,7 @@ static void W3SceneBegin(void) { g_w3ns = 0; }
    in (RrGpuQuad.depth; the segment's near edge, so a sprite never sinks into the road under it), in the game's order, depth-tested against the world:
    whatever stands in front of them in 3D (a building on a curve) hides them ---- */
 typedef struct W3Spr { float x[4], y[4], u[4], v[4]; SDL_Texture *t; unsigned rgba; float depth, objDepth; double dObj;
-                       int kind; float yaw, lat; unsigned id; const GpuTex *tx; char name[8]; unsigned oflags; float xdrop, tyu, tyv; SDL_Texture *mk; char kat; } W3Spr;   /* kind .. oflags: RrGpuQuad.objKind .. objFlags;
+                       int kind; float yaw, lat; unsigned id; const GpuTex *tx; char name[8]; unsigned oflags; float xdrop, tyu, tyv, whu, whv; SDL_Texture *mk; char kat; } W3Spr;   /* kind .. oflags: RrGpuQuad.objKind .. objFlags;
                                                                     mk: a masked overlay's mask (hdrider.inc HrOccluder: drawn only where its alpha is set - vertex alpha 226, render3d.h) */
 static W3Spr *g_w3s; static int g_w3scap;
 static int g_w3NoShadow;   /* test switch RR_W3NOSHADOW=1: the game's own rider shadows (W3Sprites) */
@@ -1693,7 +1693,7 @@ static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx)
     for (k = 0; k < 4; k++) { s->x[k] = q->x[k]; s->y[k] = q->y[k]; s->u[k] = tx ? q->u[k] / tx->w : 0; s->v[k] = tx ? q->v[k] / tx->h : 0; }
     s->t = tx ? tx->lv[0] : NULL; s->depth = q->depth; s->objDepth = q->objDepth; s->rgba = 0xffffffffu; s->mk = NULL;
     s->kat = q->objKind == RRO_RIDER && q->riderRow == 15 && WpClubSprite(q->riderSprite);   /* (an assassin swinging his katana: W3KatFront) */
-    s->kind = q->objDepth >= 0 ? q->objKind : RRO_NONE; s->yaw = q->objYaw; s->lat = q->objLat; s->id = q->objId; s->tx = tx; memcpy(s->name, q->name, sizeof s->name); s->oflags = q->objFlags; s->xdrop = g_hrXDrop; g_hrXDrop = 0; s->tyu = g_hrTyU; s->tyv = g_hrTyV; g_hrTyU = -1;
+    s->kind = q->objDepth >= 0 ? q->objKind : RRO_NONE; s->yaw = q->objYaw; s->lat = q->objLat; s->id = q->objId; s->tx = tx; memcpy(s->name, q->name, sizeof s->name); s->oflags = q->objFlags; s->xdrop = g_hrXDrop; g_hrXDrop = 0; s->tyu = g_hrTyU; s->tyv = g_hrTyV; g_hrTyU = -1; s->whu = g_hrWhU; s->whv = g_hrWhV; g_hrWhU = -1;
     if (s->kind == RRO_PLAYER) WpSeePlayer(tx);   /* (weapons.inc: test log) */    if (!tx) { PALETTEENTRY c; memset(&c, 0, sizeof c); if (g_primary && g_primary->pal) c = g_primary->pal->e[q->colour & 255];
         s->rgba = 0xff000000u | ((unsigned)c.peBlue << 16) | ((unsigned)c.peGreen << 8) | c.peRed; }
     return 1; }
@@ -3636,6 +3636,8 @@ static void W3Splash(const R3Frame *f, double vp, int w)
         if (j < i) continue;   /* (one per bike) */
         for (j = i; j < g_w3ns; j++) if (g_w3s[j].id == sp->id && !W3IsGameShadow(&g_w3s[j])) for (k = 0; k < 4; k++) if (g_w3P[8 * j + 4 + k] > fy) { fy = g_w3P[8 * j + 4 + k]; fx = (g_w3P[8 * j] + g_w3P[8 * j + 1] + g_w3P[8 * j + 2] + g_w3P[8 * j + 3]) / 4; }
         if (fy < -1e8f) continue;
+        for (j = i; j < g_w3ns; j++) if (g_w3s[j].id == sp->id && g_w3s[j].whu >= 0) { float hx, hy;   /* the back tyre itself: laid over it is well beside the picture's middle (user 2026-12-25 "make the spray actually come from the tyre when leaning") */
+            if (W3TexToScreen(g_w3s[j].u, g_w3s[j].v, g_w3P + 8 * j, g_w3P + 8 * j + 4, g_w3s[j].whu, g_w3s[j].whv, &hx, &hy)) { fx = hx; fy = hy; } break; }
         W3Unproj(f, fx, fy, sp->dObj > 30 ? sp->dObj : 30, foot);   /* the tyres on the ground */
         if (sp->kind == RRO_PLAYER) W3Brake(sp->id, vp + sp->objDepth - 1.0, WxSeconds());   /* (the player's speed: tracked here - its brake light is the game's own, W3PlayerBrake, so W3Brake never saw
                                                                        it and the player's tyres threw nothing up; user, 2026-12-05 "when riding on sand or dirt terrain make sure that particles spit up") */
