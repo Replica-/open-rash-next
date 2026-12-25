@@ -171,11 +171,13 @@ static LONG WINAPI CrashVeh(EXCEPTION_POINTERS *ep)
     {   CONTEXT *c = ep->ContextRecord; DWORD a = g_watchAddr; LONG i = InterlockedIncrement(&g_wn) - 1; WatchHit *h = &g_wring[i & 63];
         h->eip = c->Eip; h->addr = *(DWORD *)(a - 4); h->val = *(DWORD *)a; h->esp = c->Esp; c->Dr6 = 0; return EXCEPTION_CONTINUE_EXECUTION;
     }
-    if (code == EXCEPTION_ACCESS_VIOLATION) {   /* (an IsBad*Ptr probe faulting inside KERNEL32 - meant to: not logged.  They filled the file with 40 MB over the runs) */
+    if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_GUARD_PAGE) {   /* (an IsBad*Ptr probe faulting inside KERNEL32 - meant to: not logged.  They filled the file with 40 MB over the runs) */
         static DWORD pr[4]; static int got; int i;
         if (!got) { HMODULE k = GetModuleHandleA("kernel32.dll"); static const char *const nm[4] = { "IsBadReadPtr", "IsBadWritePtr", "IsBadCodePtr", "IsBadStringPtrA" };
             for (i = 0; i < 4; i++) pr[i] = k ? (DWORD)(size_t)GetProcAddress(k, nm[i]) : 0; got = 1; }
-        for (i = 0; i < 4; i++) if (pr[i] && ep->ContextRecord->Eip >= pr[i] && ep->ContextRecord->Eip < pr[i] + 0x200) return EXCEPTION_CONTINUE_SEARCH; }
+        for (i = 0; i < 4; i++) if (pr[i] && ep->ContextRecord->Eip >= pr[i] && ep->ContextRecord->Eip < pr[i] + 0x200)
+            return code == EXCEPTION_GUARD_PAGE ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH; }   /* (a guard page: Windows' own probe swallows it, Proton's only an access violation - the game
+               ended there, Steam Deck 2026-12-26.  The page's guard is off by now: the read is simply done again) */
     if ((code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION || code == EXCEPTION_PRIV_INSTRUCTION || code == EXCEPTION_IN_PAGE_ERROR) && InterlockedIncrement(&n) <= 200)
     {   char *fn = getenv("RR_CRASH"), path[MAX_PATH], sym[300], rs[300]; FILE *f; CONTEXT *c = ep->ContextRecord; DWORD ret = 0; sym[0] = 0;
         _snprintf(path, sizeof path, "%s.av.txt", (fn && *fn) ? fn : "crash.txt"); path[sizeof path - 1] = 0;

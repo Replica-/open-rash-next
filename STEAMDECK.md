@@ -253,8 +253,11 @@ The game runs at **60 frames a second at most**, as the original did (its race l
 shows less than 60:
 
 - Stay on the Steam Deck preset. **Draw distance** costs the most, then **Grass**, **Window interiors** and **Puddle reflections**.
-- Changing the GPU clock or the TDP limit in the quick-access menu changes little: the limit is the CPU (one core runs the game
-  and builds the 3D world).
+- **Power limits** (measured 2026-12-26 on an OLED Deck, Steam Deck preset, the heaviest course and weather - Sierra, heavy
+  snow - with the 60 fps cap): TDP 10 W or GPU 1000 MHz still hold 60; at 9 W it is 59.8 and at 8 W 57; at 900 MHz 56 and at
+  800 MHz 50. A whole race at 10 W + 1000 MHz averaged 60.0 fps at 8.2 W. Uncapped at 15 W the same race start runs at ~100 fps.
+- **Grass** costs next to nothing since it is drawn by the graphics chip: Sierra uncapped is 168 fps at High and 170 without.
+  The power limits above are the same with Grass at High (a whole race at 10 W + 1000 MHz: 59.9 fps, 8.6 W).
 - To see where the time goes, set Launch Options to `RR_PROFILE=1 RR_LOG=rr_log.txt %command%`, play a race, then read
   `rr_log.txt`: every 300 frames it logs the frame rate and the time each stage took (`game`, `present`, `w3 draw`, `live`,
   `grass`, `frame copy`, ..., and the GPU's `world` time) in milliseconds.
@@ -275,6 +278,7 @@ shows less than 60:
 |---|---|
 | Black screen or broken picture | An old `ddraw.dll` / `dsound.dll` / `d3dcompiler_47.dll` is in the folder. Delete them; the game needs `rrddraw.dll`, `rrdsound.dll`, `rr_d3dcompiler_47.dll`. |
 | No 3D world in races, only the sky / HUD | `rr_d3dcompiler_47.dll` is missing: copy `C:\Windows\SysWOW64\d3dcompiler_47.dll` under that name. |
+| No 3D world on some courses, `crash.txt` says exception 80000001 | A build before 0.1.1998: making the course file probed a guard page, which Proton does not forgive. Copy the new `OpenRash.exe` and `rrddraw.dll`. |
 | Menu pictures black, text shows | An old build (before 0.1.105 it used a Windows-only picture decoder). Copy the new `OpenRash.exe` and `rrddraw.dll`. |
 | Plain or wrong fonts in the menus | `data\fonts\` is missing (see "Fonts" above). |
 | The game closes at once or reports missing files | **Start In** does not point at the game folder, or `AUDIO\`, `DATA\`, ... are not in it. |

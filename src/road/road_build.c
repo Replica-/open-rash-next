@@ -1263,9 +1263,9 @@ static void CourseExtract(int *course, int start)
         }
         XChunk(f, 0x57584554, w, sizeof w, NULL, 0);
     }
-    {   /* TEXF (diagnosis): every word of the game's data (src\data, object by object through its index) pointing at a draw object: { offset in that order, object, name[2] } */
-        static unsigned rec[4096][4]; unsigned o, nr = 0, at = 0; int e;
-        for (e = 0; e < rr_dataCount; at += rr_dataIndex[e].size, e++) for (o = 0; o + 4 <= rr_dataIndex[e].size && nr < 4096; o += 4) {
+    {   /* TEXF (diagnosis, test switch RR_TEXF=1 only: it probes whatever address a word of data happens to look like, and on the Steam Deck one was a stack's guard page - no course): every word of the game's data (src\data, object by object through its index) pointing at a draw object: { offset in that order, object, name[2] } */
+        static unsigned rec[4096][4]; unsigned o, nr = 0, at = 0; int e; char v[4];
+        if (GetEnvironmentVariableA("RR_TEXF", v, sizeof v)) for (e = 0; e < rr_dataCount; at += rr_dataIndex[e].size, e++) for (o = 0; o + 4 <= rr_dataIndex[e].size && nr < 4096; o += 4) {
             const unsigned *d = *(const unsigned **)((const unsigned char *)rr_dataIndex[e].addr + o), *t;
             if ((unsigned)d < 0x10000 || IsBadReadPtr(d, 16) || ((d[0] >> 16) != 0x7fee && (d[0] >> 16) != 0x7f66 && (d[0] >> 16) != 0x7fe6)) continue;
             t = (const unsigned *)d[2];
