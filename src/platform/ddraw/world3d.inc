@@ -818,7 +818,7 @@ static float g_grShare = 0.08f, g_grStrip = 0.3f, g_grStripW = 2250, g_grFull = 
 static int g_grLast; static float g_grLastMs;   /* (the last frame's tufts and CPU time: the panel's figures) */
 /* True 3D detail > Grass density: Off / Low / Medium / High - the panel's values are High's, the others scaled from them (user, 2026-11-15: "take
    shot_20261115_025517_197 as high and then ramp it down ... just calculate it dynamically"): spots, strip and cap x 1 / 0.6 / 0.3, the reach x 1 / 0.8 / 0.65 */
-static float W3GrLevel(void) { static const float k[4] = { 0, 0.3f, 0.6f, 1.0f }; return k[g_vid.grass & 3]; }
+static float W3GrLevel(void) { return g_vid.grass ? 1.0f : 0; }   /* (low .3 / medium .6 gone, 2026-12-26) */
 static float W3GrSide(float lat);   /* (below) */
 static int W3OldForkTuft(void);   /* (below) */
 /* one ground triangle into the grass's list: big ones in small parts (W3GrSplit), the parts wholly outside the grass's strip by the road (W3GrSide 0)
@@ -1167,7 +1167,7 @@ static int W3Grass(R3Vert *o, int cap, const float *eye)
        been adapted to the cap every frame, and as the roadside in view changed with bends and hills the whole view thinned and thickened (user,
        2026-11-15: "why are they changing as im driving").  The cap (grMax) is a safety net only: the bands nearest first, the furthest cut */
     float D = (float)(W3FxDist() * g_grReach * (0.5f + 0.5f * lowF)); static const float band[W3_GRNB + 1] = { -1e9f, 600, 1300, 2400, 4000, 7000, 12000, 20000, 35000, 1e9f };   /* (filled nearest first: the cap never starves the ground at the camera's feet) */
-    int grMax = (int)(g_grCap * lowF); if (grMax > W3_GRMAX) grMax = W3_GRMAX; if (!g_vid.grass) return 0;   /* (True 3D detail > Grass: off / low - 40 % of the tufts / high) */
+    int grMax = (int)(g_grCap * lowF); if (grMax > W3_GRMAX) grMax = W3_GRMAX; if (!g_vid.grass) return 0;   /* (True 3D detail > Grass: off) */
     int bandN[W3_GRNB], nCand = 0, nTri = 0; memset(bandN, 0, sizeof bandN);
     static int gp = -1; LARGE_INTEGER gq0 = { 0 }, gq1 = { 0 }; int gpNc = 0; if (gp < 0) gp = getenv("RR_GRPROF") != NULL;
     if (W3GrKeyNow() != g_grBkKey) W3GrBake();   /* (a grass setting changed: the tufts worked out again - the F10 panel, the options) */
@@ -1521,7 +1521,7 @@ static void W3GrPanel(int w, int h)   /* (gpuscene.inc GpuDrawExtras, each frame
             _snprintf(t, sizeof t - 1, "%c %-27s %s", i == g_grSel ? '>' : ' ', R->name, val); t[sizeof t - 1] = 0;
             if (i == g_grSel) SDL_SetRenderDrawColor(g_ren, 255, 235, 80, 255); else SDL_SetRenderDrawColor(g_ren, 225, 225, 235, 255);
             SDL_RenderDebugText(g_ren, x + 6, y + 21 + 14 * i, t); }
-        _snprintf(t, sizeof t - 1, "  %s: %d tufts, %.2f ms CPU, reach %.0f", (const char *[]){ "Off", "Low", "Medium", "High" }[g_vid.grass & 3], g_grLast, g_grLastMs, W3GrReach()); t[sizeof t - 1] = 0;
+        _snprintf(t, sizeof t - 1, "  %s: %d tufts, %.2f ms CPU, reach %.0f", g_vid.grass ? "On" : "Off", g_grLast, g_grLastMs, W3GrReach()); t[sizeof t - 1] = 0;
         SDL_SetRenderDrawColor(g_ren, 140, 230, 160, 255); SDL_RenderDebugText(g_ren, x + 6, y + 21 + 14 * GR_NROW + 6, t); (void)w; } }
 static int W3GrPanelOpen(void) { return g_grOpen && g_w3On; }   /* (the jukebox leaves F10 to it in True 3D races) */
 static int W3MeshLoad(const char *path, unsigned long long key)   /* 1 = g_w3c's mesh, g_w3cb / g_w3nb from the compiled file */

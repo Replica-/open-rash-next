@@ -149,14 +149,14 @@ static int VcListKey(VcState *s,int vk)
    options like all distance rendering options ... a preset for '3080 GPU' vs 'Steam deck'"): one page of the True 3D detail settings (winscale.inc
    VidGfxPreset - the values, what they change: world3d.inc / render3d.h), a preset row on top, Back.  Left / Right change a row, Enter opens / leaves */
 enum { GD_PRESET, GD_DIST, GD_GRASS, GD_GDIST, GD_OSHADOW, GD_REFL, GD_INTERIOR, GD_GROUND, GD_HALOS, GD_WXFX, GD_GLARE, GD_SPRAY, GD_SCALE, GD_RATE, GD_BACK, GD_ROWS };
-static const char *const g_gdLabel[GD_ROWS] = { "Preset","Draw distance","Grass density","Effects distance","Object shadows","Puddle reflections","Window interiors","Ground detail","Light halos","Weather particles","Sun glare","Spray and splashes","AMD FSR upscaling","Race frame rate","Back" };
+static const char *const g_gdLabel[GD_ROWS] = { "Preset","Draw distance","Grass","Effects distance","Object shadows","Puddle reflections","Window interiors","Ground detail","Light halos","Weather particles","Sun glare","Spray and splashes","AMD FSR upscaling","Race frame rate","Back" };
 static const char *const g_gdHelp[GD_ROWS][2] = {
-    [GD_PRESET]={ "High (RTX 3080): everything on, the far view.  Steam Deck: the near view with every optional effect off",
+    [GD_PRESET]={ "High (RTX 3080): everything on, the far view.  Steam Deck: the near view, grass on, the other effects off",
       "- turn on what the Deck can afford.  Changing any row below makes it Custom." },
     [GD_DIST]={ "How far ahead the 3D world is drawn: near 70, medium 105, far 150 road segments.  The biggest cost: buildings,",
       "trees and traffic out to there.  The world fades into the sky at the end either way." },
-    [GD_GRASS]={ "Tufts of grass on the green ground, thickest in a strip along the road.  High: 8000 at most; medium and low fewer, thinner",
-      "and not as far." },
+    [GD_GRASS]={ "Tufts of grass on the green ground, thickest in a strip along the road, out to the hills.",
+      "The graphics card draws it: it costs next to nothing, on a Steam Deck too." },
     [GD_GDIST]={ "How far out the effects reach - all of them alike: the grass, the rooms behind the windows, the windows' depth,",
       "the walls' relief, rain on the road." },
     [GD_HALOS]={ "The soft glow round street lamps, lit windows and headlights at night and in fog.",
@@ -180,13 +180,30 @@ static const char *const g_gdHelp[GD_ROWS][2] = {
     [GD_RATE]={ "60 is smooth.  30 draws every second picture only: half the drawing work, the biggest saving on a battery.",
       "The race itself runs just as fast.  Not part of the presets." },
     [GD_BACK]={ "Back to Video Options (everything is saved).", "" } };
+/* the Steam Deck's own power settings (measured 2026-12-26 on an OLED Deck: Sierra in heavy snow holds 60 at 10 W / 1000 MHz and falls under it below - STEAMDECK.md 6; user "can you publish 10W and
+   1000Mhz and 60fps is ideal settings when steamdeck is enabled in the options or show the first time popup"): under the preset rows while the Steam Deck preset is on, and in a box once, at the
+   first menu on a Deck (video.ini deck_tip).  The game cannot set them itself.  Test switch RR_DECKTIP=1: the box in any run, with RR_DUMP_DIR its picture (msgbox.bmp) */
+#define DECK_TIP_LINE "Best on a Steam Deck: TDP limit 10 W, GPU clock 1000 MHz, 60 fps  ( ... button > Performance )."
+static volatile LONG g_menuLoop;   /* steps.inc */
+static int DeckTipOn(void){ return VidGfxWhich()==1 || VidOnDeck(); }
+static void CALLBACK DeckTipProc(HWND h,UINT msg,UINT_PTR id,DWORD t)
+{   (void)h; (void)msg; (void)t;
+    if(g_menuLoop!=1 || g_modalSurf || !g_primary || g_primary->bpp!=16) return;   /* (a race, a screen of its own open: the timer comes again) */
+    KillTimer(NULL,id); if(g_deckTip) return;
+    g_deckTip=1; VidSave();
+    MbRun("For a steady 60 fps and the longest battery life, press the  ...  button, open Performance and set:\n\n"
+          "      TDP limit   10 W        GPU clock   1000 MHz        Frame limit   60\n\n"
+          "You can read this again in Video Options > True 3D detail.","Steam Deck settings",MB_OK); }
+static void DeckTipArm(void)   /* (steps.inc RR_MenuLoop: the menus are up) */
+{   static int armed; if(armed || g_deckTip || !(getenv("RR_DECKTIP") || (g_vidPersist && VidOnDeck()))) return;
+    armed=1; SetTimer(NULL,0,1500,DeckTipProc); }
 static int GdRowY(int i){ return VC_Y0+28+i*VC_DY+(i>=GD_DIST?12:0)+(i>=GD_BACK?10:0); }
 static void GdValue(int row,char *b,size_t n)
 {   static const char *const pn[3]={"High  (RTX 3080)","Steam Deck","Custom"}, *const dn[3]={"Near","Medium","Far"}, *const gn[3]={"Off","Low","High"}, *const sn[5]={"Performance  (50 %)","Quality  (67 %)","Off  (100 %)","Ultra quality  (77 %)","Balanced  (59 %)"};
     switch(row){
     case GD_PRESET: _snprintf(b,n,"%s",pn[VidGfxWhich()]); break;
     case GD_DIST: _snprintf(b,n,"%s",dn[g_vid.dist]); break;
-    case GD_GRASS: { static const char *const g4[4]={"Off","Low","Medium","High"}; _snprintf(b,n,"%s",g4[g_vid.grass&3]); } break;
+    case GD_GRASS: _snprintf(b,n,"%s",g_vid.grass?"On":"Off"); break;
     case GD_GDIST: _snprintf(b,n,"%s",dn[g_vid.gdist]); break;
     case GD_HALOS: _snprintf(b,n,"%s",g_vid.halos?"On":"Off"); break;
     case GD_WXFX: _snprintf(b,n,"%s",gn[g_vid.wxfx]); break;
@@ -203,7 +220,7 @@ static void GdAdjust(int row,int dir)
 {   switch(row){
     case GD_PRESET: { int p=VidGfxWhich(); VidGfxPreset(p==2 ? (dir>0?0:1) : !p); } break;   /* (High <-> Steam Deck; from Custom: High right, Steam Deck left) */
     case GD_DIST: g_vid.dist=(g_vid.dist+dir+3)%3; break;
-    case GD_GRASS: g_vid.grass=(g_vid.grass+dir+4)%4; break;
+    case GD_GRASS: g_vid.grass^=1; break;
     case GD_GDIST: g_vid.gdist=(g_vid.gdist+dir+3)%3; break;
     case GD_HALOS: g_vid.halos^=1; break;
     case GD_WXFX: g_vid.wxfx=(g_vid.wxfx+dir+3)%3; break;
@@ -233,7 +250,7 @@ static void GdDraw(Surf *tmp,const Surf *base,int sel)
                 GetTextExtentPoint32A(dc,t,(int)strlen(t),&sz); IcText(dc,VC_VX+sz.cx+8,y+2,">",RGB(255,235,80),TA_LEFT|TA_TOP); }
             else IcText(dc,VC_VX,y+2,t,i==GD_PRESET?RGB(255,200,120):RGB(190,230,255),TA_LEFT|TA_TOP); } }
     SelectObject(dc,fSm); IcBox(dc,18,394,614,48,RGB(16,16,34),RGB(90,90,130),8);
-    IcText(dc,28,400,g_gdHelp[sel][0],RGB(225,225,240),TA_LEFT|TA_TOP); IcText(dc,28,417,g_gdHelp[sel][1],RGB(225,225,240),TA_LEFT|TA_TOP);
+    IcText(dc,28,400,g_gdHelp[sel][0],RGB(225,225,240),TA_LEFT|TA_TOP); IcText(dc,28,417,sel==GD_PRESET && DeckTipOn()?DECK_TIP_LINE:g_gdHelp[sel][1],RGB(225,225,240),TA_LEFT|TA_TOP);
     IcText(dc,18,462,"Up/Down: row   Left/Right or a click: change   Enter on Back or Esc: back to Video Options",RGB(150,150,175),TA_LEFT|TA_TOP);
     SelectObject(dc,old); DeleteObject(title); DeleteObject(row); DeleteObject(fSm); DeleteObject(fMid); GdiFlush(); }
 static int GdRowAt(int x,int y){ int i; if(x<0 || x>=632) return -1; for(i=0;i<GD_ROWS;i++){ int yy=GdRowY(i); if(y>=yy && y<yy+VC_DY-4) return i; } return -1; }
@@ -317,7 +334,7 @@ static void VcDraw(Surf *tmp,const Surf *base,const VcState *s,DWORD now)
             else IcText(dc,VC_VX,y+2,t,en?RGB(190,230,255):RGB(100,100,120),TA_LEFT|TA_TOP); } }
     /* help for the selected row */
     SelectObject(dc,fSm); IcBox(dc,18,394,614,48,RGB(16,16,34),RGB(90,90,130),8);
-    IcText(dc,28,400,g_vcHelp[s->sel][0],RGB(225,225,240),TA_LEFT|TA_TOP); IcText(dc,28,417,g_vcHelp[s->sel][1],RGB(225,225,240),TA_LEFT|TA_TOP);
+    IcText(dc,28,400,g_vcHelp[s->sel][0],RGB(225,225,240),TA_LEFT|TA_TOP); IcText(dc,28,417,s->sel==VC_DETAIL && DeckTipOn()?DECK_TIP_LINE:g_vcHelp[s->sel][1],RGB(225,225,240),TA_LEFT|TA_TOP);
     SelectObject(dc,fMid); if(s->msg[0] && now-s->msgT<3500) IcText(dc,18,446,s->msg,RGB(255,200,90),TA_LEFT|TA_TOP);
     SelectObject(dc,fSm); IcText(dc,18,462,s->list?"Up/Down, PgUp/PgDn or the wheel: choose   Enter or click: pick   Esc or a click outside: back"
                                                   :"Up/Down: row   Left/Right: change   Enter: change / size list   F11 / Alt+Enter: fullscreen   Esc: done",RGB(150,150,175),TA_LEFT|TA_TOP);

@@ -82,7 +82,7 @@ static int MbRunT(const char *text,const char *title,UINT type,DWORD timeoutMs)
         if(timeoutMs && GetTickCount()-t0>=timeoutMs){ result=-1; done=1; }
         if(GetTickCount()-lastDraw>250) dirty=1;   /* a resized / uncovered window */
         if(dirty){ MbDraw(tmp,&base,title,text,type,b,n,sel); Present(tmp); dirty=0; lastDraw=GetTickCount();
-            if(getenv("RR_TEST_MSGBOX") && getenv("RR_DUMP_DIR")){ char p[MAX_PATH]; _snprintf(p,sizeof p,"%s\\msgbox.bmp",getenv("RR_DUMP_DIR")); p[sizeof p-1]=0; DumpBmp(tmp,p); result=n?MbEscapeId(b,n):IDOK; done=1; } }   /* test: a picture of the box */
+            if((getenv("RR_TEST_MSGBOX") || getenv("RR_DECKTIP")) && getenv("RR_DUMP_DIR")){ char p[MAX_PATH]; _snprintf(p,sizeof p,"%s\\msgbox.bmp",getenv("RR_DUMP_DIR")); p[sizeof p-1]=0; DumpBmp(tmp,p); result=n?MbEscapeId(b,n):IDOK; done=1; } }   /* test: a picture of the box */
         Sleep(15); }
     g_modalSurf=prevModal; g_lastShown=g_primary; free(base.bits); FreeSurf(tmp);
     if(g_hwnd) InvalidateRect(g_hwnd,NULL,FALSE);

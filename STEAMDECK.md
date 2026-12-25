@@ -85,7 +85,7 @@ deleted.
 **Change:** `VidOnDeck()` in `src\platform\ddraw\winscale.inc` detects a Deck: the `SteamDeck=1` environment variable that Steam
 sets, or the DMI product name `Z:\sys\devices\virtual\dmi\id\product_name` (Proton maps the Linux root to `Z:`) containing
 `Jupiter` (LCD Deck) or `Galileo` (OLED Deck). On a Deck the defaults are the **Steam Deck** preset (`VidGfxPreset(1)`): near draw
-distance and every optional True 3D effect off. Each True 3D effect has its own row under Video Options > True 3D detail, so a player
+distance and every optional True 3D effect but the grass off. Each True 3D effect has its own row under Video Options > True 3D detail, so a player
 can turn back on what the Deck can afford. `video.ini` stores `gfx_device` (0 = PC, 1 = Steam Deck). If a `video.ini` made on the
 other kind of machine is copied over, its detail settings are ignored and the local preset is used.
 
@@ -222,7 +222,7 @@ Go back to **Gaming Mode** and start it from the library (under Non-Steam).
 ## 4. Settings on the Deck
 
 - **Graphics preset:** the game detects a Steam Deck and picks the **Steam Deck** preset under Video Options > True 3D detail
-  (the near draw distance, every optional effect off, AMD FSR 1 upscaling at Ultra quality). Change any row there to turn effects back
+  (the near draw distance, grass on, the other effects off, AMD FSR 1 upscaling at Ultra quality). Change any row there to turn effects back
   on (they apply from the next race). The **High (RTX 3080)** preset is for desktop PCs.
 - `video.ini` stores the machine its settings were made on (`gfx_device`). If you copy a PC's `video.ini` to the Deck anyway,
   the Deck ignores its detail settings and uses the Steam Deck preset.
@@ -252,12 +252,15 @@ works:
 The game runs at **60 frames a second at most**, as the original did (its race logic ticks 60 times a second). If the Deck
 shows less than 60:
 
-- Stay on the Steam Deck preset. **Draw distance** costs the most, then **Grass**, **Window interiors** and **Puddle reflections**.
+- Stay on the Steam Deck preset. **Draw distance** costs the most, then **Window interiors** and **Puddle reflections**.
 - **Power limits** (measured 2026-12-26 on an OLED Deck, Steam Deck preset, the heaviest course and weather - Sierra, heavy
   snow - with the 60 fps cap): TDP 10 W or GPU 1000 MHz still hold 60; at 9 W it is 59.8 and at 8 W 57; at 900 MHz 56 and at
   800 MHz 50. A whole race at 10 W + 1000 MHz averaged 60.0 fps at 8.2 W. Uncapped at 15 W the same race start runs at ~100 fps.
 - **Grass** costs next to nothing since it is drawn by the graphics chip: Sierra uncapped is 168 fps at High and 170 without.
   The power limits above are the same with Grass at High (a whole race at 10 W + 1000 MHz: 59.9 fps, 8.6 W).
+  So since 0.1.2002 Grass is On or Off (On = the old High), and On in the Steam Deck preset.
+- The game shows these settings (10 W, 1000 MHz, 60 fps) once in a box at the first menu on a Deck (`deck_tip` in `video.ini`), and
+  under the preset row in Video Options > True 3D detail. It cannot set them itself.
 - To see where the time goes, set Launch Options to `RR_PROFILE=1 RR_LOG=rr_log.txt %command%`, play a race, then read
   `rr_log.txt`: every 300 frames it logs the frame rate and the time each stage took (`game`, `present`, `w3 draw`, `live`,
   `grass`, `frame copy`, ..., and the GPU's `world` time) in milliseconds.

@@ -42,7 +42,8 @@ static BOOL WINAPI HkStepGetMsg(LPMSG m, HWND h, UINT lo, UINT hi)
     g_inGM = 1; r = g_rGetMsgS(m, h, lo, hi); g_inGM = 0; g_gmRet = GetTickCount(); return r; }
 static void StepsHook(void) { if (getenv("RR_STEPS") && !g_rGetMsgS) { g_gmBusyTick = GetTickCount(); HookImportByName("user32.dll", "GetMessageA", (void *)HkStepGetMsg, (void **)&g_rGetMsgS); } }
 static volatile LONG g_menuLoop = -1;   /* -1 = the exe does not report it; 0/1 = WinMain's menu message loop is (not) running (RR_MenuLoop, called by the game) */
-__declspec(dllexport) void __stdcall RR_MenuLoop(int on) { g_menuLoop = on; LOG("menu loop %s", on ? "on" : "off"); }
+static void DeckTipArm(void);   /* videocfg.inc */
+__declspec(dllexport) void __stdcall RR_MenuLoop(int on) { g_menuLoop = on; if (on) DeckTipArm(); LOG("menu loop %s", on ? "on" : "off"); }
 static int StepReady(int quietMs) { return g_menuLoop != 0 && (!g_rGetMsgS || (g_inGM && (int)(GetTickCount() - g_gmBusyTick) >= quietMs)); }
 /* hash of the picture once it has not changed for quietMs.  After a key the picture must first CHANGE (the old screen can stay up unchanged for a while before the new one
  * loads); only if nothing changes within 20 s is the unchanged picture taken (a key that legitimately changes nothing). */
