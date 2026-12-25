@@ -138,10 +138,11 @@ static unsigned g_profS[PROF_SIZE/16], *g_profDllS, g_profSN; static struct { LO
 /* (2026-12-02, "optimisations ... fps wise": 98 % of the game thread's samples were outside the exe) the shim's own image too - "dll <offset from its base> <n>",
    mapped with its link map (scripts\build_ddraw.ps1 writes rrddraw.map) - and every other sample counted per module: "mod <name> <n>" */
 #define PROF_DLLMAX 0x400000u
+static DWORD g_profTextEnd;
 static unsigned *g_profDll; static DWORD g_profDllBase, g_profDllSize;
 typedef struct { DWORD lo, hi; char name[32]; unsigned n, ns; } ProfMod;
 static ProfMod g_profMod[96]; static int g_profModN; static unsigned g_profOther;
-static int g_gpuOn;   /* (gpuscene.inc: a GPU race is on - RR_PROFILE_RACE=1 counts only its samples, not the menus' and loading's waiting) */
+static unsigned long g_gpuFrames; static int g_gpuOn;   /* (gpuscene.inc: a GPU race is on - RR_PROFILE_RACE=1 counts only its samples, not the menus' and loading's waiting) */
 static void ProfMods(void)
 {   HANDLE sn=CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,0); MODULEENTRY32 me; if(sn==INVALID_HANDLE_VALUE) return; me.dwSize=sizeof me;
     if(Module32First(sn,&me)) do { int i; DWORD lo=(DWORD)(size_t)me.modBaseAddr; for(i=0;i<g_profModN && g_profMod[i].lo!=lo;i++){}
@@ -163,23 +164,35 @@ static void ProfCount(DWORD eip, int sl)   /* sl: into the slow-frame histograms
 static void ProfSlow(LONGLONG t0, LONGLONG t1)   /* a slow frame ended: its samples (taken between t0 and t1) into the slow histograms */
 {   unsigned n=g_profRingN, i, from=n>8192?n-8192:0; if(!g_profDllS) return;
     for(i=from;i<n;i++){ LONGLONG t=g_profRing[i&8191].t; if(t>=t0 && t<=t1){ ProfCount(g_profRing[i&8191].eip,1); g_profSN++; } } }
+static unsigned g_profW32[0x4000]; static DWORD g_profW32B, g_profW32V[0x4000];   /* (win32u.dll's samples by system call: "sys <rva> <n> <caller>") */
+static unsigned *g_profVia;   /* (2026-12-25: the samples outside the shim - SDL, ntdll, the driver - by the shim's function that called there: "via <rva> <n>", the first return address into the shim's code on the stack) */
+static DWORD ProfCaller(DWORD eip, DWORD esp)   /* (the game thread is suspended) */
+{   const DWORD *q=(const DWORD*)(size_t)esp; int i; MEMORY_BASIC_INFORMATION mi; const DWORD *end;
+    if(!g_profVia || (eip>=g_profDllBase && eip<g_profDllBase+g_profDllSize && eip-(DWORD)(size_t)memcpy>=0x600 && eip-(DWORD)(size_t)memset>=0x400) || !VirtualQuery(q,&mi,sizeof mi) || mi.State!=MEM_COMMIT) return 0;
+    end=(const DWORD*)((const BYTE*)mi.BaseAddress+mi.RegionSize);
+    for(i=0;i<2048 && q+i<end;i++){ DWORD v=q[i]; const BYTE *c=(const BYTE*)(size_t)v; if(v<g_profDllBase+0x1010 || v>=g_profTextEnd) continue;
+        if(c[-5]==0xE8 || (c[-6]==0xFF && c[-5]==0x15) || (c[-2]==0xFF && (c[-1]&0x38)==0x10) || (c[-3]==0xFF && (c[-2]&0x38)==0x10) || (c[-6]==0xFF && (c[-5]&0x38)==0x10)) return v; }
+    return 0; }
 static void ProfWrite(const char *path, int sl)
 {   FILE *f=fopen(path,"w"); unsigned i; unsigned *ex=sl?g_profS:g_prof, *dl=sl?g_profDllS:g_profDll; if(!f) return;
     fprintf(f,"samples %u\n",sl?g_profSN:g_profN); for(i=0;i<PROF_SIZE/16;i++) if(ex[i]) fprintf(f,"%x %u\n",PROF_BASE+i*16,ex[i]);
     if(dl) for(i=0;i<g_profDllSize/16;i++) if(dl[i]) fprintf(f,"dll %x %u\n",i*16,dl[i]);
     for(i=0;i<(unsigned)g_profModN;i++){ unsigned n=sl?g_profMod[i].ns:g_profMod[i].n; if(n) fprintf(f,"mod %s %u\n",g_profMod[i].name,n); }
+    if(!sl) for(i=0;i<0x4000;i++) if(g_profW32[i]>5) fprintf(f,"sys %x %u %x\n",i*16,g_profW32[i],g_profW32V[i]);
+    if(!sl && g_profVia) for(i=0;i<g_profDllSize/16;i++) if(g_profVia[i]) fprintf(f,"via %x %u\n",i*16,g_profVia[i]);
     fprintf(f,"mod (unknown) %u\n",sl?g_profOtherS:g_profOther); fclose(f); }
 static DWORD WINAPI ProfThread(LPVOID p)
 {   char *path=(char*)p; HANDLE th=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT,FALSE,g_gameTid); DWORD lastWrite=GetTickCount(); HMODULE me=NULL;
     if(!th) return 0;
     if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(LPCSTR)(void*)ProfThread,&me) && me){
         const IMAGE_NT_HEADERS *nt=(const IMAGE_NT_HEADERS*)((const BYTE*)me+((const IMAGE_DOS_HEADER*)me)->e_lfanew);
-        g_profDllBase=(DWORD)(size_t)me; g_profDllSize=nt->OptionalHeader.SizeOfImage; if(g_profDllSize>PROF_DLLMAX) g_profDllSize=PROF_DLLMAX; g_profDll=(unsigned*)calloc(g_profDllSize/16+1,sizeof(unsigned)); g_profDllS=(unsigned*)calloc(g_profDllSize/16+1,sizeof(unsigned)); }
+        g_profDllBase=(DWORD)(size_t)me; g_profDllSize=nt->OptionalHeader.SizeOfImage; if(g_profDllSize>PROF_DLLMAX) g_profDllSize=PROF_DLLMAX; g_profDll=(unsigned*)calloc(g_profDllSize/16+1,sizeof(unsigned)); g_profDllS=(unsigned*)calloc(g_profDllSize/16+1,sizeof(unsigned)); g_profVia=(unsigned*)calloc(g_profDllSize/16+1,sizeof(unsigned)); g_profTextEnd=g_profDllBase+nt->OptionalHeader.BaseOfCode+nt->OptionalHeader.SizeOfCode; }
     ProfMods();
-    for(;;){ CONTEXT c; DWORD eip=0; int got; Sleep(2); if(SuspendThread(th)==(DWORD)-1) continue; c.ContextFlags=CONTEXT_CONTROL; got=GetThreadContext(th,&c); if(got) eip=c.Eip; ResumeThread(th);
-        { static int ro=-1; if(ro<0) ro=getenv("RR_PROFILE_RACE")!=NULL; if(ro && !g_gpuOn) got=0; }
+    for(;;){ CONTEXT c; DWORD eip=0, via=0; int got; Sleep(2); if(SuspendThread(th)==(DWORD)-1) continue; c.ContextFlags=CONTEXT_CONTROL; got=GetThreadContext(th,&c); if(got){ eip=c.Eip; via=ProfCaller(eip,c.Esp); } ResumeThread(th);
+        { static int ro=-1; if(ro<0) ro=getenv("RR_PROFILE_RACE")!=NULL; if(ro && (!g_gpuOn || g_gpuFrames<200)) got=0; }
         if(got){ LARGE_INTEGER q; unsigned k; QueryPerformanceCounter(&q); k=g_profRingN; g_profRing[k&8191].t=q.QuadPart; g_profRing[k&8191].eip=eip; g_profRingN=k+1;
-            ProfCount(eip,0); g_profN++; }   /* (counted after the thread runs again: the module lookup may take the loader's lock) */
+            { if(!g_profW32B) g_profW32B=(DWORD)(size_t)GetModuleHandleA("win32u.dll"); if(g_profW32B && eip>=g_profW32B && eip<g_profW32B+0x40000){ g_profW32[(eip-g_profW32B)/16]++; g_profW32V[(eip-g_profW32B)/16]=via?via-g_profDllBase:0; } }
+            ProfCount(eip,0); g_profN++; if(via) g_profVia[(via-g_profDllBase)/16]++; }   /* (counted after the thread runs again: the module lookup may take the loader's lock) */
         if(GetTickCount()-lastWrite>3000){ char sp[MAX_PATH+8]; lastWrite=GetTickCount(); ProfWrite(path,0); _snprintf(sp,sizeof sp-1,"%s.slow",path); sp[sizeof sp-1]=0; ProfWrite(sp,1); } } return 0; }
 static void StartProfiler(void){ char *e=getenv("RR_PROFILE"); static char path[MAX_PATH]; static int started; if(started) return; started=1; if(e && *e && g_gameTid){ strncpy(path,e,MAX_PATH-1); CreateThread(NULL,0,ProfThread,path,0,NULL); } }
 

@@ -53,7 +53,7 @@ static void (__stdcall *g_shimScene)(void); static int (__stdcall *g_shimDet)(vo
 static int g_quadCount;
 /* the Course Editor's AI drive (system\rewind.c): the shim's RR_RewindKey - -1 not an AI drive, 1 Down held (rewind), 0 not; RR_TakePaused - the performance-counter ticks the
    game stood still since the last ask (P's note open, gamenote.inc): the race clock skips them, else the race ran that time off at 20 frames a pass afterwards */
-static int (__stdcall *g_shimRwKey)(void); static __int64 (__stdcall *g_shimPaused)(void);
+static int (__stdcall *g_shimRwKey)(void); static __int64 (__stdcall *g_shimPaused)(void); static int (__stdcall *g_shimStep)(void);
 void rr_RewindSave(void); int rr_RewindStep(void); void rr_RewindDrop(void);
 /* the race world is on screen once a frame draws 30+ quads (the pre-race countdown and the menus draw only a few); that moment is "race frame 0" for the test scripts */
  RR_DATA(int, g_fbOffsetX); RR_DATA(int, g_fbOffsetY); RR_DATA(int, g_frameSurface);
@@ -81,7 +81,7 @@ void __stdcall rr_MainLoop(void)
       if (sh) { extern volatile int rr_levelFinPos[6]; void (__stdcall *fp)(volatile int *) = (void (__stdcall *)(volatile int *))GetProcAddress(sh, "RR_SetFinishPtr"); if (fp) fp(rr_levelFinPos); }   /* every level's finish (road_build.c): the segment tracker's "FINISH PASSED" */
       if (sh) { void (__stdcall *rg)(unsigned **, int *) = (void (__stdcall *)(unsigned **, int *))GetProcAddress(sh, "RR_SetRingPtrs"); if (rg) rg(&rr_ring, &rr_ringN); }   /* the road ring (shim test switch RR_SHOT_LAYOUT: pictures at forks / joins) */
       g_shimScene = sh ? (void (__stdcall *)(void))GetProcAddress(sh, "RR_NoteSceneFrame") : 0; g_shimDet = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_DetOn") : 0;
-      g_shimRwKey = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_RewindKey") : 0; g_shimPaused = sh ? (__int64 (__stdcall *)(void))GetProcAddress(sh, "RR_TakePaused") : 0; }
+      g_shimRwKey = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_RewindKey") : 0; g_shimPaused = sh ? (__int64 (__stdcall *)(void))GetProcAddress(sh, "RR_TakePaused") : 0; g_shimStep = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_FrameStep") : 0; }
     (*(int *)&rec_Controls.g_mainLoopRunning) = 1;
     MusicFilesOpen();
     RaceTimersReset();
@@ -155,7 +155,12 @@ void __stdcall rr_MainLoop(void)
                 }
                 q = ((((__int64)now.HighPart << 32) | now.LowPart) - (((__int64)rec_perfCounterStart.g_perfCounterStartHigh << 32) | rec_perfCounterStart.g_perfCounterStart)) / period;
                 behind = ((int)q - g_frameCounter) + 1;
-            } while (behind < 1);
+                {   /* the wait for the next frame in one sleep up to ~1.5 ms before it (2026-12-25, the Steam Deck's battery): it was a millisecond at a time, some 14 wake-ups a frame, so the
+                       processor never rested.  The last bit as before (the shim's HookQPC: Sleep(1), then the clock) */
+                    int due = g_frameCounter + (g_shimStep && g_shimStep() > 1 ? 1 : 0); __int64 left = (((__int64)rec_perfCounterStart.g_perfCounterStartHigh << 32) | rec_perfCounterStart.g_perfCounterStart) + (__int64)due * period - (((__int64)now.HighPart << 32) | now.LowPart);
+                    int ms = (int)(left * 1000 / (period * 60)); static int one = -1; if (one < 0) { char e[4]; one = GetEnvironmentVariableA("RR_WAIT1MS", e, sizeof e) > 0; }   /* (test switch RR_WAIT1MS=1: as before) */
+                    if (ms > 34) ms = 34; if (ms >= 3 && !one) Sleep(ms - 2); }
+            } while (behind < 1 || (behind < 2 && g_shimStep && g_shimStep() > 1));   /* (Video Options > True 3D detail > Frame rate = 30: a race draws every second game frame - the race itself as fast as ever) */
             bAhead = ((*(unsigned char *)&rec_sndPlayerEngine.g_viewBehind) == 0);
         } while (!bAhead);
         if (behind > 0x14) behind = 0x14;

@@ -559,8 +559,36 @@ static unsigned *C3G_Waterfall(int W, int H)
             if (l > 235) px[y * W + x] = (unsigned)A << 24 | (C3G_Px(250, 252, 255) & 0xffffffu);
             else px[y * W + x] = (unsigned)A << 24 | (C3G_Px(l * 70 / 100 + 40, l * 85 / 100 + 38, l * 80 / 100 + 70) & 0xffffffu); } }
     return px; }
+/* a race's load on all the processor's cores (2026-12-25, user: "Is it possible to speed up loading of the course?"): fn(i, ctx) for i = 0 .. n - 1, each once, in any order, on up to
+   8 threads; back when all are done.  fn: nothing of the game's changing state, no LOG.  Test switch RR_ONETHREAD=1: on this thread, in order */
+typedef struct C3Par { void (*fn)(int i, void *ctx); void *ctx; int n; volatile LONG next; } C3Par;
+static DWORD WINAPI C3ParThread(LPVOID p) { C3Par *a = (C3Par *)p; int i; while ((i = (int)InterlockedIncrement(&a->next) - 1) < a->n) a->fn(i, a->ctx); return 0; }
+static void C3_ParFor(void (*fn)(int i, void *ctx), int n, void *ctx)
+{   C3Par a; HANDLE th[7]; int k, nt = 0, want; SYSTEM_INFO si; static int one = -1; if (one < 0) one = getenv("RR_ONETHREAD") != NULL;
+    a.fn = fn; a.ctx = ctx; a.n = n; a.next = 0; GetSystemInfo(&si); want = (int)si.dwNumberOfProcessors - 1; if (want > 7) want = 7; if (want > n - 1) want = n - 1; if (one) want = 0;
+    for (k = 0; k < want; k++) if ((th[nt] = CreateThread(NULL, 0, C3ParThread, &a, 0, NULL)) != NULL) nt++;
+    C3ParThread(&a);   /* (this thread too: done whether or not a thread could be made) */
+    for (k = 0; k < nt; k++) { WaitForSingleObject(th[k], INFINITE); CloseHandle(th[k]); } }
+/* a folder's PNGs read ahead on all cores; C3G_LoadPng then takes them from here - until C3G_AheadDone */
+typedef struct C3Ahead { char path[MAX_PATH]; SDL_Surface *s; } C3Ahead;
+static C3Ahead *g_c3Ahead; static int g_c3AheadN;
+static void C3G_AheadOne(int i, void *ctx) { SDL_Surface *s = SDL_LoadPNG(((C3Ahead *)ctx)[i].path); if (s) { ((C3Ahead *)ctx)[i].s = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s); } }
+static void C3G_AheadDone(void) { int i; for (i = 0; i < g_c3AheadN; i++) if (g_c3Ahead[i].s) SDL_DestroySurface(g_c3Ahead[i].s); free(g_c3Ahead); g_c3Ahead = NULL; g_c3AheadN = 0; }
+static void C3G_AheadDir(const char *dir)
+{   WIN32_FIND_DATAA fd; char pat[MAX_PATH]; HANDLE h; int from = g_c3AheadN;
+    _snprintf(pat, sizeof pat - 1, "%s\\*.png", dir); pat[sizeof pat - 1] = 0;
+    if ((h = FindFirstFileA(pat, &fd)) == INVALID_HANDLE_VALUE) return;
+    do { C3Ahead *q = (C3Ahead *)realloc(g_c3Ahead, sizeof(C3Ahead) * (g_c3AheadN + 1)); if (!q) break; g_c3Ahead = q; q += g_c3AheadN++;
+        q->s = NULL; _snprintf(q->path, MAX_PATH - 1, "%s\\%s", dir, fd.cFileName); q->path[MAX_PATH - 1] = 0; } while (FindNextFileA(h, &fd));
+    FindClose(h); C3_ParFor(C3G_AheadOne, g_c3AheadN - from, g_c3Ahead + from); }
 static unsigned *C3G_LoadPng(const char *path, int w, int h)   /* ABGR texels of a w x h PNG, NULL = none / another size */
-{   SDL_Surface *s = SDL_LoadPNG(path), *c; unsigned *px = NULL; int x, y;
+{   SDL_Surface *s, *c = NULL; unsigned *px = NULL; int x, y, i;
+    for (i = 0; i < g_c3AheadN; i++) if (g_c3Ahead[i].s && !_stricmp(g_c3Ahead[i].path, path)) { c = g_c3Ahead[i].s;   /* (read ahead: kept there - it can be asked for again) */
+        if (c->w != w || c->h != h || !(px = (unsigned *)malloc((size_t)w * h * 4))) return NULL;
+        for (y = 0; y < h; y++) { const unsigned *r = (const unsigned *)((const unsigned char *)c->pixels + (size_t)y * c->pitch);
+            for (x = 0; x < w; x++) { unsigned q = r[x]; px[y * w + x] = (q & 0xff00ff00u) | ((q >> 16) & 0xffu) | ((q & 0xffu) << 16); } }
+        return px; }
+    s = SDL_LoadPNG(path);
     if (!s) return NULL;
     c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s);
     if (!c) return NULL;

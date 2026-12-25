@@ -320,6 +320,8 @@ void __stdcall rr_LoadPlayerFile(void)
         }
         rr_ArsenalSet(&f.arsenal);
         if (f.cfg.size == sizeof f.cfg) player_cfg(&f.cfg, 1);
+        {   HMODULE sh = GetModuleHandleA("rrddraw.dll");   /* (his pictures in the save's colours: painted behind the menus - platform\ddraw\ridercol.inc) */
+            void (__stdcall *look)(int, int) = sh ? (void (__stdcall *)(int, int))GetProcAddress(sh, "RR_GangLook") : 0; if (look) look((unsigned char)rec_playerRecord.g_playerCharacter, 0); }
         MenuEnableBuild(2);
         g_unsavedChanges = 0;
     }

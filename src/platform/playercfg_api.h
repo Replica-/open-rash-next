@@ -17,7 +17,10 @@ typedef struct RrPlayerCfg {
     int weapon;                             /* the club's picture (weapons.inc) */
     int traffic;                            /* Game Options > Traffic (0 Default .. 3 Rush hour) */
     int police;                             /* Game Options > Police (0 Default .. 3 Relentless) */
-    int reserved[6];
+    int logoSet;                            /* 1 = the three below are filled in (saves before 2026-12-25: 0, the logo left as it is) */
+    int logo, logoPic;                      /* Gang Colours > Logo: -1 = the picture's own colours, 15 = logoRGB; its picture, 0 = the gang's own, 1..20 */
+    unsigned logoRGB;
+    int reserved[2];
 } RrPlayerCfg;
 
 #endif

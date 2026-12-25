@@ -354,7 +354,8 @@ unsigned __stdcall rr_HudDraw(void)
                 if (hr && g_nearestObj) { int rr_HudRivalGang(int bike, int *rep); int rep, g = rr_HudRivalGang(I32(g_nearestObj, 0x1c4), &rep);
                     { char e[4]; if (!g && GetEnvironmentVariableA("RR_HUDREPTEST", e, sizeof e) > 0) g = 1; }   /* (test switch RR_HUDREPTEST: the label on any name - the shim sets the standing) */
                     if (g) { RECT nr = *LR(0x20); SIZE sz; UINT f = (UINT)LI(0x1c); int l, len = (int)strlen(&g_hudRiderName);
-                        OffsetRect(&nr, ORGX, ORGY); sz.cx = sz.cy = 0; GetTextExtentPoint32A(dc, &g_hudRiderName, len, &sz);
+                        static char kn[64]; static SIZE ks; OffsetRect(&nr, ORGX, ORGY); sz.cx = sz.cy = 0;
+                        if (len < 64 && !strcmp(kn, &g_hudRiderName)) sz = ks; else { GetTextExtentPoint32A(dc, &g_hudRiderName, len, &sz); if (len < 64) { strcpy(kn, &g_hudRiderName); ks = sz; } }   /* (measured once a name) */
                         l = (f & DT_CENTER) ? (nr.left + nr.right - sz.cx) / 2 : (f & DT_RIGHT) ? nr.right - sz.cx : nr.left;
                         hr(l, nr.top, l + sz.cx, nr.top + sz.cy, g, rep); } } }
             s_hudTag = 1;
@@ -373,22 +374,30 @@ unsigned __stdcall rr_HudDraw(void)
                 t = g_hiResRace == 0 ? 5 : 0xb;
             }
             OffsetRect(&gap, ORGX - (g_hiResRace == 0 ? 9 : 0xc), ORGY + t);
-            ShadowTextDraw((int)dc, (int)fmt, (int)&gap, 0, 0xffffff);
+            {   /* (the arrow: the same picture every frame - the shim keeps it, hdhud.inc RR_TextMemo) */
+                static int (__stdcall *tm)(HDC, const RECT *, int, int); static int lk; RECT mr = gap; int key = (g_nearestDist < 1) | (g_hiResRace != 0) << 2;
+                if (!lk) { HMODULE m = GetModuleHandleA("rrddraw.dll"); lk = 1; tm = m ? (int (__stdcall *)(HDC, const RECT *, int, int))GetProcAddress(m, "RR_TextMemo") : 0; }
+                mr.left -= g_hudShadow; mr.top -= g_hudShadow;
+                if (!tm || !tm(dc, &mr, key, 0)) { ShadowTextDraw((int)dc, (int)fmt, (int)&gap, 0, 0xffffff); if (tm) tm(dc, &mr, key, 1); }
+            }
             SelectObject(dc, g_fontMedium);
             hud_text(dc, num, LR(0x34), (UINT)LI(0x30), col);
         }
         if ((*(char *)&rec_fadeFactors.g_hudMode) == 0) {
-            /* speedometer and tachometer needles */
+            /* speedometer and tachometer needles (own: the shim draws them, not GDI) */
+            static int (__stdcall *no)(void); static int nl; int own;
+            if (!nl) { HMODULE m = GetModuleHandleA("rrddraw.dll"); nl = 1; no = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_HudNeedleOwn") : 0; }
+            own = no && no();
             if ((&tbl_hudPens)[g_hiResRace] == 0)
                 (&tbl_hudPens)[g_hiResRace] = CreatePen(0, g_hiResRace + 2, 0x81172);
             oldPen = SelectObject(dc, (&tbl_hudPens)[g_hiResRace]);
             AngleVector(g_hudSpeed, (int)&hx, (int)&hy);
             MoveToEx(dc, LI(0x5c) + ORGX, LI(0x60) + ORGY, 0);
-            LineTo(dc, LI(0x5c) + ORGX + mulhi(hx, LI(0x64)), (LI(0x60) - mulhi(hy, LI(0x68))) + ORGY);
+            if (!own) LineTo(dc, LI(0x5c) + ORGX + mulhi(hx, LI(0x64)), (LI(0x60) - mulhi(hy, LI(0x68))) + ORGY);
             hud_needle(dc, 0, LI(0x5c) + ORGX, LI(0x60) + ORGY, LI(0x5c) + ORGX + mulhi(hx, LI(0x64)), (LI(0x60) - mulhi(hy, LI(0x68))) + ORGY);
             AngleVector(g_hudHeading, (int)&hx, (int)&hy);
             MoveToEx(dc, LI(0x48) + ORGX, LI(0x4c) + ORGY, 0);
-            LineTo(dc, LI(0x48) + mulhi(hx, LI(0x50)) + ORGX, (LI(0x4c) - mulhi(hy, LI(0x54))) + ORGY);
+            if (!own) LineTo(dc, LI(0x48) + mulhi(hx, LI(0x50)) + ORGX, (LI(0x4c) - mulhi(hy, LI(0x54))) + ORGY);
             hud_needle(dc, 1, LI(0x48) + ORGX, LI(0x4c) + ORGY, LI(0x48) + mulhi(hx, LI(0x50)) + ORGX, (LI(0x4c) - mulhi(hy, LI(0x54))) + ORGY);
             SelectObject(dc, oldPen);
         } else {

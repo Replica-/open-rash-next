@@ -117,6 +117,7 @@ static void LsDraw(void)
             r.w = (float)g_lsTexW[3]; r.h = (float)g_lsTexH[3]; r.x = bx + bw + oh / 50.0f; r.y = by + bh / 2 - r.h / 2;
             SDL_SetTextureColorModFloat(g_lsTex[3], 1, 0.92f, 0.32f); SDL_RenderTexture(g_ren, g_lsTex[3], NULL, &r); }
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_NONE); }
+    ShaderNote();
     {   static char shot[64];   /* test switch RR_LOADSHOT=1 (with RR_DUMP_GPU): a picture of each stage, gpu<7000 + percent>.bmp */
         if (g_dumpGpu[0] && getenv("RR_LOADSHOT") && strcmp(shot, g_lsWhat)) { lstrcpynA(shot, g_lsWhat, sizeof shot); DumpGpu(7000 + g_lsPm / 10); } }
     SDL_RenderPresent(g_ren);

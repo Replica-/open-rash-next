@@ -43,7 +43,8 @@ typedef struct HhTxt { char s[48]; int l, t, r, b; unsigned fmt, col; int tag, h
 static HhTxt g_hhTx[12]; static int g_hhTxN;
 static struct { int on; float r, cy, h; SDL_Color c0; } g_hhNameEnd;   /* where the rider's name ended as drawn (frame pixels): the gang symbol follows it; h = its font size, c0 = the colour it would have without the standing */
 __declspec(dllexport) int __stdcall RR_HudText(const char *s, int l, int t, int r, int b, unsigned fmt, unsigned col, int tag, int hires)
-{   HhTxt *q; if(!g_gpuOn || !s || !*s || g_hhTxN>=12 || !HhOn() || getenv("RR_HUDFONT0")) return 0;
+{   HhTxt *q; if(!g_gpuOn || !s || g_hhTxN>=12 || !HhOn() || getenv("RR_HUDFONT0")) return 0; if(!*s) return 1;   /* (nothing to write: no GDI either) */
+   
     q=&g_hhTx[g_hhTxN++]; lstrcpynA(q->s,s,sizeof q->s); q->l=l; q->t=t; q->r=r; q->b=b; q->fmt=fmt; q->col=col; q->tag=tag; q->hi=hires; return 1; }
 /* the HUD's pixels (a 640-column strip, its DC) -> frame pixels as the wide frame's shrink put them: x' = ox + x * sx, y' = oy + y * sy */
 static void HhHudMap(float *sx, float *ox, float *sy, float *oy)
@@ -92,6 +93,26 @@ static void HhSceneBegin(void){ g_hhSeen=0; g_hhNdOk[0]=g_hhNdOk[1]=0; g_hhRiv.o
 __declspec(dllexport) void __stdcall RR_HudNeedle(HDC dc, int which, int x0, int y0, int x1, int y1)
 {   POINT o; o.x=o.y=0; if(which<0 || which>1) return; if(dc) GetViewportOrgEx(dc,&o);
     g_hhNd[which][0]=(float)(x0+o.x); g_hhNd[which][1]=(float)(y0+o.y); g_hhNd[which][2]=(float)(x1+o.x); g_hhNd[which][3]=(float)(y1+o.y); g_hhNdOk[which]=1; }
+/* does the shim draw the needles itself this frame (the HD dashboard is up)?  Then the game leaves its own out: two GDI lines a frame that were painted over again (2026-12-25) */
+static int g_hhOwnNd;
+__declspec(dllexport) int __stdcall RR_HudNeedleOwn(void){ return g_hhOwnNd=g_gpuOn && g_hhSeen && g_hhTex && g_hhIdx && HhOn() && !strcmp(g_hhWant,g_hhCur); }
+/* a small piece of GDI drawing on the frame that is the same every frame (the arrow by the gap to the next rider, two DrawTexts): the pixels under it as last time -> the finished pixels put
+   back, no GDI (2026-12-25).  RR_TextMemo(dc, rc, key, 0) = 1: done; 0: draw it, then RR_TextMemo(.., 1) keeps it.  rc in the DC's units */
+static Surf *TxSurfOfDC(HDC dc);   /* (textup.inc) */
+static int g_palGen;   /* (S_GetDC: another palette) */
+__declspec(dllexport) int __stdcall RR_TextMemo(HDC dc, const RECT *rc, int key, int end)
+{   static struct { BYTE *a, *b; int n, w, h, key, gen, ok, x, y; } m[4]; Surf *s=TxSurfOfDC(dc); POINT o; RECT r; int k=key&3, w, h, y;
+    if(!s || s->bpp!=8 || !GetViewportOrgEx(dc,&o)) return 0;
+    r=*rc; OffsetRect(&r,o.x,o.y); if(!ClipTo(&r,s)) return 0; w=r.right-r.left; h=r.bottom-r.top;
+    GdiFlush();
+    if(!end){ if(m[k].n<w*h){ free(m[k].a); free(m[k].b); m[k].a=(BYTE*)malloc((size_t)w*h); m[k].b=(BYTE*)malloc((size_t)w*h); m[k].n=m[k].a && m[k].b?w*h:0; m[k].ok=0; if(!m[k].n) return 0; }
+        if(m[k].ok && m[k].key==key && m[k].gen==g_palGen && m[k].w==w && m[k].h==h){ for(y=0;y<h && !memcmp(m[k].a+(size_t)y*w,s->bits+(size_t)(r.top+y)*s->pitch+r.left,(size_t)w);y++){}
+            if(y==h){ for(y=0;y<h;y++) memcpy(s->bits+(size_t)(r.top+y)*s->pitch+r.left,m[k].b+(size_t)y*w,(size_t)w); return 1; } }
+        for(y=0;y<h;y++) memcpy(m[k].a+(size_t)y*w,s->bits+(size_t)(r.top+y)*s->pitch+r.left,(size_t)w);
+        m[k].ok=0; m[k].key=key; m[k].gen=g_palGen; m[k].w=w; m[k].h=h; return 0; }
+    if(m[k].key!=key || m[k].w!=w || m[k].h!=h || !m[k].n) return 0;
+    for(y=0;y<h;y++) memcpy(m[k].b+(size_t)y*w,s->bits+(size_t)(r.top+y)*s->pitch+r.left,(size_t)w);
+    m[k].ok=1; return 0; }
 /* a needle in the dashboard's place as shown (after a shrink): from the blit's place to the shown one */
 static void HhMapNd(int k, float *p)
 {   float sx=(float)(g_hhDst.right-g_hhDst.left)/(g_hhDst0.right-g_hhDst0.left), sy=(float)(g_hhDst.bottom-g_hhDst.top)/(g_hhDst0.bottom-g_hhDst0.top); int i;
@@ -126,9 +147,10 @@ static void HhNoteBlt(const Surf *s, RECT s2, RECT d2)
 static void HhNoteShrink(int x0, int y0, int w2, int h2){ if(g_hhSeen){ g_hhDst.left=x0; g_hhDst.top=y0; g_hhDst.right=x0+w2; g_hhDst.bottom=y0+h2; } }
 /* GpuCompose, after the overlay: the HD dashboard, then the HUD's pixels over it (frame s, its palette lut) */
 static void HhDraw(const Surf *s, const DWORD *lut)
-{   int dw, dh, x, y; DWORD *ov; SDL_FRect r;
+{   int dw, dh, x, y, all=0, uy0=1<<20, uy1=-1; DWORD *ov; SDL_FRect r;
+    static DWORD *kOv, kLut[256]; static BYTE *kFr; static short *kMk; static const BYTE *kIdx; static int kCap, kCapH, kW, kH, kX, kY, kHH, kOwn, kHas[2]; static float kNd[2][4], kBb[2][4];
     AcquireSRWLockShared(&g_hhLk);
-    if(strcmp(g_hhWant,g_hhCur)){ SDL_Surface *sf;
+    if(strcmp(g_hhWant,g_hhCur)){ SDL_Surface *sf; kIdx=NULL;
         if(g_hhTex){ SDL_DestroyTexture(g_hhTex); g_hhTex=NULL; } strcpy(g_hhCur,g_hhWant);
         free(g_hhIdx); g_hhIdx=NULL; g_hhH=0; if(g_hhIdxWant){ g_hhIdx=(BYTE*)malloc((size_t)g_hhHWant*640); if(g_hhIdx){ memcpy(g_hhIdx,g_hhIdxWant,(size_t)g_hhHWant*640); g_hhH=g_hhHWant; } }
         if(g_hhWant[0]){ if((sf=SDL_LoadPNG(g_hhWant))!=NULL){ g_hhTex=SDL_CreateTextureFromSurface(g_ren,sf); SDL_DestroySurface(sf);
@@ -152,24 +174,31 @@ static void HhDraw(const Surf *s, const DWORD *lut)
             for(i=0;i<25;i++){ v[i].color.r=1.0f; v[i].color.g=0.96f; v[i].color.b=0.86f; v[i].color.a=0.97f*night; }
             for(i=1;i<=24;i++){ idx[ni++]=0; idx[ni++]=i; idx[ni++]=i<24?i+1:1; }
             SDL_RenderGeometry(g_ren,g_hhTex,v,25,idx,ni); } }
-    if(!(ov=(DWORD*)malloc((size_t)dw*dh*4))) return;
+    /* (2026-12-25: the picture is kept, only the rows that changed - or that a needle left or reached - are made and sent again) */
+    if(kCap<dw*dh || kCapH<dh){ free(kOv); free(kFr); free(kMk); kOv=(DWORD*)malloc((size_t)dw*dh*4); kFr=(BYTE*)malloc((size_t)dw*dh); kMk=(short*)malloc((size_t)dh*2); kCap=dw*dh; kCapH=dh; kIdx=NULL; if(!kOv || !kFr || !kMk){ kCap=0; return; } }
+    ov=kOv;
     {   float nd[2][4], sc=(float)dw/(g_hhDst0.right-g_hhDst0.left), rr=2.6f*sc; int k, has[2];   /* the game's needles (3-pixel pen) stay out: ours are drawn instead */
         static int *col, colN; float bb[2][4];   /* (2026-12-02, fps: the column's divide and the needle test per pixel - now a column table, and the test only inside each needle's box grown by rr) */
-        if(colN<dw){ free(col); col=(int*)malloc(sizeof(int)*dw); colN=col?dw:0; if(!col){ free(ov); return; } }
+        if(colN<dw){ free(col); col=(int*)malloc(sizeof(int)*dw); colN=col?dw:0; if(!col) return; }
         for(x=0;x<dw;x++) col[x]=x*640/dw;
         for(k=0;k<2;k++){ has[k]=g_hhNdOk[k]; if(has[k]){ HhMapNd(k,nd[k]);
             bb[k][0]=(nd[k][0]<nd[k][2]?nd[k][0]:nd[k][2])-rr-1; bb[k][2]=(nd[k][0]>nd[k][2]?nd[k][0]:nd[k][2])+rr+1;
             bb[k][1]=(nd[k][1]<nd[k][3]?nd[k][1]:nd[k][3])-rr-1; bb[k][3]=(nd[k][1]>nd[k][3]?nd[k][1]:nd[k][3])+rr+1; } }
+        if(kIdx!=g_hhIdx || kW!=dw || kH!=dh || kX!=g_hhDst.left || kY!=g_hhDst.top || kHH!=g_hhH || memcmp(kLut,lut,sizeof kLut) || UpFull()){ all=1; kIdx=g_hhIdx; kW=dw; kH=dh; kX=g_hhDst.left; kY=g_hhDst.top; kHH=g_hhH; memcpy(kLut,lut,sizeof kLut); }
         for(y=0;y<dh;y++){ const BYTE *fr=s->bits+(size_t)(g_hhDst.top+y)*s->pitch+g_hhDst.left, *dr=g_hhIdx+(size_t)(y*g_hhH/dh)*640;   /* (the same nearest sampling as the shrink) */
-            float py=g_hhDst.top+y+0.5f; int hr[2]; for(k=0;k<2;k++) hr[k]=has[k] && py>=bb[k][1] && py<=bb[k][3];
+            float py=g_hhDst.top+y+0.5f; int hr[2], ch=all; for(k=0;k<2;k++) hr[k]=has[k] && !g_hhOwnNd && py>=bb[k][1] && py<=bb[k][3];
+            for(k=0;k<2 && !ch;k++){ int was=kHas[k] && !kOwn && py>=kBb[k][1] && py<=kBb[k][3]; if((hr[k] || was) && (has[k]!=kHas[k] || memcmp(nd[k],kNd[k],sizeof nd[k]))) ch=1; }
+            if(!ch && RowSame(fr,g_gpuMarkPrev,kFr+(size_t)y*dw,kMk[y],dw)) continue;
+            memcpy(kFr+(size_t)y*dw,fr,(size_t)dw); kMk[y]=(short)g_gpuMarkPrev; if(y<uy0) uy0=y; uy1=y;
             for(x=0;x<dw;x++){ int d=dr[col[x]], f=fr[x]; DWORD c=(d==0 || f==d)?0:lut[f];   /* (0 = the dashboard's colour key: the world shows there) */
                 if(c && (hr[0] || hr[1])){ float px=g_hhDst.left+x+0.5f; for(k=0;k<2;k++) if(hr[k] && px>=bb[k][0] && px<=bb[k][2] && HhSegDist(px,py,nd[k])<rr){ c=0; break; } }
                 ov[y*dw+x]=c; } }
+        kOwn=g_hhOwnNd; g_hhOwnNd=0;
+        for(k=0;k<2;k++){ kHas[k]=has[k]; if(has[k]){ memcpy(kNd[k],nd[k],sizeof nd[k]); memcpy(kBb[k],bb[k],sizeof bb[k]); } }
         memcpy(g_hhNdShow,nd,sizeof nd); g_hhNdHas[0]=has[0]; g_hhNdHas[1]=has[1]; g_hhNdSc=sc; }
     if(!g_hhOv || g_hhOvW!=dw || g_hhOvH!=dh){ if(g_hhOv) SDL_DestroyTexture(g_hhOv); g_upNew[2]=1; g_hhOv=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,dw,dh); g_hhOvW=dw; g_hhOvH=dh;
         if(g_hhOv) SDL_SetTextureBlendMode(g_hhOv,SDL_BLENDMODE_BLEND); }
-    if(g_hhOv){ SDL_SetTextureScaleMode(g_hhOv,g_vid.filter?SDL_SCALEMODE_LINEAR:SDL_SCALEMODE_NEAREST); UpRows(2,g_hhOv,ov,dw,dh); SDL_RenderTexture(g_ren,g_hhOv,NULL,&r); }
-    free(ov);
+    if(g_hhOv){ SDL_SetTextureScaleMode(g_hhOv,g_vid.filter?SDL_SCALEMODE_LINEAR:SDL_SCALEMODE_NEAREST); UpRows(2,g_hhOv,ov,dw,dh,uy0,uy1); SDL_RenderTexture(g_ren,g_hhOv,NULL,&r); }
     SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_BLEND);
     for(x=0;x<2;x++) if(g_hhNdHas[x]) HhNeedle(g_hhNdShow[x],g_hhNdSc);
     SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_NONE); }

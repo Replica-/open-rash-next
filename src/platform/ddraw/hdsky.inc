@@ -167,6 +167,12 @@ static void ClDraw(int P,int R,int hd)
 /* True 3D time of day / weather (weather.inc, included after this file) */
 static void WxBolt(int P,int R,int y0,int y1); static int WxSkyOn(void); static void WxSky(int P,int R,int y0,int y1,int fore,const SDL_Rect *cr); static void WxCloudMod(int on); static void WxForeMod(SDL_Texture *t,int on); static int WxForeLayer(SDL_Texture *t,int haze); static int WxNightLayer(SDL_Texture *t,int beacon);
 /* after the background layer of a GPU race (frame coordinates = logical coordinates): the HD sky over the panorama's area, inside the viewport, and the moving clouds */
+/* the rows of the view the HD sky will cover whole, opaque, over the game's own panorama (2026-12-25: GpuCompose needs not make or send those); a row less at each end, for the smooth scaling */
+static int HsCover(int *c0, int *c1)
+{   int y0, y1, same; if(!g_hsTex || g_hsPeriod<=0 || g_hsRows<=0 || UpFull()) return 0;
+    AcquireSRWLockShared(&g_hsLk); same=!strcmp((HsOn() && g_hsWant[0]) ? g_hsWant : (HdTexOn() ? g_hsWantUp : ""),g_hsCur); ReleaseSRWLockShared(&g_hsLk); if(!same) return 0;
+    y0=g_hsTop+g_hsYoff; y1=g_hsTop+g_hsRows; if(y0<g_gpuClip[1]) y0=g_gpuClip[1]; if(y1>g_gpuClip[3]+1) y1=g_gpuClip[3]+1;
+    *c0=y0+1; *c1=y1-1; return *c1>*c0; }
 static void HsDraw(int fw, int fh)
 {   char want[MAX_PATH]; int P=g_hsPeriod, R=g_hsRows, y0, y1, hd, dn=WxSkyOn(); SDL_Rect cr; int k; (void)fw; (void)fh;
     if(!g_hsGameX) HsSkyX();   /* (the game asked already: RR_SkyX) */

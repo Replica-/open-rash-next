@@ -19,6 +19,7 @@ static const unsigned char g_rcLo[RC_PARTS] = { 2, 8, 14, 16, 20 }, g_rcHi[RC_PA
 static const char *const g_rcName[RC_PARTS] = { "Helmet", "Jacket", "Stripes", "Trousers", "Bike" };
 static const char *const g_rcKey[RC_PARTS] = { "helmet", "jacket", "stripes", "trousers", "bike" };
 static void RcAssets(void);   /* below */
+static int g_rcChar, g_rcPaint;   /* the player's character (the game: RR_GangLook, RR_RiderColoursFor), 0 = not known; g_rcPaint: his pictures to be painted behind the menus (hdrider.inc HrMenuPaint) */
 
 static void RcLoad(void)
 {   FILE *f; char l[128]; int i;
@@ -247,7 +248,7 @@ static int RcOutfitNow(void)   /* the outfit the parts match, -1 = the player's 
 static void RcOutfitSet(int o) { int p; for (p = 0; p < RC_PARTS; p++) { g_rcPart[p] = g_rcOutfit[o].part[p]; if (g_rcPart[p] == RC_CUSTOM) g_rcRGB[p] = g_rcOutfit[o].rgb[p]; } }
 
 /* the player's gang logo (data\mod\shop\gang_<c>.png) in his logo colour, size x size at (x, y) over background bg */
-static int g_rcChar;   /* the player's character (the game: RR_RiderColoursFor), 0 = not known - then his colour row of the last race (his character's) */
+/* (g_rcChar 0: his colour row of the last race, his character's) */
 static int RcLogoChar(void) { return g_rcChar >= 1 && g_rcChar <= 8 ? g_rcChar : g_rcRow >= 1 && g_rcRow <= 8 ? g_rcRow : 0; }
 static void RcDrawLogo(HDC dc, int x, int y, int size, unsigned bg)
 {   static DWORD *lp; static int lw, lh, lc; int c = g_rcLogoPic ? 100 + g_rcLogoPic : RcLogoChar(), i; unsigned *px;   /* (c: the picture - a gang 1..8, a logo 101..) */
@@ -329,7 +330,9 @@ static int RcSwatchOf(int p) { int i; if (*RcPickP(p) == RC_OWN) return RC_PDEF;
 __declspec(dllexport) int __stdcall RR_RiderColours(void)
 {   Surf *tmp, base; MSG m; int done = 0, dirty = 1, sel = RC_OUTFIT, pc = -1, keepPart = 0; unsigned keepRGB = 0; Surf *prevModal = g_modalSurf; DWORD lastDraw = 0;
     const char *test = getenv("RR_TEST_RIDERCOL");   /* test: picture + close; "pal" = with the palette open on the jacket */
+    int was[RC_PARTS + 2]; unsigned wasRGB[RC_PARTS + 1];
     if (!g_rcLoaded) RcLoad();
+    memcpy(was, g_rcPart, sizeof g_rcPart); was[RC_PARTS] = g_rcLogo; was[RC_PARTS + 1] = g_rcLogoPic; memcpy(wasRGB, g_rcRGB, sizeof g_rcRGB); wasRGB[RC_PARTS] = g_rcLogoRGB;
     RcAssets();
     if (!g_primary || !(tmp = NewSurf(g_primary->w, g_primary->h, 16))) return 0;
     base = *tmp; base.bits = (BYTE *)malloc((size_t)tmp->pitch * tmp->h); if (!base.bits) { FreeSurf(tmp); return 0; }
@@ -373,6 +376,18 @@ __declspec(dllexport) int __stdcall RR_RiderColours(void)
     g_modalSurf = prevModal; g_lastShown = g_primary; free(base.bits); FreeSurf(tmp);
     if (g_hwnd) InvalidateRect(g_hwnd, NULL, FALSE);
     if (g_primary && !prevModal) Present(g_primary);   /* (back to the screen it was opened from) */
-    ModalEatClick(); LOG("rider colours: closed"); return 1; }
+    {   int body = memcmp(was, g_rcPart, sizeof g_rcPart) || memcmp(wasRGB, g_rcRGB, sizeof g_rcRGB), logo = was[RC_PARTS] != g_rcLogo || was[RC_PARTS + 1] != g_rcLogoPic || wasRGB[RC_PARTS] != g_rcLogoRGB;
+        if (body) g_rcPaint = 1;   /* (his and his wingmen's pictures in the new colours: painted now, behind the menus) */
+        ModalEatClick(); LOG("rider colours: closed%s", body || logo ? " (changed)" : ""); return body || logo ? 2 : 1; } }
 /* the same with the player's character known (his gang's logo) */
-__declspec(dllexport) int __stdcall RR_RiderColoursFor(int character) { g_rcChar = character; return RR_RiderColours(); }
+__declspec(dllexport) int __stdcall RR_RiderColoursFor(int character) { g_rcChar = character; if (character >= 1 && character <= 8) g_rcRow = character; return RR_RiderColours(); }
+/* the game: who the player is now (user 2026-12-25 "When starting a new game the player gang colours should just be one of the characters selected. It should be saved against the fule"):
+   fresh = a new game, this character picked (ui\menu_actions.c) - his gang's own colours and logo, not the last game's; 0 = a save loaded (system\savegame.c), its colours are in
+   (RR_PlayerCfg).  Either way the pictures are painted behind the menus */
+__declspec(dllexport) void __stdcall RR_GangLook(int character, int fresh)
+{   int i; if (character < 1 || character > 8) return;
+    if (!g_rcLoaded) RcLoad();
+    g_rcChar = g_rcRow = character; g_rcPaint = 1;
+    if (fresh && !getenv("RR_RIDERCOL")) { for (i = 0; i < RC_PARTS; i++) g_rcPart[i] = RC_OWN; g_rcLogo = RC_OWN; g_rcLogoPic = 0; }
+    if (fresh) RcSave();
+    LOG("gang colours: character %d, %s", character, fresh ? "a new game - his gang's own" : "from the save"); }

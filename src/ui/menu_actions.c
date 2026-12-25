@@ -176,6 +176,8 @@ int __fastcall rr_CharacterSelect(char *item)
         if (!typed && rr_CharacterName((*(unsigned char *)&rec_playerRecord.g_playerCharacter))[0])
             strcpy(pn, rr_CharacterName((*(unsigned char *)&rec_playerRecord.g_playerCharacter)));   /* the player's name = the character picked, unless one was typed (Player Name changes it) */
         { void rr_RepStart(int c); rr_RepStart((*(unsigned char *)&rec_playerRecord.g_playerCharacter)); }   /* (the other leaders' starting reputation: his leader's friends and rivals - race\rules.c) */
+        {   HMODULE sh = GetModuleHandleA("rrddraw.dll");   /* a new game: his gang's own colours (platform\ddraw\ridercol.inc) */
+            void (__stdcall *look)(int, int) = sh ? (void (__stdcall *)(int, int))GetProcAddress(sh, "RR_GangLook") : 0; if (look) look((unsigned char)rec_playerRecord.g_playerCharacter, 1); }
         MenuEnableBuild(2);
         g_unsavedChanges = 1;
         return g_bigGameHub;

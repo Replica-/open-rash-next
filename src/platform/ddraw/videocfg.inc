@@ -148,8 +148,8 @@ static int VcListKey(VcState *s,int vk)
 /* ---- Video Options > True 3D detail (user, 2026-11-14: "video options level of detail setting and draw distance 'Optimised for Steam Deck' ... expose
    options like all distance rendering options ... a preset for '3080 GPU' vs 'Steam deck'"): one page of the True 3D detail settings (winscale.inc
    VidGfxPreset - the values, what they change: world3d.inc / render3d.h), a preset row on top, Back.  Left / Right change a row, Enter opens / leaves */
-enum { GD_PRESET, GD_DIST, GD_GRASS, GD_GDIST, GD_OSHADOW, GD_REFL, GD_INTERIOR, GD_GROUND, GD_HALOS, GD_WXFX, GD_GLARE, GD_SPRAY, GD_SCALE, GD_BACK, GD_ROWS };
-static const char *const g_gdLabel[GD_ROWS] = { "Preset","Draw distance","Grass density","Effects distance","Object shadows","Puddle reflections","Window interiors","Ground detail","Light halos","Weather particles","Sun glare","Spray and splashes","3D resolution","Back" };
+enum { GD_PRESET, GD_DIST, GD_GRASS, GD_GDIST, GD_OSHADOW, GD_REFL, GD_INTERIOR, GD_GROUND, GD_HALOS, GD_WXFX, GD_GLARE, GD_SPRAY, GD_SCALE, GD_RATE, GD_BACK, GD_ROWS };
+static const char *const g_gdLabel[GD_ROWS] = { "Preset","Draw distance","Grass density","Effects distance","Object shadows","Puddle reflections","Window interiors","Ground detail","Light halos","Weather particles","Sun glare","Spray and splashes","AMD FSR upscaling","Race frame rate","Back" };
 static const char *const g_gdHelp[GD_ROWS][2] = {
     [GD_PRESET]={ "High (RTX 3080): everything on, the far view.  Steam Deck: the near view with every optional effect off",
       "- turn on what the Deck can afford.  Changing any row below makes it Custom." },
@@ -175,12 +175,14 @@ static const char *const g_gdHelp[GD_ROWS][2] = {
       "Lit at night either way." },
     [GD_GROUND]={ "Rocks on the dirt, fallen leaves round the street trees, dry scrub.  From the next race.",
       "" },
-    [GD_SCALE]={ "The 3D picture drawn with fewer pixels and stretched to the window: 50 % is a quarter of the work.",
-      "The HUD and the riders' sprites stay sharp." },
+    [GD_SCALE]={ "The 3D picture drawn with fewer pixels, then brought up to the window by AMD FSR 1: less work for any",
+      "graphics card, cooler and longer on a battery.  Ultra quality looks nearly the same.  The HUD stays sharp." },
+    [GD_RATE]={ "60 is smooth.  30 draws every second picture only: half the drawing work, the biggest saving on a battery.",
+      "The race itself runs just as fast.  Not part of the presets." },
     [GD_BACK]={ "Back to Video Options (everything is saved).", "" } };
 static int GdRowY(int i){ return VC_Y0+28+i*VC_DY+(i>=GD_DIST?12:0)+(i>=GD_BACK?10:0); }
 static void GdValue(int row,char *b,size_t n)
-{   static const char *const pn[3]={"High  (RTX 3080)","Steam Deck","Custom"}, *const dn[3]={"Near","Medium","Far"}, *const gn[3]={"Off","Low","High"}, *const sn[3]={"50 %","75 %","100 %"};
+{   static const char *const pn[3]={"High  (RTX 3080)","Steam Deck","Custom"}, *const dn[3]={"Near","Medium","Far"}, *const gn[3]={"Off","Low","High"}, *const sn[5]={"Performance  (50 %)","Quality  (67 %)","Off  (100 %)","Ultra quality  (77 %)","Balanced  (59 %)"};
     switch(row){
     case GD_PRESET: _snprintf(b,n,"%s",pn[VidGfxWhich()]); break;
     case GD_DIST: _snprintf(b,n,"%s",dn[g_vid.dist]); break;
@@ -194,6 +196,7 @@ static void GdValue(int row,char *b,size_t n)
     case GD_REFL: _snprintf(b,n,"%s",g_vid.refl?"On":"Off"); break;
     case GD_INTERIOR: _snprintf(b,n,"%s",g_vid.interior?"On":"Off"); break;
     case GD_GROUND: _snprintf(b,n,"%s",g_vid.ground?"On":"Off"); break;
+    case GD_RATE: _snprintf(b,n,"%s",g_vid.halfRate?"30  (battery saver)":"60"); break;
     case GD_SCALE: _snprintf(b,n,"%s",sn[g_vid.rscale]); break;
     default: b[0]=0; } }
 static void GdAdjust(int row,int dir)
@@ -210,7 +213,8 @@ static void GdAdjust(int row,int dir)
     case GD_REFL: g_vid.refl^=1; break;
     case GD_INTERIOR: g_vid.interior^=1; break;
     case GD_GROUND: g_vid.ground^=1; break;
-    case GD_SCALE: g_vid.rscale=(g_vid.rscale+dir+3)%3; break;
+    case GD_RATE: g_vid.halfRate^=1; break;
+    case GD_SCALE: { static const int o[5]={2,3,1,4,0}; int i; for(i=0;i<5 && o[i]!=g_vid.rscale;i++) {} g_vid.rscale=o[(i+(dir<0?4:1))%5]; } break;   /* (Off, Ultra quality, Quality, Balanced, Performance) */
     default: return; }
     VidSave(); }
 static void GdDraw(Surf *tmp,const Surf *base,int sel)

@@ -53,17 +53,41 @@ static char *ExtractorEnv(const char *path, int track, int level, const char *cf
 
 void rr_LoadStep(int permille, const char *what);   /* system\race_session.c: the race start's loading screen */
 
-/* path of the course file; made by the extractor when it is not there yet.  0 = none */
-static int CourseFile(char *path, int track, int level)
+unsigned rr_ExeStamp(void)   /* this build of the game (its link time and size) */
+{
+    const unsigned char *m = (const unsigned char *)GetModuleHandleA(NULL); const IMAGE_NT_HEADERS32 *h = (const IMAGE_NT_HEADERS32 *)(m + ((const IMAGE_DOS_HEADER *)m)->e_lfanew);
+    return h->FileHeader.TimeDateStamp ^ (h->OptionalHeader.SizeOfImage << 4) ^ 1;
+}
+/* the course file kept from an earlier race is this one: made by this very build (the road and its textures are the game's own; a Course Editor's course has a name of its own per edit), whole */
+static int CourseFresh(const char *path)
+{
+    unsigned hdr[16]; DWORD got = 0, size; HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    size = GetFileSize(f, NULL); if (!ReadFile(f, hdr, sizeof hdr, &got, NULL)) got = 0; CloseHandle(f);
+    return got == sizeof hdr && hdr[0] == 0x31585252 && hdr[11] == rr_ExeStamp() && hdr[12] == size;
+}
+
+/* the stamp CourseFresh looks for, put in last: a file cut short (the power gone in the middle of the copy) has none and is made again */
+static void CourseStamp(const char *path)
+{
+    unsigned st = rr_ExeStamp(); DWORD got; HANDLE f = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    FlushFileBuffers(f); SetFilePointer(f, 11 * 4, NULL, FILE_BEGIN); WriteFile(f, &st, 4, &got, NULL); CloseHandle(f);
+}
+
+/* path of the course file; made by the extractor when it is not there yet, or another build's (again: made whatever is there).  0 = none; 2 = the kept one */
+static int CourseFile1(char *path, int track, int level, int again)
 {
     char exe[MAX_PATH], tmp[MAX_PATH], cfg[MAX_PATH], *env; STARTUPINFOA si; PROCESS_INFORMATION pi; DWORD code = 1;
     CreateDirectoryA("world3d", NULL);
     {   extern int rr_courseEdited; extern unsigned rr_courseEditKey;   /* an edited course (Course Editor, road\course_edit.c): a course file of its own, named by the edit */
         if (rr_courseEdited) wsprintfA(path, "world3d\\t%d_l%d_e%08x.rrx", track, level + 1, rr_courseEditKey);
         else wsprintfA(path, "world3d\\t%d_l%d.rrx", track, level + 1); }
-    {   char e[4];   /* the cached file is NOT used for now (user, 2026-11-17: files made by older builds drew an old roadside) - made again every race;
-                        test switch RR_W3CACHE=1: the cached one used, as before */
-        if (GetEnvironmentVariableA("RR_W3CACHE", e, sizeof e) > 0 && e[0] == '1' && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return 1; }
+    {   char e[4], v[4];   /* kept from race to race, by the build that made it (user, 2026-12-25 "is it possible to speed up loading of the course?": 2 .. 3 s each race.  From 2026-11-17 it was
+                              made again every race - files made by older builds drew an old roadside: the stamp).  Test switches RR_W3CACHE=0: made every race, 1: whatever is there used */
+        DWORD c = GetEnvironmentVariableA("RR_W3CACHE", e, sizeof e);
+        if (c > 0 && e[0] == '1' && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return 1;
+        if (!again && !(c > 0 && e[0] == '0') && !GetEnvironmentVariableA("RR_FORKMAKE", v, sizeof v) && CourseFresh(path)) return 2; }
     rr_LoadStep(250, "Making the course file (the first time on this course)");
     wsprintfA(tmp, "%s.%lu.tmp", path, GetCurrentProcessId());
     wsprintfA(cfg, "world3d\\extract.%lu.cfg", GetCurrentProcessId());
@@ -83,13 +107,24 @@ static int CourseFile(char *path, int track, int level)
         lstrcatA(tmp, ".live"); DeleteFileA(tmp); tmp[lstrlenA(tmp) - 5] = 0;   /* the extractor's check file */
         if (code == 0) {   /* a fresh file can be held a moment longer (virus scanner: access denied): retry, then copy.  (Another game may have made it meanwhile.) */
             int tries;
-            for (tries = 0; tries < 20 && !(moved = MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)); tries++) { err = GetLastError(); Sleep(100); }
-            if (!moved && CopyFileA(tmp, path, FALSE)) moved = 2;
+            for (tries = 0; tries < 20 && !(moved = MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)); tries++) { err = GetLastError();
+                if (CopyFileA(tmp, path, FALSE)) { moved = 2; break; }   /* (at once: it was tried only after 2 s of failed moves) */
+                Sleep(100); }
         }
+        if (moved) CourseStamp(path);
         wsprintfA(m, "world3d: course extractor for %s: exit code %lx, file %s, move %lu (%lu)", path, code, tmp, moved, err);
         if (dl) dl(m); }
     DeleteFileA(tmp);
     return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+/* one game at a time (2026-12-25: two started together on the same course each copied its file over the other's while that was being read - a City with a tenth of its buildings gone) */
+static int CourseFile(char *path, int track, int level, int again)
+{
+    HANDLE m = CreateMutexA(NULL, FALSE, "RashNextCourseFile"); DWORD w = m ? WaitForSingleObject(m, 90000) : WAIT_FAILED; int r = CourseFile1(path, track, level, again);
+    if (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED) ReleaseMutex(m);
+    if (m) CloseHandle(m);
+    return r;
 }
 
 /* race start (end of the road ring set-up rr_RoadRingBuild, GPU races): hand the course to the shim */
@@ -99,18 +134,19 @@ void rr_World3DRaceStart(void)
     int (__stdcall *want)(void) = sh ? (int (__stdcall *)(void))GetProcAddress(sh, "RR_World3DWanted") : 0;
     int (__stdcall *load)(const char *, const RrWorld3DLive *) = sh ? (int (__stdcall *)(const char *, const RrWorld3DLive *))GetProcAddress(sh, "RR_World3DLoad") : 0;
     static RrWorld3DLive live;
-    char path[MAX_PATH]; char e[8]; int i;
+    char path[MAX_PATH]; char e[8]; int i, kept;
     rr_world3d = 0;
     g_w3Frame = sh ? (void (__stdcall *)(const RrWorld3DCam *))GetProcAddress(sh, "RR_World3DFrame") : 0;
     if (!rr_gpuRace || !want || !load || !g_w3Frame || !want()) return;
     if (GetEnvironmentVariableA("RR_EXTRACT", e, sizeof e) > 0) return;   /* we are the extractor */
-    if (!CourseFile(path, (*(int *)&rec_demoPage.g_raceTrack), (*(unsigned char *)&rec_playerRecord.g_playerLevel))) return;
+    if (!(kept = CourseFile(path, (*(int *)&rec_demoPage.g_raceTrack), (*(unsigned char *)&rec_playerRecord.g_playerLevel), 0))) return;
     live.piece0 = (int)g_roadRingBack; live.n = RRW_LIVE;
     for (i = 0; i < RRW_LIVE; i++) {
         const int *sec = (const int *)RR_RING(g_roadRingBack + (unsigned)i * 0x100)[3];
         live.curve[i] = sec[0xb8 / 4]; live.hill[i] = sec[0xbc / 4]; live.edgeL[i] = sec[0xd8 / 4]; live.edgeR[i] = sec[0xdc / 4];
     }
     rr_world3d = load(path, &live);
+    if (!rr_world3d && kept == 2 && CourseFile(path, (*(int *)&rec_demoPage.g_raceTrack), (*(unsigned char *)&rec_playerRecord.g_playerLevel), 1)) rr_world3d = load(path, &live);   /* (the kept file does not fit this race's road: made anew) */
 }
 
 /* the original's projection of view segment i this frame (rr_RoadViewDraw, after the view builder): its lane record (road_view.c rr_SectionProject) */

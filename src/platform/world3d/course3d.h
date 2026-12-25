@@ -89,9 +89,19 @@ static void C3_Frames(C3Course *c)
 }
 
 /* point (lateral u, height h) in frames fr at piece position p (fractional piece index) */
+/* a heading's sine and cosine, the last ones kept (2026-12-25: a piece's thousands of corners lie at a few places along it, its ends mostly - the same sines again and again were a tenth of a race's
+   load); the very numbers sin / cos give.  The game's thread only.  Test switch RR_NOTRIGKEEP=1 */
+typedef struct C3Trig { double th, s, c; int ok; } C3Trig;
+static const C3Trig *C3_TrigOf(double th)
+{
+    static C3Trig T[64]; static int no = -1; union { double d; unsigned u[2]; } b; C3Trig *t; if (no < 0) no = getenv("RR_NOTRIGKEEP") != NULL;
+    b.d = th; b.u[0] ^= b.u[1]; b.u[0] ^= b.u[0] >> 16; t = &T[(b.u[0] ^ (b.u[0] >> 7)) & 63];
+    if (!t->ok || t->th != th || no) { t->th = th; t->s = sin(th); t->c = cos(th); t->ok = 1; }
+    return t;
+}
 static void C3_PointF(const C3Course *c, const C3Frame *fr, double p, double u, double h, float *out)
 {
-    int k = (int)floor(p); double f, th, x, y, z;
+    int k = (int)floor(p); double f, th, x, y, z; const C3Trig *t;
     if (k < 0) k = 0;
     if (k >= c->n) k = c->n - 1;
     f = p - k;
@@ -99,7 +109,7 @@ static void C3_PointF(const C3Course *c, const C3Frame *fr, double p, double u, 
     x = fr[k].x + (fr[k + 1].x - fr[k].x) * f;
     y = fr[k].y + (fr[k + 1].y - fr[k].y) * f;
     z = fr[k].z + (fr[k + 1].z - fr[k].z) * f;
-    out[0] = (float)(x + u * cos(th)); out[1] = (float)(y + h); out[2] = (float)(z - u * sin(th));
+    t = C3_TrigOf(th); out[0] = (float)(x + u * t->c); out[1] = (float)(y + h); out[2] = (float)(z - u * t->s);
 }
 static void C3_Point(const C3Course *c, double p, double u, double h, float *out)
 {
@@ -6622,12 +6632,14 @@ static int C3_Batches(C3Course *c, C3Batch *out, int max)
     if (c->nv <= 0) return 0;
     for (i = 0; i < c->nv; i += 3) { t = (int)c->v[i].tex; if (t < lo) lo = t; if (t > hi) hi = t; }
     nt = hi - lo + 1;
-    {   static C3Vert *sv; static int *spv, cap;   /* (kept from call to call: the live stretch is batched every q pieces - its 24 MB allocated each time was part of the hitch) */
+    if (c->nv > 2000000) {   /* (a whole course: sorted into blocks of its own, put in place of the unsorted ones - the kept buffers below stayed for good, 250 .. 690 MB) */
+        sorted = (C3Vert *)malloc(sizeof(C3Vert) * c->nv); sp = sorted ? (int *)malloc(sizeof(int) * c->nv) : NULL; if (!sp) { free(sorted); return 0; } }
+    else {   static C3Vert *sv; static int *spv, cap;   /* (kept from call to call: the live stretch is batched every q pieces - its 24 MB allocated each time was part of the hitch) */
         if (cap < c->nv) { C3Vert *a2 = (C3Vert *)realloc(sv, sizeof(C3Vert) * (c->nv + c->nv / 4)); int *b2 = a2 ? (int *)realloc(spv, sizeof(int) * (c->nv + c->nv / 4)) : NULL;
             if (a2) sv = a2; if (b2) spv = b2; if (!a2 || !b2) return 0; cap = c->nv + c->nv / 4; }
         sorted = sv; sp = spv; }
     start = (int *)calloc(nt + 1, sizeof(int));
-    if (!start) return 0;
+    if (!start) { if (c->nv > 2000000) { free(sorted); free(sp); } return 0; }
     for (i = 0; i < c->nv; i += 3) start[(int)c->v[i].tex - lo + 1] += 3;
     for (t = 0; t < nt; t++) start[t + 1] += start[t];
     for (t = 0; t < nt && n < max; t++) if (start[t + 1] > start[t]) { out[n].first = start[t]; out[n].count = start[t + 1] - start[t]; out[n].tex = t + lo; n++; }
@@ -6635,7 +6647,8 @@ static int C3_Batches(C3Course *c, C3Batch *out, int max)
         int o = start[(int)c->v[i].tex - lo]; start[(int)c->v[i].tex - lo] += 3;
         sorted[o] = c->v[i]; sorted[o + 1] = c->v[i + 1]; sorted[o + 2] = c->v[i + 2]; sp[o] = sp[o + 1] = sp[o + 2] = c->vpiece[i];
     }
-    memcpy(c->v, sorted, sizeof(C3Vert) * c->nv); memcpy(c->vpiece, sp, sizeof(int) * c->nv);
+    if (c->nv > 2000000) { free(c->v); free(c->vpiece); c->v = sorted; c->vpiece = sp; c->cap = c->nv; }
+    else { memcpy(c->v, sorted, sizeof(C3Vert) * c->nv); memcpy(c->vpiece, sp, sizeof(int) * c->nv); }
     free(start);
     for (t = 0; t < n; t++) if (out[t].tex >= C3_BG - 1) for (i = out[t].first; i < out[t].first + out[t].count; i++) c->v[i].tex -= (float)C3_BG;   /* (the shader sees the texture / -1) */
     return n;

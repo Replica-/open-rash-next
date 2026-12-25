@@ -27,7 +27,7 @@ static R3Batch g_w3b[4096]; static int g_w3nb; static C3Batch g_w3cb[4096];
    file's differ: they come from time-animated records), its mesh rebuilt whenever that stretch or its decoration changes and drawn instead of the
    static mesh's pieces g_w3lo .. g_w3hi - 1 */
 static C3Course g_w3l; static R3Batch g_w3lb[4096]; static int g_w3lnb, g_w3lo = -1, g_w3hi = -1; static void W3ObstDumpLive(void);
-static R3Batch g_w3sb[8192]; static int g_w3snb;   /* the static batches without that stretch */
+static R3Batch g_w3sb[8192]; static int g_w3sbi[8192]; static int g_w3snb;   /* the static batches without that stretch */
 static char g_w3meshTag[24];   /* on the segment tracker line (W3MeshTag) */
 static int g_w3compiled;   /* this race: 1 = the compiled mesh (cut each frame: W3StaticCut), 0 = built on the fly (the static mesh + the live stretch, W3Live) */
 static int g_w3off, g_w3offB, g_w3camB;   /* g_w3camB: the camera follows B (W3Track; the game keeps its half flag on B long after B has rejoined A); the game's road position + g_w3off pieces = the file's piece on road A (g_w3offB: on road B) (W3Track) */
@@ -40,10 +40,10 @@ static int W3EdFork(int k)   /* piece k is on one of the Course Editor's forks *
 {   int i; if (!g_w3forkWant) return 0; for (i = 0; i < g_w3nEd; i++) if (k >= g_w3edRec[2 * i] && k < g_w3edRec[2 * i + 1]) return 1; return 0; }
 static void CdPrewarm(void);   /* (weather.inc) */
 __declspec(dllexport) int __stdcall RR_PrewarmOn(void) { return VidOnDeck() || getenv("RR_PREWARM") != NULL; }   /* (the game, src\assets\resource_cache.c: unpack the course's sprite sets at the load too) */
-static void HdPreload(void);   /* (hdtex.inc) */
+static void HdPreload(void); static int g_hdPlan; static void HdPlanRun(void); static void HdPlanDone(void);   /* (hdtex.inc) */
 static int g_w3texGen;   /* +1 whenever the renderer's textures are dropped (race start): textures made later (car models) know they must be made again */
 static RrWorld3DCam g_w3cam; static int g_w3HaveCam;
-static SDL_Texture *g_w3tex; static int g_w3tw, g_w3th;
+static SDL_Texture *g_w3tex; static int g_w3tw, g_w3th; static SDL_Texture *g_w3up; static int g_w3uw, g_w3uh;   /* (g_w3up: the picture upscaled to the window's size, R3_Upscale) */
 
 __declspec(dllexport) int __stdcall RR_World3DWanted(void)
 {   const char *nm;
@@ -193,7 +193,7 @@ static int W3LoadCityArt(void)
     for (d = 0; d < g_mwNDir && !dir[0]; d++) { DWORD at; _snprintf(p, sizeof p - 1, "%s\\hd\\city", g_mwDir[d]); p[sizeof p - 1] = 0;
         at = GetFileAttributesA(p); if (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) strcpy(dir, p); }
     if (!dir[0]) return 0;
-    C3_CityArt(&g_w3a, dir);   /* (ground_art.h: the Course Editor loads the same) */
+    C3G_AheadDir(dir); C3_CityArt(&g_w3a, dir); C3G_AheadDone();   /* (ground_art.h: the Course Editor loads the same) */
     LOG("world3d: City set from %s: %d facades, %d signs", dir, g_w3a.ngen, g_w3a.nsign);
     return g_w3a.ngen > 0; }
 /* the rocks' texture (course3d.h C3_Rock, on the dirt: user, "make them actual rocks or models textured rocks"): 128 x 128, wrapping - a grey stone,
@@ -224,7 +224,9 @@ static void W3GroundArt(void)   /* the extra ground pictures (ground_art.h: REDW
     for (d = 0; d < g_mwNDir; d++) { DWORD at; _snprintf(p, sizeof p - 1, "%s\\hd\\ground", g_mwDir[d]); p[sizeof p - 1] = 0;
         at = GetFileAttributesA(p); if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) continue;
         _snprintf(p, sizeof p - 1, "%s\\hd", g_mwDir[d]); p[sizeof p - 1] = 0;
-        n = C3_GroundArt(&g_w3a, p); LOG("world3d: %d extra ground pictures from %s\\ground (trees: %d)", n, p, g_w3a.groundTree[0] != 0); return; }
+        {   char q[MAX_PATH]; _snprintf(q, sizeof q - 1, "%s\\ground", p); q[sizeof q - 1] = 0; C3G_AheadDir(q);
+            if (g_c3GroundTrack > 0) { _snprintf(q, sizeof q - 1, "%s\\t%d\\ground", p, g_c3GroundTrack); q[sizeof q - 1] = 0; C3G_AheadDir(q); } }
+        n = C3_GroundArt(&g_w3a, p); C3G_AheadDone(); LOG("world3d: %d extra ground pictures from %s\\ground (trees: %d)", n, p, g_w3a.groundTree[0] != 0); return; }
     C3_GroundArt(&g_w3a, NULL); }
 static void W3GenFacades(int urban)
 {   static const int pal[6][4][3] = {
@@ -340,6 +342,36 @@ static int W3GpuTex(int t)
                         x->gpu = R3_Texture(&g_w3r, rgba, 4 * x->w, 4 * x->h); free(rgba); } }
         if (x->gpu < 0) { unsigned *rgba = RX_Rgba(&g_w3a, x); if (rgba && x->facade && !x->gen) W3WindowMask(rgba, x->w, x->h, seed); if (rgba && W3IsCaster(x->name)) W3StripShadow(rgba, x->w, x->h); x->gpu = R3_Texture(&g_w3r, rgba, x->w, x->h); free(rgba); } }
     return x->gpu; }
+/* the textures of a race's batches made ahead, W3_TXN at a time: which picture (HdTexFind) and the renderer's textures on this thread, in the order W3GpuBatches asks for them - so with the
+   same numbers -, all the pixel work (PNGs decoded, windows, torn edges, mip levels: 2.3 .. 3.3 s of Pacific Highway's load) on all cores.  The same pixels as W3GpuTex makes, which makes
+   whatever is not made here.  Test switch RR_NOTEXAHEAD=1: none */
+#define W3_TXN 32
+typedef struct W3TxJob { RxTex *x; const DWORD *hp; unsigned *px; R3Mips m; } W3TxJob;
+static unsigned *W3FromHd(const DWORD *hp, int n) { unsigned *o = (unsigned *)malloc((size_t)n * 4); int j; if (o) for (j = 0; j < n; j++) { DWORD p = hp[j]; o[j] = (p & 0xFF00FF00u) | ((p >> 16) & 0xFF) | ((p & 0xFF) << 16); } return o; }
+static void W3TxOne(int i, void *ctx)
+{   W3TxJob *J = (W3TxJob *)ctx + i; RxTex *x = J->x; int w = 0, h = 0; unsigned *px = NULL; J->px = NULL;
+    if (x->edgeOf) { const RxTex *b = &g_w3a.tex[x->edgeOf - 1]; int W = b->w, H = b->h; unsigned *src = J->hp ? W3FromHd(J->hp, 16 * b->w * b->h) : NULL;
+        if (src) { W *= 4; H *= 4; } else src = RX_Rgba(&g_w3a, b);
+        if (src) px = RX_EdgeCut(src, W, H, x->edgeDir, &w, &h); free(src); }
+    else { unsigned seed = 2166136261u; const char *c; for (c = x->name; *c; c++) seed = (seed ^ (unsigned char)*c) * 16777619u;
+        if (J->hp && (px = W3FromHd(J->hp, 16 * x->w * x->h)) != NULL) { w = 4 * x->w; h = 4 * x->h; if (x->facade) W3WindowMask(px, w, h, seed); }
+        else if (!J->hp && (px = RX_Rgba(&g_w3a, x)) != NULL) { w = x->w; h = x->h; if (x->facade && !x->gen) W3WindowMask(px, w, h, seed); }
+        if (px && W3IsCaster(x->name)) W3StripShadow(px, w, h); }
+    if (px) { R3_MakeMips(px, w, h, &J->m); J->px = px; } }
+static void W3TexAhead(const C3Batch *cb, int n)
+{   static W3TxJob J[W3_TXN]; unsigned char *seen; int i = 0, k, nj, p; if (getenv("RR_NOTEXAHEAD") || !(seen = (unsigned char *)calloc(g_w3a.ntex + 1, 1))) return;
+    (void)R3_CoverMips();   /* (its switch read once, here) */
+    while (i < n) {
+        for (nj = 0; i < n && nj < W3_TXN; i++) { int t = cb[i].tex; RxTex *x; if (t >= C3_BG - 1) t -= C3_BG; if (t < 0 || t >= g_w3a.ntex || seen[t]) continue;
+            seen[t] = 1; x = &g_w3a.tex[t]; if (x->gpu != -1 || x->edgeOf > g_w3a.ntex) continue; J[nj].x = x; nj++; }
+        for (p = 0; p < 2; p++) {   /* the files wanted, decoded; then each one's picture */
+            g_hdPlan = !p; g_hdTrackHint = g_w3hdTrack;
+            for (k = 0; k < nj; k++) { const RxTex *b = J[k].x->edgeOf ? &g_w3a.tex[J[k].x->edgeOf - 1] : J[k].x; J[k].hp = HdTexOn() && !b->gen && b->bits ? HdTexFind(b->name, b->w, b->h, b->bits, b->w) : NULL; }
+            g_hdPlan = 0; g_hdTrackHint = 0; if (!p) HdPlanRun(); }
+        HdPlanDone();
+        C3_ParFor(W3TxOne, nj, J);
+        for (k = 0; k < nj; k++) if (J[k].px) { J[k].x->gpu = R3_TextureMips(&g_w3r, &J[k].m); free(J[k].px); if (J[k].x->gpu < 0 && J[k].x->edgeOf) J[k].x->gpu = -3; } }
+    free(seen); }
 /* mesh batches -> renderer batches */
 static void W3GpuBatches(const C3Batch *cb, int n, R3Batch *out)
 {   int i;
@@ -357,7 +389,26 @@ static void W3GrassLive(void);   /* (below) */
    skirts change: skirtEnd) and puts the rest back from what was kept - the same vertices in the same order as a build of the whole stretch.  Everything is built
    again on a change (changed: the hidden carriageway, the game's decoration copied in), with forks on (g_w3l.soft: the other carriageway moves with the camera)
    and in the Course Editor's viewer.  Test switch RR_W3NOPC=1: always the whole stretch */
-typedef struct W3PieceMesh { C3Vert *v; int n, cap, sk, ok, *rt, *rn, nr; } W3PieceMesh;   /* (rt / rn: its triangles sorted by texture - runs of rn vertices of texture rt, as C3_Batches orders them) */
+/* what the camera cannot see is not sent (2026-12-25, the Steam Deck's battery: the whole stretch - every wall, tree and hill also beside and behind the camera - went through the graphics card
+   each frame).  A segment = one road piece's triangles of one texture (they lie together in the mesh), with its bounding box, made when the piece is built; W3Cull keeps, per batch, the runs
+   of segments whose box reaches into the view, in the same order.  Nothing that shows is left out.  Test switch RR_NOCULL=1: everything, as before */
+typedef struct W3Seg { int first, count; float c[3], h[3]; } W3Seg;
+typedef struct W3SegSet { W3Seg *s; int n, cap, nb; int b0[4097]; } W3SegSet;   /* (batch i: segments b0[i] .. b0[i + 1] - 1) */
+static W3SegSet g_w3sgL[2], g_w3sgS; static int g_w3sgCur;   /* the live stretch's: drawn / being made; the compiled race's */
+static void W3SegBox(const C3Vert *v, int n, W3Seg *o)
+{   float a[3] = { 1e30f, 1e30f, 1e30f }, b[3] = { -1e30f, -1e30f, -1e30f }; int i, q;
+    for (i = 0; i < n; i++) { float w = fabsf(v[i].ox), y1 = v[i].y + v[i].oy;   /* (a billboard's corner: its foot +- the width whichever way it faces, + the height) */
+        if (v[i].x - w < a[0]) a[0] = v[i].x - w; if (v[i].x + w > b[0]) b[0] = v[i].x + w; if (v[i].z - w < a[2]) a[2] = v[i].z - w; if (v[i].z + w > b[2]) b[2] = v[i].z + w;
+        if (v[i].y < a[1]) a[1] = v[i].y; if (v[i].y > b[1]) b[1] = v[i].y; if (y1 < a[1]) a[1] = y1; if (y1 > b[1]) b[1] = y1; }
+    for (q = 0; q < 3; q++) { o->c[q] = (a[q] + b[q]) * 0.5f; o->h[q] = (b[q] - a[q]) * 0.5f + (q == 1 ? 200.0f : 60.0f); } }   /* (+ a margin: the shader presses snow banks down) */
+static int W3SegRoom(W3SegSet *t, int n) { W3Seg *s; if (n <= t->cap) return 1; if (!(s = (W3Seg *)realloc(t->s, sizeof(W3Seg) * (n + n / 2)))) { t->nb = 0; return 0; } t->s = s; t->cap = n + n / 2; return 1; }
+static void W3SegScan(W3SegSet *t, const C3Vert *v, const int *vp, const C3Batch *b, int nb)   /* from a whole mesh */
+{   int i, k, e; t->n = 0; t->nb = 0; if (nb > 4096 || !vp) return;
+    for (i = 0; i < nb; i++) { t->b0[i] = t->n;
+        for (k = b[i].first; k < b[i].first + b[i].count; k = e) { for (e = k + 3; e < b[i].first + b[i].count && vp[e] == vp[k]; e += 3) {}
+            if (!W3SegRoom(t, t->n + 1)) return; t->s[t->n].first = k; t->s[t->n].count = e - k; W3SegBox(v + k, e - k, &t->s[t->n]); t->n++; } }
+    t->b0[nb] = t->n; t->nb = nb; }
+typedef struct W3PieceMesh { C3Vert *v; int n, cap, sk, ok, *rt, *rn, nr; W3Seg *rb; } W3PieceMesh;   /* (rt / rn: its triangles sorted by texture - runs of rn vertices of texture rt, as C3_Batches orders them) */
 static W3PieceMesh *g_w3pm; static int g_w3pmN;
 static int W3LiveReserve(int n)   /* room for n vertices in the live mesh (as C3_Push grows it) */
 {   while (g_w3l.cap < n) { int nc = g_w3l.cap ? g_w3l.cap * 2 : 65536; C3Vert *v = (C3Vert *)realloc(g_w3l.v, sizeof(C3Vert) * nc); int *vp;
@@ -371,7 +422,7 @@ static int W3PieceBuild(int k, int sk)   /* piece k built and kept (sk: its skir
     C3_BuildRange(&g_w3sc, k, k + 1, &g_w3a);
     g_w3l.ob = g_w3sc.ob; g_w3l.nob = g_w3sc.nob; g_w3l.obN = g_w3sc.obN; g_w3l.lp = g_w3sc.lp; g_w3l.ntr = g_w3sc.ntr; g_w3l.pc = g_w3sc.pc; g_w3l.npc = g_w3sc.npc; g_w3l.lw = g_w3sc.lw; g_w3l.sw = g_w3sc.sw;   /* (its obstacles, posts, trees, perches, lamps: the stretch's tables - all of them, else a table C3_ObRoom made here was lost and the next piece wrote through NULL) */
     if (m->cap < g_w3sc.nv) { C3Vert *v = (C3Vert *)realloc(m->v, sizeof(C3Vert) * (g_w3sc.nv + 64)); if (!v) { m->ok = 0; return 0; } m->v = v; m->cap = g_w3sc.nv + 64; }
-    m->n = g_w3sc.nv; m->nr = 0; free(m->rt); free(m->rn); m->rt = m->rn = NULL;
+    m->n = g_w3sc.nv; m->nr = 0; free(m->rt); free(m->rn); free(m->rb); m->rt = m->rn = NULL; m->rb = NULL;
     if (m->n) {   /* (its triangles by texture, in order within each: C3_Batches' counting sort, piece by piece) */
         int i, lo = 0x7fffffff, hi = -1, nt, *cnt, t, nr = 0;
         for (i = 0; i < m->n; i += 3) { t = (int)g_w3sc.v[i].tex; if (t < lo) lo = t; if (t > hi) hi = t; }
@@ -379,12 +430,13 @@ static int W3PieceBuild(int k, int sk)   /* piece k built and kept (sk: its skir
         if (!cnt) { m->ok = 0; return 0; }
         for (i = 0; i < m->n; i += 3) cnt[(int)g_w3sc.v[i].tex - lo + 1] += 3;
         for (t = 0; t < nt; t++) if (cnt[t + 1]) nr++;
-        m->rt = (int *)malloc(sizeof(int) * nr); m->rn = (int *)malloc(sizeof(int) * nr);
-        if (!m->rt || !m->rn) { free(cnt); m->ok = 0; return 0; }
+        m->rt = (int *)malloc(sizeof(int) * nr); m->rn = (int *)malloc(sizeof(int) * nr); m->rb = (W3Seg *)malloc(sizeof(W3Seg) * nr);
+        if (!m->rt || !m->rn || !m->rb) { free(cnt); m->ok = 0; return 0; }
         for (t = 0, nr = 0; t < nt; t++) if (cnt[t + 1]) { m->rt[nr] = t + lo; m->rn[nr++] = cnt[t + 1]; }
         m->nr = nr;
         for (t = 0; t < nt; t++) cnt[t + 1] += cnt[t];
         for (i = 0; i < m->n; i += 3) { int o = cnt[(int)g_w3sc.v[i].tex - lo]; cnt[(int)g_w3sc.v[i].tex - lo] += 3; m->v[o] = g_w3sc.v[i]; m->v[o + 1] = g_w3sc.v[i + 1]; m->v[o + 2] = g_w3sc.v[i + 2]; }
+        for (t = 0, i = 0; t < nr; t++) { W3SegBox(m->v + i, m->rn[t], &m->rb[t]); i += m->rn[t]; }
         free(cnt); }
     m->sk = sk; m->ok = 1; return 1; }
 static int W3PieceSk(int k, int skirtEnd, int detailEnd) { return (skirtEnd <= 0 || k < skirtEnd) | (detailEnd <= 0 || k < detailEnd) << 1; }
@@ -401,26 +453,28 @@ static int g_w3splitNear = 1;
 static int W3LiveCached(void) { static int nopc = -1, softNo; if (nopc < 0) { nopc = getenv("RR_W3NOPC") != NULL; softNo = getenv("RR_W3SOFTNOPC") != NULL; }
     return (!g_w3l.soft || (!g_w3splitNear && !softNo)) && !g_vwHold && !nopc; }
 static int W3LiveBuild(int lo, int hi, int changed, C3Batch *out, int max)   /* the stretch built into g_w3l and batched (out: its batches); returns how many */
-{   int k, all = changed || !W3LiveCached(), *cnt = NULL, tlo = 0x7fffffff, thi = -1, nt, t, n = 0, total = 0;
+{   W3SegSet *sg = &g_w3sgL[!g_w3sgCur]; int *sc = NULL, ns = 0; int k, all = changed || !W3LiveCached(), *cnt = NULL, tlo = 0x7fffffff, thi = -1, nt, t, n = 0, total = 0;
     if (W3LiveCached() && g_w3pmN != g_w3c.n) { free(g_w3pm);   /* (made at the first build too - a whole one: W3LiveAhead fills it from then on; made only at the first plain step it was
                                                                    empty there, every piece of the stretch built in that frame, a 9 .. 44 ms hitch ~6 s into every race - 2026-12-02) */ g_w3pm = (W3PieceMesh *)calloc(g_w3c.n, sizeof(W3PieceMesh)); g_w3pmN = g_w3pm ? g_w3c.n : 0; }
     if (!all && g_w3pm) {
-        for (k = 0; k < g_w3pmN; k++) if ((k < lo - 8 || k >= hi + 24) && g_w3pm[k].v) { free(g_w3pm[k].v); free(g_w3pm[k].rt); free(g_w3pm[k].rn); memset(&g_w3pm[k], 0, sizeof g_w3pm[k]); }   /* (far from the stretch - those just ahead: built in advance, W3LiveAhead) */
+        for (k = 0; k < g_w3pmN; k++) if ((k < lo - 8 || k >= hi + 24) && g_w3pm[k].v) { free(g_w3pm[k].v); free(g_w3pm[k].rt); free(g_w3pm[k].rn); free(g_w3pm[k].rb); memset(&g_w3pm[k], 0, sizeof g_w3pm[k]); }   /* (far from the stretch - those just ahead: built in advance, W3LiveAhead) */
         for (k = lo; k < hi && !all; k++) { W3PieceMesh *m = &g_w3pm[k]; int r, sk = W3PieceSk(k, g_w3l.skirtEnd, g_w3l.detailEnd);
             if ((!m->ok || m->sk != sk) && !W3PieceBuild(k, sk)) { all = 1; break; }   /* (no room to keep it: the whole stretch as before) */
             for (r = 0; r < m->nr; r++) { if (m->rt[r] < tlo) tlo = m->rt[r]; if (m->rt[r] > thi) thi = m->rt[r]; total += m->rn[r]; } }
         if (!all && total > 0 && (!W3LiveReserve(total) || !(cnt = (int *)calloc(thi - tlo + 2, sizeof(int))))) all = 1; }
-    if (all || !g_w3pm) { for (k = 0; k < g_w3pmN; k++) g_w3pm[k].ok = 0; g_w3l.nv = 0; C3_BuildRange(&g_w3l, lo, hi, &g_w3a); return C3_Batches(&g_w3l, out, max); }
-    g_w3l.nv = total;
+    if (all || !g_w3pm) { for (k = 0; k < g_w3pmN; k++) g_w3pm[k].ok = 0; g_w3l.nv = 0; C3_BuildRange(&g_w3l, lo, hi, &g_w3a); n = C3_Batches(&g_w3l, out, max); W3SegScan(sg, g_w3l.v, g_w3l.vpiece, out, n); return n; }
+    g_w3l.nv = total; sg->nb = 0;
     if (!total) return 0;
-    nt = thi - tlo + 1;   /* (the batches: every texture's triangles, piece after piece - what C3_Batches makes of the whole stretch) */
-    for (k = lo; k < hi; k++) { const W3PieceMesh *m = &g_w3pm[k]; int r; for (r = 0; r < m->nr; r++) cnt[m->rt[r] - tlo + 1] += m->rn[r]; }
-    for (t = 0; t < nt; t++) cnt[t + 1] += cnt[t];
-    for (t = 0; t < nt && n < max; t++) if (cnt[t + 1] > cnt[t]) { out[n].first = cnt[t]; out[n].count = cnt[t + 1] - cnt[t]; out[n].tex = t + tlo; n++; }
+    nt = thi - tlo + 1; sc = (int *)calloc(nt + 1, sizeof(int));   /* (the batches: every texture's triangles, piece after piece - what C3_Batches makes of the whole stretch) */
+    for (k = lo; k < hi; k++) { const W3PieceMesh *m = &g_w3pm[k]; int r; for (r = 0; r < m->nr; r++) cnt[m->rt[r] - tlo + 1] += m->rn[r]; ns += m->nr; if (sc) for (r = 0; r < m->nr; r++) sc[m->rt[r] - tlo + 1]++; }
+    for (t = 0; t < nt; t++) { cnt[t + 1] += cnt[t]; if (sc) sc[t + 1] += sc[t]; }
+    if (sc && !W3SegRoom(sg, ns)) { free(sc); sc = NULL; }
+    for (t = 0; t < nt && n < max; t++) if (cnt[t + 1] > cnt[t]) { out[n].first = cnt[t]; out[n].count = cnt[t + 1] - cnt[t]; out[n].tex = t + tlo; if (sc) sg->b0[n] = sc[t]; n++; }
+    if (sc) { sg->b0[n] = sg->n = ns; sg->nb = n; }
     for (k = lo; k < hi; k++) { const W3PieceMesh *m = &g_w3pm[k]; int r, o = 0;
-        for (r = 0; r < m->nr; r++) { int d = cnt[m->rt[r] - tlo], i; cnt[m->rt[r] - tlo] += m->rn[r];
+        for (r = 0; r < m->nr; r++) { int d = cnt[m->rt[r] - tlo], i; if (sc) { W3Seg *g = &sg->s[sc[m->rt[r] - tlo]++]; *g = m->rb[r]; g->first = d; g->count = m->rn[r]; } cnt[m->rt[r] - tlo] += m->rn[r];
             memcpy(g_w3l.v + d, m->v + o, sizeof(C3Vert) * m->rn[r]); for (i = 0; i < m->rn[r]; i++) g_w3l.vpiece[d + i] = k; o += m->rn[r]; } }
-    free(cnt);
+    free(cnt); free(sc);
     for (t = 0; t < n; t++) if (out[t].tex >= C3_BG - 1) { int i; for (i = out[t].first; i < out[t].first + out[t].count; i++) g_w3l.v[i].tex -= (float)C3_BG; }   /* (as C3_Batches: the shader sees the texture) */
     return n; }
 /* between steps: the pieces the next step needs (new to the stretch, or their skirts / small rocks changing) built in advance, two a frame - the step then only
@@ -520,7 +574,7 @@ static void W3Live(void)
                     LOG("w3soft  A edges %d %d lanes %d %d outer %d %d kind %d (file %d %d / %d %d) B edges %d %d outer %d %d kind %d; y A %.0f B %.0f", a->edgeL, a->edgeR, a->laneEdgeL, a->laneEdgeR, a->outerL, a->outerR, a->kind,
                         fa->edgeL, fa->edgeR, fa->outerL, fa->outerR, b->edgeL, b->edgeR, b->outerL, b->outerR, b->kind, g_w3l.frame[k].y, g_w3l.frameB[k].y); } } } } }
     if (g_w3livePend == 1) {   /* the step's second frame: the new stretch to the GPU (user, 2026-12-01 "make fps more stable": the step's 8 ms in one frame - now ~4, ~2, ~2.5) */
-        W3GpuBatches(lb, g_w3pendNb, g_w3lb); g_w3lnb = g_w3pendNb; W3HydHideLive(); W3PieceIdTint(lb, g_w3pendNb); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv); g_w3livePend = 2; return; }
+        W3GpuBatches(lb, g_w3pendNb, g_w3lb); g_w3lnb = g_w3pendNb; g_w3sgCur ^= 1; W3HydHideLive(); W3PieceIdTint(lb, g_w3pendNb); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv); g_w3livePend = 2; return; }
     if (g_w3livePend == 2) { g_w3lo = g_w3pendLo; g_w3hi = g_w3pendHi; W3GrassLive(); g_w3livePend = 0; W3ObstDumpLive(); return; }   /* (the third: its grass) */
     if (!changed && g_w3lo >= 0 && W3LiveCached() && !getenv("RR_W3ONESTEP") && (lo != g_w3lo || hiNeed + 2 > g_w3hi)) {   /* a plain step: spread (test switch RR_W3ONESTEP=1: all in one frame) -
                                                                     two pieces' margin at the far end for the two frames it waits */
@@ -545,7 +599,7 @@ static void W3Live(void)
             QueryPerformanceCounter(&s0);
         g_w3l.skirtEnd = getenv("RR_W3SHORTSKIRT") ? lo + RRW_LIVE + q : hi + 2; g_w3l.detailEnd = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q; nb = W3LiveBuild(lo, hi, changed, lb, 4096);
             QueryPerformanceCounter(&s1);
-        W3GpuBatches(lb, nb, g_w3lb); g_w3lnb = nb;
+        W3GpuBatches(lb, nb, g_w3lb); g_w3lnb = nb; g_w3sgCur ^= 1;
         W3HydHideLive(); W3PieceIdTint(lb, nb); QueryPerformanceCounter(&s2); R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv);   /* (broken hydrants stay gone) */
             QueryPerformanceCounter(&s3);
         g_w3lo = lo; g_w3hi = hi; W3GrassLive(); W3ObstDumpLive();   /* (grass on the live ground) */
@@ -914,7 +968,13 @@ static void W3GrassIndex(void)
 {   int k, i = 0;
     free(g_w3grStart); g_w3grStart = NULL;
     if (!g_w3ngr || !(g_w3grStart = (int *)malloc(sizeof(int) * (g_w3c.n + 2)))) return;
-    qsort(g_w3gr, g_w3ngr, sizeof(W3GrTri), W3GrCmp);
+    {   W3GrTri *o = (W3GrTri *)malloc(sizeof(W3GrTri) * g_w3ngr); int *at = (int *)calloc(g_w3c.n + 2, sizeof(int)), N = g_w3c.n, j;   /* (counted into place, their order within a piece kept: qsort took 0.3 s) */
+#define W3GRP(p) ((p) < 0 ? 0 : (p) > N ? N : (p))
+        if (o && at) { for (j = 0; j < g_w3ngr; j++) at[W3GRP(g_w3gr[j].piece) + 1]++; for (j = 1; j <= N + 1; j++) at[j] += at[j - 1];
+            for (j = 0; j < g_w3ngr; j++) o[at[W3GRP(g_w3gr[j].piece)]++] = g_w3gr[j]; free(g_w3gr); g_w3gr = o; }
+        else { free(o); qsort(g_w3gr, g_w3ngr, sizeof(W3GrTri), W3GrCmp); }
+#undef W3GRP
+        free(at); }
     for (k = 0; k <= g_w3c.n + 1; k++) { while (i < g_w3ngr && g_w3gr[i].piece < k) i++; g_w3grStart[k] = i; } }
 /* each grass triangle's tufts, worked out once as it comes into reach (user, 2026-11-21: "fix the grass please" - the spots of every grid cell under
    every triangle in reach had been hashed, tested and coloured again every frame, ~9 ms of CPU, 200 -> 70 fps on any grassy course): a tuft's place,
@@ -1050,12 +1110,20 @@ static float W3GrDensMax(W3GrTri *T, float lowF, float share)   /* the most tuft
     T->dmax = dm; T->dkey = g_grSpKey; return dm; }
 static float W3GrKeyNow(void)   /* the grass settings in one number: a change makes the tufts again (W3GrBake) */
 {   return W3GrLevel() * 1.7f + g_grShare * 3.1f + g_grStrip * 7.3f + g_grStripW * 0.0011f + g_grSize * 13.1f + g_grFull * 0.0017f + g_grFall * 0.0019f + (float)g_vid.ground * 17.3f; }
+/* the tufts of W3_GRJOB triangles (a core's bit of W3GrBake: each triangle's own, looked up by W3GrBake after) */
+#define W3_GRJOB 4096
+static void W3GrBakeOne(int j, void *ctx)
+{   const float *q = (const float *)ctx; int i, e = (j + 1) * W3_GRJOB; const W3GrSp *S; if (e > g_w3ngr) e = g_w3ngr;
+    for (i = j * W3_GRJOB; i < e; i++) if (W3GrDensMax(&g_w3gr[i], q[0], q[1]) > 0) W3GrSpots(0, i, &g_w3gr[i], q[0], q[1], &S); }
 static void W3GrBake(void)   /* every tuft of the course worked out (W3GrSpots, triangle by triangle) and kept by road piece and side: g_grCk[2k + side] */
 {   float lowF = W3GrLevel(), share = g_grShare; int i, k, nt = 0, cap = 0, *cid = NULL; W3GrSp *tmp = NULL; LARGE_INTEGER t0, t1, f;
     QueryPerformanceCounter(&t0);
     W3GrSpFlush(0); W3GrSpFlush(1); g_grSpKey = W3GrKeyNow(); g_grBkKey = g_grSpKey;
     free(g_grBk); g_grBk = NULL; g_grBkN = 0; free(g_grCk); g_grCk = NULL; g_grCkN = 0;
     if (!g_w3ngr || g_w3c.n <= 0 || lowF <= 0) return;
+    if (W3GrSpRoom(0, g_w3ngr)) { float q[2]; const W3GrSp *S; q[0] = lowF; q[1] = share; (void)W3OldForkTuft(); (void)W3SierraTufts();   /* (their switches read here once) */
+        if (W3GrDensMax(&g_w3gr[0], lowF, share) > 0) W3GrSpots(0, 0, &g_w3gr[0], lowF, share, &S);
+        C3_ParFor(W3GrBakeOne, (g_w3ngr + W3_GRJOB - 1) / W3_GRJOB, q); }
     for (i = 0; i < g_w3ngr; i++) { W3GrTri *T = &g_w3gr[i]; const W3GrSp *S; int ns, q;
         if (W3GrDensMax(T, lowF, share) <= 0) continue;
         ns = W3GrSpots(0, i, T, lowF, share, &S);
@@ -1394,7 +1462,7 @@ static int g_grOpen, g_grSel;
 static void W3GrPanel(int w, int h)   /* (gpuscene.inc GpuDrawExtras, each frame of a race) */
 {   static const int keys[6] = { VK_F10, VK_PRIOR, VK_NEXT, VK_OEM_4, VK_OEM_6, VK_BACK }; static int down[6]; static DWORD rep[6]; int k, i; DWORD now = GetTickCount(); (void)h;
     if (!g_w3On) { g_grOpen = 0; return; }
-    for (k = 0; k < 6; k++) {
+    for (k = 0; k < (g_grOpen ? 6 : 1); k++) {   /* (closed: F10 only) */
         int d = (GetAsyncKeyState(keys[k]) & 0x8000) && RrOurFocus(), fire = 0;
         if (d && !down[k]) { fire = 1; rep[k] = now + 350; } else if (d && k >= 3 && k <= 4 && now >= rep[k]) { fire = 1; rep[k] = now + 60; }
         down[k] = d;
@@ -1441,15 +1509,38 @@ static void W3StaticCut(void)
     g_w3snb = 0;
     for (i = 0; i < g_w3nb && g_w3snb < (int)(sizeof g_w3sb / sizeof g_w3sb[0]); i++) {
         int b = C3_BatchCut(&g_w3c, &g_w3cb[i], lo), e = C3_BatchCut(&g_w3c, &g_w3cb[i], g_w3cb[i].tex >= C3_BG - 1 ? (kSk < g_w3c.n ? kSk : g_w3c.n) : (kEnd < g_w3c.n ? kEnd : g_w3c.n));
-        if (e > b) { g_w3sb[g_w3snb] = g_w3b[i]; g_w3sb[g_w3snb].first = b; g_w3sb[g_w3snb].count = e - b; g_w3snb++; } } }
+        if (e > b) { g_w3sb[g_w3snb] = g_w3b[i]; g_w3sb[g_w3snb].first = b; g_w3sb[g_w3snb].count = e - b; g_w3sbi[g_w3snb] = i; g_w3snb++; } } }
+static float g_w3cullW[4], g_w3cullD;   /* the depth along the view (clip w) and where the world has faded away whole (R3Frame.fadeEnd: every pixel from there on is written empty, whatever is drawn) */
+static int W3SegSees(const W3Seg *s, float cy)
+{   int i; if (g_w3cullD > 0 && g_w3cullW[0] * s->c[0] + g_w3cullW[1] * cy + g_w3cullW[2] * s->c[2] + g_w3cullW[3] > g_w3cullD + fabsf(g_w3cullW[0]) * s->h[0] + fabsf(g_w3cullW[1]) * s->h[1] + fabsf(g_w3cullW[2]) * s->h[2]) return 0;
+    for (i = 0; i < 5; i++) { const float *p = g_w3pl[i]; if (p[0] * s->c[0] + p[1] * cy + p[2] * s->c[2] + p[3] < -(fabsf(p[0]) * s->h[0] + fabsf(p[1]) * s->h[1] + fabsf(p[2]) * s->h[2])) return 0; }
+    return 1; }
+/* the batches b (bi[i]: which batch of the segment set each is, NULL = i) -> only what the view holds; mir: the puddles' mirror picture is drawn too, in the plane y = my - what shows in either */
+static const R3Batch *W3Cull(const W3SegSet *t, const R3Batch *b, const int *bi, int *nb, int mir, float my)
+{   static R3Batch out[24576]; int i, n = 0, cap = (int)(sizeof out / sizeof out[0]); static int off = -1; if (off < 0) off = getenv("RR_NOCULL") != NULL;
+    for (i = 0; i < *nb; i++) g_cullN[0] += b[i].count;
+    if (off || !g_w3plOk || !t->nb) { g_cullN[1] = g_cullN[0]; return b; }
+    for (i = 0; i < *nb; i++) { int q = bi ? bi[i] : i, s, e, open = 0, b1 = b[i].first + b[i].count;
+        if (q >= t->nb || n + 2 >= cap) { if (n >= cap) return b; out[n++] = b[i]; continue; }
+        s = t->b0[q]; e = t->b0[q + 1];
+        if (bi) { int l = s, h = e; while (l < h) { int m = (l + h) / 2; if (t->s[m].first < b[i].first) l = m + 1; else h = m; } s = l; }   /* (the compiled race: from the cut's first segment) */
+        for (; s < e && t->s[s].first < b1; s++) { const W3Seg *g = &t->s[s];
+            if (!W3SegSees(g, g->c[1]) && !(mir && W3SegSees(g, 2 * my - g->c[1]))) continue;
+            if (open && g->first - (out[n - 1].first + out[n - 1].count) <= 96) out[n - 1].count = g->first + g->count - out[n - 1].first;   /* (a small gap: drawn along rather than one more draw) */
+            else { if (n >= cap) return b; out[n] = b[i]; out[n].first = g->first; out[n].count = g->count; n++; open = 1; } } }
+    for (i = 0; i < n; i++) g_cullN[1] += out[i].count; g_cullN[2] += n; g_cullN[3]++;
+    *nb = n; return out; }
 
 /* race start: the course file + the game's own road (pieces 0 .. 127 must agree with the file) */
+static void LtMark(const char *what)   /* test switch RR_LOADLOG=1: how long each part of a race's load took */
+{   static int on = -1; static LARGE_INTEGER l; LARGE_INTEGER n, f; if (on < 0) on = getenv("RR_LOADLOG") != NULL; if (!on) return;
+    QueryPerformanceCounter(&n); QueryPerformanceFrequency(&f); if (what && l.QuadPart) LOG("load: %-22s %6.0f ms", what, (n.QuadPart - l.QuadPart) * 1000.0 / f.QuadPart); l = n; }
 static void W3BuildProgress(int done, int all) { LsStep(500 + (int)(400.0 * done / (all > 0 ? all : 1)), NULL); }   /* (the loading screen: the course's mesh 50-90 %) */
 __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWorld3DLive *live)
 {   unsigned hdr[16]; FILE *f; int i, bad = 0;
     g_w3On = 0; g_w3HaveCam = 0; g_w3off = g_w3offB = g_w3camB = 0; g_w3FadeIn = 0;
     if (!path || !live) return 0;
-    LsStep(450, "Reading the course");   /* (the loading screen, loadscreen.inc) */
+    LtMark(NULL); r3_texSumOn = getenv("RR_W3SUM") != NULL; r3_texSum = 2166136261u; LsStep(450, "Reading the course");   /* (the loading screen, loadscreen.inc) */
     W3Free();
     if (!(f = fopen(path, "rb"))) { LOG("world3d: no %s", path); return 0; }
     if (fread(hdr, 4, 16, f) != 16) { fclose(f); return 0; } fclose(f);
@@ -1467,7 +1558,7 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
         if (!R3_Init(&g_w3r, dev)) { LOG("world3d: renderer: %s", g_w3r.err); W3Free(); return 0; }
         g_w3Init = 1;
     } else { for (i = 0; i < g_w3r.ntex; i++) if (g_w3r.tex[i]) ID3D11ShaderResourceView_Release(g_w3r.tex[i]); g_w3r.ntex = 0; }
-    g_w3texGen++;
+    g_w3texGen++; LtMark("read + shaders");
     if (VidOnDeck() || getenv("RR_PREWARM")) { int sp, core; unsigned t0 = GetTickCount();   /* (2026-12-21, "keep the Steam Deck at 60 fps, see what's causing the dips": every rider lamp's lens picture - 8x its pixels, five box blurs - was made the first time that rider pose showed, in the middle of the race, ~5 ms on the Deck; made here, in the loading screen, instead) */
         for (sp = 0; sp < RL_SPRITES; sp++) if (g_rlLamp[sp].w) W3LampTex3D(sp, &core);
         CdPrewarm(); LOG("world3d: %d rider lamp pictures and the countdown made at the load in %u ms", RL_SPRITES, (unsigned)(GetTickCount() - t0)); }
@@ -1493,7 +1584,7 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
             if (pre) HdPreload();
             SlLoad(g_c3GroundTrack, pre);   /* (the course's sprite list: read - for RR_SPRITELIST to add to - and on a Deck its textures made now, mip chains and all: gpuscene.inc) */
             g_hdTrackHint = 0; }   /* (the track's 4x pictures decoded now, in the loading screen, on four threads: the game's own track number is not set yet - hdtex.inc HdPreload) */
-        W3GenFacades(b[0] == 0x74 && (b[1] == 0x31 || b[1] == 0x33)); W3RockTex(); W3GroundArt();
+        W3GenFacades(b[0] == 0x74 && (b[1] == 0x31 || b[1] == 0x33)); LtMark("horizon, sprite list"); W3RockTex(); LtMark("facades, rock"); W3GroundArt(); LtMark("ground art");
         g_w3hdTrack = b[0] == 0x74 && b[1] >= 0x31 && b[1] <= 0x35 ? b[1] - 0x30 : 0; }
     if (g_w3hdTrack == 1) for (i = 0; i < g_w3c.n; i++) {   /* the City's footpaths lower (C3_CityKerb) (user, 2026-11-15: "slightly too high"): the course's own copy, so the
                                                              mesh, the kerbs, the tree pits, the ground under the objects and the live stretch all agree */
@@ -1508,7 +1599,7 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
         else if (getenv("RR_W3COMPILE")) {
             g_w3c.skirts = 1; C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; g_w3c.skirts = 0;
             g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); W3MeshSave(path, key); g_w3compiled = 1; } }
-    if (!g_w3compiled) { LsStep(500, "Building the 3D course"); C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); }
+    if (!g_w3compiled) { LsStep(500, "Building the 3D course"); C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; LtMark("course mesh"); g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); LtMark("sorted"); }
     if (getenv("RR_W3FRAMES") && g_w3c.frame) { FILE *ff = fopen(getenv("RR_W3FRAMES"), "w"); int k; if (ff) { for (k = 0; k <= g_w3c.n; k++) fprintf(ff, "%d %.0f %.0f %.0f %.4f\n", k, g_w3c.frame[k].x, g_w3c.frame[k].y, g_w3c.frame[k].z, g_w3c.frame[k].heading); fclose(ff); } }   /* (test switch RR_W3FRAMES=<file>: the course's frames - its plan) */
     if (getenv("RR_HILLDUMP")) { int k0 = atoi(getenv("RR_HILLDUMP")), k1 = k0 + 40, k; const char *cm = strchr(getenv("RR_HILLDUMP"), ',');   /* (test switch RR_HILLDUMP=<k0>[,<k1>]: each piece's hill (height change) and height) */
         if (cm) k1 = atoi(cm + 1);
@@ -1520,8 +1611,11 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
             g_w3c.piece[k].halfA.edgeL, g_w3c.piece[k].halfA.edgeR, g_w3c.ob[k][i][0], g_w3c.ob[k][i][1], g_w3c.ob[k][i][2]); }
     if (getenv("RR_W3LOGFIT") && g_w3c.bfit) { int k, s = -1; for (k = 0; k <= g_w3c.n; k++) { int on = k < g_w3c.n && g_w3c.piece[k].layout == 2; if (on && s < 0) s = k; if (!on && s >= 0) { int j, nf = 0; for (j = s; j <= k; j++) nf += g_w3c.bfit[j]; LOG("w3fit split %d..%d: bfit %d of %d", s, k - 1, nf, k - s + 1); s = -1; } } }   /* (test switch RR_W3LOGFIT=1: which splits B was fitted on its own path - C3_FramesB) */
     strcpy(g_w3meshTag, g_w3compiled ? "FIXED MESH" : "DYNAMIC MESH");   /* (user, 2026-11-15: on the segment tracker line, "dynamic mesh" vs "fixed mesh"; dynamic = built on the fly: the live stretch round the camera, W3Live) */
-    W3GpuBatches(g_w3cb, g_w3nb, g_w3b);   /* (same order as g_w3cb: W3Live cuts them; the renderer draws the opaque ones first) */
-    R3_SetStatic(&g_w3r, (const R3Vert *)g_w3c.v, g_w3c.nv);
+    W3TexAhead(g_w3cb, g_w3nb); W3GpuBatches(g_w3cb, g_w3nb, g_w3b); LtMark("textures");   /* (same order as g_w3cb: W3Live cuts them; the renderer draws the opaque ones first) */
+    /* only the compiled race draws this mesh: built on the fly, the live stretch is drawn and this one is data (grass, lamps, casters are found in it) - it went to the graphics card all the
+       same (2026-12-25: 240 .. 500 MB, which on the Steam Deck is the game's own memory; and again whole each time a hydrant broke).  Drawn before there is a stretch: sent then (W3Draw) */
+    R3_SetStatic(&g_w3r, (const R3Vert *)g_w3c.v, g_w3compiled ? g_w3c.nv : 0);
+    if (g_w3compiled) W3SegScan(&g_w3sgS, g_w3c.v, g_w3c.vpiece, g_w3cb, g_w3nb); else g_w3sgS.nb = 0;   /* (W3Cull) */
     {   const char *e = getenv("RR_SECDUMP"); int a0, a1, k, h;   /* (test switch RR_SECDUMP="<from> <to>": both halves' sections of those pieces) */
         if (e && sscanf(e, "%d %d", &a0, &a1) == 2) for (k = a0 < 0 ? 0 : a0; k <= a1 && k < g_w3c.n; k++) for (h = 0; h < 2; h++) { const RoadSection *s = h ? &g_w3c.piece[k].halfB : &g_w3c.piece[k].halfA;
             if (h && g_w3c.piece[k].layout != 2) continue;
@@ -1535,7 +1629,7 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
     g_w3l.skirts = 1;   /* (the skirts round the camera only: course3d.h C3_Skirt) */
     g_w3l.noGround = g_w3c.noGround;
     g_w3l.bdead = g_w3c.bdead; g_w3l.bfit = g_w3c.bfit; g_w3l.pairA = g_w3c.pairA; g_w3l.pairB = g_w3c.pairB;   /* (shared, g_w3c's) */
-    { int k; for (k = 0; k < g_w3pmN; k++) { free(g_w3pm[k].v); free(g_w3pm[k].rt); free(g_w3pm[k].rn); } free(g_w3pm); g_w3pm = NULL; g_w3pmN = 0; }   /* (a course loaded: no piece kept from the last - W3LiveBuild) */
+    { int k; for (k = 0; k < g_w3pmN; k++) { free(g_w3pm[k].v); free(g_w3pm[k].rt); free(g_w3pm[k].rn); free(g_w3pm[k].rb); } free(g_w3pm); g_w3pm = NULL; g_w3pmN = 0; }   /* (a course loaded: no piece kept from the last - W3LiveBuild) */
     g_w3l.n = g_w3c.n; g_w3l.start = g_w3c.start; g_w3l.finish = g_w3c.finish; g_w3l.L = g_w3c.L; g_w3l.frame = g_w3c.frame; g_w3l.frameB = g_w3c.frameB; g_w3l.fr = g_w3l.frame;
     if ((g_w3l.piece = (RoadPiece *)malloc(sizeof(RoadPiece) * g_w3c.n)) != NULL) memcpy(g_w3l.piece, g_w3c.piece, sizeof(RoadPiece) * g_w3c.n);
     if (g_w3c.frameB && g_w3c.soft) {   /* forks on: the live copy's own frames (C3_SoftFrames), side by side pairing, the game's ring per piece - not on a course
@@ -1552,9 +1646,14 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
         else { W3FreeSoft(); g_w3l.frame = g_w3c.frame; g_w3l.frameB = g_w3c.frameB; g_w3l.pairA = g_w3c.pairA; g_w3l.pairB = g_w3c.pairB; } }
     g_w3lo = g_w3hi = -1; g_w3lnb = 0; g_w3snb = 0; g_w3livePend = 0; R3_SetLive(&g_w3r, NULL, 0);
     LsStep(900, "Lights, grass and shadows");
-    W3Names(); W3Lamps(); W3Casters(); W3GrassInit(); W3Hydrants();
+    LtMark("live copy"); W3Names(); W3Lamps(); LtMark("lamps"); W3Casters(); LtMark("casters"); W3GrassInit(); LtMark("grass"); W3Hydrants(); LtMark("hydrants");
     LsStep(970, NULL);
     LOG("world3d: %s: %d pieces, %d vertices, %d batches, %d textures", path, g_w3c.n, g_w3c.nv, g_w3nb, g_w3a.ntex);
+    if (getenv("RR_W3SUM")) { unsigned long long h = 14695981039346656037ull; const unsigned *q = (const unsigned *)g_w3c.v; size_t j, n = sizeof(C3Vert) / 4 * (size_t)g_w3c.nv; for (j = 0; j < n; j++) h = (h ^ q[j]) * 1099511628211ull;
+        for (j = 0; j < (size_t)g_w3c.nv; j++) h = (h ^ (unsigned)g_w3c.vpiece[j]) * 1099511628211ull; unsigned gs = 0; int k; for (k = 0; k < g_grCkN; k++) { int z; for (z = g_grCk[k].first; z < g_grCk[k].first + g_grCk[k].n; z++) { const unsigned *p = (const unsigned *)&g_grBk[z]; unsigned o = 2166136261u + (unsigned)k; int y; for (y = 0; y < (int)(sizeof(W3GrSp) / 4); y++) o = (o ^ p[y]) * 16777619u; gs += o; } }   /* (a piece's tufts in any order) */
+        LOG("w3sum %08x%08x lamps %d grass %d tufts %d %08x textures %d %08x", (unsigned)(h >> 32), (unsigned)h, g_w3nlamp, g_w3ngr, g_grBkN, gs, g_w3r.ntex, r3_texSum); }   /* (test switch RR_W3SUM=1: the built course's checksum) */
+    if (!g_w3compiled) { free(g_w3c.v); free(g_w3c.vpiece); g_w3c.v = NULL; g_w3c.vpiece = NULL; g_w3c.nv = g_w3c.cap = 0; }   /* the whole course's mesh: only the lists just made from it are used from here on (the race draws
+                                                                    the live stretch) - 240 .. 550 MB of a 32-bit game's 4 GB given back */
     g_w3On = 1; g_w3FadeIn = !getenv("RR_W3FADEIN");   /* (test switch RR_W3FADEIN=1: the game's own fade-in from black, as before) */
     return 1; }
 
@@ -3077,7 +3176,7 @@ static int W3HideHyd(C3Course *c, const W3Hyd *H)   /* collapse the hydrant's bi
 static void W3HydHideLive(void) { int i; for (i = 0; i < g_w3nhyd; i++) if (g_w3hyd[i].broken) W3HideHyd(&g_w3l, &g_w3hyd[i]); }   /* (the live stretch, built again) */
 static void W3HydBreak(W3Hyd *H)
 {   H->broken = 1; H->t0 = GetTickCount() / 1000.0;
-    if (W3HideHyd(&g_w3c, H)) R3_SetStatic(&g_w3r, (const R3Vert *)g_w3c.v, g_w3c.nv);
+    if (g_w3r.vbStatic && W3HideHyd(&g_w3c, H)) R3_SetStatic(&g_w3r, (const R3Vert *)g_w3c.v, g_w3c.nv);
     if (g_w3lo >= 0 && W3HideHyd(&g_w3l, H) && g_w3livePend != 1) R3_SetLive(&g_w3r, (const R3Vert *)g_w3l.v, g_w3l.nv);   /* (mid-step: the step's upload has it) */
     LOG("world3d: hydrant at %.0f %.0f %.0f broken", H->x, H->y, H->z); }
 static void W3HydCheck(double p)   /* the riders where the 3D world puts them: one on a hydrant breaks it */
@@ -4259,6 +4358,16 @@ static void W3TaserBolt(const SDL_FRect *r, int w)
 static struct { float x, y, sz; int hp, gang; } g_vrLab[RRV_MAX]; static int g_vrN;   /* the VR Goggles' labels of this frame (W3Draw) */
 static int g_hrGameRow;   /* hdrider.inc: the player's colour row */
 static SDL_Texture *RcLogoTex(int *w, int *h);   /* ridercol.inc: the player's logo in his colour */
+/* rows y0..y1 of a w-wide picture into an SDL texture, straight to its memory (1 = done).  Only for textures that no waiting SDL draw uses: the race frame's own, once a frame */
+static int TxUpRows(SDL_Texture *t, const DWORD *px, int w, int y0, int y1)
+{   ID3D11Texture2D *d = (ID3D11Texture2D *)SDL_GetPointerProperty(SDL_GetTextureProperties(t), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, NULL); D3D11_TEXTURE2D_DESC de; D3D11_BOX bx; ID3D11Device *dev; ID3D11DeviceContext *c;
+    if (!d) return 0;
+    ID3D11Texture2D_GetDesc(d, &de); if (de.Usage != D3D11_USAGE_DEFAULT || (int)de.Width != w || y1 >= (int)de.Height) return 0;
+    ID3D11Texture2D_GetDevice(d, &dev); ID3D11Device_GetImmediateContext(dev, &c);
+    bx.left = 0; bx.right = (UINT)w; bx.top = (UINT)y0; bx.bottom = (UINT)y1 + 1; bx.front = 0; bx.back = 1;
+    ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)d, 0, &bx, px + (size_t)y0 * w, (UINT)w * 4, 0);
+    ID3D11DeviceContext_Release(c); ID3D11Device_Release(dev); return 1; }
+__declspec(dllexport) int __stdcall RR_FrameStep(void) { return g_vid.halfRate && g_w3On && !g_vwHold ? 2 : 1; }   /* game frames per picture drawn (system\mainloop.c): 2 = 30 pictures a second in races, half the work of the processor and the graphics card (user 2026-12-25 "cut the battery usage as much as possible") */
 static void W3Draw(int w, int h, const SDL_FRect *r)
 {   R3Frame f; float eye[3], fwd[3], up[3] = { 0, 1, 0 }, view[16], proj[16], sx, sy;
     double vp, p, u, roadY, fbU = 0; int tw, th, follow = W3CamFollow() && !g_vwHold, fbOk = 0;
@@ -4267,7 +4376,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     if (getenv("RR_W3LOG")) { static int n; if (++n == 300 && g_primary && g_primary->pal) { int i; double a = 0, b = 0;   /* RR_W3LOG: live vs course-file palette */
         for (i = 0; i < 256; i++) { a += g_primary->pal->e[i].peRed + g_primary->pal->e[i].peGreen + g_primary->pal->e[i].peBlue; b += (g_w3a.pal[i] & 0xff) + ((g_w3a.pal[i] >> 8) & 0xff) + ((g_w3a.pal[i] >> 16) & 0xff); }
         LOG("world3d palettes: live %.1f file %.1f; entry 100 live %d,%d,%d file %d,%d,%d", a / 768, b / 768, g_primary->pal->e[100].peRed, g_primary->pal->e[100].peGreen, g_primary->pal->e[100].peBlue, g_w3a.pal[100] & 0xff, (g_w3a.pal[100] >> 8) & 0xff, (g_w3a.pal[100] >> 16) & 0xff); } }
-    {   float rs = g_vid.rscale == 0 ? 0.5f : g_vid.rscale == 1 ? 0.75f : 1.0f;   /* (True 3D detail > 3D resolution: the 3D picture smaller, stretched to the window) */
+    {   float rs = VidUpScale(); R3_LodUp(&g_w3r, 0);   /* (True 3D detail > Upscaling: the 3D picture smaller, brought up to the window by AMD FSR below) */
         tw = (int)(w * g_gpuOutScale * rs + 0.5f); th = (int)(h * g_gpuOutScale * rs + 0.5f); }
     if (tw < 16 || th < 16 || tw > 8192 || th > 8192) return;
     if (!g_w3tex || g_w3tw != tw || g_w3th != th) {
@@ -4378,7 +4487,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     { PF_T0(pfL); W3Live(); PF_ADD(PF_LIVE, pfL); }
     if (g_w3lo >= 0) { f.staticBatches = g_w3sb; f.nStatic = g_w3snb; f.liveBatches = g_w3lb; f.nLive = g_w3lnb; }
     else if (g_w3compiled) { W3StaticCut(); f.staticBatches = g_w3sb; f.nStatic = g_w3snb; }   /* (the compiled race: the stretch in view) */
-    else { f.staticBatches = g_w3b; f.nStatic = g_w3nb; }
+    else { f.staticBatches = g_w3b; f.nStatic = g_w3nb; }   /* (no stretch yet: nothing - the renderer has no static mesh then) */
     WxWorld(&f);   /* time of day / weather: tint, fog, snow (weather.inc) */
     f.sun[3] = WxSunDir(fwd, f.right, f.sun);   /* the sun on the buildings' walls (render3d.h) */
     f.shadow = 0;   /* (the buildings' shadows - the sun's shadow map, W3SunShadowMap - are off: removed for now, user 2026-11-15) */
@@ -4386,9 +4495,11 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         float a[3]; C3_PointF(&g_w3c, W3Fr(), p + 2.0, g_w3camB ? W3MidB(p + 2.0) : C3_RoadMid(&g_w3c, p + 2.0), 0, a); f.reflect = 1; f.reflectY = a[1]; }
     {   /* per-frame geometry of the world pass: trams, then the light halos (their point lights into f) */
         static R3Vert *cv; static int ccap; static R3Batch cb[68 + 256]; int i, nb = 0, nv = 0, need, nh;
-        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + W3_GRMAX * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000 + (W3ObstShowOn() ? W3_OBSTVX : 0);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke; the hitboxes) */
+        static int grRoom = 24000; int grN = g_w3ngr && g_vid.grass ? grRoom : 0;   /* (room for the grass, doubled when a frame fills it - the furthest tufts wait for the next: it was W3_GRMAX always, 130 MB in one block - on Pacific Highway,
+                                                                    whose course nearly fills a 32-bit game's memory, sometimes not to be had: no gulls, shadows, halos that race; 2026-12-25) */
+        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + grN * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000 + (W3ObstShowOn() ? W3_OBSTVX : 0);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke; the hitboxes) */
         W3HydCheck(p);   /* (a rider on a fire hydrant breaks it) */
-        if (ccap < need) { ccap = need; cv = (R3Vert *)realloc(cv, sizeof(R3Vert) * ccap); if (!cv) ccap = 0; }
+        if (ccap < need) { free(cv); ccap = need; cv = (R3Vert *)malloc(sizeof(R3Vert) * ccap); if (!cv) { static int said; ccap = 0; if (!said++) LOG("world3d: no memory for the frame's extras (%d vertices)", need); } }
         if (cv) {
             PF_T0(pfX);   /* (RR_PROFILE: extras - grass included) */
             {   int nt = W3Trams(cv + nv, W3_TRAMVX, vp); if (nt > 0) { cb[nb].first = nv; cb[nb].count = nt; cb[nb].tex = W3TramTex(); cb[nb].alpha = 0; nb++; nv += nt; } }   /* (trams) */
@@ -4396,7 +4507,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
                 if (g_w3nbdv > 0 && nv + g_w3nbdv <= ccap) { memcpy(cv + nv, g_w3bdv, sizeof(R3Vert) * g_w3nbdv); cb[nb].first = nv; cb[nb].count = g_w3nbdv; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 0; nb++; nv += g_w3nbdv; } }   /* (falling boulders, their snow) */
             if (W3SolidTex() >= 0) { int ng = W3Birds(cv + nv, W3_GVX, vp); if (ng > 0) { cb[nb].first = nv; cb[nb].count = ng; cb[nb].tex = g_w3gull3d ? W3SolidTex() : W3GullTex(); cb[nb].alpha = 0; nb++; nv += ng; } }   /* (seagulls) */
             if (W3SolidTex() >= 0) { int ns = W3Signals(cv + nv, 12 * 128, vp); if (ns > 0) { cb[nb].first = nv; cb[nb].count = ns; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 3; nb++; nv += ns; } }   /* (the traffic lights' lit lamps: added as the halos - batch alpha 3 - so they shine at night) */
-            if (g_w3ngr && W3GrassTex() >= 0) { PF_T0(pfG); LARGE_INTEGER g0, g1, gf; int ng; QueryPerformanceCounter(&g0); ng = W3Grass(cv + nv, W3_GRMAX * 6, eye); QueryPerformanceCounter(&g1); QueryPerformanceFrequency(&gf);
+            if (grN && W3GrassTex() >= 0) { PF_T0(pfG); LARGE_INTEGER g0, g1, gf; int ng; QueryPerformanceCounter(&g0); ng = W3Grass(cv + nv, grN * 6, eye); if (ng + 12 > grN * 6 && grRoom < W3_GRMAX) { grRoom *= 2; if (grRoom > W3_GRMAX) grRoom = W3_GRMAX; } QueryPerformanceCounter(&g1); QueryPerformanceFrequency(&gf);
                 g_grLast = ng / 6; g_grLastMs = (float)((g1.QuadPart - g0.QuadPart) * 1000.0 / gf.QuadPart); PF_ADD(PF_GRASS, pfG); if (ng > 0) { cb[nb].first = nv; cb[nb].count = ng; cb[nb].tex = W3GrassTex(); cb[nb].alpha = 0; nb++; nv += ng; } }   /* grass tufts on the green ground */
             nv += W3HydDraw(cv, nv, nv + 6 * (16 + 210 * 12), cb, &nb, 64 + 180, eye);   /* broken hydrants: the stumps, the water */
             if (g_blN && W3PuffTex() >= 0) { int nk = W3FlareGeo(cv + nv, 6 * 1000, eye, fwd, 1); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3PuffTex(); cb[nb].alpha = 6; nb++; nv += nk; } }   /* (the finish's flare smoke) */
@@ -4423,6 +4534,9 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     g_w3snowNow = f.snow;
     if (f.snow > 0) { TkUpdate(&f, vp, eye, fwd); f.tracks = g_tkSrv; f.flat = g_tbSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
     else g_tkInit = 0;
+    { int q; for (q = 0; q < 4; q++) g_w3cullW[q] = f.vp[q * 4 + 3]; g_w3cullD = f.fadeEnd > f.fadeStart ? f.fadeEnd : 0; }
+    if (g_w3lo >= 0) f.liveBatches = W3Cull(&g_w3sgL[g_w3sgCur], f.liveBatches, NULL, &f.nLive, f.reflect, f.reflectY);
+    else if (g_w3compiled) f.staticBatches = W3Cull(&g_w3sgS, f.staticBatches, g_w3sbi, &f.nStatic, f.reflect, f.reflectY);
     { PF_T0(pfR); R3_Render(&g_w3r, &f); PF_ADD(PF_RENDER, pfR); }
     { static int ns = -1; if (ns < 0) ns = getenv("RR_W3NOSHADOW") != NULL; g_w3NoShadow = ns; }
     if (!g_vwHold) { PF_T0(pfS); W3Sprites(t, w, h, tw, th, f.vp, vp, &f); PF_ADD(PF_SPRITES, pfS); WxSprayDraw(&f); WxRainDraw(&f, fwd); }   /* the game's remaining polygons, depth-tested against the world */
@@ -4437,7 +4551,15 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
             for (i = 0; i < g_cmProg.chN && i < 4; i++) g_chSeen[i] = W3SprBox(g_cmProg.chId[i], &x0, &y0, &x1, &y1) && x1 > w * 0.01f && x0 < w * 0.99f && y1 > 0 && y0 < h * 0.88f; } }
     W3TaserFind(w, h);
     g_w3ns = 0;
-    SDL_RenderTexture(g_ren, g_w3tex, NULL, r);
+    {   SDL_Texture *shown = g_w3tex; int uw = (int)(w * g_gpuOutScale + 0.5f), uh = (int)(h * g_gpuOutScale + 0.5f); static int off = -1;
+        if (off < 0) off = getenv("RR_NOFSR") != NULL;   /* (test switch RR_NOFSR=1: stretched, as before 2026-12-25) */
+        SDL_FlushRenderer(g_ren); R3_GpuMark(&g_w3r, 4);
+        if (!off && (tw < uw || th < uh) && uw <= 8192 && uh <= 8192) {
+            if (!g_w3up || g_w3uw != uw || g_w3uh != uh) { if (g_w3up) SDL_DestroyTexture(g_w3up); g_w3uw = uw; g_w3uh = uh;
+                if ((g_w3up = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, uw, uh)) != NULL) SDL_SetTextureBlendMode(g_w3up, SDL_BLENDMODE_BLEND_PREMULTIPLIED); }
+            if (g_w3up) { if (R3_Upscale(&g_w3r, t, (ID3D11Texture2D *)SDL_GetPointerProperty(SDL_GetTextureProperties(g_w3up), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, NULL), 0.9f)) shown = g_w3up; } }
+        R3_GpuMark(&g_w3r, 5);
+        SDL_RenderTexture(g_ren, shown, NULL, r); }
     W3TaserBolt(r, w); W3StarDraw(r, w); W3AimDraw(r, r->w / (float)w);
     if (g_vrN > 0) {   /* (the labels: a symbol, a bar, the percent - sized by the rider's size on the screen) */
         float k = r->w / (float)w; int i;

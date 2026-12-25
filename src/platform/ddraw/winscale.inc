@@ -21,7 +21,7 @@ enum { DD_NORMAL = 33 };   /* the game's view: 33 road segments (Pseudo 3D alway
 enum { RULE_WEATHER, RULE_POLICE, RULE_GRUDGE, RULE_ASSASSIN, RULE_REP, RULE_BRIBE, RULE_BOUNTY, RULE_HARDCORE, RULE_N };
 static const char *const g_ruleKey[RULE_N] = { "level_weather", "police_scaling", "grudge_riders", "assassins", "reputation", "police_bribe", "knockout_bounty", "hardcore" };
 typedef struct VidCfg { int mode, winW, winH, fsW, fsH, fsHz, scale, filter, vsync, fsPref, race, map, fps, songs, videos, segpos, opp, tod, weather, dayMin, fog, road, weapon, bldgShadow,
-    dist, grass, oshadow, refl, interior, ground, rscale, gdist, halos, wxfx, glare, spray, traffic, police, hdEngine, hdRider, camFollow, rules; } VidCfg;   /* camFollow: Game Options > Camera, 0 Road (the original) / 1 Follow bike (world3d.inc W3CamFollow) */   /* traffic: Game Options > Traffic, 0 Default .. 3 Rush hour (RR_Traffic); police: Game Options > Police, 0 Default .. 3 Relentless (RR_Police) */   /* winW/winH 0 = automatic size; fsPref = the fullscreen kind Alt+Enter switches to */
+    dist, grass, oshadow, refl, interior, ground, rscale, halfRate, gdist, halos, wxfx, glare, spray, traffic, police, hdEngine, hdRider, camFollow, rules; } VidCfg;   /* camFollow: Game Options > Camera, 0 Road (the original) / 1 Follow bike (world3d.inc W3CamFollow) */   /* traffic: Game Options > Traffic, 0 Default .. 3 Rush hour (RR_Traffic); police: Game Options > Police, 0 Default .. 3 Relentless (RR_Police) */   /* winW/winH 0 = automatic size; fsPref = the fullscreen kind Alt+Enter switches to */
 static VidCfg g_vid = { VM_WINDOW, 0,0, 0,0,0, VS_ASPECT, 0, 0, VM_BORDERLESS, RV_WIDE, 1, 1, 0, 0, 0, 14, 0, 0, 5, 0, .hdEngine = 1, .hdRider = 1, .rules = 0x7f };   /* map / fps = course map, FPS counter; songs = Sound Mix > Music (musicbox.inc, default off); videos = Video Options > Videos (videoplay.inc, default off);
    tod / weather / dayMin = True 3D time of day (0 Cycle, 1 Dawn, 2 Day, 3 Sunset, 4 Night), weather (0 Clear, 1 Rain, 2 Snow), race minutes per day of the Cycle (weather.inc; the race's Esc pause);
    segpos = Video Options > Segment tracker (rrddraw.c ShowRoadPos, default off).  scale / race are not options (2026-11-11, user): widescreen is automatic - menus Keep 4:3 with the
@@ -48,7 +48,7 @@ static int VidClamp(int v,int lo,int hi){ return v<lo?lo:(v>hi?hi:v); }
 static void VidSanitize(void)
 {   { const char *e=getenv("RR_DISPLAY"); if(e && *e) g_vid.mode=atoi(e); }   /* override of Display mode (0 window, 1 borderless fullscreen, 2 exclusive): the recording
     g_vid.dist=VidClamp(g_vid.dist,0,2); g_vid.grass=VidClamp(g_vid.grass,0,3); g_vid.oshadow=VidClamp(g_vid.oshadow,0,1); g_vid.refl=VidClamp(g_vid.refl,0,1); g_vid.interior=VidClamp(g_vid.interior,0,1);
-    g_vid.ground=VidClamp(g_vid.ground,0,1); g_vid.rscale=VidClamp(g_vid.rscale,0,2); g_vid.bldgShadow=VidClamp(g_vid.bldgShadow,0,1);
+    g_vid.ground=VidClamp(g_vid.ground,0,1); g_vid.rscale=VidClamp(g_vid.rscale,0,4); g_vid.halfRate=VidClamp(g_vid.halfRate,0,1); g_vid.bldgShadow=VidClamp(g_vid.bldgShadow,0,1);
     g_vid.gdist=VidClamp(g_vid.gdist,0,2); g_vid.halos=VidClamp(g_vid.halos,0,1); g_vid.wxfx=VidClamp(g_vid.wxfx,0,2); g_vid.glare=VidClamp(g_vid.glare,0,1); g_vid.spray=VidClamp(g_vid.spray,0,1);
                                                                               (launch.json "Play (debugger) + record video") needs 1 - window capture cannot follow exclusive fullscreen */
     g_vid.mode=VidClamp(g_vid.mode,VM_WINDOW,VM_EXCLUSIVE); g_vid.filter=VidClamp(g_vid.filter,0,1); g_vid.vsync=VidClamp(g_vid.vsync,0,1);
@@ -62,8 +62,12 @@ static void VidSanitize(void)
    0 / 1 / 2 = the 3D picture at 50 / 75 / 100 % of the window's pixels, stretched to it; bldgShadow = the buildings' sun shadows.  Presets: 0 High (an RTX 3080:
    everything), 1 Steam Deck (medium distance, light grass, no building shadows, no puddle mirror); the default is the Steam Deck one where Steam says
    it runs on a Deck (SteamDeck=1), else High */
+/* rscale (video.ini render_scale) = AMD FSR's modes: 2 Off, 3 Ultra quality (77 % of the window's width and height), 1 Quality (67 %), 4 Balanced (59 %), 0 Performance (50 %) - in the order
+   they came (0 / 1 / 2 were 50 / 75 / 100 % before 2026-12-25) */
+static float VidUpScale(void){ static const float s[5]={ 1/2.0f, 1/1.5f, 1, 1/1.3f, 1/1.7f }; return s[VidClamp(g_vid.rscale,0,4)]; }
+#define VID_DECK_SCALE 3   /* the Steam Deck preset's: Ultra quality (measured 2026-12-25: Quality saves no more - the world is geometry, not pixels) */
 static void VidGfxPreset(int p)
-{   if(p==1){ g_vid.dist=0; g_vid.grass=1; g_vid.bldgShadow=0; g_vid.oshadow=0; g_vid.refl=0; g_vid.interior=0; g_vid.ground=0; g_vid.rscale=2; g_vid.gdist=0; g_vid.halos=0; g_vid.wxfx=0; g_vid.glare=0; g_vid.spray=0; }   /* (Steam Deck: everything optional off - user, 2026-11-15) */
+{   if(p==1){ g_vid.dist=0; g_vid.grass=1; g_vid.bldgShadow=0; g_vid.oshadow=0; g_vid.refl=0; g_vid.interior=0; g_vid.ground=0; g_vid.rscale=VID_DECK_SCALE; g_vid.gdist=0; g_vid.halos=0; g_vid.wxfx=0; g_vid.glare=0; g_vid.spray=0; }   /* (Steam Deck: everything optional off - user, 2026-11-15) */
     else { g_vid.dist=2; g_vid.grass=3; g_vid.bldgShadow=0; g_vid.oshadow=1; g_vid.refl=1; g_vid.interior=1; g_vid.ground=1; g_vid.rscale=2; g_vid.gdist=2; g_vid.halos=1; g_vid.wxfx=2; g_vid.glare=1; g_vid.spray=1; } }
 static int VidGfxWhich(void)   /* 0 High, 1 Steam Deck, 2 Custom */
 {   VidCfg k=g_vid; int p; for(p=0;p<2;p++){ VidGfxPreset(p); if(g_vid.dist==k.dist && g_vid.grass==k.grass && g_vid.bldgShadow==k.bldgShadow && g_vid.oshadow==k.oshadow && g_vid.refl==k.refl
@@ -81,6 +85,7 @@ static int VidOnDeck(void)
 static void VidDeckDisplay(void){ g_vid.mode=VM_BORDERLESS; g_vid.fsW=1280; g_vid.fsH=800; g_vid.fsHz=60; }
 static void VidLoad(void)
 {   FILE *f; char line[160];
+    int hasFps=0;   /* (a file from before FSR, 2026-12-25) */
     int iniDeck=-1;   /* (video.ini's gfx_device: the machine its True 3D detail settings were made on - 0 a PC, 1 a Steam Deck) */
     VidGfxPreset(VidOnDeck());   /* (the detail defaults; video.ini overrides them) */
     if(VidOnDeck()) VidDeckDisplay();   /* (the Steam Deck: borderless fullscreen at its own screen mode - 1280x800 - not a 640x480 window, 4:3, so no widescreen
@@ -94,11 +99,12 @@ static void VidLoad(void)
         else if(!_stricmp(k,"fullscreen_width")) g_vid.fsW=v; else if(!_stricmp(k,"fullscreen_height")) g_vid.fsH=v; else if(!_stricmp(k,"fullscreen_hz")) g_vid.fsHz=v;
         else if(!_stricmp(k,"filter")) g_vid.filter=v; else if(!_stricmp(k,"vsync")) g_vid.vsync=v; else if(!_stricmp(k,"fullscreen_kind")) g_vid.fsPref=v; else if(!_stricmp(k,"course_map")) g_vid.map=v; else if(!_stricmp(k,"fps_counter")) g_vid.fps=v; else if(!_stricmp(k,"music_songs")) g_vid.songs=v; else if(!_stricmp(k,"hd_engine")) g_vid.hdEngine=v; else if(!_stricmp(k,"hd_rider")) g_vid.hdRider=v; else if(!_stricmp(k,"camera_follow")) g_vid.camFollow=v; else if(!_stricmp(k,"videos")) g_vid.videos=v; else if(!_stricmp(k,"segment_tracker")) g_vid.segpos=v; else if(!_stricmp(k,"opponents")) g_vid.opp=v; else if(!_stricmp(k,"traffic")) g_vid.traffic=v; else if(!_stricmp(k,"police")) g_vid.police=v; else if(!_stricmp(k,"time_of_day")) g_vid.tod=v; else if(!_stricmp(k,"weather")) g_vid.weather=v; else if(!_stricmp(k,"day_minutes")) g_vid.dayMin=v; else if(!_stricmp(k,"fog")) g_vid.fog=v; else if(!_stricmp(k,"weapon")) g_vid.weapon=v; else if(!_stricmp(k,"building_shadows")) g_vid.bldgShadow=v;
         else if(!_stricmp(k,"draw_distance")) g_vid.dist=v; else if(!_stricmp(k,"grass_density")) g_vid.grass=v; else if(!_stricmp(k,"grass")) g_vid.grass=v==2?3:v;   /* (grass: the old off / low / high) */ else if(!_stricmp(k,"object_shadows")) g_vid.oshadow=v; else if(!_stricmp(k,"puddle_reflections")) g_vid.refl=v;
-        else if(!_stricmp(k,"window_interiors")) g_vid.interior=v; else if(!_stricmp(k,"ground_detail")) g_vid.ground=v; else if(!_stricmp(k,"render_scale")) g_vid.rscale=v;
+        else if(!_stricmp(k,"window_interiors")) g_vid.interior=v; else if(!_stricmp(k,"ground_detail")) g_vid.ground=v; else if(!_stricmp(k,"render_scale")) g_vid.rscale=v; else if(!_stricmp(k,"race_fps")){ g_vid.halfRate=v==30; hasFps=1; }
         else if(!_stricmp(k,"gfx_device")) iniDeck=v;
         else if(!_stricmp(k,"effects_distance") || !_stricmp(k,"grass_distance")) g_vid.gdist=v; else if(!_stricmp(k,"light_halos")) g_vid.halos=v; else if(!_stricmp(k,"weather_particles")) g_vid.wxfx=v; else if(!_stricmp(k,"sun_glare")) g_vid.glare=v; else if(!_stricmp(k,"spray")) g_vid.spray=v;
         else { int r; for(r=0;r<RULE_N;r++) if(!_stricmp(k,g_ruleKey[r])) g_vid.rules=v?(g_vid.rules|(1<<r)):(g_vid.rules&~(1<<r)); } }   /* (an older video.ini's scaling / race_view / clouds / sprites / widescreen_mod / widescreen_menus are ignored: not options any more) */
     fclose(f);
+    if(VidOnDeck() && !hasFps && g_vid.rscale==2) g_vid.rscale=VID_DECK_SCALE;   /* (its own old settings: the 3D picture was at full size - FSR on now) */
     if(VidOnDeck() ? iniDeck!=1 : iniDeck==1) VidGfxPreset(VidOnDeck());   /* (settings made on another kind of machine - a PC's video.ini copied to the Deck: this one's preset) */
     VidSanitize(); }
 static void VidSave(void)
@@ -123,8 +129,9 @@ static void VidSave(void)
     fprintf(f,"# Restroom > Game Options > Traffic: 0 = Default (the original), 1 = More, 2 = Heavy, 3 = Rush hour (cars spawn 1.5 / 2 / 3 times as often)\ntraffic=%d\n",g_vid.traffic);
     fprintf(f,"# Restroom > Game Options > Police: 0 = Default (the original), 1 = Sometimes, 2 = Often, 3 = Relentless (a police rider comes up behind you every 90 / 45 / 20 s while none is about)\npolice=%d\n",g_vid.police);
     fprintf(f,"# True 3D races (Esc in a race): time_of_day 0 = cycle, 1 = dawn, 2 = day, 3 = sunset, 4 = night; weather 0 = clear, 1 = rain, 2 = snow, 3 = heavy rain, 4 = heavy snow, 5 = torrential rain; day_minutes = race minutes per day of the cycle; fog 0 = auto (with the weather), 1 = off, 2 = light, 3 = heavy, 4 = haze, 5 = medium, 6 = pea soup, 7 = ground mist\ntime_of_day=%d\nweather=%d\nday_minutes=%d\nfog=%d\n# weapon 0 = the game's own, 1 = hammer, 2 = tire iron, 3.. = the pictures in mod\\weapons (alphabetical)\nweapon=%d\n",g_vid.tod,g_vid.weather,g_vid.dayMin,g_vid.fog,g_vid.weapon);   /* (building_shadows: removed - user, 2026-11-15) */
-    fprintf(f,"# Video Options > True 3D detail: draw_distance 0 near / 1 medium / 2 far; grass_density 0 off / 1 low / 2 medium / 3 high; object_shadows, puddle_reflections, window_interiors, ground_detail 0 / 1;\n# render_scale 0 = 50 %%, 1 = 75 %%, 2 = 100 %% of the window's pixels (the 3D picture)\ndraw_distance=%d\ngrass_density=%d\nobject_shadows=%d\npuddle_reflections=%d\nwindow_interiors=%d\nground_detail=%d\nrender_scale=%d\n",g_vid.dist,g_vid.grass,g_vid.oshadow,g_vid.refl,g_vid.interior,g_vid.ground,g_vid.rscale);
+    fprintf(f,"# Video Options > True 3D detail: draw_distance 0 near / 1 medium / 2 far; grass_density 0 off / 1 low / 2 medium / 3 high; object_shadows, puddle_reflections, window_interiors, ground_detail 0 / 1;\n# render_scale: AMD FSR upscaling of the 3D picture, 2 off, 3 ultra quality, 1 quality, 4 balanced, 0 performance\ndraw_distance=%d\ngrass_density=%d\nobject_shadows=%d\npuddle_reflections=%d\nwindow_interiors=%d\nground_detail=%d\nrender_scale=%d\n",g_vid.dist,g_vid.grass,g_vid.oshadow,g_vid.refl,g_vid.interior,g_vid.ground,g_vid.rscale);
     fprintf(f,"# effects_distance (the grass, window interiors and depth, wall relief, rain on the road - all alike) 0 near / 1 medium / 2 far; light_halos, sun_glare, spray (tyre / hydrant water, dirt, grass) 0 / 1; weather_particles 0 off / 1 low / 2 high\neffects_distance=%d\nlight_halos=%d\nweather_particles=%d\nsun_glare=%d\nspray=%d\n",g_vid.gdist,g_vid.halos,g_vid.wxfx,g_vid.glare,g_vid.spray);
+    fprintf(f,"# race_fps: 60, or 30 = races draw every second frame (battery saver; the race runs as fast)\nrace_fps=%d\n",g_vid.halfRate?30:60);
     fprintf(f,"# gfx_device: the machine the True 3D detail settings above were made on, 0 = a PC, 1 = a Steam Deck (another kind: its own preset instead)\ngfx_device=%d\n",VidOnDeck());
     fclose(f); }
 /* Sound Mix > HD engine (src\audio\engine_sound.c asks every frame; the dsound shim's engine_synth.inc makes the sound); test switch RR_HDENGINE=0 / 1 */
@@ -254,14 +261,14 @@ static BOOL CALLBACK WsMove(HWND h, LPARAM lp){ (void)lp; if(GetParent(h)==g_hwn
 static void WinFit(void)
 {   RECT cr; int menu=0, cw, ch; if(!g_ren || !g_hwnd) return;   /* also in quiet GPU mode (RR_HEADLESS=2): the off-screen window then shows the real scaling path */
     GetClientRect(g_hwnd,&cr); cw=cr.right; ch=cr.bottom; if(cw<=0 || ch<=0) return;
-    EnumChildWindows(g_hwnd,WsEnum,(LPARAM)&menu);
+    {   static int skip; if(g_sceneThis && !g_wsDirty && cw==g_wsCw && ch==g_wsCh && (++skip&15)) menu=-1; else EnumChildWindows(g_hwnd,WsEnum,(LPARAM)&menu); }   /* (a race: the menu's windows are looked at every 16th frame only) */
     if((cw!=g_wsCw || ch!=g_wsCh) && g_win){ int sw=0,sh=0; SDL_GetWindowSize(g_win,&sw,&sh); if(sw!=cw || sh!=ch) SDL_SetWindowSize(g_win,cw,ch); }   /* the window was created from the game's HWND: SDL does not see WM_SIZE (its window procedure is not installed), so tell it, otherwise the renderer keeps the old swap-chain size (black screen in fullscreen) */
     if(cw!=g_wsCw || ch!=g_wsCh || g_wsDirty){
         g_wsCw=cw; g_wsCh=ch; g_wsDirty=0; g_fullRect.w=g_w; g_fullRect.h=g_h; WsCompute(); WsApplyRenderer();
         LOG("WinFit: client %dx%d scale %.3fx%.3f off %d,%d (scaling %d, frame %dx%d)",cw,ch,g_wsSx,g_wsSy,g_wsOffX,g_wsOffY,VidScale(),g_w,g_h); }
     if(g_tex && g_wsAppF!=g_vid.filter){ SDL_SetTextureScaleMode(g_tex,g_vid.filter?SDL_SCALEMODE_LINEAR:SDL_SCALEMODE_NEAREST); g_wsAppF=g_vid.filter; }
     if(g_wsAppV!=g_vid.vsync){ SDL_SetRenderVSync(g_ren,g_vid.vsync?1:0); g_wsAppV=g_vid.vsync; }
-    if(menu) EnumChildWindows(g_hwnd,WsMove,0); else g_nwsc=0; }
+    if(menu>0) EnumChildWindows(g_hwnd,WsMove,0); else if(!menu) g_nwsc=0; }
 
 /* The mouse and the keys (or the pad) in the menus (user 2026-12-24 "the mouse and keyboard controls are clashing in the game menus"): Windows sends WM_MOUSEMOVE without the mouse moving
    (a page changes under it, a window is shown), and a mouse lying on the desk jitters - every menu and own screen then moved its highlight back under the cursor, away from the item the keys

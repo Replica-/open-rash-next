@@ -222,7 +222,7 @@ Go back to **Gaming Mode** and start it from the library (under Non-Steam).
 ## 4. Settings on the Deck
 
 - **Graphics preset:** the game detects a Steam Deck and picks the **Steam Deck** preset under Video Options > True 3D detail
-  (the near draw distance, every optional effect off, the 3D picture at full resolution). Change any row there to turn effects back
+  (the near draw distance, every optional effect off, AMD FSR 1 upscaling at Ultra quality). Change any row there to turn effects back
   on (they apply from the next race). The **High (RTX 3080)** preset is for desktop PCs.
 - `video.ini` stores the machine its settings were made on (`gfx_device`). If you copy a PC's `video.ini` to the Deck anyway,
   the Deck ignores its detail settings and uses the Steam Deck preset.
@@ -258,6 +258,16 @@ shows less than 60:
 - To see where the time goes, set Launch Options to `RR_PROFILE=1 RR_LOG=rr_log.txt %command%`, play a race, then read
   `rr_log.txt`: every 300 frames it logs the frame rate and the time each stage took (`game`, `present`, `w3 draw`, `live`,
   `grass`, `frame copy`, ..., and the GPU's `world` time) in milliseconds.
+
+### Longer on a battery
+
+- **Video Options > True 3D detail > Race frame rate = 30** draws every second picture: half the drawing work, the biggest saving.
+  The race runs just as fast. (Set the Deck's screen to 60 Hz: 30 pictures then line up with it.)
+- **AMD FSR upscaling** (same page; Ultra quality in the Steam Deck preset) draws the 3D picture with fewer pixels and brings it
+  up to the screen. It saves less in this game than in most: the world costs more in geometry than in pixels.
+- At 60 the game now needs far less than a full frame's time, so a lower **TDP limit** in the quick-access menu is worth trying:
+  bring it down a watt at a time until the frame rate starts to drop, then go back up one.
+- DLSS is not possible: it needs an NVIDIA card and a 64-bit program; the Deck has an AMD chip and the game is 32-bit.
 
 ## 7. Troubleshooting
 

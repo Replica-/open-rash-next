@@ -161,7 +161,7 @@ int __cdecl rr_RestroomBlankItem(void)
 {
     HMODULE sh = GetModuleHandleA("rrddraw.dll");
     int (__stdcall *f)(int) = sh ? (int (__stdcall *)(int))GetProcAddress(sh, "RR_RiderColoursFor") : 0;   /* (with the player's character: his gang's logo) */
-    if (f) f((unsigned char)rec_playerRecord.g_playerCharacter);
+    if (f && f((unsigned char)rec_playerRecord.g_playerCharacter) == 2 && rec_playerRecord.g_playerCharacter != 0) g_unsavedChanges = 1;   /* (colours changed: they are in the save file) */
     return 0;
 }
 

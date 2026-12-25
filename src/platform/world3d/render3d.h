@@ -13,19 +13,22 @@
 #define CINTERFACE
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include "fsr1/upscale_cso.h"
 #include <string.h>
 #include <stdlib.h>
 
 typedef struct R3Vert { float x, y, z; float u, v; unsigned rgba; float tex; float ox, oy; } R3Vert;   /* = C3Vert (course3d.h); ox, oy = billboard offset (camera right, world up) */
 enum { R3_MAXTEX = 4096, R3_MAXEXT = 2048, R3_EXT = 0x100000 };
 
+#define R3_NVAR 4   /* the world's shaders: 0 = the one for everything, 1..3 = for one kind of weather (R3_Var) */
 typedef struct R3 {
     ID3D11Device *dev;
     ID3D11DeviceContext *imm, *ctx;     /* ctx = deferred context (or imm) */
     int deferred;
     ID3D11VertexShader *vs; ID3D11PixelShader *ps, *psGlow, *psLens; ID3D11InputLayout *il; ID3D11BlendState *bsAdd, *bsShadow, *bsLens, *bsSmoke; ID3D11DepthStencilState *dsShadow;
     ID3D11Buffer *cb, *vbStatic, *vbDyn, *vbLive; int nStatic, capDyn, nLive, capLive;
-    ID3D11PixelShader *psSkirt; ID3D11RasterizerState *rs; ID3D11DepthStencilState *dsOn, *dsTest; ID3D11BlendState *bsOff, *bsAlpha; ID3D11SamplerState *smp;
+    ID3D11PixelShader *psSkirt, *psVar[R3_NVAR], *psNow;   /* psVar: the world's shader for one kind of weather (R3_Var), psNow = this frame's */
+     ID3D11RasterizerState *rs; ID3D11DepthStencilState *dsOn, *dsTest; ID3D11BlendState *bsOff, *bsAlpha; ID3D11SamplerState *smp;
     ID3D11Texture2D *depth; ID3D11DepthStencilView *dsv; int dw, dh;
     ID3D11Texture2D *rfDepth; ID3D11DepthStencilView *rfDsv; ID3D11RenderTargetView *rfRtv; ID3D11ShaderResourceView *rfSrv; int rw, rh;   /* the puddles' mirror picture (R3Frame.reflect), half size */
     ID3D11ShaderResourceView *tex[R3_MAXTEX]; int ntex;
@@ -34,17 +37,24 @@ typedef struct R3 {
     ID3D11ShaderResourceView *waterN;   /* the sea's bump map (R3_WaterNormals), t4 */
     ID3D11Texture2D *shTex; ID3D11DepthStencilView *shDsv; ID3D11ShaderResourceView *shSrv; ID3D11SamplerState *smpCmp; ID3D11VertexShader *vsSh; ID3D11PixelShader *psSh;   /* the sun's shadow map (R3Frame.shadow) */
     ID3D11VertexShader *vsRain, *vsSpray; ID3D11PixelShader *psRain, *psSpray; ID3D11Buffer *cbRain;   /* the rain (R3_Rain) */
-    ID3D11Query *qDis[4], *qTs[4][4]; int qi, qMade;   /* GPU timestamps of the passes (RR_PROFILE: R3_GpuTimes) */
+    ID3D11Query *qDis[4], *qTs[4][6]; int qi, qMade;   /* GPU timestamps of the passes (RR_PROFILE: R3_GpuTimes) */
     char err[512];
+    ID3D11VertexShader *vsUp; ID3D11PixelShader *psEasu, *psRcas; ID3D11SamplerState *smpUp; ID3D11Buffer *cbUp; ID3D11Texture2D *upTex; ID3D11RenderTargetView *upRtv; ID3D11ShaderResourceView *upSrv; int upW, upH;   /* AMD FSR 1 (R3_Upscale) */
+    D3D11_SAMPLER_DESC smpDesc; float lodUp;   /* smp as made; the mip bias added now (R3_LodUp) */
 } R3;
 
 typedef struct R3Batch { int first, count, tex; int alpha; } R3Batch;   /* tex = index from R3_Texture (-1 = flat colour); alpha = blended, depth not written (3 = added: light halos; 4 = a shadow: darkens, once per pixel - stencil) */
 
 static const char r3_hlsl[] =
-    "cbuffer C : register(b0) { row_major float4x4 vp; float4 fogc; float4 fogp; float4 right; float4 eye; float4 tint; float4 lit; float4 lp[16]; float4 lc[16];\n"
-    "  float4 spP[6]; float4 spD[6]; float4 spC[6]; float4 trk; float4 fad; float4 wat; float4 rfl; float4 sun; float4 opt; row_major float4x4 svp; float4 shp; float4 tnA; float4 tnD; float4 tnB; float4 tnE; float4 tnP[8]; float4 tnW[8]; };\n"   /* svp / shp: the sun's shadow map (R3Frame.shadow): its view-projection, strength, 1 / size, bias; spot lights (the bikes' headlights): position + range, direction + cos outer, colour + cos inner; trk.x = 1 / the tracks map's size, y = their strength, z = spots, w = night;
+    "cbuffer C : register(b0) { row_major float4x4 vp; float4 fogc; float4 fogp; float4 right; float4 eye; float4 tint; float4 litC; float4 lp[16]; float4 lc[16];\n"
+    "  float4 spP[6]; float4 spD[6]; float4 spC[6]; float4 trkC; float4 fadC; float4 wat; float4 rflC; float4 sun; float4 opt; row_major float4x4 svp; float4 shp; float4 tnAC; float4 tnD; float4 tnB; float4 tnE; float4 tnP[8]; float4 tnW[8]; };\n"   /* svp / shp: the sun's shadow map (R3Frame.shadow): its view-projection, strength, 1 / size, bias; spot lights (the bikes' headlights): position + range, direction + cos outer, colour + cos inner; trk.x = 1 / the tracks map's size, y = their strength, z = spots, w = night;
                                                                                                 fad = distance fade start, 1 / its length (0 = none), rain puddles, time (s); wat = the sky colour water reflects, sun glints;
                                                                                                 rfl = the mirror plane's height, 1 = this is the mirror pass, 1 / target size (0 = no mirror picture: puddles show the sky only) */
+    /* the world's shader made for one kind of weather (R3_Var): what that weather has not got is 0 here, and the compiler leaves its code out - the same picture, less to run.  VAR 0 = everything,
+       1 = a dry day, 2 = dry with lamps / headlights (night), 3 = snow; no tunnel in 1..3.  (GPU time of the world, 2026-12-25: day -10%, night -5%, snow -3%; one for rain gained nothing) */
+    "#if VAR == 0\n#define V_L 1\n#define V_W 1\n#define V_S 1\n#define V_T 1\n#elif VAR == 1\n#define V_L 0\n#define V_W 0\n#define V_S 0\n#define V_T 0\n#elif VAR == 2\n#define V_L 1\n#define V_W 0\n#define V_S 0\n#define V_T 0\n"
+    "#else\n#define V_L 1\n#define V_W 0\n#define V_S 1\n#define V_T 0\n#endif\n"
+    "static float4 lit = float4(V_L ? litC.x : 0, V_S ? litC.y : 0, litC.zw), trk = float4(trkC.xy, V_L ? trkC.z : 0, V_L ? trkC.w : 0), fad = float4(fadC.xy, V_W ? fadC.z : 0, fadC.w), rfl = V_W ? rflC : 0, tnA = float4(tnAC.xyz, V_T ? tnAC.w : 0);\n"
     "#define FXD (opt.z > 0 ? opt.z : 7000)\n"   /* the effects' reach (R3Frame.opt[2]: True 3D detail > Effects distance; 0 = not given: 7000) */
     "struct VI { float3 p : POSITION; float2 t : TEXCOORD0; float4 c : COLOR; float k : TEXCOORD1; float2 o : TEXCOORD2; };\n"
     "struct VO { float4 p : SV_Position; float2 t : TEXCOORD0; float4 c : COLOR; float d : TEXCOORD1; float3 w : TEXCOORD2; };\n"
@@ -385,12 +395,66 @@ static const char r3_hlsl[] =
 
 typedef HRESULT (WINAPI *R3Compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 
+/* the compiled shaders kept in cache\shaders (2026-12-25, user "speed up loading of the course": compiling them was 3.3 s of the first race's load, every time the game was started).  The
+   name has the source's checksum, so a changed shader is compiled again; the older ones of that name go.  Test switch RR_NOSHADERCACHE=1 */
+#define R3_NWARM 13
+static volatile LONG r3_warmAt, r3_warmNew; static void (*r3_warmTell)(void);   /* the shader R3_Warm's thread is at (1..R3_NWARM, 0 = not running); 1 = one had to be compiled, not only read; told at each step */
+static CRITICAL_SECTION r3_shCs; static int r3_shCsOn;   /* (R3_Warm's thread and the race load: one compiles, the other waits and reads) */
+static ID3DBlob *R3_CompileNow(R3 *r, R3Compile cc, const char *entry, const char *target);
 static ID3DBlob *R3_Compile(R3 *r, R3Compile cc, const char *entry, const char *target)
 {
-    ID3DBlob *code = NULL, *msg = NULL;
-    D3D_SHADER_MACRO mac[2] = { { "NEONRAW", getenv("RR_OLDNEON") ? "0" : "1" }, { NULL, NULL } };   /* (a neon tube's colour from its texel as painted - at night the light's blue had
+    const char *dir = getenv("RR_SHADER_DIR");   /* (test switch RR_SHADER_DIR=<folder>: kept there instead - an empty one = a first start) */
+    typedef HRESULT (WINAPI *MkBlob)(SIZE_T, ID3DBlob **); HMODULE dc; MkBlob mk; char path[MAX_PATH], pat[MAX_PATH]; unsigned hd[4]; ID3DBlob *b = NULL; FILE *f; size_t i; int lock;
+    unsigned long long k = 14695981039346656037ull; const char *q = getenv("RR_OLDNEON") ? "0" : "1";
+    if (getenv("RR_NOSHADERCACHE") || (!(dc = GetModuleHandleA("rr_d3dcompiler_47.dll")) && !(dc = GetModuleHandleA("d3dcompiler_47.dll"))) || !(mk = (MkBlob)GetProcAddress(dc, "D3DCreateBlob"))) return R3_CompileNow(r, cc, entry, target);
+    for (i = 0; i < sizeof r3_hlsl - 1; i++) k = (k ^ (unsigned char)r3_hlsl[i]) * 1099511628211ull;
+    k = (k ^ (unsigned char)*q) * 1099511628211ull; for (q = target; *q; q++) k = (k ^ (unsigned char)*q) * 1099511628211ull;
+    if (!dir || !*dir) dir = "cache\\shaders";
+    _snprintf(path, sizeof path - 1, "%s\\%s_%08x%08x.cso", dir, entry, (unsigned)(k >> 32), (unsigned)k); path[sizeof path - 1] = 0;
+    lock = r3_shCsOn && strncmp(entry, "psworld", 7) != 0;   /* (those are only made by the warm thread, a race goes without until then: it must not wait for them) */
+    if (lock) EnterCriticalSection(&r3_shCs);
+    if ((f = fopen(path, "rb")) != NULL) {   /* { mark, size, the bytes' checksum, 0 } + the bytes */
+        if (fread(hd, 4, 4, f) == 4 && hd[0] == 0x31534352 && hd[1] > 0 && hd[1] < 4000000 && SUCCEEDED(mk(hd[1], &b))) { unsigned h = 2166136261u; const unsigned char *p = (const unsigned char *)ID3D10Blob_GetBufferPointer(b);
+            if (fread((void *)p, 1, hd[1], f) == hd[1]) for (i = 0; i < hd[1]; i++) h = (h ^ p[i]) * 16777619u; else h = ~hd[2];
+            if (h != hd[2]) { ID3D10Blob_Release(b); b = NULL; } }
+        fclose(f); }
+    if (!b && !cc) return NULL;   /* (only if it is kept: R3_Init, psworld) */
+    if (!b && !r3_warmNew) { InterlockedExchange(&r3_warmNew, 1); if (r3_warmAt && r3_warmTell) r3_warmTell(); }
+    if (!b && (b = R3_CompileNow(r, cc, entry, target)) != NULL) { WIN32_FIND_DATAA fd; HANDLE h; const unsigned char *p = (const unsigned char *)ID3D10Blob_GetBufferPointer(b); char tmp[MAX_PATH + 16]; int ok;
+        CreateDirectoryA("cache", NULL); CreateDirectoryA("cache\\shaders", NULL);
+        _snprintf(pat, sizeof pat - 1, "%s\\%s_*.cso", dir, entry); pat[sizeof pat - 1] = 0;
+        if ((h = FindFirstFileA(pat, &fd)) != INVALID_HANDLE_VALUE) { do { char o[2 * MAX_PATH]; _snprintf(o, sizeof o - 1, "%s\\%s", dir, fd.cFileName); o[sizeof o - 1] = 0; DeleteFileA(o); } while (FindNextFileA(h, &fd)); FindClose(h); }
+        hd[0] = 0x31534352; hd[1] = (unsigned)ID3D10Blob_GetBufferSize(b); hd[2] = 2166136261u; hd[3] = 0; for (i = 0; i < hd[1]; i++) hd[2] = (hd[2] ^ p[i]) * 16777619u;
+        _snprintf(tmp, sizeof tmp - 1, "%s.%lu", path, GetCurrentProcessId()); tmp[sizeof tmp - 1] = 0;
+        if ((f = fopen(tmp, "wb")) != NULL) { ok = fwrite(hd, 4, 4, f) == 4 && fwrite(p, 1, hd[1], f) == hd[1]; ok = fclose(f) == 0 && ok; if (!ok || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) { if (ok) CopyFileA(tmp, path, FALSE); DeleteFileA(tmp); } }   /* (a rename can be refused: copied then, as the course file) */ }
+    if (lock) LeaveCriticalSection(&r3_shCs);
+    return b;
+}
+/* the game's start: the shaders not kept yet are compiled behind the menus */
+static DWORD WINAPI R3_WarmThread(void *arg)
+{
+    static const char *const s[R3_NWARM][2] = { { "vsmain", "vs_4_0" }, { "psmain", "ps_4_0" }, { "psglow", "ps_4_0" }, { "pslens", "ps_4_0" }, { "vsshadow", "vs_4_0" }, { "psshadow", "ps_4_0" },
+        { "vsrain", "vs_4_0" }, { "psrain", "ps_4_0" }, { "vsspray", "vs_4_0" }, { "psspray", "ps_4_0" },
+        { "psworld1", "ps_4_0" }, { "psworld2", "ps_4_0" }, { "psworld3", "ps_4_0" } };   /* (psworld<n>: psmain with VAR n) */
+    static R3 r; int i; HMODULE dc = LoadLibraryA("rr_d3dcompiler_47.dll"); R3Compile cc; (void)arg;
+    if (!dc) dc = LoadLibraryA("d3dcompiler_47.dll");
+    cc = dc ? (R3Compile)GetProcAddress(dc, "D3DCompile") : NULL;
+    for (i = 0; cc && i < R3_NWARM; i++) { ID3DBlob *b; InterlockedExchange(&r3_warmAt, i + 1); if (r3_warmNew && r3_warmTell) r3_warmTell(); b = R3_Compile(&r, cc, s[i][0], s[i][1]); if (b) ID3D10Blob_Release(b); }
+    InterlockedExchange(&r3_warmAt, 0); if (r3_warmNew && r3_warmTell) r3_warmTell();
+    return 0;
+}
+static void R3_Warm(void)
+{
+    HANDLE th; if (r3_shCsOn || getenv("RR_NOSHADERCACHE")) return;
+    InitializeCriticalSection(&r3_shCs); r3_shCsOn = 1;
+    if ((th = CreateThread(NULL, 0, R3_WarmThread, NULL, 0, NULL)) != NULL) { SetThreadPriority(th, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(th); }
+}
+static ID3DBlob *R3_CompileNow(R3 *r, R3Compile cc, const char *entry, const char *target)
+{
+    ID3DBlob *code = NULL, *msg = NULL; if (!cc) return NULL;
+    D3D_SHADER_MACRO mac[3] = { { "NEONRAW", getenv("RR_OLDNEON") ? "0" : "1" }, { "VAR", strncmp(entry, "psworld", 7) ? "0" : entry + 7 }, { NULL, NULL } };   /* (a neon tube's colour from its texel as painted - at night the light's blue had
                                                                        turned every tube blue: user 2026-12-19 "at night make sure the ones that are supposed to be lit up are neon lit up"; RR_OLDNEON=1 as before) */
-    HRESULT hr = cc(r3_hlsl, sizeof r3_hlsl - 1, "world3d", mac, NULL, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &msg);
+    HRESULT hr = cc(r3_hlsl, sizeof r3_hlsl - 1, "world3d", mac, NULL, strncmp(entry, "psworld", 7) ? entry : "psmain", target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &msg);
     if (FAILED(hr)) {
         if (msg) { lstrcpynA(r->err, (const char *)ID3D10Blob_GetBufferPointer(msg), sizeof r->err); ID3D10Blob_Release(msg); }
         return NULL;
@@ -410,14 +474,13 @@ static void R3_KeepCover(const unsigned *top, int ntop, unsigned *lv, int n)
     want = (double)c0 / ntop;
     for (it = 0; it < 14; it++) { double s = (lo + hi) * 0.5; int c = 0; for (i = 0; i < n; i++) if ((lv[i] >> 24) * s >= 128) c++; if ((double)c / n < want) lo = s; else hi = s; }
     {   double s = (lo + hi) * 0.5; for (i = 0; i < n; i++) { unsigned a = (unsigned)((lv[i] >> 24) * s + 0.5); if (a > 255) a = 255; lv[i] = (lv[i] & 0x00ffffffu) | (a << 24); } } }
-static ID3D11ShaderResourceView *R3_MakeTexture(R3 *r, const unsigned *rgba, int w, int h)
+typedef struct R3Mips { unsigned *lv[16]; int w, h, n; } R3Mips;   /* (lv[0]: the picture itself, the caller's; the others made here) */
+static void R3_MakeMips(const unsigned *rgba, int w, int h, R3Mips *m)   /* no renderer, no state: a race's load makes them on several threads (world3d.inc W3TexAhead) */
 {
     /* full mip chain, box-filtered here (colour-key alpha kept as coverage: a texel is opaque when most of its source texels are) */
-    D3D11_TEXTURE2D_DESC td; D3D11_SUBRESOURCE_DATA sd[16]; ID3D11Texture2D *t = NULL; ID3D11ShaderResourceView *v = NULL;
-    unsigned *lv[16]; int n = 0, cw = w, ch = h, i;
-    lv[0] = (unsigned *)rgba;
+    unsigned **lv = m->lv; int n = 0, cw = w, ch = h;
+    m->w = w; m->h = h; lv[0] = (unsigned *)rgba;
     while (n < 15) {
-        sd[n].pSysMem = lv[n]; sd[n].SysMemPitch = cw * 4; sd[n].SysMemSlicePitch = 0;
         n++;
         if (cw == 1 && ch == 1) break;
         {   int nw = cw > 1 ? cw / 2 : 1, nh = ch > 1 ? ch / 2 : 1, x, y;
@@ -439,6 +502,14 @@ static ID3D11ShaderResourceView *R3_MakeTexture(R3 *r, const unsigned *rgba, int
             cw = nw; ch = nh; lv[n] = dst;
         }
     }
+    m->n = n;
+}
+static unsigned r3_texSum; static int r3_texSumOn;   /* (test switch RR_W3SUM=1, world3d.inc: every texture's texels, mip levels and all, in the order made) */
+static ID3D11ShaderResourceView *R3_MipsTexture(R3 *r, R3Mips *m)   /* the texture of them (the made ones freed) */
+{
+    D3D11_TEXTURE2D_DESC td; D3D11_SUBRESOURCE_DATA sd[16]; ID3D11Texture2D *t = NULL; ID3D11ShaderResourceView *v = NULL; unsigned **lv = m->lv; int n = m->n, w = m->w, h = m->h, i;
+    for (i = 0; i < n; i++) { sd[i].pSysMem = lv[i]; sd[i].SysMemPitch = (w >> i > 1 ? w >> i : 1) * 4; sd[i].SysMemSlicePitch = 0; }
+    if (r3_texSumOn) for (i = 0; i < n; i++) { int j, e = (w >> i > 1 ? w >> i : 1) * (h >> i > 1 ? h >> i : 1); for (j = 0; j < e; j++) r3_texSum = (r3_texSum ^ lv[i][j]) * 16777619u; }
     memset(&td, 0, sizeof td);
     td.Width = w; td.Height = h; td.MipLevels = n; td.ArraySize = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -449,6 +520,8 @@ static ID3D11ShaderResourceView *R3_MakeTexture(R3 *r, const unsigned *rgba, int
     for (i = 1; i < n; i++) free(lv[i]);
     return v;
 }
+
+static ID3D11ShaderResourceView *R3_MakeTexture(R3 *r, const unsigned *rgba, int w, int h) { R3Mips m; R3_MakeMips(rgba, w, h, &m); return R3_MipsTexture(r, &m); }
 
 /* the sea's bump map (user, 2026-11-15: "bump map the water instead of whatever that weird effect is"): a 256 x 256 tile of wind waves - sines whose
    wave vectors are whole numbers of cycles across the tile (so it repeats seamlessly), spread +-70 degrees round the wind, amplitude falling with the
@@ -501,6 +574,15 @@ static int R3_Texture(R3 *r, const unsigned *rgba, int w, int h)
     return r->ntex++;
 }
 
+static int R3_TextureMips(R3 *r, R3Mips *m)   /* R3_Texture of mips made already */
+{
+    ID3D11ShaderResourceView *v; int i;
+    if (r->ntex >= R3_MAXTEX) { for (i = 1; i < m->n; i++) free(m->lv[i]); return -1; }
+    if ((v = R3_MipsTexture(r, m)) == NULL) return -1;
+    r->tex[r->ntex] = v;
+    return r->ntex++;
+}
+
 static int R3_Init(R3 *r, ID3D11Device *dev)
 {
     HMODULE dc = LoadLibraryA("rr_d3dcompiler_47.dll");   /* the release's own copy of Windows' compiler under a name Wine / Proton has no built-in of (the Steam */
@@ -528,6 +610,9 @@ static int R3_Init(R3 *r, ID3D11Device *dev)
     ID3D11Device_CreateInputLayout(dev, ie, 5, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), &r->il);
     ID3D10Blob_Release(vsb); ID3D10Blob_Release(psb);
     if (getenv("RR_SKIRTCLIP") && !getenv("RR_PIECEID") && (psb = R3_Compile(r, cc, "psskirt", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psSkirt); ID3D10Blob_Release(psb); }
+    r->psNow = r->ps; if (!getenv("RR_PIECEID") && !getenv("RR_ONESHADER")) { int v, n = 0; char nm[16];   /* (test switch RR_ONESHADER=1: the one for everything only) */
+        for (v = 1; v < R3_NVAR; v++) { sprintf(nm, "psworld%d", v); if ((psb = R3_Compile(r, NULL, nm, "ps_4_0")) != NULL) { if (SUCCEEDED(ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psVar[v]))) n++; ID3D10Blob_Release(psb); } }
+        LOG("world shader: %d of %d made for one weather", n, R3_NVAR - 1); }
     if (!(psb = R3_Compile(r, cc, "psglow", "ps_4_0"))) return 0;
     ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psGlow); ID3D10Blob_Release(psb);
     if (!(psb = R3_Compile(r, cc, "pslens", "ps_4_0"))) return 0;
@@ -568,7 +653,7 @@ static int R3_Init(R3 *r, ID3D11Device *dev)
     ID3D11Device_CreateBlendState(dev, &bl, &r->bsShadow);
     memset(&sm, 0, sizeof sm); sm.Filter = D3D11_FILTER_ANISOTROPIC; sm.MaxAnisotropy = 16; sm.MipLODBias = -0.5f;   /* crisper ground at grazing angles (the game draws unfiltered texels) */ sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
     sm.MaxLOD = D3D11_FLOAT32_MAX; sm.ComparisonFunc = D3D11_COMPARISON_NEVER;
-    ID3D11Device_CreateSamplerState(dev, &sm, &r->smp);
+    ID3D11Device_CreateSamplerState(dev, &sm, &r->smp); r->smpDesc = sm;
     memset(&sm, 0, sizeof sm); sm.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;   /* the shadow map: compared, */
     sm.BorderColor[0] = 0; sm.ComparisonFunc = D3D11_COMPARISON_GREATER_EQUAL; sm.MaxLOD = D3D11_FLOAT32_MAX;   /* lit where nothing nearer the sun (reversed depth: greater = nearer) */
     ID3D11Device_CreateSamplerState(dev, &sm, &r->smpCmp);
@@ -675,7 +760,7 @@ static void R3_DrawPassM(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb, int 
         else if (b[i].alpha == 4) { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsShadow, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsShadow, 0); }
         else { ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsOff, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsOn, 0); if (b[i].alpha == 2 && r->psSkirt) ID3D11DeviceContext_PSSetShader(r->ctx, r->psSkirt, NULL, 0); }
         ID3D11DeviceContext_Draw(r->ctx, b[i].count, b[i].first);
-        if (b[i].alpha == 3 || b[i].alpha == 5 || b[i].alpha == 6 || (b[i].alpha == 2 && r->psSkirt)) ID3D11DeviceContext_PSSetShader(r->ctx, r->ps, NULL, 0);
+        if (b[i].alpha == 3 || b[i].alpha == 5 || b[i].alpha == 6 || (b[i].alpha == 2 && r->psSkirt)) ID3D11DeviceContext_PSSetShader(r->ctx, r->psNow, NULL, 0);
     }
 }
 static void R3_DrawPass(R3 *r, ID3D11Buffer *vb, const R3Batch *b, int nb, int pass) { R3_DrawPassM(r, vb, b, nb, pass, NULL); }   /* pass -1 = all batches, 0 = the opaque ones, 1 = the translucent ones, 2 = background (opaque, alpha 2) */
@@ -755,22 +840,22 @@ static int R3_EnsureShadow(R3 *r)
 }
 /* GPU time of the world passes (RR_PROFILE, user 2026-11-15: the Steam Deck's 50 fps did not change with the CPU clock): timestamp queries round the
    shadow map, the puddle mirror and the world, read back 3 frames later without waiting; the milliseconds go to the shim's profiler (g_pfGpu[0..2],
-   rrddraw.c).  r3mark: 0 = start (disjoint begun), 1 = after the shadow map, 2 = after the mirror, 3 = after the world (disjoint ended, oldest read) */
+   rrddraw.c).  r3mark: 0 = start (disjoint begun), 1 = after the shadow map, 2 = after the mirror, 3 = after the world, 4 = after the riders, cars, rain (world3d.inc W3Draw), 5 = after the upscale (disjoint ended, oldest read) */
 static void R3_GpuMark(R3 *r, int k)
 {   int i;
     if (g_pfOn <= 0) return;
     if (!r->qMade) { D3D11_QUERY_DESC qd; r->qMade = 1; memset(&qd, 0, sizeof qd);
         for (i = 0; i < 4; i++) { int j; qd.Query = D3D11_QUERY_TIMESTAMP_DISJOINT; ID3D11Device_CreateQuery(r->dev, &qd, &r->qDis[i]);
-            qd.Query = D3D11_QUERY_TIMESTAMP; for (j = 0; j < 4; j++) ID3D11Device_CreateQuery(r->dev, &qd, &r->qTs[i][j]); } }
+            qd.Query = D3D11_QUERY_TIMESTAMP; for (j = 0; j < 6; j++) ID3D11Device_CreateQuery(r->dev, &qd, &r->qTs[i][j]); } }
     if (!r->qDis[r->qi] || !r->qTs[r->qi][k]) return;
     if (k == 0) ID3D11DeviceContext_Begin(r->ctx, (ID3D11Asynchronous *)r->qDis[r->qi]);
     ID3D11DeviceContext_End(r->ctx, (ID3D11Asynchronous *)r->qTs[r->qi][k]);
-    if (k == 3) { int o = (r->qi + 1) & 3; D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj; UINT64 t[4];
+    if (k == 5) { int o = (r->qi + 1) & 3; D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj; UINT64 t[6];
         ID3D11DeviceContext_End(r->ctx, (ID3D11Asynchronous *)r->qDis[r->qi]);
         r->qi = o;   /* (the oldest slot: written 3 frames ago - read it, then reuse it) */
         if (ID3D11DeviceContext_GetData(r->imm, (ID3D11Asynchronous *)r->qDis[o], &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && !dj.Disjoint && dj.Frequency) {
-            for (i = 0; i < 4; i++) if (ID3D11DeviceContext_GetData(r->imm, (ID3D11Asynchronous *)r->qTs[o][i], &t[i], sizeof t[i], D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) return;
-            for (i = 0; i < 3; i++) g_pfGpu[i] += (double)(t[i + 1] - t[i]) * 1000.0 / (double)dj.Frequency;
+            for (i = 0; i < 6; i++) if (ID3D11DeviceContext_GetData(r->imm, (ID3D11Asynchronous *)r->qTs[o][i], &t[i], sizeof t[i], D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) return;
+            for (i = 0; i < 5; i++) g_pfGpu[i] += (double)(t[i + 1] - t[i]) * 1000.0 / (double)dj.Frequency;
             g_pfGpuN++; } } }
 /* the frame's constants (render3d.h r3_hlsl cbuffer C); vpm = the view-projection to draw with, rfl = its rfl row */
 static void R3_Consts(R3 *r, const R3Frame *f, const float *vpm, const float *rfl)
@@ -789,6 +874,14 @@ static void R3_Consts(R3 *r, const R3Frame *f, const float *vpm, const float *rf
         memcpy(c + 284, f->tunnel, 64); memcpy(c + 300, f->tunnelPath, 128); memcpy(c + 332, f->tunnelWin, 128);
         ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)r->cb, 0);
     }
+}
+/* the world's shader for this frame: the smallest that has all it needs (r3_hlsl VAR: what it leaves out is 0 in these constants - R3_Consts) */
+static void R3_Var(R3 *r, const R3Frame *f)
+{
+    int lamps = f->nLights > 0 || f->nSpots > 0 || f->night != 0, v = 0;
+    if (f->tunnel[0][3] == 0) v = f->snow != 0 ? (f->puddles == 0 ? 3 : 0) : f->puddles != 0 ? 0 : lamps ? 2 : 1;
+    r->psNow = v && r->psVar[v] ? r->psVar[v] : r->ps;
+    { static int last = -1, n; if (g_pfOn > 0 && v != last && n < 8) { last = v; n++; LOG("world shader: %d%s", v, r->psNow == r->ps ? " (the whole one)" : ""); } }
 }
 /* the world's batches into the bound target, viewport vpt: the opaque batches of both parts, the background (skirts), the translucent ones (they test
    the depth the others wrote), then the per-frame geometry (dyn: uploaded already) */
@@ -821,11 +914,12 @@ static int R3_Render(R3 *r, const R3Frame *f)
     if (!r->deferred) R3_Save(r->imm, &saved);
     R3_Ensure(r, td.Width, td.Height);
     mirror = f->reflect && f->puddles > 0 && !f->clipSpace && R3_EnsureRefl(r, (td.Width + 1) / 2, (td.Height + 1) / 2);
+    R3_Var(r, f);
     ID3D11DeviceContext_RSSetState(r->ctx, r->rs);
     ID3D11DeviceContext_IASetInputLayout(r->ctx, r->il);
     ID3D11DeviceContext_IASetPrimitiveTopology(r->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(r->ctx, r->vs, NULL, 0);
-    ID3D11DeviceContext_PSSetShader(r->ctx, r->ps, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(r->ctx, r->psNow, NULL, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(r->ctx, 0, 1, &r->cb);
     ID3D11DeviceContext_PSSetConstantBuffers(r->ctx, 0, 1, &r->cb);
     ID3D11DeviceContext_PSSetSamplers(r->ctx, 0, 1, &r->smp);
@@ -855,7 +949,7 @@ static int R3_Render(R3 *r, const R3Frame *f)
         if (r->vbStatic && f->nStatic) R3_DrawPass(r, r->vbStatic, f->staticBatches, f->nStatic, 0);
         if (r->vbLive && f->nLive) R3_DrawPass(r, r->vbLive, f->liveBatches, f->nLive, 0);
         ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 0, NULL, NULL);
-        ID3D11DeviceContext_VSSetShader(r->ctx, r->vs, NULL, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->ps, NULL, 0);
+        ID3D11DeviceContext_VSSetShader(r->ctx, r->vs, NULL, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psNow, NULL, 0);
         ID3D11DeviceContext_PSSetShaderResources(r->ctx, 3, 1, &r->shSrv); ID3D11DeviceContext_PSSetSamplers(r->ctx, 1, 1, &r->smpCmp);
     }
     if (!f->clipSpace) R3_GpuMark(r, 1);
@@ -921,6 +1015,61 @@ static void R3_Drops(R3 *r, const R3Frame *f, ID3D11VertexShader *vs, ID3D11Pixe
         if (SUCCEEDED(ID3D11DeviceContext_FinishCommandList(r->ctx, FALSE, &cl))) { ID3D11DeviceContext_ExecuteCommandList(r->imm, cl, TRUE); ID3D11CommandList_Release(cl); }
     } else R3_Restore(r->imm, &saved);
     ID3D11RenderTargetView_Release(rtv);
+}
+
+/* ---- AMD FidelityFX Super Resolution 1.0 (fsr1\ffx_fsr1.h, MIT licence; the shaders: fsr1\upscale.hlsl): the 3D picture drawn with fewer pixels, brought up to the window's size
+   with its edges kept (EASU), then sharpened (RCAS).  src = the small picture, dst = the target of the full size; sharp in stops, 0 = the most.  0 = not possible here: the caller stretches it ---- */
+#define FSR_U(v) (fsrU.f = (float)(v), fsrU.u)
+static int R3_Upscale(R3 *r, ID3D11Texture2D *src, ID3D11Texture2D *dst, float sharp)
+{
+    D3D11_TEXTURE2D_DESC a, b; ID3D11ShaderResourceView *sv = NULL, *none = NULL; ID3D11RenderTargetView *rtv = NULL; D3D11_VIEWPORT vpt; D3D11_RECT sc; R3Saved saved; int pass; float bf[4] = { 0, 0, 0, 0 };
+    union { float f; unsigned u; } fsrU;
+    static int bad; if (bad || !src || !dst) return 0;
+    if (!r->vsUp) {
+        D3D11_SAMPLER_DESC sm; D3D11_BUFFER_DESC bd; memset(&sm, 0, sizeof sm); memset(&bd, 0, sizeof bd);
+        sm.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sm.ComparisonFunc = D3D11_COMPARISON_NEVER; sm.MaxLOD = D3D11_FLOAT32_MAX;
+        bd.ByteWidth = 64; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(ID3D11Device_CreateVertexShader(r->dev, fsr_vsup, sizeof fsr_vsup, NULL, &r->vsUp)) || FAILED(ID3D11Device_CreatePixelShader(r->dev, fsr_pseasu, sizeof fsr_pseasu, NULL, &r->psEasu))
+            || FAILED(ID3D11Device_CreatePixelShader(r->dev, fsr_psrcas, sizeof fsr_psrcas, NULL, &r->psRcas)) || FAILED(ID3D11Device_CreateSamplerState(r->dev, &sm, &r->smpUp))
+            || FAILED(ID3D11Device_CreateBuffer(r->dev, &bd, NULL, &r->cbUp))) { bad = 1; LOG("fsr: not on this graphics card - the 3D picture is stretched"); return 0; } }
+    ID3D11Texture2D_GetDesc(src, &a); ID3D11Texture2D_GetDesc(dst, &b);
+    if (!r->upTex || r->upW != (int)b.Width || r->upH != (int)b.Height) {
+        D3D11_TEXTURE2D_DESC td = b; R3_REL(r->upSrv); R3_REL(r->upRtv); R3_REL(r->upTex); r->upSrv = NULL; r->upRtv = NULL; r->upTex = NULL;
+        td.MipLevels = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE; td.CPUAccessFlags = 0; td.MiscFlags = 0;
+        if (FAILED(ID3D11Device_CreateTexture2D(r->dev, &td, NULL, &r->upTex))) { r->upTex = NULL; return 0; }
+        if (FAILED(ID3D11Device_CreateRenderTargetView(r->dev, (ID3D11Resource *)r->upTex, NULL, &r->upRtv)) || FAILED(ID3D11Device_CreateShaderResourceView(r->dev, (ID3D11Resource *)r->upTex, NULL, &r->upSrv))) {
+            R3_REL(r->upSrv); R3_REL(r->upRtv); R3_REL(r->upTex); r->upSrv = NULL; r->upRtv = NULL; r->upTex = NULL; return 0; }
+        r->upW = b.Width; r->upH = b.Height; LOG("fsr: the 3D picture %ux%u -> %ux%u", a.Width, a.Height, b.Width, b.Height); }
+    if (FAILED(ID3D11Device_CreateShaderResourceView(r->dev, (ID3D11Resource *)src, NULL, &sv))) return 0;
+    if (FAILED(ID3D11Device_CreateRenderTargetView(r->dev, (ID3D11Resource *)dst, NULL, &rtv))) { R3_REL(sv); return 0; }
+    if (!r->deferred) R3_Save(r->imm, &saved);
+    vpt.TopLeftX = vpt.TopLeftY = 0; vpt.Width = (float)b.Width; vpt.Height = (float)b.Height; vpt.MinDepth = 0; vpt.MaxDepth = 1; sc.left = sc.top = 0; sc.right = b.Width; sc.bottom = b.Height;
+    ID3D11DeviceContext_RSSetState(r->ctx, r->rs); ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &vpt); ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &sc);
+    ID3D11DeviceContext_IASetInputLayout(r->ctx, NULL); ID3D11DeviceContext_IASetPrimitiveTopology(r->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(r->ctx, r->vsUp, NULL, 0); ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsOff, bf, 0xffffffff);
+    ID3D11DeviceContext_PSSetSamplers(r->ctx, 0, 1, &r->smpUp); ID3D11DeviceContext_PSSetConstantBuffers(r->ctx, 0, 1, &r->cbUp);
+    for (pass = 0; pass < 2; pass++) { unsigned c[16]; float iw = 1.0f / a.Width, ih = 1.0f / a.Height, rx = (float)a.Width / b.Width, ry = (float)a.Height / b.Height; D3D11_MAPPED_SUBRESOURCE m; ID3D11RenderTargetView *t = pass ? rtv : r->upRtv;
+        memset(c, 0, sizeof c);
+        if (!pass) {   /* (FsrEasuCon) */
+            c[0] = FSR_U(rx); c[1] = FSR_U(ry); c[2] = FSR_U(0.5f * rx - 0.5f); c[3] = FSR_U(0.5f * ry - 0.5f); c[4] = FSR_U(iw); c[5] = FSR_U(ih); c[6] = FSR_U(iw); c[7] = FSR_U(-ih);
+            c[8] = FSR_U(-iw); c[9] = FSR_U(2 * ih); c[10] = FSR_U(iw); c[11] = FSR_U(2 * ih); c[12] = FSR_U(0); c[13] = FSR_U(4 * ih); }
+        else c[0] = FSR_U(pow(2.0, -sharp));   /* (FsrRcasCon) */
+        if (SUCCEEDED(ID3D11DeviceContext_Map(r->ctx, (ID3D11Resource *)r->cbUp, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, c, sizeof c); ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)r->cbUp, 0); }
+        ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 1, &none); ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 1, &t, NULL);
+        ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 1, pass ? &r->upSrv : &sv); ID3D11DeviceContext_PSSetShader(r->ctx, pass ? r->psRcas : r->psEasu, NULL, 0);
+        ID3D11DeviceContext_Draw(r->ctx, 3, 0); }
+    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 0, 1, &none);
+    if (r->deferred) { ID3D11CommandList *cl = NULL;
+        if (SUCCEEDED(ID3D11DeviceContext_FinishCommandList(r->ctx, FALSE, &cl))) { ID3D11DeviceContext_ExecuteCommandList(r->imm, cl, TRUE); ID3D11CommandList_Release(cl); }
+    } else R3_Restore(r->imm, &saved);
+    R3_REL(sv); R3_REL(rtv);
+    return 1;
+}
+/* fewer pixels: the textures' mip level picked nearer to what the full size would have (half way: there is no anti-aliasing to calm a finer one) */
+static void R3_LodUp(R3 *r, float bias)
+{
+    D3D11_SAMPLER_DESC d = r->smpDesc; ID3D11SamplerState *n = NULL; if (fabs(bias - r->lodUp) < 0.01f || !r->smp) return;
+    d.MipLODBias += bias; r->lodUp = bias; if (SUCCEEDED(ID3D11Device_CreateSamplerState(r->dev, &d, &n))) { ID3D11SamplerState_Release(r->smp); r->smp = n; }
 }
 
 /* ---- matrices (row vectors: p' = p * M) ---- */

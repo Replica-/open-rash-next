@@ -66,8 +66,19 @@ static void HdPreload(void)
     for (i = 0; i < 4; i++) if (th[i]) { WaitForSingleObject(th[i], INFINITE); CloseHandle(th[i]); }
     for (i = 0; i < g_hdPreN; i++) if (g_hdPre[i].px) { ok++; bytes += (unsigned long)g_hdPre[i].W * g_hdPre[i].H * 4; }
     LOG("hd textures: %d of %d pictures of track %d decoded at the load (%lu MB) in %lu ms", ok, g_hdPreN, t, bytes >> 20, (unsigned long)(GetTickCount() - t0)); }
+/* the pictures a batch of course textures wants, decoded together on all cores (world3d.inc W3TexAhead): HdTexFind with g_hdPlan set only notes the file; HdPlanRun; HdTexFind again */
+static HdPre g_hdPl[64]; static int g_hdPlN, g_hdPlan;
+static void HdPlanOne(int i, void *ctx) { HdPre *p = (HdPre *)ctx + i; p->px = HdDecode(p->path, &p->W, &p->H); }
+static void HdPlanAdd(const char *path)
+{   int i; for (i = 0; i < g_hdPreN; i++) if (g_hdPre[i].px && !_stricmp(g_hdPre[i].path, path)) return;
+    for (i = 0; i < g_hdPlN; i++) if (!_stricmp(g_hdPl[i].path, path)) return;
+    if (g_hdPlN < 64) { memset(&g_hdPl[g_hdPlN], 0, sizeof g_hdPl[0]); strcpy(g_hdPl[g_hdPlN++].path, path); } }
+static void HdPlanRun(void) { C3_ParFor(HdPlanOne, g_hdPlN, g_hdPl); }
+static void HdPlanDone(void) { int i; for (i = 0; i < g_hdPlN; i++) free(g_hdPl[i].px); g_hdPlN = 0; }
 static DWORD *HdLoad(const char *path, int w, int h)
 {   DWORD *px = NULL; int i, W = 0, H = 0;
+    for (i = 0; i < g_hdPlN; i++) if (g_hdPl[i].px && !_stricmp(g_hdPl[i].path, path)) { px = g_hdPl[i].px; W = g_hdPl[i].W; H = g_hdPl[i].H; g_hdPl[i].px = NULL; break; }
+    if (!px)
     for (i = 0; i < g_hdPreN; i++) if (g_hdPre[i].px && !_stricmp(g_hdPre[i].path, path)) { px = g_hdPre[i].px; W = g_hdPre[i].W; H = g_hdPre[i].H; g_hdPre[i].px = NULL; break; }   /* (decoded at the load) */
     if (!px) px = HdDecode(path, &W, &H);
     if (!px) return NULL;
@@ -124,6 +135,12 @@ static const DWORD *HdTexFind(const char *name8, int w, int h, const BYTE *bits,
         if (!e->name[0]) break;
         if (e->track == t && e->w == w && e->h == h && e->hash == hs && !strcmp(e->name, nm)) return e->px; }
     if (i == 64 || g_hdN >= HD_CACHE * 3 / 4) return NULL;   /* (cache full: originals) */
+    if (g_hdPlan) {   /* (only which file: HdPlanAdd) */
+        if (t == 9) return NULL;
+        if (!g_hdDirs[t].loaded) { _snprintf(sub, sizeof sub - 1, "t%d", t); sub[sizeof sub - 1] = 0; HdDirLoad(&g_hdDirs[t], sub); }
+        if (!g_hdDirs[6 + t].loaded) { _snprintf(sub, sizeof sub - 1, "cars\\%s", car[t]); sub[sizeof sub - 1] = 0; HdDirLoad(&g_hdDirs[6 + t], sub); }
+        if (HdDirPick(&g_hdDirs[t], nm, hs, path) || HdDirPick(&g_hdDirs[6 + t], nm, hs, path)) HdPlanAdd(path);
+        return NULL; }
     e->track = t; strcpy(e->name, nm); e->w = w; e->h = h; e->hash = hs; e->px = NULL; g_hdN++;
     if (t == 9) { if (!g_hdDirs[12].loaded) HdDirLoad(&g_hdDirs[12], "police");
         if (HdDirPick(&g_hdDirs[12], nm, hs, path)) e->px = HdLoad(path, w, h); }

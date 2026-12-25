@@ -1110,6 +1110,7 @@ static void ShadowEnd(void)
 static __declspec(align(16)) unsigned char g_mapCur[0x410];
 static RrCourseMap g_map;
 
+
 /* scratch ring of SCRATCH_N pieces for whole-course generation (course map, RR_EXTRACT; the generator only links a piece to the one before it): linked as
    rr_RoadRingBuild links the real ring, course cursor g_mapCur at `back`.  Enters shadow mode and selects the scratch ring: the caller puts rr_ring / rr_ringN
    back and calls ShadowEnd.  0 = no memory (nothing changed) */
@@ -1297,6 +1298,7 @@ static void CourseExtract(int *course, int start)
         XChunk(f, 0x20544553, h, sizeof h, buf, size);
     }
     XChunk(f, 0x20444e45, NULL, 0, NULL, 0);                                    /* END  */
+    hdr[11] = 0; hdr[12] = SetFilePointer(f, 0, NULL, FILE_CURRENT);   /* which build made it (put in once the file is in its place: CourseStamp), how long it is: render\world3d_feed.c CourseFresh */
     SetFilePointer(f, 0, NULL, FILE_BEGIN);
     WriteFile(f, hdr, sizeof hdr, &wr, NULL);
     CloseHandle(f);

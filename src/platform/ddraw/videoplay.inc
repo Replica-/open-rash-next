@@ -96,6 +96,7 @@ __declspec(dllexport) int __stdcall RR_PlayVideo(const char *name, int count)
             SDL_GetCurrentRenderOutputSize(g_ren, &ow, &oh);
             sc = (float)ow / vw < (float)oh / vh ? (float)ow / vw : (float)oh / vh; r.w = vw * sc; r.h = vh * sc; r.x = (ow - r.w) / 2; r.y = (oh - r.h) / 2;
             SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren, tex, NULL, &r);
+            ShaderNote();
             if (g_vpTest && g_dumpGpu[0] && (frames == 60 || frames == 120)) DumpGpu(900000 + frames);
             SDL_RenderPresent(g_ren);
             if (g_vpTest && frames >= 150) done = 1;

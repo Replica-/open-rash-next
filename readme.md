@@ -327,6 +327,7 @@ Higher denoise looks more like a real car but starts to change it: at 0.65 the T
 - **Road Rash** (Windows 95) &copy; 1996 Electronic Arts. *Electronic Arts presents a Buzz Puppet Production in association with Papyrus Design Group, Inc.*
   Road Rash PC is based on Road Rash 3DO, &copy; Electronic Arts 1991-94. Road Rash is a trademark of Electronic Arts.
   All credit for the game - its design, art, sound and the original program - goes to its creators.
+- **[AMD FidelityFX Super Resolution 1.0](https://github.com/GPUOpen-Effects/FidelityFX-FSR)** by Advanced Micro Devices, Inc. (MIT license, `src/platform/world3d/fsr1/license.txt`) - upscaling of the 3D picture.
 - **[SDL](https://www.libsdl.org/)** by Sam Lantinga and the SDL contributors (zlib license) - window, input, audio and rendering.
 
 Open Rash Next is a non-commercial fan project. It is not affiliated with, endorsed by or connected to Electronic Arts or any of the companies above.
