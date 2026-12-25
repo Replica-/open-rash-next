@@ -622,11 +622,19 @@ __declspec(dllexport) void __stdcall RR_GpuCourse(const RrCourseMap *m)
       LOG("course map stats: width avg %.1f, curve sum %.1f, sum|c| %.1f, max|c| %.1f, slope range %.1f..%.1f",wn?wsum/wn:0.0,sa,sabs,mx,smin,smax); } }
 __declspec(dllexport) void __stdcall RR_GpuCourseProgress(const RrCourseProgress *p){ if(p){ g_cmProg=*p; g_cmHaveProg=1; } }
 
+/* between ExBegin and ExFlush the segments are gathered and drawn in one call (2026-12-25, profile: the course map was some 2000 draw calls a frame, 0.7 ms) - same order, same picture */
+static SDL_Vertex *g_exV; static int *g_exI, g_exN, g_exCap, g_exOn;
+static void ExBegin(void){ g_exOn=1; g_exN=0; }
+static void ExFlush(void){ if(g_exN) SDL_RenderGeometry(g_ren,NULL,g_exV,g_exN*4,g_exI,g_exN*6); g_exN=0; g_exOn=0; }
 static void ExQuad(float x0,float y0,float x1,float y1,float wd,SDL_FColor c)   /* a thick line segment */
 {   SDL_Vertex v[4]; static const int idx[6]={0,1,2,0,2,3}; float dx=x1-x0, dy=y1-y0, l=(float)sqrt(dx*dx+dy*dy), nx, ny; int k;
     if(l<1e-4f) return; nx=-dy/l*wd*0.5f; ny=dx/l*wd*0.5f;
     v[0].position.x=x0+nx; v[0].position.y=y0+ny; v[1].position.x=x1+nx; v[1].position.y=y1+ny; v[2].position.x=x1-nx; v[2].position.y=y1-ny; v[3].position.x=x0-nx; v[3].position.y=y0-ny;
-    for(k=0;k<4;k++){ v[k].color=c; v[k].tex_coord.x=v[k].tex_coord.y=0; } SDL_RenderGeometry(g_ren,NULL,v,4,idx,6); }
+    for(k=0;k<4;k++){ v[k].color=c; v[k].tex_coord.x=v[k].tex_coord.y=0; }
+    if(g_exOn && g_exN==g_exCap){ int nc=g_exCap?g_exCap*2:1024, q; SDL_Vertex *nv=(SDL_Vertex*)realloc(g_exV,sizeof(SDL_Vertex)*4*nc); int *ni; if(nv) g_exV=nv; ni=(int*)realloc(g_exI,sizeof(int)*6*nc); if(ni) g_exI=ni;
+        if(nv && ni){ for(q=g_exCap;q<nc;q++) for(k=0;k<6;k++) g_exI[q*6+k]=q*4+idx[k]; g_exCap=nc; } }
+    if(g_exOn && g_exN<g_exCap){ memcpy(g_exV+g_exN*4,v,sizeof v); g_exN++; return; }
+    SDL_RenderGeometry(g_ren,NULL,v,4,idx,6); }
 static void ExDot(float x,float y,float r,SDL_FColor c){ SDL_FRect f; f.x=x-r; f.y=y-r; f.w=r*2; f.h=r*2; SDL_SetRenderDrawColorFloat(g_ren,c.r,c.g,c.b,c.a); SDL_RenderFillRect(g_ren,&f); }
 static const char *IcVkName(int vk, char *buf);   /* (inputcfg.inc: a key's name) */
 /* (Configure Input's own rows, controller.inc: 11 Block, 12 Use item, 13 Next item, 14 Medikit, 15 Adrenaline) */
@@ -857,7 +865,7 @@ static void GpuDrawExtras(int w,int h)
         /* (no plate behind the map: user, 2026-12-05 "get rid of the dark background here and frame" - the line keeps its dark edge, the text its shadow) */
         pidx = g_cmHaveProg ? g_cmFinish - g_cmProg.player : 0; if(pidx<0) pidx=0; if(pidx>last) pidx=(float)last;
         step = last>1200 ? 2 : 1;
-        {   int pass; float bx0=0, by0=0; int have0=0;
+        {   int pass; float bx0=0, by0=0; int have0=0; ExBegin();
             for(pass=0;pass<2;pass++){ have0=0;   /* a dark edge under, then the road over it: the first carriageway and the fork's second */
             for(i=0;i+step<=last;i+=step){ int j=i+step; SDL_FColor c=pass?((i<pidx)?done:road):edge; float wd=(pass?2.6f:5.0f)*s, x0=MX(g_cmX[i]), y0=MY(g_cmY[i]), x1=MX(g_cmX[j]), y1=MY(g_cmY[j]);
                 ExQuad(x0,y0,x1,y1,wd,c);
@@ -865,7 +873,7 @@ static void GpuDrawExtras(int w,int h)
                     float dx=x1-x0, dy=y1-y0, l=(float)sqrt(dx*dx+dy*dy), d=g_cmOff[j]*sc, sg=g_cmSplit[j]==1?1.0f:-1.0f, bx, by;
                     if(d<6*s) d=6*s; if(d>26*s) d=26*s; d*=g_cmRamp[j]*sg;
                     if(l>1e-4f){ bx=x1-dy/l*d; by=y1+dx/l*d; if(have0) ExQuad(bx0,by0,bx,by,wd*0.85f,c); else ExQuad(x0,y0,bx,by,wd*0.85f,c); bx0=bx; by0=by; have0=1; } }
-                else if(have0){ ExQuad(bx0,by0,x1,y1,wd*0.85f,c); have0=0; } } } }
+                else if(have0){ ExQuad(bx0,by0,x1,y1,wd*0.85f,c); have0=0; } } } ExFlush(); }
         {   /* the start line: green across the road; the finish: a chequered bar */
             int f=last>0?last:1, k; float dx=g_cmX[1]-g_cmX[0], dy=g_cmY[1]-g_cmY[0], l=(float)sqrt(dx*dx+dy*dy), L=6*s;
             if(l<1e-4f){ dx=0; dy=1; l=1; }
@@ -909,6 +917,18 @@ static void GpuDrawExtras(int w,int h)
 
 static void GpuRaceEnd(void){ W3RaceEnd(); if(g_gpuOn && SlRecOn()) SlWrite(); if(g_gpuOn) LOG("GPU race end: %lu scenes, riders drawn in %lu",g_gpuFrames,g_gpuRiderFrames); g_gpuOn=0; g_gpuScene=0; g_gpuFrames=g_gpuRiderFrames=0; g_gpuRiderQ=0; GpuListReset(); g_cmN=0; g_cmHaveProg=0; }
 
+/* a picture sent to the GPU: only the rows that changed since the last time (2026-12-25, profile: the frame's two pictures and the dash's sent whole every frame were 0.5 ms and more).
+   k = 0 the background (g_tex), 1 the overlay, 2 the dash; g_upNew[k] = its texture is new or was written elsewhere: all of it.  RR_FULLUPLOAD=1 all of it every frame */
+static void UpRows(int k, SDL_Texture *t, const DWORD *px, int w, int h)
+{   static struct { DWORD *px; int w, h; } u[3]; static int full=-1; int y0=0, y1=h-1; size_t rb=(size_t)w*4; SDL_Rect r;
+    if(full<0) full=getenv("RR_FULLUPLOAD")!=NULL;
+    if(u[k].w!=w || u[k].h!=h || !u[k].px){ free(u[k].px); u[k].px=(DWORD*)malloc(rb*h); u[k].w=w; u[k].h=h; g_upNew[k]=1; }
+    if(full || !u[k].px || g_upNew[k]){ g_upNew[k]=0; if(u[k].px) memcpy(u[k].px,px,rb*h); SDL_UpdateTexture(t,NULL,px,w*4); return; }
+    while(y0<h && !memcmp(u[k].px+(size_t)y0*w,px+(size_t)y0*w,rb)) y0++;
+    if(y0==h) return;
+    while(y1>y0 && !memcmp(u[k].px+(size_t)y1*w,px+(size_t)y1*w,rb)) y1--;
+    memcpy(u[k].px+(size_t)y0*w,px+(size_t)y0*w,rb*(y1-y0+1)); r.x=0; r.y=y0; r.w=w; r.h=y1-y0+1; SDL_UpdateTexture(t,&r,px+(size_t)y0*w,w*4); }
+
 /* present of the race frame s: draw the three layers; 0 = not a GPU frame (normal path) */
 static int GpuCompose(Surf *s)
 {   DWORD lut[256], *bg, *ov; PALETTEENTRY black[256]; const PALETTEENTRY *pe; Pal *pal; int x, y, w, h, i; long hist[256]; SDL_Rect cr;
@@ -925,16 +945,20 @@ static int GpuCompose(Surf *s)
         int x0=g_gpuClip[0]<0?0:g_gpuClip[0]>w?w:g_gpuClip[0], x1=g_gpuClip[2]<x0?x0:g_gpuClip[2]>w?w:g_gpuClip[2]; DWORD mp=(DWORD)g_gpuMarkPrev, mk=(DWORD)g_gpuMark;
         for(y=0;y<h;y++){ const BYTE *fr=s->bits+(size_t)y*s->pitch, *sn=g_gpuBg+(size_t)y*w; DWORD *bo=bg+(size_t)y*w, *oo=ov+(size_t)y*w; int a=w, b=w;   /* (outside the view: all of it the left run) */
             if(y>=g_gpuClip[1] && y<=g_gpuClip[3]){ a=x0; b=x1;
-                for(x=a;x<b;x++){ DWORD sb=sn[x], f=fr[x]; bo[x]=(sb==mp)?0xFF000000u:lut[sb]; hist[sb]++; if(f==mk) oo[x]=0; else { oo[x]=lut[f]; hist[f]++; } } }
+                {   ULONGLONG m8=mk*0x0101010101010101ULL, p8=mp*0x0101010101010101ULL, q, z; int j;   /* (eight at a time where the game drew nothing over the view - most of it) */
+                    for(x=a;x+8<=b;x+=8){ memcpy(&q,fr+x,8); memcpy(&z,sn+x,8);
+                        if(z==p8){ for(j=0;j<8;j++) bo[x+j]=0xFF000000u; hist[mp]+=8; } else for(j=0;j<8;j++){ DWORD sb=sn[x+j]; bo[x+j]=(sb==mp)?0xFF000000u:lut[sb]; hist[sb]++; }
+                        if(q==m8) memset(oo+x,0,32); else for(j=0;j<8;j++){ DWORD f=fr[x+j]; if(f==mk) oo[x+j]=0; else { oo[x+j]=lut[f]; hist[f]++; } } } }
+                for(;x<b;x++){ DWORD sb=sn[x], f=fr[x]; bo[x]=(sb==mp)?0xFF000000u:lut[sb]; hist[sb]++; if(f==mk) oo[x]=0; else { oo[x]=lut[f]; hist[f]++; } } }
             for(x=0;x<a;x++){ DWORD f=fr[x]; bo[x]=lut[f]; hist[f]++; }
             for(x=b;x<w;x++){ DWORD f=fr[x]; bo[x]=lut[f]; hist[f]++; }
             if(a>0) memset(oo,0,(size_t)a*4); if(b<w) memset(oo+b,0,(size_t)(w-b)*4); } }
     { int best=255; long bn=hist[255]; for(i=254;i>=1;i--) if(hist[i]<bn){ bn=hist[i]; best=i; } g_gpuMark=best; }   /* next marker: the colour this frame used least */
-    if(!g_gpuOv){ g_gpuOv=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,w,h); if(g_gpuOv) SDL_SetTextureBlendMode(g_gpuOv,SDL_BLENDMODE_BLEND); }
-    else { float tw, th; SDL_GetTextureSize(g_gpuOv,&tw,&th); if((int)tw!=w || (int)th!=h){ SDL_DestroyTexture(g_gpuOv); g_gpuOv=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,w,h); if(g_gpuOv) SDL_SetTextureBlendMode(g_gpuOv,SDL_BLENDMODE_BLEND); } }
+    if(!g_gpuOv){ g_upNew[1]=1; g_gpuOv=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,w,h); if(g_gpuOv) SDL_SetTextureBlendMode(g_gpuOv,SDL_BLENDMODE_BLEND); }
+    else { float tw, th; SDL_GetTextureSize(g_gpuOv,&tw,&th); if((int)tw!=w || (int)th!=h){ SDL_DestroyTexture(g_gpuOv); g_upNew[1]=1; g_gpuOv=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,w,h); if(g_gpuOv) SDL_SetTextureBlendMode(g_gpuOv,SDL_BLENDMODE_BLEND); } }
     if(g_gpuOv) SDL_SetTextureScaleMode(g_gpuOv,g_vid.filter?SDL_SCALEMODE_LINEAR:SDL_SCALEMODE_NEAREST);
     WxUpdate();                /* True 3D time of day / weather (weather.inc) */
-    SDL_UpdateTexture(g_tex,NULL,bg,w*4); SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect);
+    UpRows(0,g_tex,bg,w,h); SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect);
     PF_ADD(PF_BASE, pfB); { PF_T0(pfH); HsDraw(w,h); PF_ADD(PF_SKY, pfH); }   /* HD sky over the panorama (hdsky.inc) */
     { PF_T0(pfW); W3Draw(w,h,&g_fullRect); PF_ADD(PF_W3DRAW, pfW); }   /* the true-3D world (world3d.inc), between the background and the game's remaining polygons */
     if(g_vwHold){ W3Blood(w,h); ViewerOverlay(); return 1; }   /* (the drops too: the waterfalls' mist - user 2026-12-13 "show me better pictures of the waterfall ... within the editor true 3d mode") */   /* the Course Editor's viewer (viewer.inc): the world only - no riders, overlay, HUD, countdown - with the choice framed */
@@ -945,7 +969,7 @@ static int GpuCompose(Surf *s)
     WxParticles(w,h);          /* rain / snow in front of the world, under the HUD */
     WxLeaves(w,h);             /* leaves falling in a redwood forest (weather.inc) */
     WxGlare(w,h);              /* the sun's glare (weather.inc) */
-    if(g_gpuOv){ SDL_UpdateTexture(g_gpuOv,NULL,ov,w*4); SDL_RenderTexture(g_ren,g_gpuOv,NULL,&g_fullRect); }
+    if(g_gpuOv){ UpRows(1,g_gpuOv,ov,w,h); SDL_RenderTexture(g_ren,g_gpuOv,NULL,&g_fullRect); }
     PF_ADD(PF_POLYS, pfP); { PF_T0(pfU); HhDraw(s,lut); PF_ADD(PF_HUD, pfU); }   /* the HD dashboard + the HUD over it (hdhud.inc) */
     PF_T0(pfX); CdDraw(w,h);   /* the start countdown, fancy (weather.inc) */
     WxPanel(w,h);             /* the Esc pause's settings */

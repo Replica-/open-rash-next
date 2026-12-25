@@ -33,6 +33,7 @@ typedef struct R3 {
     ID3D11ShaderResourceView *white;
     ID3D11ShaderResourceView *waterN;   /* the sea's bump map (R3_WaterNormals), t4 */
     ID3D11Texture2D *shTex; ID3D11DepthStencilView *shDsv; ID3D11ShaderResourceView *shSrv; ID3D11SamplerState *smpCmp; ID3D11VertexShader *vsSh; ID3D11PixelShader *psSh;   /* the sun's shadow map (R3Frame.shadow) */
+    ID3D11VertexShader *vsRain, *vsSpray; ID3D11PixelShader *psRain, *psSpray; ID3D11Buffer *cbRain;   /* the rain (R3_Rain) */
     ID3D11Query *qDis[4], *qTs[4][4]; int qi, qMade;   /* GPU timestamps of the passes (RR_PROFILE: R3_GpuTimes) */
     char err[512];
 } R3;
@@ -68,10 +69,17 @@ static const char r3_hlsl[] =
     "float Sg(float2 p) { float2 f = frac(p), q = floor(p), w = f * f * f * (f * (f * 6 - 15) + 10); return 0.5 + 0.85 * lerp(lerp(dot(Hg(q), f), dot(Hg(q + float2(1, 0)), f - float2(1, 0)), w.x), lerp(dot(Hg(q + float2(0, 1)), f - float2(0, 1)), dot(Hg(q + 1), f - 1), w.x), w.y); }\n"
     "float2 R1(float2 p) { return float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80); }\n"
     "float2 R2(float2 p) { return float2(p.x * 0.28 + p.y * 0.96, p.y * 0.28 - p.x * 0.96); }\n"
-    "float SnH(float2 p, float d) { return Sg(p / 330 + 3.1) * 34 + Sg(R1(p) / 74 + 6.7) * 11 + (d < 2600 ? Sg(R2(p) / 19 + 1.3) * 2.6 * saturate(1 - d / 2600) : 0) + (d < 900 ? Sg(R1(p) / 5.5 + 9.1) * 0.6 * saturate(1 - d / 900) : 0); }\n"   /* the snow's relief: drifts, lumps, clods, grain (the fine ones near only), its slope */
     /* the riders' tracks (world3d.inc TkStamp, cells of 4 units): sampled smoothly between the cells, the groove's edge firm */
     "float Tk(float2 p) { float2 t = p * trk.x * 2048 + 0.5, q = floor(t), f = t - q; f = f * f * (3 - 2 * f); return smoothstep(0.10, 0.55, K.SampleLevel(S, (q + f - 0.5) / 2048, 0).r); }\n"
-    "float3 SnN(float2 p, float d) { if (d > 9000) return 0; float e = 1.5 + d * 0.006, h = SnH(p, d); return float3(h - SnH(p + float2(e, 0), d), 0, h - SnH(p + float2(0, e), d)) / e * 1.4 * saturate(1 - d / 9000); }\n"
+    /* the snow's relief: drifts, lumps, clods, grain (the fine ones near only) - its slope, worked out with the noise itself (2026-12-25, profile: it was the noise's height at three places, 12 noises a pixel,
+       snow's heaviest part on the GPU); the smaller lumps fade out as they shrink to a pixel */
+    "float2 Sd(float2 p) { float2 f = frac(p), q = floor(p), w = f * f * f * (f * (f * 6 - 15) + 10), dw = 30 * f * f * (f * (f - 2) + 1), a = Hg(q), b = Hg(q + float2(1, 0)), c = Hg(q + float2(0, 1)), d = Hg(q + 1);\n"
+    "  float va = dot(a, f), vb = dot(b, f - float2(1, 0)), vc = dot(c, f - float2(0, 1)), vd = dot(d, f - 1), k = va - vb - vc + vd;\n"
+    "  return 0.85 * (a + w.x * (b - a) + w.y * (c - a) + w.x * w.y * (a - b - c + d) + dw * (w.yx * k + float2(vb, vc) - va)); }\n"
+    "float3 SnN(float2 p, float d) { float2 g = 0, k; [branch] if (d < 9000) { float e = (1.5 + d * 0.006) / 45; g = Sd(p / 330 + 3.1) * (34 / 330.0); k = Sd(R1(p) / 74 + 6.7) * (11 / 74.0) / (1 + e * e); g += float2(k.x * 0.80 + k.y * 0.60, k.y * 0.80 - k.x * 0.60);\n"
+    "    [branch] if (d < 2600) { e *= 3.9; k = Sd(R2(p) / 19 + 1.3) * (2.6 / 19) * saturate(1 - d / 2600) / (1 + e * e); g += float2(k.x * 0.28 - k.y * 0.96, k.y * 0.28 + k.x * 0.96); }\n"
+    "    [branch] if (d < 900) { k = Sd(R1(p) / 5.5 + 9.1) * (0.6 / 5.5) * saturate(1 - d / 900) * 0.8; g += float2(k.x * 0.80 + k.y * 0.60, k.y * 0.80 - k.x * 0.60); } }\n"
+    "  return float3(-g.x, 0, -g.y) * 1.4 * saturate(1 - d / 9000); }\n"
     "float4 psmain(VO i) : SV_Target { float2 sz, dx = ddx(i.t), dy = ddy(i.t), uv = i.t; float3 n = cross(ddx(i.w), ddy(i.w)); T.GetDimensions(sz.x, sz.y);\n"
     "  if (abs(i.c.a - 0.984) < 0.002) { float2 o1 = (abs(dx) + abs(dy)) * 1.5; float s = (T.SampleGrad(S, i.t, dx, dy).a * 2 + T.SampleGrad(S, i.t + o1, dx, dy).a + T.SampleGrad(S, i.t - o1, dx, dy).a\n"   /* a shadow (vertex alpha 251, world3d.inc */
     "    + T.SampleGrad(S, i.t + float2(o1.x, -o1.y), dx, dy).a + T.SampleGrad(S, i.t - float2(o1.x, -o1.y), dx, dy).a) / 6; if (s < 0.2) discard;\n"                                   /* W3Shadows): the sprite's coverage, a */
@@ -327,6 +335,48 @@ static const char r3_hlsl[] =
                                                                        far part in the haze, over the course's painted horizon (user notes 2026-12-06 Pacific Highway 1586 "weird occurence of green
                                                                        terrain here", the "gap here" ones); user 2026-12-10: the clip left real gaps in far hillside (Napa Valley: terrain "floating" from some camera heights / pitches), so skirts are now drawn whole;
                                                                        test switch RR_SKIRTCLIP=1: this clip back on */
+    /* rain (user 2026-12-25 "make the rain better please abit more realistic to a bike travelling fast"): each drop is a thin, soft streak along the way it moved past the camera while the
+       shutter was open, made here from its number alone (no vertices sent): three boxes of drops round the camera - near, middle, far - that wrap round it as it rides.  Drawn into the
+       world's picture with its depth, so walls, cars and riders hide what falls behind them; lit by the sky's haze, the lamps and the headlights */
+    "cbuffer Rn : register(b1) { float4 rO[3]; float4 rN; float4 rV; float4 rF; float4 rP; float4 rL; float4 rW; };\n"   /* rO = each box's drift (0..1) and size; rN = how many in each, the gusts' depth; rV = the way moved in the shutter's time; rF = the
+                                                                       view's way, pixels a unit covers at 1; rP = target size, opacity, drop width; rL = the light on them; rW = the gusts' drift */
+    "struct RO { float4 p : SV_Position; noperspective float2 q : TEXCOORD0; nointerpolation float4 c : COLOR; };\n"
+    "float Hr(uint h) { h = (h ^ 61u) ^ (h >> 16); h *= 9u; h ^= h >> 4; h *= 668265261u; h ^= h >> 15; return (h & 65535u) / 65536.0; }\n"
+    "RO vsrain(uint id : SV_VertexID) { RO o; uint d = id / 6, k = id % 6, g = d < (uint)rN.x ? 0 : d < (uint)(rN.x + rN.y) ? 1 : 2; int m; o.p = float4(0, 0, -1, 1); o.q = 0; o.c = 0;\n"
+    "  float sd = (k == 1 || k == 2 || k == 4) ? 1 : -1, tl = (k == 2 || k == 4 || k == 5) ? 1 : 0, S = rO[g].w, e = Hr(d * 4 + 3);\n"
+    "  float3 F = rF.xyz, ce = F * 0.44, a = (frac(float3(Hr(d * 4), Hr(d * 4 + 1), Hr(d * 4 + 2)) + rO[g].xyz - ce) - 0.5 + ce) * S, b = a - rV.xyz * (0.75 + 0.5 * e);\n"   /* a: the drop, b: where it was */
+    "  float za = dot(a, F), zb = dot(b, F), zn = 24; if (za < zn && zb < zn) return o;\n"
+    "  if (za < zn) a = lerp(a, b, (zn - za) / (zb - za)); else if (zb < zn) b = lerp(b, a, (zn - zb) / (za - zb)); za = max(za, zn); zb = max(zb, zn);\n"
+    "  float4 A = mul(float4(eye.xyz + a, 1), vp), B = mul(float4(eye.xyz + b, 1), vp); float2 sa = A.xy / A.w * rP.xy, sb = B.xy / B.w * rP.xy, dr = sb - sa; float ln = length(dr); dr = ln > 0.01 ? dr / ln : float2(0, 1);\n"
+    "  float z = tl > 0 ? zb : za, wp = rF.w * rP.w * (0.7 + 0.6 * e) / z, wt = clamp(wp, 1.0, 3.6), zm = (za + zb) * 0.5;\n"   /* never thinner than a pixel: fainter instead */
+    "  float al = rP.z * (0.55 + 0.75 * e) * sqrt(saturate(wp / wt)) * saturate(1.15 - max(za, zb) / (S * 0.94)) * (0.35 + 0.65 * smoothstep(150, 1100, zm)) * smoothstep(20, 160, zm) * saturate((ln + 6) / 24);\n"
+    "  float2 gp = (eye.xz + a.xz + rW.xy) / 2300; al *= lerp(1, 0.25 + 1.5 * smoothstep(0.25, 0.75, Nu(gp + 7.7)), rN.w);\n"   /* sheets of it, blown along */
+    "  float3 w = eye.xyz + (a + b) * 0.5, l = rL.rgb;\n"
+    "  [loop] for (m = 0; m < 16; m++) { if (m >= (int)lit.x) break; { float3 dd = lp[m].xyz - w; float q = saturate(1 - dot(dd, dd) / (lp[m].w * lp[m].w)); l += lc[m].rgb * q * q * rL.w; } }\n"
+    "  [loop] for (m = 0; m < 6; m++) { if (m >= (int)trk.z) break; { float3 dd = w - spP[m].xyz; float dl = length(dd), q = saturate(1 - dl / spP[m].w); l += spC[m].rgb * q * smoothstep(spD[m].w, spC[m].w, dot(dd, spD[m].xyz) / max(dl, 1)) * rL.w; } }\n"
+    "  o.p = tl > 0 ? B : A; o.p.xy += (float2(-dr.y, dr.x) * sd * wt + dr * (tl > 0 ? 1 : -1)) / rP.xy * o.p.w; o.q = float2(sd, tl); o.c = float4(l * fogp.w, al); return o; }\n"
+    "float4 psrain(RO i) : SV_Target { float u = i.q.x, v = i.q.y, a = i.c.a * exp(-3.2 * u * u) * smoothstep(0, 0.10, v) * smoothstep(1, 0.45, v); return float4(i.c.rgb * (0.86 + 0.34 * exp(-14 * (u - 0.25) * (u - 0.25))), a); }\n"   /* a bright line down it, off the middle */
+    /* the water off the tyres on a wet road (user 2026-12-25 "can you redo the water spray to be actual spray instead of what it is now from the tyres?"): each bike throws up a fan of very fine water -
+       soft mist that spreads and thins out behind the wheel, with fine drops drawn out along their way through it; in a puddle more of it, higher and out to both sides.  Made from the particle's number
+       and the time (nothing kept, nothing sent but where each tyre is), with the world's depth */
+    "cbuffer Sy : register(b1) { float4 yA[12]; float4 yB[12]; float4 yL; float4 yP; };\n"   /* yA = the tyre on the road, how wet (0..1); yB = the way back x / z, speed 0..1, puddle 0..1; yL = the light, seconds; yP = half the target's size, pixels a unit covers at 1, lamps */
+    "struct YO { float4 p : SV_Position; noperspective float2 q : TEXCOORD0; nointerpolation float4 c : COLOR; nointerpolation float2 s : TEXCOORD1; };\n"
+    "YO vsspray(uint id : SV_VertexID) { YO o; uint d = id / 6, k = id % 6, b = d / 520; int m; o.p = float4(0, 0, -1, 1); o.q = 0; o.c = 0; o.s = 0; float str = yA[b].w, sp = yB[b].z, pud = yB[b].w;\n"
+    "  float h0 = Hr(d * 5 + 11), life = (d % 520) < 150 ? 0.32 + 0.42 * h0 : 0.16 + 0.24 * h0, ag = yL.w / life + Hr(d * 5 + 12) * 7; uint cy = (uint)floor(ag), sd = d * 8 + cy * 7919u; float a = frac(ag), t = a * life;\n"
+    "  float h1 = Hr(sd), h2 = Hr(sd + 1), h3 = Hr(sd + 2), h4 = Hr(sd + 3), h5 = Hr(sd + 4); if (h5 > str * (0.55 + 0.45 * pud)) return o; bool mist = (d % 520) < 150;\n"
+    "  float3 bk = float3(yB[b].x, 0, yB[b].y), si = float3(-bk.z, 0, bk.x); float sg = h3 + Hr(sd + 5) - 1;\n"
+    "  float vb = lerp(90, 300, sp) * (0.35 + 0.65 * h1), vu = lerp(45, 185, sp) * (mist ? 0.15 + 0.50 * h2 : 0.20 + 1.0 * h2) * (1 + 0.5 * pud), vs = sg * (mist ? 48 + 62 * sp : 46 + 84 * sp) * (1 + 1.1 * pud) + (mist ? 0 : sign(sg) * pud * 70 * h4), gr = mist ? 90 : 560, h0y = (mist ? 9 : 16) * h4 * h4;\n"
+    "  float3 v = bk * vb + si * vs + float3(0, vu - gr * t, 0), w = yA[b].xyz + bk * (1 + h0y * 0.35 + vb * t) + si * (sg * 7 + vs * t) + float3(0, 1.5 + h0y + vu * t - 0.5 * gr * t * t, 0);\n"
+    "  float sz = mist ? lerp(4, 15 + 15 * sp + 8 * pud, sqrt(a)) * (0.7 + 0.6 * h1) : 0.20 + 0.28 * h1; if (w.y < yA[b].y + sz * 0.5) { if (!mist) return o; w.y = yA[b].y + sz * 0.5; }\n"
+    "  float4 A = mul(float4(w, 1), vp), B = mul(float4(w - v * (mist ? 0.05 : 0.022), 1), vp); if (A.w < 30 || B.w < 30) return o; float2 sa = A.xy / A.w * yP.xy, sb = B.xy / B.w * yP.xy, dr = sb - sa; float ln = length(dr); dr = ln > 0.01 ? dr / ln : float2(0, 1);\n"
+    "  float r = yP.z * sz / A.w, wt = mist ? max(r, 1.5) : clamp(r, 0.9, 3), al = mist ? 0.105 * (1 - a) * smoothstep(0, 0.16, a) * (0.6 + 0.4 * sp + 0.35 * pud) : 0.36 * min(1, r / wt + 0.35) * (1 - a) * smoothstep(0, 0.06, a);\n"
+    "  float sx = (k == 1 || k == 2 || k == 4) ? 1 : -1, tl = (k == 2 || k == 4 || k == 5) ? 1 : 0; float3 l = yL.rgb * (mist ? 0.96 : 1.06);\n"
+    "  [loop] for (m = 0; m < 16; m++) { if (m >= (int)lit.x) break; { float3 dd = lp[m].xyz - w; float q = saturate(1 - dot(dd, dd) / (lp[m].w * lp[m].w)); l += lc[m].rgb * q * q * yP.w; } }\n"
+    "  [loop] for (m = 0; m < 6; m++) { if (m >= (int)trk.z) break; { float3 dd = w - spP[m].xyz; float dl = length(dd), q = saturate(1 - dl / spP[m].w); l += spC[m].rgb * q * smoothstep(spD[m].w, spC[m].w, dot(dd, spD[m].xyz) / max(dl, 1)) * yP.w; } }\n"
+    "  o.p = tl > 0 ? B : A; o.p.xy += (float2(-dr.y, dr.x) * sx * wt + dr * (tl > 0 ? 1 : -1) * (mist ? wt : 0.5)) / yP.xy * o.p.w; o.q = float2(sx, tl * 2 - 1); o.s = float2(mist ? 1 : 0, h1 * 60 + h4 * 7);\n"
+    "  o.c = float4(l * fogp.w, al * (1 - Fog(A.w, w))); return o; }\n"
+    "float4 psspray(YO i) : SV_Target { float2 q = i.q; if (i.s.x < 0.5) return float4(i.c.rgb, i.c.a * exp(-2.5 * q.x * q.x) * saturate(1.3 - abs(q.y) * 1.3));\n"
+    "  float r2 = dot(q, q), n = Sg(q * 2.1 + i.s.y) * 0.6 + Sg(q * 5.3 + i.s.y * 1.7) * 0.4; return float4(i.c.rgb, i.c.a * saturate(1 - r2) * saturate(1 - r2) * smoothstep(0.30, 0.66, n + 0.18 * (1 - r2)) * 1.5); }\n"   /* mist: torn, not a round puff */
     "float4 psglow(VO i) : SV_Target { float4 c = T.Sample(S, i.t) * i.c; float f = Fog(i.d, i.w);\n"   /* light halos (batch alpha 3): added, the target's alpha kept */
     "  return float4(c.rgb * c.a * (1 - f * 0.85) * fogp.w, 0); }\n"
     "float4 psid(VO i) : SV_Target { return float4(i.c.rgb, 1); }\n"   /* (test switch RR_PIECEID=1: every surface its vertex colour as is - world3d.inc W3PieceIdTint writes the piece number there) */
@@ -484,6 +534,11 @@ static int R3_Init(R3 *r, ID3D11Device *dev)
     ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psLens); ID3D10Blob_Release(psb);
     if ((vsb = R3_Compile(r, cc, "vsshadow", "vs_4_0")) != NULL) { ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), NULL, &r->vsSh); ID3D10Blob_Release(vsb); }
     if ((psb = R3_Compile(r, cc, "psshadow", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psSh); ID3D10Blob_Release(psb); }
+    if ((vsb = R3_Compile(r, cc, "vsrain", "vs_4_0")) != NULL) { ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), NULL, &r->vsRain); ID3D10Blob_Release(vsb); } else LOG("rain shader: %s", r->err);
+    if ((psb = R3_Compile(r, cc, "psrain", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psRain); ID3D10Blob_Release(psb); } else LOG("rain shader: %s", r->err);
+    if ((vsb = R3_Compile(r, cc, "vsspray", "vs_4_0")) != NULL) { ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), NULL, &r->vsSpray); ID3D10Blob_Release(vsb); } else LOG("spray shader: %s", r->err);
+    if ((psb = R3_Compile(r, cc, "psspray", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psSpray); ID3D10Blob_Release(psb); } else LOG("spray shader: %s", r->err);
+    memset(&bd, 0, sizeof bd); bd.ByteWidth = 104 * 4; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE; ID3D11Device_CreateBuffer(dev, &bd, NULL, &r->cbRain);
     memset(&bd, 0, sizeof bd); bd.ByteWidth = 364 * 4;   /* (R3_Render: the constants) */ bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     ID3D11Device_CreateBuffer(dev, &bd, NULL, &r->cb);
     memset(&rd, 0, sizeof rd); rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
@@ -840,6 +895,32 @@ static int R3_Render(R3 *r, const R3Frame *f)
     } else R3_Restore(r->imm, &saved);
     ID3D11RenderTargetView_Release(rtv);
     return 1;
+}
+
+/* the rain (vsrain / psrain) or the tyres' spray (vsspray / psspray), over what R3_Render put into f->target, with its depth.  n = quads, c = the shader's own cbuffer (nc floats, at most 104) */
+static void R3_Drops(R3 *r, const R3Frame *f, ID3D11VertexShader *vs, ID3D11PixelShader *ps, const float *c, int nc, int n)
+{
+    ID3D11RenderTargetView *rtv = NULL; D3D11_RENDER_TARGET_VIEW_DESC rv; D3D11_TEXTURE2D_DESC td; D3D11_VIEWPORT vpt; D3D11_RECT sc; D3D11_MAPPED_SUBRESOURCE m; R3Saved saved; float z4[4] = { 0, 0, 0, 0 };
+    if (!f->target || !vs || !ps || !r->cbRain || !r->dsv || n <= 0) return;
+    ID3D11Texture2D_GetDesc(f->target, &td); if ((int)td.Width != r->dw || (int)td.Height != r->dh) return;
+    memset(&rv, 0, sizeof rv); rv.Format = td.Format; rv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    if (FAILED(ID3D11Device_CreateRenderTargetView(r->dev, (ID3D11Resource *)f->target, &rv, &rtv))) return;
+    if (!r->deferred) R3_Save(r->imm, &saved);
+    if (SUCCEEDED(ID3D11DeviceContext_Map(r->ctx, (ID3D11Resource *)r->cbRain, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, c, nc * 4); ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)r->cbRain, 0); }
+    R3_Consts(r, f, f->vp, z4);
+    vpt.TopLeftX = (float)f->x; vpt.TopLeftY = (float)f->y; vpt.Width = (float)f->w; vpt.Height = (float)f->h; vpt.MinDepth = 0; vpt.MaxDepth = 1;
+    sc.left = f->x; sc.top = f->y; sc.right = f->x + f->w; sc.bottom = f->y + f->h;
+    ID3D11DeviceContext_RSSetState(r->ctx, r->rs); ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &vpt); ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &sc);
+    ID3D11DeviceContext_IASetInputLayout(r->ctx, NULL); ID3D11DeviceContext_IASetPrimitiveTopology(r->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(r->ctx, vs, NULL, 0); ID3D11DeviceContext_PSSetShader(r->ctx, ps, NULL, 0); ID3D11DeviceContext_PSSetConstantBuffers(r->ctx, 0, 1, &r->cb);
+    ID3D11DeviceContext_VSSetConstantBuffers(r->ctx, 0, 1, &r->cb); ID3D11DeviceContext_VSSetConstantBuffers(r->ctx, 1, 1, &r->cbRain);
+    ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 1, &rtv, r->dsv);
+    ID3D11DeviceContext_OMSetBlendState(r->ctx, r->bsSmoke ? r->bsSmoke : r->bsLens, NULL, 0xffffffff); ID3D11DeviceContext_OMSetDepthStencilState(r->ctx, r->dsTest, 0);
+    ID3D11DeviceContext_Draw(r->ctx, n * 6, 0);
+    if (r->deferred) { ID3D11CommandList *cl = NULL;
+        if (SUCCEEDED(ID3D11DeviceContext_FinishCommandList(r->ctx, FALSE, &cl))) { ID3D11DeviceContext_ExecuteCommandList(r->imm, cl, TRUE); ID3D11CommandList_Release(cl); }
+    } else R3_Restore(r->imm, &saved);
+    ID3D11RenderTargetView_Release(rtv);
 }
 
 /* ---- matrices (row vectors: p' = p * M) ---- */

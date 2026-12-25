@@ -563,7 +563,7 @@ static void W3Live(void)
 /* ---- lights (weather.inc WxDark: how much they show; police lights always): the course's lamps (sprite textures LAMPPST* / STRTLTE*) and parked police cars
    (COPCAR*), found once among the built billboards.  Each frame the nearest ones light the world (render3d.h point lights) and every one in sight gets a halo
    (a billboard added to the picture, batch alpha 3); the bike's headlight and a chasing police rider (RRO_COP) light it too ---- */
-static float WxDark(void); static double WxSeconds(void); static void WxWorld(R3Frame *f); static float WxSunShadow(float *bear, float *len); static void WxView(double hd); static int WxEnv(const char *n, int v, int lo, int hi); static float WxSunDir(const float *fwd, const float *right, float *dir);   /* weather.inc */
+static float WxDark(void); static double WxSeconds(void); static void WxWorld(R3Frame *f); static void WxRainDraw(const R3Frame *f, const float *fwd); static void WxSprayDraw(const R3Frame *f); static float WxSunShadow(float *bear, float *len); static void WxView(double hd); static int WxEnv(const char *n, int v, int lo, int hi); static float WxSunDir(const float *fwd, const float *right, float *dir);   /* weather.inc */
 typedef struct W3Lamp { float x, y, z, gox, goy, w; int piece, cop, glow, refl; } W3Lamp;   /* (glow: a railing light - a small halo, no light; refl: a reflector post's
                                                                      circle - it shines back at the headlight, W3Lights) */
 static W3Lamp *g_w3lamp; static int g_w3nlamp;
@@ -3299,49 +3299,64 @@ static void W3SunShadowMap(R3Frame *f, const float *eye, const float *fwd)
    there.  The window follows the camera (centred ahead of it); cells scrolling in are cleared.  Drawing only - nothing the game reads ---- */
 #define TK_N 2048
 #define TK_CELL 4.0f   /* (a bike tyre ~ 3 cells across, soft - TkStamp; the map 8192 units square round the view) */
-static unsigned char g_tk[TK_N * TK_N]; static int g_tkOx, g_tkOz, g_tkInit, g_tkDirty, g_tkR0 = TK_N, g_tkR1 = -1;   /* (dirty texture rows R0 .. R1: only those are uploaded) */
+static unsigned char g_tk[TK_N * TK_N]; static int g_tkOx, g_tkOz, g_tkInit;
+/* which parts of a tracks map changed, in 32 x 32 tiles (2026-12-25, profile: the map scrolls with the camera every frame, and all 4 MB of it went to the GPU each time - half of what snow cost):
+   used = something is marked in the tile (an empty one need not be cleared), dirty = to be uploaded */
+#define TT 32
+typedef struct TkTiles { unsigned char used[TT][TT], dirty[TT][TT]; int any; } TkTiles;
+static TkTiles g_tkT, g_tbT;
+static void TtAll(TkTiles *t) { memset(t->used, 1, sizeof t->used); memset(t->dirty, 1, sizeof t->dirty); t->any = 1; }
+static void TtCol(TkTiles *t, unsigned char *m, int n, int i) { int b, r, s = n / TT; for (b = 0; b < TT; b++) if (t->used[b][i / s]) { for (r = b * s; r < (b + 1) * s; r++) m[r * n + i] = 0; t->dirty[b][i / s] = 1; t->any = 1; } }
+static void TtRow(TkTiles *t, unsigned char *m, int n, int j) { int b, s = n / TT; for (b = 0; b < TT; b++) if (t->used[j / s][b]) { memset(m + (size_t)j * n + b * s, 0, s); t->dirty[j / s][b] = 1; t->any = 1; } }
+static void TtMark(TkTiles *t, int n, int i, int j) { int s = n / TT; t->used[j / s][i / s] = t->dirty[j / s][i / s] = 1; t->any = 1; }
+static void TtUpload(TkTiles *t, const unsigned char *m, int n, ID3D11Texture2D *tex)
+{   int a, b, e, s = n / TT, r, k; if (!t->any || !tex) return; t->any = 0;
+    for (a = 0; a < TT; a++) for (b = 0; b < TT; b = e) { D3D11_BOX bx; e = b + 1; if (!t->dirty[a][b]) continue;
+        while (e < TT && t->dirty[a][e]) e++;
+        bx.left = b * s; bx.right = e * s; bx.top = a * s; bx.bottom = (a + 1) * s; bx.front = 0; bx.back = 1;
+        ID3D11DeviceContext_UpdateSubresource(g_w3r.imm, (ID3D11Resource *)tex, 0, &bx, m + (size_t)a * s * n + b * s, n, 0);
+        for (k = b; k < e; k++) { static const unsigned char zero[128]; t->dirty[a][k] = t->used[a][k] = 0; for (r = a * s; r < (a + 1) * s; r++) if (memcmp(m + (size_t)r * n + k * s, zero, s)) { t->used[a][k] = 1; break; } } } }
 static ID3D11Texture2D *g_tkTex; static ID3D11ShaderResourceView *g_tkSrv;
 typedef struct TkPrev { unsigned id; int wheel; float x, z; double t; } TkPrev;
 static TkPrev g_tkp[128];
 static int TkIdx(int c) { return ((c % TK_N) + TK_N) % TK_N; }
-static void TkCol(int c) { int i = TkIdx(c), r; for (r = 0; r < TK_N; r++) g_tk[r * TK_N + i] = 0; }
 static void TkFollow(float x, float z)
 {   int nx = (int)floor(x / TK_CELL) - TK_N / 2, nz = (int)floor(z / TK_CELL) - TK_N / 2, c;
-    if (!g_tkInit || abs(nx - g_tkOx) >= TK_N || abs(nz - g_tkOz) >= TK_N) { memset(g_tk, 0, sizeof g_tk); memset(g_tkp, 0, sizeof g_tkp); g_tkOx = nx; g_tkOz = nz; g_tkInit = 1; g_tkDirty = 1; g_tkR0 = 0; g_tkR1 = TK_N - 1; return; }
+    if (!g_tkInit || abs(nx - g_tkOx) >= TK_N || abs(nz - g_tkOz) >= TK_N) { memset(g_tk, 0, sizeof g_tk); memset(g_tkp, 0, sizeof g_tkp); g_tkOx = nx; g_tkOz = nz; g_tkInit = 1; TtAll(&g_tkT); return; }
     if (nx == g_tkOx && nz == g_tkOz) return;
-    for (c = g_tkOx + TK_N; c < nx + TK_N; c++) TkCol(c);   /* columns / rows that scroll in */
-    for (c = nx; c < g_tkOx; c++) TkCol(c);
-    for (c = g_tkOz + TK_N; c < nz + TK_N; c++) memset(&g_tk[TkIdx(c) * TK_N], 0, TK_N);
-    for (c = nz; c < g_tkOz; c++) memset(&g_tk[TkIdx(c) * TK_N], 0, TK_N);
-    g_tkOx = nx; g_tkOz = nz; g_tkDirty = 1; g_tkR0 = 0; g_tkR1 = TK_N - 1; }
+    for (c = g_tkOx + TK_N; c < nx + TK_N; c++) TtCol(&g_tkT, g_tk, TK_N, TkIdx(c));   /* columns / rows that scroll in */
+    for (c = nx; c < g_tkOx; c++) TtCol(&g_tkT, g_tk, TK_N, TkIdx(c));
+    for (c = g_tkOz + TK_N; c < nz + TK_N; c++) TtRow(&g_tkT, g_tk, TK_N, TkIdx(c));
+    for (c = nz; c < g_tkOz; c++) TtRow(&g_tkT, g_tk, TK_N, TkIdx(c));
+    g_tkOx = nx; g_tkOz = nz; }
 static void TkStamp(float x, float z, int wide)   /* a round soft brush where the tyre is - not a block of whole cells: the track's edge smooth along it (user, 2026-12-03 "the tyre marks
                                                        should be more granular, they look like they are stepped in segments") - a bike ~13 units across, a car's wheel ~21 */
 {   float fx = x / TK_CELL - 0.5f, fz = z / TK_CELL - 0.5f, R = wide ? 2.6f : 1.6f; int cx = (int)floor(fx), cz = (int)floor(fz), i, j, rr = wide ? 3 : 2;   /* (texel X's middle: (X + 0.5) cells) */
     for (j = 1 - rr; j <= rr; j++) for (i = 1 - rr; i <= rr; i++) { int X = cx + i, Z = cz + j, v; float dx = X - fx, dz = Z - fz, d = (dx * dx + dz * dz) / (R * R); unsigned char *p;
         if (d >= 1 || X < g_tkOx || X >= g_tkOx + TK_N || Z < g_tkOz || Z >= g_tkOz + TK_N) continue;
         v = (int)(255 * (1 - d) * (1 - d) + 0.5f);
-        p = &g_tk[TkIdx(Z) * TK_N + TkIdx(X)]; if (*p < v) { int r = TkIdx(Z); *p = (unsigned char)v; g_tkDirty = 1; if (r < g_tkR0) g_tkR0 = r; if (r > g_tkR1) g_tkR1 = r; } } }
+        p = &g_tk[TkIdx(Z) * TK_N + TkIdx(X)]; if (*p < v) { *p = (unsigned char)v; TtMark(&g_tkT, TK_N, TkIdx(X), TkIdx(Z)); } } }
 /* the same way, wide and soft, on a coarser map (TB_N x TB_N cells of TB_CELL, the same square of ground): how flat the snow banks are ridden (render3d.h Fl - their
    vertices stand ~40 apart, a tyre's own track would slip between them) */
 #define TB_N 512
 #define TB_CELL 16.0f
-static unsigned char g_tb[TB_N * TB_N]; static int g_tbOx, g_tbOz, g_tbInit, g_tbDirty; static ID3D11Texture2D *g_tbTex; static ID3D11ShaderResourceView *g_tbSrv;
+static unsigned char g_tb[TB_N * TB_N]; static int g_tbOx, g_tbOz, g_tbInit; static ID3D11Texture2D *g_tbTex; static ID3D11ShaderResourceView *g_tbSrv;
 static int TbIdx(int c) { return ((c % TB_N) + TB_N) % TB_N; }
 static void TbFollow(float x, float z)
-{   int nx = (int)floor(x / TB_CELL) - TB_N / 2, nz = (int)floor(z / TB_CELL) - TB_N / 2, c, r;
-    if (!g_tbInit || abs(nx - g_tbOx) >= TB_N || abs(nz - g_tbOz) >= TB_N) { memset(g_tb, 0, sizeof g_tb); g_tbInit = g_tbDirty = 1; g_tbOx = nx; g_tbOz = nz; return; }
+{   int nx = (int)floor(x / TB_CELL) - TB_N / 2, nz = (int)floor(z / TB_CELL) - TB_N / 2, c;
+    if (!g_tbInit || abs(nx - g_tbOx) >= TB_N || abs(nz - g_tbOz) >= TB_N) { memset(g_tb, 0, sizeof g_tb); g_tbInit = 1; TtAll(&g_tbT); g_tbOx = nx; g_tbOz = nz; return; }
     if (nx == g_tbOx && nz == g_tbOz) return;
-    for (c = g_tbOx + TB_N; c < nx + TB_N; c++) for (r = 0; r < TB_N; r++) g_tb[r * TB_N + TbIdx(c)] = 0;
-    for (c = nx; c < g_tbOx; c++) for (r = 0; r < TB_N; r++) g_tb[r * TB_N + TbIdx(c)] = 0;
-    for (c = g_tbOz + TB_N; c < nz + TB_N; c++) memset(&g_tb[TbIdx(c) * TB_N], 0, TB_N);
-    for (c = nz; c < g_tbOz; c++) memset(&g_tb[TbIdx(c) * TB_N], 0, TB_N);
-    g_tbOx = nx; g_tbOz = nz; g_tbDirty = 1; }
+    for (c = g_tbOx + TB_N; c < nx + TB_N; c++) TtCol(&g_tbT, g_tb, TB_N, TbIdx(c));
+    for (c = nx; c < g_tbOx; c++) TtCol(&g_tbT, g_tb, TB_N, TbIdx(c));
+    for (c = g_tbOz + TB_N; c < nz + TB_N; c++) TtRow(&g_tbT, g_tb, TB_N, TbIdx(c));
+    for (c = nz; c < g_tbOz; c++) TtRow(&g_tbT, g_tb, TB_N, TbIdx(c));
+    g_tbOx = nx; g_tbOz = nz; }
 static void TbStamp(float x, float z)
 {   float fx = x / TB_CELL - 0.5f, fz = z / TB_CELL - 0.5f; int cx = (int)floor(fx), cz = (int)floor(fz), i, j;
     for (j = -4; j <= 5; j++) for (i = -4; i <= 5; i++) { int X = cx + i, Z = cz + j, v; float dx = X - fx, dz = Z - fz, d = sqrtf(dx * dx + dz * dz) * TB_CELL; unsigned char *p;
         if (d >= 66 || X < g_tbOx || X >= g_tbOx + TB_N || Z < g_tbOz || Z >= g_tbOz + TB_N) continue;
         d = d <= 26 ? 1 : (66 - d) / 40; v = (int)(255 * d * d * (3 - 2 * d) + 0.5f);   /* (flat 26 either side of the wheel, eased out to 66) */
-        p = &g_tb[TbIdx(Z) * TB_N + TbIdx(X)]; if (*p < v) { *p = (unsigned char)v; g_tbDirty = 1; } } }
+        p = &g_tb[TbIdx(Z) * TB_N + TbIdx(X)]; if (*p < v) { *p = (unsigned char)v; TtMark(&g_tbT, TB_N, TbIdx(X), TbIdx(Z)); } } }
 static void TkWheel(unsigned id, int wheel, const float *pt, double now, int wide)
 {   TkPrev *e = NULL; int i, old = 0;
     for (i = 0; i < 128; i++) { if (g_tkp[i].id == id && g_tkp[i].wheel == wheel) { e = &g_tkp[i]; break; } if (g_tkp[i].t < g_tkp[old].t) old = i; }
@@ -3384,15 +3399,13 @@ static void TkUpdate(const R3Frame *wf, double vp, const float *eye, const float
     if (!g_tbTex && g_w3r.dev) { D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof td);
         td.Width = td.Height = TB_N; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8_UNORM; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_w3r.dev, &td, NULL, &g_tbTex))) ID3D11Device_CreateShaderResourceView(g_w3r.dev, (ID3D11Resource *)g_tbTex, NULL, &g_tbSrv);
-        g_tbDirty = 1; }
-    if (g_tbTex && g_tbDirty) { ID3D11DeviceContext_UpdateSubresource(g_w3r.imm, (ID3D11Resource *)g_tbTex, 0, NULL, g_tb, TB_N, 0); g_tbDirty = 0; }
+        TtAll(&g_tbT); }
+    TtUpload(&g_tbT, g_tb, TB_N, g_tbTex);
     if (!g_tkTex && g_w3r.dev) { D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof td);
         td.Width = td.Height = TK_N; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8_UNORM; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_w3r.dev, &td, NULL, &g_tkTex))) ID3D11Device_CreateShaderResourceView(g_w3r.dev, (ID3D11Resource *)g_tkTex, NULL, &g_tkSrv);
-        g_tkDirty = 1; g_tkR0 = 0; g_tkR1 = TK_N - 1; }
-    if (g_tkTex && g_tkDirty && g_tkR1 >= g_tkR0) { D3D11_BOX bx; bx.left = 0; bx.right = TK_N; bx.top = (UINT)g_tkR0; bx.bottom = (UINT)g_tkR1 + 1; bx.front = 0; bx.back = 1;   /* (the rows that changed) */
-        ID3D11DeviceContext_UpdateSubresource(g_w3r.imm, (ID3D11Resource *)g_tkTex, 0, &bx, g_tk + (size_t)g_tkR0 * TK_N, TK_N, 0); }
-    g_tkDirty = 0; g_tkR0 = TK_N; g_tkR1 = -1; }
+        TtAll(&g_tkT); }
+    TtUpload(&g_tkT, g_tk, TK_N, g_tkTex); }
 
 /* ---- blood: when a rider is hit (race\rider.c rr_RiderApplyHit -> RR_HitFx with the hit rider's object) a burst of droplets flies from him in the
    3D world (gravity, fading), drawn over the world (W3Blood, GpuCompose).  Drawing only ---- */
@@ -3608,10 +3621,12 @@ static float W3SnowBankAt(double q, double lat, int h)
 /* the player's tyres in the snow bank, 0 .. 256 (race\\player_control.c: the drag) */
 __declspec(dllexport) int __stdcall RR_SnowBankAt(unsigned pos, int lat, int onB)
 {   return (int)(256 * W3SnowBankAt((pos - (unsigned)g_w3Piece0 + ((unsigned)g_w3off << 8)) / 256.0, lat, onB)); }
+static struct { float a[4], b[4]; } g_sy[12]; static int g_syN;   /* the tyres throwing up water this frame (weather.inc WxSprayDraw): the tyre on the road + how much; the way back x / z, speed 0..1, puddle 0..1 */
 static void W3Splash(const R3Frame *f, double vp, int w)
 {   static unsigned s = 9917; static double last = -1; static struct { unsigned id; float in; } was[32]; static void (__stdcall *snd)(float, float); static int init;
-    double now = WxSeconds(), dt = last < 0 ? 0 : now - last; int i, j, k;
-    last = now; if (dt <= 0 || dt > 0.1) return;
+    static float wet[32], pud[32]; double now = WxSeconds(), dt = last < 0 ? 0 : now - last; int i, j, k;
+    last = now; if (f->puddles <= 0) g_syN = 0; if (dt <= 0 || dt > 0.1) return;   /* (paused: the spray stays) */
+    g_syN = 0;
     if (!init) { HMODULE m = GetModuleHandleA("rrdsound.dll"); init = 1; snd = m ? (void (__stdcall *)(float, float))GetProcAddress(m, "RR_Splash") : NULL; }
     if (g_w3Pcap < g_w3ns) return;   /* (puddles in the rain; dirt / grass off the tarmac any time) */
     for (i = 0; i < g_w3ns; i++) {
@@ -3633,12 +3648,20 @@ static void W3Splash(const R3Frame *f, double vp, int w)
         v = W3Speed(sp->id); pd = getenv("RR_W3SPLASHALL") ? 1.0f : f->puddles > 0 ? W3PuddleAt(foot[0], foot[2], f->puddles) : 0;   /* (test switch RR_W3SPLASHALL=1: every tyre in a puddle) */
 if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % atoi(getenv("RR_W3LOGL")) == 0) { float cc[3]; int g2 = W3GroundAt(foot[0], foot[2], cc); LOG("w3splash v %.1f puddle %.2f at %.0f,%.0f drops %d ground %d spray %d dObj %d", v, pd, foot[0], foot[2], g_blN, g2, g_vid.spray, (int)sp->dObj); } }
         for (j = 0; j < 32; j++) if (was[j].id == sp->id) { slot = j; break; }
-        if (slot < 0) { for (j = 0; j < 32 && was[j].id; j++) {} slot = j < 32 ? j : (int)(sp->id % 32); was[slot].id = sp->id; was[slot].in = 0; }
+        if (slot < 0) { for (j = 0; j < 32 && was[j].id; j++) {} slot = j < 32 ? j : (int)(sp->id % 32); was[slot].id = sp->id; was[slot].in = 0; wet[slot] = pud[slot] = 0; }
         if (snd && pd > 0.5f && was[slot].in <= 0.5f && v > 1.5) {   /* into a puddle: the sound (the player full, a rider nearby quieter) */
             float st = (float)(v / 25.0); if (st > 1) st = 1; if (st < 0.35f) st = 0.35f;
             if (sp->kind != RRO_PLAYER) { double dd = sp->dObj; st *= dd < 3000 ? (float)(0.5 * (1 - dd / 3000)) : 0; }
             if (st > 0.02f) snd(st, w > 0 ? fx / w : 0.5f); }
         was[slot].in = pd;
+        if (f->puddles > 0 && f->snow <= 0 && g_vid.spray && sp->dObj < 7000) {   /* the spray off the rear tyre: on wet tarmac more with speed and the rain, in a puddle most (render3d.h vsspray) */
+            float col[3], k6 = (float)((v - 2) / 24), a = 0; if (k6 < 0) k6 = 0; if (k6 > 1) k6 = 1;
+            if (v >= 2 && (pd > 0.3f || !W3GroundAt(foot[0], foot[2], col))) { a = (0.25f + 0.55f * k6) * (f->puddles > 1.8f ? 1.2f : f->puddles > 1.3f ? 1.0f : 0.8f); a += (1 - a) * pd; }
+            wet[slot] += (a - wet[slot]) * (float)(dt * 10 > 1 ? 1 : dt * 10); pud[slot] += (pd * (v >= 2) - pud[slot]) * (float)(dt * (pd > pud[slot] ? 25 : 7) > 1 ? 1 : dt * (pd > pud[slot] ? 25 : 7));
+            if (wet[slot] > 0.02f && g_syN < 12) {
+                q = vp + sp->objDepth - 1.0; C3_PointF(&g_w3c, W3SprFr(sp->oflags), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3SprFr(sp->oflags), q + 0.5, sp->lat, 0, t1);
+                bk[0] = t0[0] - t1[0]; bk[1] = t0[2] - t1[2]; l = (float)sqrt(bk[0] * bk[0] + bk[1] * bk[1]);
+                if (l >= 1) { float *A = g_sy[g_syN].a, *B = g_sy[g_syN].b; g_syN++; A[0] = foot[0]; A[1] = foot[1]; A[2] = foot[2]; A[3] = wet[slot] > 1 ? 1 : wet[slot]; B[0] = bk[0] / l; B[1] = bk[1] / l; B[2] = k6; B[3] = pud[slot]; } } }
         if (f->snow > 0 && v >= 1.5 && g_vid.spray && g_blN < BL_N - 40 && sp->dObj < 6000) {   /* in the snow bank: powder blown up in a cloud, lumps thrown out behind */
             float sb; q = vp + sp->objDepth - 1.0; sb = W3SnowBankAt(q, sp->lat, W3SprFr(sp->oflags));
             if (sb > 0.08f) {
@@ -3668,7 +3691,7 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
                     d->col[0] = col[0] * sh; d->col[1] = col[1] * sh; d->col[2] = col[2] * sh;
                     if (gk == 2 && (k & 3) == 0 && g_blN < BL_N) { W3Drop *u = &g_bl[g_blN++]; *u = *d; u->water = 4; u->size = 14 + 16 * GfRnd(&s); u->v[0] *= 0.35f; u->v[2] *= 0.35f; u->v[1] = 120 + 160 * GfRnd(&s); u->max = u->life = 0.7f + 0.5f * GfRnd(&s);   /* (a dust cloud: big, soft, faint, hanging) */
                         u->col[0] = col[0] * 1.25f; u->col[1] = col[1] * 1.2f; u->col[2] = col[2] * 1.15f; } } }
-            else if (v >= 4 && sp->dObj < 4000 && f->snow <= 0 && sp->kind == RRO_PLAYER) {   /* on the tarmac: a thin haze of road dust off the rear tyre (user, 2026-12-01 "show dust coming from the tyre") -
+            else if (v >= 4 && sp->dObj < 4000 && f->snow <= 0 && f->puddles <= 0 && sp->kind == RRO_PLAYER) {   /* on the tarmac: a thin haze of road dust off the rear tyre (user, 2026-12-01 "show dust coming from the tyre") -
                                                                     the player's bike only (user, 2026-12-03: "get rid of the tyre smoke puff haze please from the computer bikes") -
                                                                     small soft puffs (kind 5) at the contact patch, rising a little, drifting back, gone in ~0.6 s; more with speed */
                 static float acc5[64]; int sl5 = (int)(sp->id % 64); float rate = (float)((v - 4) * 0.6 + 1.5); if (rate > 10) rate = 10;
@@ -3683,18 +3706,7 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
                         d->v[0] = bk[0] * sp2 + sd[0] * side * (20 + 40 * GfRnd(&s)); d->v[2] = bk[1] * sp2 + sd[1] * side * (20 + 40 * GfRnd(&s)); d->v[1] = 40 + 70 * GfRnd(&s);
                         d->max = d->life = 0.5f + 0.4f * GfRnd(&s); d->size = 9 + 8 * GfRnd(&s); d->water = 5;
                         d->col[0] = 0.62f * sh; d->col[1] = 0.60f * sh; d->col[2] = 0.57f * sh; } }
-                if (acc5[sl5] > 1) acc5[sl5] = 1; } }
-        if (pd < 0.3f || v < 1.5 || !g_vid.spray || g_blN >= BL_N - 8) continue;   /* (Spray and splashes off: the splash sound stays) */
-        q = vp + sp->objDepth - 1.0;   /* the way he rides: along the road there */
-        C3_PointF(&g_w3c, W3SprFr(sp->oflags), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3SprFr(sp->oflags), q + 0.5, sp->lat, 0, t1);
-        bk[0] = t0[0] - t1[0]; bk[1] = t0[2] - t1[2]; l = (float)sqrt(bk[0] * bk[0] + bk[1] * bk[1]); if (l < 1) continue; bk[0] /= l; bk[1] /= l;
-        sd[0] = -bk[1]; sd[1] = bk[0];
-        n = (int)(v * 10 * dt * 30 * pd); if (n < 2) n = 2; if (n > 16) n = 16;   /* (a fine spray: many small drops) */
-        for (k = 0; k < n && g_blN < BL_N; k++) { W3Drop *d = &g_bl[g_blN++]; float sp2 = (float)(v * 5) * (0.3f + 0.7f * GfRnd(&s)), side = (GfRnd(&s) * 2 - 1), tyre = GfRnd(&s) < 0.6f ? 0.0f : 140.0f;
-            if (sp2 > 450) sp2 = 450;
-            d->p[0] = foot[0] - bk[0] * tyre + sd[0] * side * 12; d->p[1] = foot[1] + 2; d->p[2] = foot[2] - bk[1] * tyre + sd[1] * side * 12;   /* the bottom of the rear / front tyre */
-            d->v[0] = bk[0] * sp2 + sd[0] * side * (50 + 120 * GfRnd(&s)); d->v[2] = bk[1] * sp2 + sd[1] * side * (50 + 120 * GfRnd(&s)); d->v[1] = 300 + 450 * GfRnd(&s);   /* up and back, a narrow fan */
-            d->max = d->life = 0.2f + 0.25f * GfRnd(&s); d->size = 2 + 3 * GfRnd(&s); d->water = 1; } } }
+                if (acc5[sl5] > 1) acc5[sl5] = 1; } } } }
 /* ---- the finish's flares (user, 2026-12-01: "as your approaching the end finish line can you give me flares and firework sparklers on the sides of the road?"): over the
    last W3_FLAREK pieces before this race's finish (the game's g_courseLength - road_build.c rr_levelFinPos[0], RR_SetFinishPtr), every third piece a post on each verge
    just off the road's edge, by turns a red road flare (a flickering red glow, sparks and a wisp of smoke off it) and a sparkler fountain (gold sparks thrown up and falling,
@@ -4411,7 +4423,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     else g_tkInit = 0;
     { PF_T0(pfR); R3_Render(&g_w3r, &f); PF_ADD(PF_RENDER, pfR); }
     { static int ns = -1; if (ns < 0) ns = getenv("RR_W3NOSHADOW") != NULL; g_w3NoShadow = ns; }
-    if (!g_vwHold) { PF_T0(pfS); W3Sprites(t, w, h, tw, th, f.vp, vp, &f); PF_ADD(PF_SPRITES, pfS); }   /* the game's remaining polygons, depth-tested against the world */
+    if (!g_vwHold) { PF_T0(pfS); W3Sprites(t, w, h, tw, th, f.vp, vp, &f); PF_ADD(PF_SPRITES, pfS); WxSprayDraw(&f); WxRainDraw(&f, fwd); }   /* the game's remaining polygons, depth-tested against the world */
     {   /* the VR Goggles charm (user 2026-12-20): where each listed rider is drawn this frame (picture space w x h) - labelled over his head after the world is on the screen */
         int i; g_vrN = 0;
         if (g_cmHaveProg && g_cmProg.vrN > 0) for (i = 0; i < g_cmProg.vrN && i < RRV_MAX && g_vrN < RRV_SHOWN; i++) { float x0, y0, x1, y1;

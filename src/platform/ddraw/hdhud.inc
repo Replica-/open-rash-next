@@ -166,9 +166,9 @@ static void HhDraw(const Surf *s, const DWORD *lut)
                 if(c && (hr[0] || hr[1])){ float px=g_hhDst.left+x+0.5f; for(k=0;k<2;k++) if(hr[k] && px>=bb[k][0] && px<=bb[k][2] && HhSegDist(px,py,nd[k])<rr){ c=0; break; } }
                 ov[y*dw+x]=c; } }
         memcpy(g_hhNdShow,nd,sizeof nd); g_hhNdHas[0]=has[0]; g_hhNdHas[1]=has[1]; g_hhNdSc=sc; }
-    if(!g_hhOv || g_hhOvW!=dw || g_hhOvH!=dh){ if(g_hhOv) SDL_DestroyTexture(g_hhOv); g_hhOv=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,dw,dh); g_hhOvW=dw; g_hhOvH=dh;
+    if(!g_hhOv || g_hhOvW!=dw || g_hhOvH!=dh){ if(g_hhOv) SDL_DestroyTexture(g_hhOv); g_upNew[2]=1; g_hhOv=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,dw,dh); g_hhOvW=dw; g_hhOvH=dh;
         if(g_hhOv) SDL_SetTextureBlendMode(g_hhOv,SDL_BLENDMODE_BLEND); }
-    if(g_hhOv){ SDL_SetTextureScaleMode(g_hhOv,g_vid.filter?SDL_SCALEMODE_LINEAR:SDL_SCALEMODE_NEAREST); SDL_UpdateTexture(g_hhOv,NULL,ov,dw*4); SDL_RenderTexture(g_ren,g_hhOv,NULL,&r); }
+    if(g_hhOv){ SDL_SetTextureScaleMode(g_hhOv,g_vid.filter?SDL_SCALEMODE_LINEAR:SDL_SCALEMODE_NEAREST); UpRows(2,g_hhOv,ov,dw,dh); SDL_RenderTexture(g_ren,g_hhOv,NULL,&r); }
     free(ov);
     SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_BLEND);
     for(x=0;x<2;x++) if(g_hhNdHas[x]) HhNeedle(g_hhNdShow[x],g_hhNdSc);

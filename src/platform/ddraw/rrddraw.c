@@ -47,7 +47,7 @@ static HWND g_hwnd; static int g_w=640,g_h=480,g_bpp=8; static Surf *g_primary;
 /* a window of the game has the focus: its own window or another of this process (the SDL window it draws into) - on the Steam Deck under Proton / Gamescope the
    foreground window need not be the main one (user: "on steam deck i couldnt use the native controls"); every focus-gated input checks this */
 static int RrOurFocus(void){ HWND fg=GetForegroundWindow(); DWORD pid=0; if(!g_hwnd) return 0; if(!fg || fg==g_hwnd) return 1; GetWindowThreadProcessId(fg,&pid); return pid==GetCurrentProcessId(); }   /* (no foreground window at all: under Gamescope / Proton that is the normal state - only ever a moment on Windows) */
-static SDL_Window *g_win; static SDL_Renderer *g_ren; static SDL_Texture *g_tex; static int g_headless; static int g_quiet; static char g_dumpGpu[MAX_PATH];   /* g_quiet = RR_HEADLESS=2: off-screen, never takes the focus, but renders through the real SDL (GPU) renderer; RR_DUMP_GPU=<dir> then dumps what the renderer drew */
+static SDL_Window *g_win; static SDL_Renderer *g_ren; static SDL_Texture *g_tex; static int g_upNew[3] = { 1, 1, 1 };   /* (UpRows, gpuscene.inc) */ static int g_headless; static int g_quiet; static char g_dumpGpu[MAX_PATH];   /* g_quiet = RR_HEADLESS=2: off-screen, never takes the focus, but renders through the real SDL (GPU) renderer; RR_DUMP_GPU=<dir> then dumps what the renderer drew */
 static WNDPROC g_origProc, g_sdlProc; static SDL_FRect g_fullRect={0,0,640,480};   /* the whole frame in logical coordinates: with the stretch scaling mode a NULL destination would not be the whole picture */
 static FILE *g_log; static volatile int g_trAll;   /* RR_LOG_PRESENTS: log every surface call for a few race frames */
 #define TR(name,s) do{ static int n_; if(g_log && (g_trAll || ((s)->isPrimary && (n_<12 || n_%100==0)))) fprintf(g_log,"%s #%d surf=%dx%d bpp=%d prim=%d",name,n_,(s)->w,(s)->h,(s)->bpp,(s)->isPrimary), fputc(10,g_log), fflush(g_log); n_++; }while(0)
@@ -386,7 +386,7 @@ static void Present(Surf *s)
     int plain = 0;   /* (a plain frame - a menu: shown twice below) */
     if (!GpuCompose(s)) {   /* GPU race: background + GPU world + overlay (gpuscene.inc) */
     plain = 1; px=(DWORD*)malloc((size_t)s->w*s->h*4); if(!px) return; { Surf *v=TxClean(s); ToRGB32(v?v:s,px); }   /* (the shown copy without the text TxDraw draws sharp) */
-    SDL_UpdateTexture(g_tex,NULL,px,s->w*4);
+    SDL_UpdateTexture(g_tex,NULL,px,s->w*4); g_upNew[0]=1;
     SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); if(!ShBackDraw(s,px)) MwDraw(px); SpDraw(px); MpDraw(px); free(px); TxDraw(s); ScDraw(); }   /* (black bars: the draw colour is whatever an overlay last set) */
     { static int shot=-1; if(shot<0){ char *e=getenv("RR_SONGS_SHOT"); shot=(e && *e=='1'); } if(shot) SgDraw(); }   /* test switch RR_SONGS_SHOT=1: the ticker before the dumps (pictures of it) */
     { static long r0=-2, r1=0, rs=1; if(r0==-2){ char *e=getenv("RR_DUMP_GPU_RANGE"); r0=-1; if(e) sscanf(e,"%ld %ld %ld",&r0,&r1,&rs); if(rs<1) rs=1; } if(r0>=0 && (long)g_frame>=r0 && (long)g_frame<=r1 && ((long)g_frame-r0)%rs==0) gpuDump=1; }   /* (test switch RR_DUMP_GPU_RANGE="<from> <to> [<step>]" + RR_DUMP_GPU: every (step'th) frame between) */
@@ -408,7 +408,7 @@ static void Present(Surf *s)
        next one - one push behind.  The same picture drawn and presented again pushes it out.  Not in races (they present every frame).  RR_ONEPRESENT=1 once only */
     {   static int one = -1; if (one < 0) one = getenv("RR_ONEPRESENT") != NULL;
         if (plain && !hold && !one && !g_sceneThis && !g_inRace) { DWORD *q = (DWORD*)malloc((size_t)s->w*s->h*4);
-            if (q) { Surf *v=TxClean(s); ToRGB32(v?v:s,q); SDL_UpdateTexture(g_tex,NULL,q,s->w*4);
+            if (q) { Surf *v=TxClean(s); ToRGB32(v?v:s,q); SDL_UpdateTexture(g_tex,NULL,q,s->w*4); g_upNew[0]=1;
                 SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); if(!ShBackDraw(s,q)) MwDraw(q); SpDraw(q); MpDraw(q); free(q); TxDraw(s); ScDraw(); SgDraw(); ShowRoadPos();   /* (MpDraw too: the sharp gang symbols were on the first present only - user 2026-12-21 "the symbols are still flickering") */
                 { static int d2 = -1; if (d2 < 0) { const char *e = getenv("RR_DUMP2"); d2 = e ? atoi(e) : 0; } if (d2 > 0 && g_dumpGpu[0]) { DumpGpu(7000 + d2); d2--; } }   /* (test switch RR_DUMP2=<n> + RR_DUMP_GPU: the second present's picture of the next n menu frames, gpu007xxx.bmp) */
                 SDL_RenderPresent(g_ren); } } }
@@ -502,7 +502,7 @@ static int g_wantW, g_texW=640;
 static int WidePad(const Surf *s){ return s->w>640 ? (s->w-640)/2 : 0; }
 static void FrameSync(void)   /* the SDL frame texture follows the frame width g_w */
 {   g_fullRect.w=g_w; g_fullRect.h=g_h; g_wsDirty=1; g_wsAppF=-1;
-    if(g_ren && g_tex && g_texW!=g_w){ SDL_DestroyTexture(g_tex); g_tex=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,g_w,g_h); g_texW=g_w; if(!g_tex) g_headless=1; LOG("video: frame width %d",g_w); } }
+    if(g_ren && g_tex && g_texW!=g_w){ SDL_DestroyTexture(g_tex); g_upNew[0]=1; g_tex=SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,g_w,g_h); g_texW=g_w; if(!g_tex) g_headless=1; LOG("video: frame width %d",g_w); } }
 /* called by the game at the start of every race: returns the width of the frame the race will be drawn in (0 = the normal 640). */
 __declspec(dllexport) int __stdcall RR_RaceBegin(void)
 {   int tw=0, th=0, ws=0; char *e;

@@ -531,6 +531,41 @@ static void WxWind(float dt, double hd, float *wx, float *wz)
     gust = 0.55f * sinf(t * 0.31f) + 0.30f * sinf(t * 0.77f + 1.3f) + 0.15f * sinf(t * 1.9f + 2.1f);   /* -1 .. 1 */
     base *= 1 + 0.6f * gust; if (base < 0) base = 0;
     *wx = base * sinf(dir - (float)hd); *wz = base * cosf(dir - (float)hd); }
+/* the rain drawn by the GPU (render3d.h vsrain, R3_Rain; user 2026-12-25 "abit more realistic to a bike travelling fast"): the drops come out of the distance ahead, long and thin the
+   faster the ride, falling almost straight down when he stands still; more of them and gusting sheets in heavy and torrential rain.  Off with the Rain and snow setting; low = 40 % */
+static int WxRainGpu(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDRAIN") != NULL; return !old && g_w3r.vsRain && g_w3r.psRain && g_w3r.cbRain; }   /* (RR_OLDRAIN=1: the SDL streaks as before) */
+static void WxWaterLight(float *o, float a, float d) { int k; float l = 0.3f * g_wx.fog[0] + 0.59f * g_wx.fog[1] + 0.11f * g_wx.fog[2]; static const float cool[3] = { 0.95f, 1.0f, 1.07f };   /* water in the air: the haze's light, greyer and a little cooler */
+    for (k = 0; k < 3; k++) o[k] = (a + 0.95f * (0.35f * g_wx.fog[k] + 0.65f * l) + d * g_wx.day) * cool[k]; }
+static void WxRainDraw(const R3Frame *f, const float *fwd)
+{   static const float size[3] = { 1500, 4200, 10500 }; static const int cnt[3][3] = { { 700, 2300, 1800 }, { 1500, 5200, 4500 }, { 1900, 7500, 9000 } };
+    static double lastT = -1, off[3][3], gx, gz; static int lastPos; static float vs, sh; float c[36], dt, sp, rush, v[3], wx = 0, wz = 0, e, l; int i, k, n[3], tot = 0, lv = WxTorrent() ? 2 : WxHeavy() ? 1 : 0; double hd = atan2(fwd[0], fwd[2]);
+    if (WxWeather() != 1 || !g_vid.wxfx || !WxRainGpu()) { lastT = -1; return; }
+    dt = lastT < 0 ? 0 : (float)(g_wxTime - lastT); if (dt < 0) dt = 0; if (dt > 0.1f) dt = 0.1f;
+    sp = lastT < 0 || dt <= 0 ? 0 : (float)((g_w3cam.viewPos - lastPos) / 256.0 * W3_L); if (sp < 0 || sp > 4000) sp = 0;   /* (a re-found road offset, W3Track) */
+    if (lastT < 0) { vs = 0; sh = g_w3InTunnel ? 1.0f : 0.0f; } lastT = g_wxTime; lastPos = g_w3cam.viewPos;
+    if (dt > 0) vs += (sp / dt - vs) * (dt * 7 > 1 ? 1 : dt * 7);   /* (the road position moves in the game's steps: smoothed) */
+    sh += ((g_w3InTunnel ? 1.0f : 0.0f) - sh) * (dt * 4 > 1 ? 1 : dt * 4); if (sh > 0.98f) return;   /* (none in a tunnel) */
+    rush = vs / WX_FAST; if (rush > 1) rush = 1; sp = vs * (1 + 0.9f * rush);   /* (at speed they come at him faster than the road does: user 2026-12-22) */
+    WxWind(dt, hd, &wx, &wz);   /* (in the view's x / z -> the world's) */
+    l = (float)sqrt(fwd[0] * fwd[0] + fwd[2] * fwd[2]); if (l < 1e-4f) return;
+    {   float cx = fwd[2] / l, cz = -fwd[0] / l, fx = fwd[0] / l, fz = fwd[2] / l, wwx = wx * cx + wz * fx, wwz = wx * cz + wz * fz;
+        v[0] = wwx - fwd[0] * sp; v[1] = -2900.0f - fwd[1] * sp; v[2] = wwz - fwd[2] * sp;   /* a drop's way past the camera, a second */
+        gx -= wwx * 0.6 * dt; gz -= wwz * 0.6 * dt; if (fabs(gx) > 1e6 || fabs(gz) > 1e6) gx = gz = 0; }
+    for (i = 0; i < 3; i++) { for (k = 0; k < 3; k++) { off[i][k] += v[k] * dt / size[i]; off[i][k] -= floor(off[i][k]); c[i * 4 + k] = (float)off[i][k]; } c[i * 4 + 3] = size[i]; n[i] = g_vid.wxfx == 1 ? cnt[lv][i] * 2 / 5 : cnt[lv][i]; tot += n[i]; }
+    c[12] = (float)n[0]; c[13] = (float)n[1]; c[14] = (float)n[2]; c[15] = lv == 2 ? 0.9f : lv == 1 ? 0.7f : 0.35f;
+    e = 1 / 55.0f; for (k = 0; k < 3; k++) c[16 + k] = v[k] * e; c[19] = 0;   /* the shutter: 1/55 s */
+    c[20] = fwd[0]; c[21] = fwd[1]; c[22] = fwd[2]; c[23] = 0.5f * f->h * (float)sqrt(f->vp[1] * f->vp[1] + f->vp[5] * f->vp[5] + f->vp[9] * f->vp[9]);
+    c[24] = 0.5f * f->w; c[25] = 0.5f * f->h; c[26] = (lv == 2 ? 0.52f : lv == 1 ? 0.78f : 0.92f) * (1 - 0.30f * rush) * (1 - sh); c[27] = 1.15f;
+    WxWaterLight(c + 28, 0.17f, 0.14f); c[31] = 1.7f;   /* (the lamps and headlights catch them at night) */
+    c[32] = (float)gx; c[33] = (float)gz; c[34] = c[35] = 0;
+    SDL_FlushRenderer(g_ren); R3_Drops(&g_w3r, f, g_w3r.vsRain, g_w3r.psRain, c, 36, tot); }
+/* the water off the tyres (render3d.h vsspray): where W3Splash found a bike on a wet road this frame */
+static void WxSprayDraw(const R3Frame *f)
+{   float c[104]; int i; if (g_syN <= 0 || !g_w3r.vsSpray) return;
+    memset(c, 0, sizeof c); for (i = 0; i < g_syN; i++) { memcpy(c + i * 4, g_sy[i].a, 16); memcpy(c + 48 + i * 4, g_sy[i].b, 16); }
+    WxWaterLight(c + 96, 0.16f, 0.09f); c[99] = (float)fmod(g_wxTime, 600.0);
+    c[100] = 0.5f * f->w; c[101] = 0.5f * f->h; c[102] = 0.5f * f->h * (float)sqrt(f->vp[1] * f->vp[1] + f->vp[5] * f->vp[5] + f->vp[9] * f->vp[9]); c[103] = 0.7f;
+    SDL_FlushRenderer(g_ren); R3_Drops(&g_w3r, f, g_w3r.vsSpray, g_w3r.psSpray, c, 104, g_syN * 520); }
 static void WxParticles(int fw, int fh)
 {   static double lastT = -1; static int lastPos; static double lastHd; static SDL_Vertex *vx; static int *ix, cap;
     int kind = WxWeather(), n = kind == 1 ? (WxTorrent() ? 9600 : WxHeavy() ? 3200 : 1400) : (WxHeavy() ? 2800 : 1200), i, nq = 0; float dt, F, cx, hy, ground, fall, speed, dh, ca, sa, rush, back; double hd;
@@ -542,6 +577,7 @@ static void WxParticles(int fw, int fh)
     ground = (float)-g_w3cam.camY; if (ground > -50) ground = -50;
     {   double vp = (g_w3cam.viewPos - g_w3Piece0) / 256.0; int kk = (int)floor(vp); const C3Frame *Fr = W3Fr(); double fr = vp - kk;   /* the camera's heading */
         if (kk < 0) kk = 0; if (kk >= g_w3c.n) kk = g_w3c.n - 1; hd = Fr[kk].heading + (Fr[kk + 1].heading - Fr[kk].heading) * fr; }
+    if (kind == 1 && WxRainGpu()) n = 0;   /* (WxRainDraw has drawn it) */
     if (kind != g_wxpKind) { for (i = 0; i < WX_NP; i++) WxPSpawn(&g_wxp[i], ground, 0); g_wxpKind = kind; lastT = -1; }
     dt = lastT < 0 ? 0 : (float)(g_wxTime - lastT); if (dt > 0.1f) dt = 0.1f;
     speed = lastT < 0 || dt <= 0 ? 0 : (float)((g_w3cam.viewPos - lastPos) / 256.0 * W3_L);   /* units ridden since the last frame */
@@ -558,7 +594,7 @@ static void WxParticles(int fw, int fh)
         if (!old) speed = vs * dt * (1 + (kind == 1 ? 1.5f : 0.75f) * rush);
         back = old ? speed : vs * (1 + 1.5f * rush) * (1 + rush) / 30.0f; }   /* (how much further off the streak's tail is: 1/30 s of it, to 1/15 s at full speed) */
     fall = kind == 1 ? 2600.0f : 230.0f; ca = (float)cos(dh); sa = (float)sin(dh);
-    {   float wcx = 0, wcz = 0; if (kind == 1) WxWind(dt, hd, &wcx, &wcz); g_wxWx = wcx; g_wxWz = wcz; }   /* rain: blown by the wind (WxWind) */
+    {   float wcx = 0, wcz = 0; if (kind == 1 && n) WxWind(dt, hd, &wcx, &wcz); g_wxWx = wcx; g_wxWz = wcz; }   /* rain: blown by the wind (WxWind) */
     if (cap < n) { cap = n; vx = (SDL_Vertex *)realloc(vx, sizeof(SDL_Vertex) * 4 * cap); ix = (int *)realloc(ix, sizeof(int) * 6 * cap); if (!vx || !ix) { cap = 0; return; } }
     for (i = 0; i < n; i++) {
         WxP *p = &g_wxp[i]; float x, z, sx0, sy0, sx1, sy1, wd, a; SDL_FColor c;
