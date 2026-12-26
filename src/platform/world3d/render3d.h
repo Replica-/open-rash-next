@@ -103,6 +103,8 @@ static const char r3_hlsl[] =
     "    [branch] if (d < 2600) { e *= 3.9; k = Sd(R2(p) / 19 + 1.3) * (2.6 / 19) * saturate(1 - d / 2600) / (1 + e * e); g += float2(k.x * 0.28 - k.y * 0.96, k.y * 0.28 + k.x * 0.96); }\n"
     "    [branch] if (d < 900) { k = Sd(R1(p) / 5.5 + 9.1) * (0.6 / 5.5) * saturate(1 - d / 900) * 0.8; g += float2(k.x * 0.80 + k.y * 0.60, k.y * 0.80 - k.x * 0.60); } }\n"
     "  return float3(-g.x, 0, -g.y) * 1.4 * saturate(1 - d / 9000); }\n"
+    /* real gravel (GRAVELHD.png: modelled stones, 384 units a tile, height in alpha 0.6 .. 1): Gv = colour and height at world place p, now and then a quarter turned and shifted so no copy shows */
+    "float4 Gv(float2 p, float2 gx, float2 gy, float tn) { p /= 384; gx /= 384; gy /= 384; if (tn > 0) { p = float2(-p.y, p.x) + float2(0.37, 0.61); gx = float2(-gx.y, gx.x); gy = float2(-gy.y, gy.x); } float4 g = T.SampleGrad(S, p, gx, gy); g.a = saturate((g.a - 0.6) * 2.5); return g; }\n"
     "float4 psmain(VO i) : SV_Target {\n#if TUFT\n  i.c.a = 237.0 / 255;\n#endif\n"   /* (psgrass: this shader for tufts alone - all the rest of it falls away) */
     "  float2 sz, dx = ddx(i.t), dy = ddy(i.t), uv = i.t; float3 n = cross(ddx(i.w), ddy(i.w)); T.GetDimensions(sz.x, sz.y);\n"
     "  if (abs(i.c.a - 0.984) < 0.002) { float2 o1 = (abs(dx) + abs(dy)) * 1.5; float s = (T.SampleGrad(S, i.t, dx, dy).a * 2 + T.SampleGrad(S, i.t + o1, dx, dy).a + T.SampleGrad(S, i.t - o1, dx, dy).a\n"   /* a shadow (vertex alpha 251, world3d.inc */
@@ -117,6 +119,15 @@ static const char r3_hlsl[] =
     "  float4 c = T.SampleGrad(S, uv, dx, dy) * i.c;\n"
     "  if (abs(i.c.a - 0.8863) < 0.0015) { if (Mk.SampleGrad(S, i.t, dx, dy).a < 0.5) discard; c.a = T.SampleGrad(S, uv, dx, dy).a; }\n"   /* a masked overlay (vertex alpha 226, the sprites pass: R3Frame.dynMasks): a rider's picture again over his weapon, only where the
                                                                                                                                              pose's mask (t5) says it is in front - the fist over the handle, the helmet / bike over the weapon on his back (hdrider.inc HrOccluder) */
+    "  bool gvl = abs(i.c.a - 0.9373) < 0.0015 && i.t.x > 512; float gvs = 1;\n"
+    "  if (gvl) { float2 p = i.w.xz, gx = ddx(p) * 0.7, gy = ddy(p) * 0.7; float tn = Nu(p / 210 + 3.7) * 0.7 + Nu(p / 37 + 8.1) * 0.3 > 0.5 ? 1 : 0, near = saturate(1.25 - i.d / 1600); float3 V = normalize(eye.xyz - i.w), ld = sun.w > 0 ? sun.xyz : normalize(float3(0.3, 1, 0.2));\n"
+    "    float4 g = Gv(p, gx, gy, tn); [branch] if (near > 0) { float2 st = -V.xz / max(V.y, 0.25) * 6.0 * near / 8; float lv = 1, hp = g.a, lp = 1; for (int q = 0; q < 8 && g.a < lv; q++) { hp = g.a; lp = lv; lv -= 1.0 / 8; p += st; g = Gv(p, gx, gy, tn); }\n"
+    "      { float b = lp - hp, a1 = g.a - lv; p -= st * saturate(a1 / max(a1 + b, 1e-3)) * (lv < 1 ? 1 : 0); g = Gv(p, gx, gy, tn); }\n"   /* seen in depth: the stones hide the gaps behind them, */
+    "      float2 e = float2(0.55, 0); float hx = Gv(p + e, gx, gy, tn).a - Gv(p - e, gx, gy, tn).a, hz = Gv(p + e.yx, gx, gy, tn).a - Gv(p - e.yx, gx, gy, tn).a, sh = 0; float2 sd = ld.xz / max(ld.y, 0.35);\n"
+    "      sh = max(Gv(p + sd * 1.6, gx, gy, tn).a - g.a - 0.22, Gv(p + sd * 3.6, gx, gy, tn).a - g.a - 0.50); float3 bn = normalize(float3(-hx, 0.42, -hz));\n"   /* each lit by the sun, its shadow on the next */
+    "      float lt = (0.56 + 0.52 * saturate(dot(bn, ld)) / max(ld.y, 0.35)) * (1 - 0.55 * saturate(sh * 3) * saturate(sun.w)); gvs = lerp(1, lt, near); }\n"
+    "    c.rgb = g.rgb * i.c.rgb * gvs * (0.90 + 0.20 * Nu(i.w.xz / 700 + 5)) * (0.94 + 0.12 * Nu(i.w.xz / 95 + 2)); c.a = 1;\n"
+    "    if (i.t.x > 1536) { float s = i.t.x - 2048, t = i.t.y * 6.2832, m = 0.60 + 0.6 * (0.21 * sin(t + 1.3) + 0.13 * sin(2 * t + 0.4) + 0.07 * sin(5 * t + 2.2) + 0.035 * sin(11 * t + 0.9)) + (g.a - 0.38) * 0.45 + (Nu(i.w.xz / 9) - 0.5) * 0.25; c.a = s < 0.05 || (s < m && s < 0.95) ? 1 : 0; } }\n"   /* its torn edge (course3d.h C3_EdgeTex): stone by stone */
     "  float3 c0 = c.rgb;\n"   /* (the texel as painted, before the light: a neon tube's own colour - below) */
     "  if (abs(i.c.a - 0.9137) < 0.0015) { float2 q = i.t; float t = fad.w, a1 = Nu(float2(q.x * 55, q.y * 3.0 - t * 1.6)), a2 = Nu(float2(q.x * 140 + 3.1, q.y * 7.0 - t * 3.9)), a3 = Nu(float2(q.x * 22 + 9.7, q.y * 1.5 - t * 0.8));\n"
     "    float fo = saturate((a1 * 0.55 + a2 * 0.45 + a3 * 0.40 - 0.42) * 1.9); c.rgb = lerp(float3(0.20, 0.40, 0.50), float3(0.96, 0.98, 1.0), fo) * (0.92 + 0.16 * a2) * i.c.rgb; }\n"   /* falling water (user note 2026-12-06 "dynamic water ... instead of a texture"): */
@@ -183,11 +194,21 @@ static const char r3_hlsl[] =
     "        hz = Nu((q + float2(0, e)) / 0.9) - Nu((q - float2(0, e)) / 0.9) + 0.6 * (Nu((q + float2(0, e)) / 2 + 3.3) - Nu((q - float2(0, e)) / 2 + 3.3)), bn = saturate(1 - i.d / 1500);\n"   /* aggregate (~1 and 2 units: a lane is ~250) */
     "      rn = normalize(float3(-hx * 1.1 * bn * (1 - 0.6 * pol), 1, -hz * 1.1 * bn * (1 - 0.6 * pol))); } }\n"   /* -> a normal per pixel (the polished tracks smoother), near only */
     "  bool tile = abs(i.c.a - 0.9490) < 0.0015, walk = abs(i.c.a - 0.9647) < 0.0015 || tile, kerb = abs(i.c.a - 0.9686) < 0.0015, gut = abs(i.c.a - 0.9451) < 0.0015; float gloss = 0;\n"   /* the footpath (concrete 246 / tiles 242), the curb (247), the gutter (241): course3d.h C3_Roadside */
-    "  if (abs(i.c.a - 0.9373) < 0.0015 || abs(i.c.a - 0.9176) < 0.0015) { float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y; float3 wu = (ddx(i.w) * tv.y - ddy(i.w) * tu.y) / det, wv = (ddy(i.w) * tu.x - ddx(i.w) * tv.x) / det;\n"   /* dirt / sand (vertex alpha 239 / 234: course3d.h C3_TexDirt, the dunes; user, 2026-11-19 "give it a bump mapping finish"): */
+    "  if ((abs(i.c.a - 0.9373) < 0.0015 && !gvl) || abs(i.c.a - 0.9176) < 0.0015) { float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y; float3 wu = (ddx(i.w) * tv.y - ddy(i.w) * tu.y) / det, wv = (ddy(i.w) * tu.x - ddx(i.w) * tv.x) / det;\n"   /* dirt / sand (vertex alpha 239 / 234: course3d.h C3_TexDirt, the dunes; user, 2026-11-19 "give it a bump mapping finish"): */
     "    if (abs(det) < 1e-14 || any(abs(wu) > 1e5) || any(abs(wv) > 1e5)) { wu = float3(1, 0, 0); wv = float3(0, 0, 1); }\n"
     "    float2 e = float2(1.0 / 300, 0); float bn = saturate(1 - i.d / 3000), hx = dot(T.SampleGrad(S, i.t + e.xy, tu, tv).rgb - T.SampleGrad(S, i.t - e.xy, tu, tv).rgb, 0.333), hy = dot(T.SampleGrad(S, i.t + e.yx, tu, tv).rgb - T.SampleGrad(S, i.t - e.yx, tu, tv).rgb, 0.333);\n"   /* the picture's light / dark as height, near only, */
     "    float3 nn = normalize(n); if (nn.y < 0) nn = -nn; float3 du = normalize(wu - dot(wu, nn) * nn), dv = normalize(wv - dot(wv, nn) * nn), bnr = normalize(nn - (du * hx + dv * hy) * 5 * bn);\n"
     "    float3 ld = sun.w > 0 ? sun.xyz : normalize(float3(0.3, 1, 0.2)); c.rgb *= 0.82 + 0.36 * saturate(dot(bnr, ld)) / max(saturate(dot(nn, ld)), 0.25); }\n"   /* lit by the sun: grains and ripples in relief */
+    /* the beach houses' sand (vertex alpha 231: course3d.h C3_BeachYard; user 2026-12-27 "smoothen ... also bump mapping if possible to shine against the shells"): the picture's ripples softened,
+       their relief lit by the sun, a wet sheen low towards it, a grain glinting here and there, the shells (the pale, colourless spots of the picture) glossy */
+    "  if (abs(i.c.a - 0.9059) < 0.0015) { float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y; float3 wu = (ddx(i.w) * tv.y - ddy(i.w) * tu.y) / det, wv = (ddy(i.w) * tu.x - ddx(i.w) * tv.x) / det;\n"
+    "    if (abs(det) < 1e-14 || any(abs(wu) > 1e5) || any(abs(wv) > 1e5)) { wu = float3(1, 0, 0); wv = float3(0, 0, 1); }\n"
+    "    float3 tx = T.SampleGrad(S, i.t, tu, tv).rgb, lo = T.SampleGrad(S, i.t, tu + float2(0.09, 0), tv + float2(0, 0.09)).rgb; float sh = smoothstep(0.60, 0.76, tx.b) * smoothstep(0.30, 0.16, (tx.r - tx.b) / max(tx.r, 0.05));\n"
+    "    float2 e = float2(1.0 / 256, 0), gu = tu + float2(0.010, 0), gv = tv + float2(0, 0.010); float bn = saturate(1 - i.d / 3500), hx = dot(T.SampleGrad(S, i.t + e.xy * 2, gu, gv).rgb - T.SampleGrad(S, i.t - e.xy * 2, gu, gv).rgb, 0.333), hy = dot(T.SampleGrad(S, i.t + e.yx * 2, gu, gv).rgb - T.SampleGrad(S, i.t - e.yx * 2, gu, gv).rgb, 0.333);\n"
+    "    float3 nn = normalize(n); if (nn.y < 0) nn = -nn; float3 du = normalize(wu - dot(wu, nn) * nn), dv = normalize(wv - dot(wv, nn) * nn), bnr = normalize(nn - (du * hx + dv * hy) * (3.5 + 5 * sh) * bn), V = normalize(eye.xyz - i.w);\n"
+    "    float3 ld = sun.w > 0 ? sun.xyz : normalize(float3(0.3, 1, 0.2)), H = normalize(ld + V); float day = max(sun.w, 0.15), gn = Hu(floor(i.w.xz * 0.9)), sp = saturate(dot(bnr, H));\n"
+    "    c.rgb *= lerp(lerp(tx, lo, 0.62), tx, sh) / max(tx, 0.05); c.rgb *= 0.86 + 0.26 * saturate(dot(bnr, ld)) / max(saturate(dot(nn, ld)), 0.25);\n"
+    "    c.rgb += float3(1, 0.96, 0.88) * day * (pow(sp, 18) * 0.07 + sh * (0.10 + pow(sp, 10) * 0.45) + step(0.985, gn) * pow(sp, 6) * 0.35 * saturate(1 - i.d / 900)); }\n"
     "  bool cob = abs(i.c.a - 0.9412) < 0.0015;\n"   /* cobbles (vertex alpha 240, course3d.h C3_Lanes - ground_art.h COBBLE; user, 2026-11-18: "a shine bump mapping like streets but for each cobble stone"): */
     "  if (cob) { float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y; float3 wu = (ddx(i.w) * tv.y - ddy(i.w) * tu.y) / det, wv = (ddy(i.w) * tu.x - ddx(i.w) * tv.x) / det;\n"   /* world per texture u / v */
     "    if (abs(det) < 1e-14 || any(abs(wu) > 1e5) || any(abs(wv) > 1e5)) { wu = float3(1, 0, 0); wv = float3(0, 0, 1); }\n"
@@ -235,7 +256,17 @@ static const char r3_hlsl[] =
     "      float3 V = normalize(eye.xyz - i.w); float fz = 0.25 + 0.6 * pow(1 - saturate(V.y), 3);\n"   /* - dark, the sky in it, ripples flowing along */
     "      p = lerp(p, p * 0.35 + fogc.rgb * tint.rgb * fz * 0.6 + fl * 0.05, wm); gloss = lerp(gloss, 1.2, wm); rn = normalize(lerp(rn, float3(fl * 0.15, 1, fl * 0.1), wm)); }\n"
     "    c.rgb = p; }\n"
-    "  if (abs(i.c.a - 0.988) < 0.002) { float2 q = float2((i.w.x + i.w.z) / 70, i.w.y / 26), st; float cr, ny = abs(normalize(n).y);\n"   /* a cliff face (vertex alpha 252, course3d.h): strata, */
+    /* the cliffs' real rock (vertex alpha 252, u over 48: course3d.h C3_CliffRock): the picture's own relief lit by the sun, a grain close by */
+    "  bool ck = abs(i.c.a - 0.988) < 0.002 && i.t.x > 48; float cky = 0;\n"
+    "  if (ck) { float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y; float3 wu = (ddx(i.w) * tv.y - ddy(i.w) * tu.y) / det, wv = (ddy(i.w) * tu.x - ddx(i.w) * tv.x) / det;\n"
+    "    if (abs(det) < 1e-14 || any(abs(wu) > 1e5) || any(abs(wv) > 1e5)) { wu = float3(1, 0, 0); wv = float3(0, -1, 0); }\n"
+    "    float2 e = float2(3.0 / 1024, 0); float bn = saturate(1 - i.d / 9000), hx = dot(T.SampleGrad(S, i.t + e.xy, tu, tv).rgb - T.SampleGrad(S, i.t - e.xy, tu, tv).rgb, 0.333), hy = dot(T.SampleGrad(S, i.t + e.yx, tu, tv).rgb - T.SampleGrad(S, i.t - e.yx, tu, tv).rgb, 0.333);\n"
+    "    if (i.t.x > 200) { float2 t4 = i.t / 4 + float2(0, 0.37), t16 = i.t / 16 + float2(0, 0.61); float3 A = max(T.SampleGrad(S, i.t, tu, tv).rgb, 0.08), B = T.SampleGrad(S, t4, tu / 4, tv / 4).rgb, D = T.SampleGrad(S, t16, tu / 16, tv / 16).rgb;\n"   /* a very tall one (u over 200): the */
+    "      float fr = smoothstep(1200, 9000, i.d); c.rgb *= lerp(A, B, fr) / A * lerp(1, B / 0.7, 0.45 * (1 - fr)) * lerp(1, D / 0.7, 0.55);\n"   /* same rock 4 and 16 times as large laid over it, more of it far off: no small copy to be seen over and over */
+    "      float b4 = 1 - 0.6 * saturate(i.d / 40000); hx = hx * bn + (dot(T.SampleGrad(S, t4 + e.xy, tu / 4, tv / 4).rgb - T.SampleGrad(S, t4 - e.xy, tu / 4, tv / 4).rgb, 0.333)) * b4; hy = hy * bn + (dot(T.SampleGrad(S, t4 + e.yx, tu / 4, tv / 4).rgb - T.SampleGrad(S, t4 - e.yx, tu / 4, tv / 4).rgb, 0.333)) * b4; bn = 1; }\n"
+    "    float3 nn = normalize(n); if (dot(nn, eye.xyz - i.w) < 0) nn = -nn; float3 du = normalize(wu - dot(wu, nn) * nn), dv = normalize(wv - dot(wv, nn) * nn), bnr = normalize(nn - (du * hx + dv * hy) * 3.2 * bn), ld = sun.w > 0 ? sun.xyz : normalize(float3(0.3, 1, 0.2)); cky = bnr.y;\n"
+    "    c.rgb *= (0.80 + 0.42 * saturate(dot(bnr, ld))) * (1 + 0.16 * (Nu(float2(i.w.x + i.w.z, i.w.y) / 3) - 0.5) * saturate(1 - i.d / 1800)); }\n"
+    "  if (abs(i.c.a - 0.988) < 0.002 && !ck) { float2 q = float2((i.w.x + i.w.z) / 70, i.w.y / 26), st; float cr, ny = abs(normalize(n).y);\n"   /* a cliff face (vertex alpha 252, course3d.h): strata, */
     "    st = float2(N(float2(i.w.y / 55, (i.w.x - i.w.z) / 900)), N(q * float2(0.3, 1)));\n"                                                           /* cracks running down it, */
     "    cr = smoothstep(0.47, 0.5, N(float2((i.w.x + i.w.z) / 45, i.w.y / 700))) * smoothstep(0.53, 0.5, N(float2((i.w.x + i.w.z) / 45, i.w.y / 700)));\n"
     "    c.rgb *= (0.78 + 0.32 * st.x + 0.14 * st.y) * (1 - 0.55 * cr);\n"
@@ -246,6 +277,7 @@ static const char r3_hlsl[] =
        (vertex alpha 250, u = across: course3d.h C3_SnowBank) lumpy, dirty where the road throws slush on them; the grass tufts frosted */
     "    if (lit.y > 0 && abs(i.c.a - 0.9294) < 0.0015) c.rgb = lerp(c.rgb, float3(0.86, 0.90, 0.97), lit.y * (0.30 + 0.45 * smoothstep(0.22, 0.5, y)) * (0.6 + 0.6 * Nu(i.w.xz / 130)));\n"
     "    else if (lit.y > 0 && abs(i.c.a - 0.976) > 0.0015) { float3 gn = normalize(n); if (gn.y < 0) gn = -gn; bool bank = abs(i.c.a - 0.980) < 0.0015; float up = bank ? 1 : saturate((gn.y - 0.55) * 4);\n"
+    "      if (ck && i.t.x > 200) { float2 q = float2(i.w.x + i.w.z, i.w.y * 2.2); up = 0.92 * smoothstep(0.36, 0.56, 0.32 * gn.y + 0.50 * cky + 0.55 * (Nu(q / 620) * 0.6 + Nu(q / 130) * 0.4 - 0.5)); }\n"   /* (a tall cliff: lying on the rock's own ledges, broken - by its big flat pieces it was sharp triangles) */
     "      if (up > 0) { float2 p = i.w.xz; float hv = lit.y > 0.88 ? (lit.y - 0.88) * 2.4 : (lit.y - 0.88) * 0.72, hw = saturate((lit.y - 0.90) * 10), pt = 0, nr = saturate(1 - i.d / 2200), tr = Tk(p) * trk.y;\n"
     "        float n1 = Sg(p / 210 + 5.3), n2 = Sg(R1(p) / 58 + 2.1), n3 = Sg(R2(p) / 14 + 8.7), g, sl = 0;\n"
     "        bool roof = i.t.x == 0 && i.t.y == 0; float ac = bank ? (roof ? 0.6 : saturate((i.t.x * 260 + 110) / 225)) : 0;\n"

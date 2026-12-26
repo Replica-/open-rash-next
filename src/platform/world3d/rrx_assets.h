@@ -34,6 +34,7 @@ typedef struct RxTex {                         /* one texture object */
     int edge[6];                               /* this texture's edges by edgeDir (tex index + 1; 0 = not made yet) */
 } RxTex;
 
+#define C3_CKMEAN 178.0   /* (RxAssets.cliffNTex: its mean colour) */
 typedef struct RxAssets {
     unsigned pal[256];                         /* PALETTEENTRY { r, g, b, flags } */
     int npiece; unsigned (*pcur)[6];           /* per piece: { block, marker image, block segment } for section source 0 (half A) and 1 (half B) */
@@ -59,6 +60,10 @@ typedef struct RxAssets {
     int hedgeSnowTex[4], treeSnowTex[4];       /* the same for grounds 0 .. 3's walls (groundHedge) and trees (groundTree): REDWOOD's giants (tex index + 1; 0 none) */
     int forestSnowTex, firSnowTex;           /* FOREST's wall and its firs with snow on their tops (made at load from forestTex / groundTree[FOREST]: ground_art.h C3G_Frost; tex index + 1; 0 none) - the Sierra's high road */
     int basaltTex;                             /* the sea's black rocks (hd\ground\BASALT.png, 512 x 512, Fooocus; tex index + 1; 0 none: course3d.h C3_RockFloor flat black) */
+    int cliffNTex;                             /* the same rock in neutral grey, its mean C3_CKMEAN: tinted to another cliff's own colour (course3d.h C3_CkColour) */
+    int gravelTex;                             /* the gravel close by (hd\ground\GRAVELHD.png 1024 x 1024, the stones' height in alpha; tex index + 1) - modelled in Blender, analysis\gravel3d; render3d.h */
+    int cliffTex; const unsigned *cliffH;      /* the rock of the cliff faces (hd\\ground\\CLIFFROCK.png, tex index + 1) and its shape (CLIFFROCK_H.png 256 x 256: R out, G light) - modelled in Blender, analysis\\cliff3d; course3d.h C3_CliffRock */
+    const unsigned *cliffBig;                  /* the very tall cliffs' own shape (hd\\ground\\CLIFFBIG_H.png 512 x 512: R out, G light: 32000 along, C3_CBH up) - modelled in Blender, analysis\\cliff3d\\big; NULL none */
     int forkTex;                              /* the lit sign before a fork (hd\ground\FORKLIGHT.png, 512 x 1024 on alpha, analysis\forklight\make.py; tex index + 1; 0 none: course3d.h C3_ForkLights) */
     int castleTex;                            /* the beach's sandcastle (hd\ground\SANDCASTLE.png, 512 x 512 on alpha; tex index + 1; 0 none: course3d.h C3_BeachFloor's boxes) */
     int shrubTex;                              /* SHRUB's blocks (ground_art.h): the hedge picture on their sides (tex index + 1; 0 none - course3d.h C3_Shrub) */

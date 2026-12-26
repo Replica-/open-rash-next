@@ -625,6 +625,7 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         if (!kind && !px && C3_GroundColl(n) == C3_COLL_JUNCTION && (px = C3G_Junction(64, !strcmp(k_c3Ground[n], "SIDEST") ? 0 : !g_c3GroundSymbols ? 3 : !strcmp(k_c3Ground[n], "TLIGHTS") ? 1 : 2)) != NULL) W = H = 64;
         if (!kind && !px && !strcmp(k_c3Ground[n], "CONCRETE") && (px = C3G_Concrete(256)) != NULL) W = H = 256;
         if (!kind && !px && (!strcmp(k_c3Ground[n], "DUFF") || !strcmp(k_c3Ground[n], "FENCE")) && (px = C3G_Duff(256, !strcmp(k_c3Ground[n], "FENCE") && g_c3GroundSymbols)) != NULL) W = H = 256;
+        if (!kind && !px && hdDir[0] && !strcmp(k_c3Ground[n], "GRAVEL") && !getenv("RR_OLDGRAVEL")) { _snprintf(p, sizeof p - 1, "%s\\ground\\GRAVEL_S.png", hdDir); p[sizeof p - 1] = 0; if ((px = C3G_LoadPng(p, 256, 256)) != NULL) W = H = 256; }   /* (modelled stones: its ragged edges - the ground itself GRAVELHD below) */
         if (!kind && !px && (!strcmp(k_c3Ground[n], "TRAIL") || !strcmp(k_c3Ground[n], "BOARDWALK") || !strcmp(k_c3Ground[n], "GRAVEL") || !strcmp(k_c3Ground[n], "WOODCHIP"))
             && (px = !strcmp(k_c3Ground[n], "GRAVEL") ? C3G_Gravel(256) : C3G_Path(128, !strcmp(k_c3Ground[n], "TRAIL") ? 0 : !strcmp(k_c3Ground[n], "BOARDWALK") ? 1 : 3)) != NULL) W = H = !strcmp(k_c3Ground[n], "GRAVEL") ? 256 : 128;   /* (GRAVEL: C3G_Gravel) */
         if (!kind && !px && !strcmp(k_c3Ground[n], "LOGYARD") && (px = C3G_LogYard(256)) != NULL) W = H = 256;
@@ -669,6 +670,21 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
             for (y = 0; y < S; y++) for (x = 0; x < S; x++) if (!(((x + y) / (S / 4)) & 1)) { unsigned q = dp ? dp[(y * dh / S) * dw + x * dw / S] : 0xff304a6eu; int j; unsigned o = 0xff000000u;
                 for (j = 0; j < 3; j++) o |= (unsigned)(((q >> (8 * j)) & 255) * 7 / 10) << (8 * j);
                 px[y * S + x] = o; } } }
+    {   static unsigned *grPx; ra->gravelTex = 0; free(grPx); grPx = NULL;   /* real gravel (user 2026-12-27 "i was thinking real gravel? can you do something in blender?"): RR_OLDGRAVEL=1 as before */
+        if (hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDGRAVEL")) { _snprintf(p, sizeof p - 1, "%s\\ground\\GRAVELHD.png", hdDir); p[sizeof p - 1] = 0; grPx = C3G_LoadPng(p, 1024, 1024);
+            if (grPx) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, "GRAVLHD"); x->w = 1024; x->h = 1024; x->gen = grPx; x->gpu = -1; ra->gravelTex = ++ra->ntex; } } }
+    {   static unsigned *rockPx, *rockH, *rockN; ra->cliffTex = ra->cliffNTex = 0; ra->cliffH = NULL; free(rockPx); free(rockH); rockPx = rockH = NULL;   /* the cliffs' rock (user 2026-12-27 "lets try use blender for a proper cliff face") */
+        if (hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDCLIFFFACE")) { _snprintf(p, sizeof p - 1, "%s\\ground\\CLIFFROCK_H.png", hdDir); p[sizeof p - 1] = 0; rockH = C3G_LoadPng(p, 256, 256);
+            _snprintf(p, sizeof p - 1, "%s\\ground\\CLIFFROCK.png", hdDir); p[sizeof p - 1] = 0; if (rockH) rockPx = C3G_LoadPng(p, 1024, 1024);
+            if (rockPx) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, "CLIFFRK"); x->w = 1024; x->h = 1024; x->gen = rockPx; x->gpu = -1; ra->cliffTex = ++ra->ntex; ra->cliffH = rockH; } }
+        {   static unsigned *bigH; ra->cliffBig = NULL; free(bigH); bigH = NULL;   /* (the very tall ones, a whole mountainside: RR_OLDTALL=1 as before) */
+            if (ra->cliffTex && !getenv("RR_OLDTALL")) { _snprintf(p, sizeof p - 1, "%s\\ground\\CLIFFBIG_H.png", hdDir); p[sizeof p - 1] = 0; ra->cliffBig = bigH = C3G_LoadPng(p, 512, 512); } }
+        if (ra->cliffTex && ra->ntex < 8192 && (rockN || (rockN = (unsigned *)malloc(1024 * 1024 * 4)) != NULL)) { double m[3] = { 0, 0, 0 }; int j, q; RxTex *x = &ra->tex[ra->ntex];   /* (in neutral grey, some of its colours left) */
+            for (j = 0; j < 1024 * 1024; j++) for (q = 0; q < 3; q++) m[q] += (rockPx[j] >> (q * 8)) & 255;
+            for (q = 0; q < 3; q++) m[q] = m[q] / (1024 * 1024) + 1;
+            for (j = 0; j < 1024 * 1024; j++) { double v[3], g; unsigned o = 0xff000000u; for (q = 0; q < 3; q++) v[q] = ((rockPx[j] >> (q * 8)) & 255) / m[q]; g = (v[0] + v[1] + v[2]) / 3;
+                for (q = 0; q < 3; q++) { double w = (g + (v[q] - g) * 0.7) * C3_CKMEAN; o |= (unsigned)(w > 255 ? 255 : w < 0 ? 0 : w) << (q * 8); } rockN[j] = o; }
+            memset(x, 0, sizeof *x); strcpy(x->name, "CLIFFRN"); x->w = 1024; x->h = 1024; x->gen = rockN; x->gpu = -1; ra->cliffNTex = ++ra->ntex; } }
     {   static unsigned *forkPx; ra->forkTex = 0; free(forkPx); forkPx = NULL;   /* the lit sign before a fork (user 2026-12-26) */
         _snprintf(p, sizeof p - 1, "%s\\ground\\FORKLIGHT.png", hdDir); p[sizeof p - 1] = 0;
         if (hdDir[0] && ra->ntex < 8192 && (forkPx = C3G_LoadPng(p, 512, 1024)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);

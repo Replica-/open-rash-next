@@ -2508,9 +2508,32 @@ static void W3RockMesh(Mesh3DOut *o, double r, double spin, unsigned s)   /* a l
         { float l = sqrtf(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]); if (l > 0) { nn[0] /= l; nn[1] /= l; nn[2] /= l; } }
         {   float ta[2] = { j * 2.0f / NA * rep, i * 1.0f / NB * rep }, tb[2] = { (j + 1) * 2.0f / NA * rep, ta[1] }, tc[2] = { tb[0], (i + 1) * 1.0f / NB * rep }, td[2] = { ta[0], tc[1] };
             Mesh3D_Quad(o, a, d, c, b, ta, td, tc, tb, nn); } } }
+#include "../world3d/fall_rocks.h"
+static int W3FRockOn(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDBOULDERS") != NULL; return !old && g_w3a.cliffNTex; }
+static void W3FRockMesh(Mesh3DOut *o, R3Vert *v, double r, double spin, unsigned s, unsigned col, int snow)   /* the same modelled in Blender (user 2026-12-27 "the falling boulders can you use blender please"): 4 shapes, tumbling a
+                                                                             little sideways too, in the cliffs' rock with its relief (vertex alpha 252, u + 64); snow: on what was its top.  RR_OLDBOULDERS=1 as before */
+{   unsigned h = s * 2654435761u; int kd, a, q, e; double cs = cos(spin), sn = sin(spin), y0, tw, ct, st, us = r < 50 ? 170.0 : 340.0;
+    h ^= h >> 15; kd = (int)(h % W3_NFROCK); y0 = ((h >> 4) & 255) / 256.0 * 6.2831853; tw = y0 + spin * 0.23; ct = cos(tw); st = sin(tw);
+    for (a = 0; a < k_w3FRockN[kd]; a++) { const short (*T)[4] = k_w3FRock[kd][a]; float P[3][3], tc[3][2], nn[3], l; double L0[3]; int ax, n0 = o->n;
+        for (q = 0; q < 3; q++) { double x = T[q][0] * 0.001 * r, y = T[q][1] * 0.001 * r, z = T[q][2] * 0.001 * r, x1 = x * ct - z * st, z1 = x * st + z * ct; P[q][0] = (float)x1; P[q][1] = (float)(y * cs - z1 * sn); P[q][2] = (float)(y * sn + z1 * cs); }
+        {   double e1[3], e2[3]; for (q = 0; q < 3; q++) { e1[q] = T[1][q] - T[0][q]; e2[q] = T[2][q] - T[0][q]; }
+            L0[0] = fabs(e1[1] * e2[2] - e1[2] * e2[1]); L0[1] = fabs(e1[2] * e2[0] - e1[0] * e2[2]); L0[2] = fabs(e1[0] * e2[1] - e1[1] * e2[0]); ax = L0[1] > L0[0] && L0[1] > L0[2] ? 1 : L0[0] > L0[2] ? 0 : 2; }
+        for (q = 0; q < 3; q++) { tc[q][0] = (float)(64 + kd * 0.3 + T[q][ax == 0 ? 2 : 0] * 0.001 * r / us); tc[q][1] = (float)(kd * 0.7 - T[q][ax == 1 ? 2 : 1] * 0.001 * r / us); }
+        for (q = 0; q < 3; q++) { int i = (q + 1) % 3, j = (q + 2) % 3; nn[q] = (P[1][i] - P[0][i]) * (P[2][j] - P[0][j]) - (P[1][j] - P[0][j]) * (P[2][i] - P[0][i]); }
+        l = sqrtf(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]); if (l <= 0) continue;
+        if (nn[0] * P[0][0] + nn[1] * P[0][1] + nn[2] * P[0][2] < 0) l = -l;   /* (outwards) */
+        for (q = 0; q < 3; q++) nn[q] /= l;
+        Mesh3D_Quad(o, P[0], P[1], P[2], P[2], tc[0], tc[1], tc[2], tc[2], nn);
+        {   int sw = snow && T[0][1] + T[1][1] + T[2][1] > 1500; unsigned cj = sw ? 0xfff8f6f4u : col; double b = (T[0][3] + T[1][3] + T[2][3]) / 765.0 * (sw ? 1.35 : 1.0);
+            for (e = n0; e < o->n; e++) { double g = (v[e].rgba & 0xff) * b / 255.0; unsigned c3 = 0xfc000000u; for (q = 0; q < 3; q++) { double z = ((cj >> (q * 8)) & 255) * g; c3 |= (unsigned)(z > 255 ? 255 : z) << (q * 8); } v[e].rgba = c3; } } } }
+static unsigned W3FRockCol(int k, double br)   /* (the colour of the cliff it breaks off: course3d.h C3_CkColour) */
+{   double cl[3]; const float *m; int lt, q; unsigned c = 0xff000000u; C3_CkColour(&g_w3c, k, &g_w3a, g_w3a.ground0 + C3_GCLIFF, cl, &lt);
+    m = lt == g_w3a.cliffTex - 1 ? C3_TexMean(&g_w3a, lt) : NULL;
+    for (q = 0; q < 3; q++) { double z = 255 * br * cl[q] * (m ? m[q] / C3_CKMEAN : 1); c |= (unsigned)(z > 255 ? 255 : z) << (q * 8); }
+    return c; }
 static int g_w3btex = -1, g_w3btexGen = -1;
 static int W3BoulderTex(void)   /* the rocks' texture (W3RockTex) for the falling boulders (made again after the race start drops the renderer's textures) */
-{   if (g_w3btexGen != g_w3texGen) { g_w3btex = g_w3a.rockTex >= 0 ? R3_Texture(&g_w3r, g_rockPx, 128, 128) : -1; g_w3btexGen = g_w3texGen; }
+{   if (g_w3btexGen != g_w3texGen) { g_w3btex = W3FRockOn() ? R3_Texture(&g_w3r, g_w3a.tex[g_w3a.cliffNTex - 1].gen, 1024, 1024) : g_w3a.rockTex >= 0 ? R3_Texture(&g_w3r, g_rockPx, 128, 128) : -1; g_w3btexGen = g_w3texGen; }
     return g_w3btex >= 0 ? g_w3btex : W3SolidTex(); }
 #define W3_BDV 30000
 static R3Vert g_w3bdv[W3_BDV]; static int g_w3nbdv;   /* (this frame's snow off the boulders: drawn plain - W3SolidTex) */
@@ -2538,7 +2561,9 @@ static int W3Boulders(R3Vert *v, int cap, double vp)   /* this frame's falling b
                 if (g_w3nbo < 96 * 4) { g_w3bo[g_w3nbo].q = q; g_w3bo[g_w3nbo].u = u; g_w3bo[g_w3nbo].r = r * 0.85; g_w3nbo++; } }
             if (q < vp - 3 || q > vp + 150) continue;
             pose.q = q; pose.u0 = u; pose.L = L; pose.c = 1; pose.s = 0; o.ctx = &pose;
-            n0 = o.n; W3RockMesh(&o, r, g_w3bs[i].side ? -spin : spin, g_w3bs[i].s + m * 977u);
+            n0 = o.n;
+            if (W3FRockOn()) { W3FRockMesh(&o, v, r, g_w3bs[i].side ? -spin : spin, g_w3bs[i].s + m * 977u, W3FRockCol(g_w3bs[i].k, m ? 1.2 : 1.1), g_w3bs[i].snow); for (j = n0; j < o.n; j++) v[j].y += (float)y; continue; }
+            W3RockMesh(&o, r, g_w3bs[i].side ? -spin : spin, g_w3bs[i].s + m * 977u);
             for (j = n0; j < o.n; j++) { unsigned g = v[j].rgba & 0xff, cj = g_w3bs[i].snow && j - n0 < 8 * 6 * (m ? 1 : 2) ? 0xfff4f2f0u : col;   /* (the cap: the top ring - two on the boulder itself) */
                 v[j].rgba = 0xff000000u | ((((cj >> 16) & 255) * g / 255) << 16) | ((((cj >> 8) & 255) * g / 255) << 8) | ((cj & 255) * g / 255);
                 v[j].y += (float)y; } }
