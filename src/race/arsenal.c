@@ -562,7 +562,7 @@ static void AimSwing(void)   /* the arm turned to him, a step a tick */
     if (dz > 0) while (k < 9 && dz * 1000 >= ax * tn[k]) k++;
     if (k > g_aimStep) g_aimStep++; else if (k < g_aimStep) g_aimStep--; }
 static int AimRight(int right)   /* which arm: the one on his side; for one almost straight ahead the arm already out */
-{   int d = (I32(g_aimObj, 0x28) - I32(g_playerRider, 0x28)) >> 8; return d > (right ? -0x30 : 0x30) ? 1 : d < (right ? -0x30 : 0x30) ? 0 : right; }
+{   int d = (I32(g_aimObj, 0x28) - I32(g_playerRider, 0x28)) >> 8; return d > (right ? -0x18 : 0x18) ? 1 : d < (right ? -0x18 : 0x18) ? 0 : right; }
 /* the player's block against a shot (user 2026-12-22 "These can all be blocked using the block button"): the guard up, past its raise time, no block's reaction playing */
 static void GuardFx(int a, int b, int kind); static int BlockRaise(void); static int GuardCutPct(void); static void Stagger(int o, unsigned until);
 int rr_ArsenalAiDefend(int a, int b, int kick); void rr_ArsenalResolveBegin(void);
@@ -769,11 +769,11 @@ static void RangedTick(int self, int start)
         (!g_tzLast || t + 1 - g_tzLast >= (unsigned)(RANGED_GAP + (thrown ? 6 : 0))) && I32(g_playerRider, 0x2f4) == 0 && !(md >= 10 && md <= 27)) {
         if (g_taserCh <= 0) { if (!was) g_tzNoT = t + 1; }
         else if (w == RRA_UZI) {   /* the arm out and firing whether anybody is there or not (above): at him, else straight ahead */
-            int j; v = AimNext(w, &cls); g_aimObj = g_aimRec = 0; if (v) AimSet(v, cls); g_aimStep = v ? 0 : 9; for (j = 0; j < 6; j++) AimSwing();
+            int j; v = AimNext(w, &cls); g_aimObj = g_aimRec = 0; if (v) AimSet(v, cls); g_aimStep = v ? 0 : 9; for (j = 0; j < 9; j++) AimSwing();
             g_tzT = g_uzGo = t + 1; g_aimT = 0; g_aimRel = g_aimLost = 0; g_tzDone = 1; g_tzRe = 0; g_low = 0; I32(self, 0x1d4) = 0;
             AnimModeWithFallback(st, !v || AimRight(I32(v, 0x28) > I32(g_playerRider, 0x28)) ? 23 : 22); *(char *)(st + 0x11) = 2; I32(st, 0x14) = (int)t + RANGED_OUT + RANGED_ARM + RANGED_KICK + RANGED_BACK; }
         else if ((v = AimNext(w, &cls)) != 0) {
-            g_aimObj = 0; AimSet(v, cls); g_tzT = g_aimT = t + 1; g_aimRel = 0; g_aimLost = 0; g_aimStep = 0; { int j; for (j = 0; j < 6; j++) AimSwing(); }   /* (raised most of the way towards him at once) */ g_tzDone = 0; g_tzRe = 0; g_low = 0; I32(self, 0x1d4) = 0;
+            g_aimObj = 0; AimSet(v, cls); g_tzT = g_aimT = t + 1; g_aimRel = 0; g_aimLost = 0; g_aimStep = 0; { int j; for (j = 0; j < 9; j++) AimSwing(); }   /* (raised towards him at once) */ g_tzDone = 0; g_tzRe = 0; g_low = 0; I32(self, 0x1d4) = 0;
             AnimModeWithFallback(st, AimRight(I32(v, 0x28) > I32(g_playerRider, 0x28)) ? 23 : 22);
             if (!thrown && (*(unsigned char *)(st + 0x10) == 22 || *(unsigned char *)(st + 0x10) == 23)) {   /* a gun: straight to the stretched arm, no wind-up (user
                                                                     2026-12-22 "it should skip the wind up poses for the secondary if its a gun, if its a thrown weapon then keep") */
@@ -1015,6 +1015,7 @@ static int CanParry(void)
 {   int own = g_playerRider ? I32(g_playerRider, 0x2fc) : 0;
     if (BigGame() && g_arsenal.s.equipped == RRA_WRENCH && !RraBroken(&g_arsenal.s, RRA_WRENCH)) return 0;
     return (own && I32(own, 0x1c8) != 0) || g_arsenal.s.armGuards; }
+int rr_ArsenalSignSwing(void) { return BigGame() && g_arsenal.s.equipped == RRA_SHIELD && !RraBroken(&g_arsenal.s, RRA_SHIELD); }
 static int GuardShield(void) { return BigGame() && g_arsenal.s.equipped == RRA_SHIELD && !RraBroken(&g_arsenal.s, RRA_SHIELD); }
 static int GuardBroken(void) { return g_guardBrokenT && RaceT() < g_guardBrokenT; }   /* (the block's reaction still playing: RRA_BLOCK_LOCK) */
 /* every racing frame of the player: the block key (test switch RR_GUARD=1: a fresh press every tick - every blow parried; 2: held - every blow blocked) */

@@ -3474,10 +3474,12 @@ static void TkFollow(float x, float z)
     g_tkOx = nx; g_tkOz = nz; }
 static void TkStamp(float x, float z, int wide)   /* a round soft brush where the tyre is - not a block of whole cells: the track's edge smooth along it (user, 2026-12-03 "the tyre marks
                                                        should be more granular, they look like they are stepped in segments") - a bike ~13 units across, a car's wheel ~21 */
-{   float fx = x / TK_CELL - 0.5f, fz = z / TK_CELL - 0.5f, R = wide ? 2.6f : 1.6f; int cx = (int)floor(fx), cz = (int)floor(fz), i, j, rr = wide ? 3 : 2;   /* (texel X's middle: (X + 0.5) cells) */
+{   float fx = x / TK_CELL - 0.5f, fz = z / TK_CELL - 0.5f, R = wide ? 3.9f : 3.2f; int cx = (int)floor(fx), cz = (int)floor(fz), i, j, rr = wide ? 4 : 4;   /* (texel X's middle: (X + 0.5) cells) */
+    /* (the map holds how far a cell is from the tyre's way, falling evenly - 1 on it, 0 at 3.2 cells; the shader cuts it at the tyre's width (render3d.h Tk): an even slope reads back exactly between
+       the cells, so an edge at any angle is a straight line - the old rounded brush went in and out cell by cell, user 2026-12-26 "sometimes they squiggle") */
     for (j = 1 - rr; j <= rr; j++) for (i = 1 - rr; i <= rr; i++) { int X = cx + i, Z = cz + j, v; float dx = X - fx, dz = Z - fz, d = (dx * dx + dz * dz) / (R * R); unsigned char *p;
         if (d >= 1 || X < g_tkOx || X >= g_tkOx + TK_N || Z < g_tkOz || Z >= g_tkOz + TK_N) continue;
-        v = (int)(255 * (1 - d) * (1 - d) + 0.5f);
+        v = (int)(255 * (1 - sqrtf(d)) * (wide ? 3.9f / 3.2f : 1) + 0.5f); if (v > 255) v = 255;
         p = &g_tk[TkIdx(Z) * TK_N + TkIdx(X)]; if (*p < v) { *p = (unsigned char)v; TtMark(&g_tkT, TK_N, TkIdx(X), TkIdx(Z)); } } }
 /* the same way, wide and soft, on a coarser map (TB_N x TB_N cells of TB_CELL, the same square of ground): how flat the snow banks are ridden (render3d.h Fl - their
    vertices stand ~40 apart, a tyre's own track would slip between them) */
@@ -3509,7 +3511,7 @@ static void TkWheel(unsigned id, int wheel, const float *pt, double now, int wid
         else TkStamp(pt[0], pt[2], wide); }
     else { e = &g_tkp[old]; e->id = id; e->wheel = wheel; TkStamp(pt[0], pt[2], wide); }
     e->x = pt[0]; e->z = pt[2]; e->t = now; }
-static double W3EdgeOf(const RoadSection *a, int r);
+static double W3EdgeOf(const RoadSection *a, int r); static int g_tkHow, g_tkW, g_tkH; static float g_tkOld;   /* (RR_TKLOG: how the tyre was found - 1 itself, 2 the lamp, 0 neither; where the picture's middle is) */
 static void TkUpdate(const R3Frame *wf, double vp, const float *eye, const float *fwd)
 {   static int gen = -1; int i, j, k; double now = WxSeconds();
     if (gen != g_w3texGen) { gen = g_w3texGen; g_tkInit = g_tbInit = 0; }   /* (a new race) */
@@ -3528,13 +3530,36 @@ static void TkUpdate(const R3Frame *wf, double vp, const float *eye, const float
                                                      which sat off to one side of the tyre (user, 2026-12-01 "the snow trail can you align it exactly to the tyre please") */
             float fx = 0, fy = -1e9f, pt[3];
             for (j = i; j < g_w3ns; j++) if (g_w3s[j].id == s->id && g_w3s[j].kind == s->kind && !W3IsGameShadow(&g_w3s[j])) for (k = 0; k < 4; k++) if (g_w3P[8 * j + 4 + k] > fy) { fy = g_w3P[8 * j + 4 + k]; fx = (g_w3P[8 * j] + g_w3P[8 * j + 1] + g_w3P[8 * j + 2] + g_w3P[8 * j + 3]) / 4; }
+            {   /* across: the back tyre itself, not the picture's middle - that went from side to side with every lean, arm and leg, and the track squiggled (user 2026-12-26 "align them exactly to where
+                   the tyre is on the sprite"): a riding picture's own tyre (whu), else the tail lamp, straight above the wheel (W3Place keeps the bike by it), else as far off the middle as last */
+                static struct { unsigned id; float off; } was[32]; int sl = s->id % 32, got = 0; float hx, hy, ox = fx, wd = 1;
+                for (j = 0; j < 32; j++) if (was[j].id == s->id) { sl = j; break; }
+                for (j = i; j < g_w3ns; j++) if (g_w3s[j].id == s->id && g_w3s[j].kind == s->kind && g_w3s[j].whu >= 0) {
+                    if (W3TexToScreen(g_w3s[j].u, g_w3s[j].v, g_w3P + 8 * j, g_w3P + 8 * j + 4, g_w3s[j].whu, g_w3s[j].whv, &hx, &hy)) { fx = hx; fy = hy; got = 1; } break; }
+                for (j = i; j < g_w3ns && !got; j++) { const W3Spr *t = &g_w3s[j]; const W3Red *rd; float ux = 0; int e;
+                    if (t->id != s->id || t->kind != s->kind || W3IsGameShadow(t) || !t->tx || t->tx->rspr < 0 || !(rd = W3RedSpots(t->tx)) || !rd->n) continue;
+                    for (e = 0; e < rd->n && e < 2; e++) ux += rd->u[e];
+                    if (W3TexToScreen(t->u, t->v, g_w3P + 8 * j, g_w3P + 8 * j + 4, ux / e, rd->v[0], &hx, &hy)) { fx = hx; got = 2; } break; }
+                wd = (float)(300.0 / (s->dObj > 30 ? s->dObj : 30));
+                if (got) { was[sl].id = s->id; was[sl].off = (fx - ox) / wd; } else if (was[sl].id == s->id) fx = ox + was[sl].off * wd;
+                g_tkHow = got; g_tkOld = ox; }
             if (fy > -1e8f) { double d = s->dObj > 30 ? s->dObj : 30, F = W3_F * (g_w3cam.pxPerUnit > 0 ? g_w3cam.pxPerUnit : 1), dy = g_w3cam.horizonY - fy; float g[3];
                 /* (where the line of sight through the tyre's foot meets the road there - at the bike's middle distance it ran on under the ground, the track started a way off the
                    tyre and the bike looked to float over it: user, 2026-12-03 "with the snow trails can you make them closer to the bike tyre, it looks like the bike is floating on top of it") */
                 C3_PointF(&g_w3c, W3SprFr(s->oflags), vp + s->objDepth - 1.0, s->lat, 0, g);
                 if (dy < -0.5) { double dg = (g[1] - wf->eye[1]) * F / dy; if (dg > d * 0.5 && dg < d * 2) d = dg; }
                 W3Unproj(wf, fx, fy, d, pt);
+                /* that point on the ground, by the camera the road is drawn with: where the picture's tyre stands on it (twice: the road's height at that very place) */
+                if (g_tkW > 0 && g_tkH > 0) { const float *m = wf->vp; float X = fx / g_tkW * 2 - 1, Y = 1 - fy / g_tkH * 2, Gy = g[1]; int it;
+                    for (it = 0; it < 2; it++) { double a = m[0] - X * m[3], b = m[8] - X * m[11], c = X * (Gy * m[7] + m[15]) - Gy * m[4] - m[12], a2 = m[1] - Y * m[3], b2 = m[9] - Y * m[11], c2 = Y * (Gy * m[7] + m[15]) - Gy * m[5] - m[13],
+                            D = a * b2 - a2 * b, px, pz, al; float g2[3];
+                        if (fabs(D) < 1e-9) break; px = (c * b2 - c2 * b) / D; pz = (a * c2 - a2 * c) / D;
+                        if (fabs(px - pt[0]) + fabs(pz - pt[2]) > 400) break;
+                        if (it) { pt[0] = (float)px; pt[1] = Gy; pt[2] = (float)pz; break; }
+                        al = (px - g[0]) * -wf->right[2] + (pz - g[2]) * wf->right[0];   /* (how far on from the bike's middle) */
+                        C3_PointF(&g_w3c, W3SprFr(s->oflags), vp + s->objDepth - 1.0 + al / g_w3c.L, s->lat, 0, g2); Gy = g2[1]; } }
                 {   static int lg = -1, n; if (lg < 0) lg = getenv("RR_TKLOG") != NULL;   /* (test switch RR_TKLOG=1: the player's track against its road place, every 60 frames) */
+                    if (lg && s->kind == RRO_PLAYER) LOG("tktyre %d how %d mid %.1f tyre %.1f,%.1f d %.0f at %.1f,%.1f", n, g_tkHow, g_tkOld, fx, fy, d, pt[0], pt[2]);
                     if (lg && s->kind == RRO_PLAYER && !(n++ % 60)) LOG("tracks: player foot px %.0f,%.0f dObj %.0f -> d %.0f; stamp %.0f,%.0f,%.0f, road at the bike %.0f,%.0f,%.0f", fx, fy, s->dObj, d, pt[0], pt[1], pt[2], g[0], g[1], g[2]); }
                 TkWheel(s->id, 0, pt, now, 0); continue; } }
         {   double U = s->lat, q = vp + s->objDepth - 1.0, half = car ? (x1 - x0) / sc * 0.3 : 0; float pt[3];   /* (the game's own lateral place) a bike: one track; a car: two */
@@ -3768,7 +3793,7 @@ static struct { float a[4], b[4]; } g_sy[12]; static int g_syN;   /* the tyres t
 static void W3Splash(const R3Frame *f, double vp, int w)
 {   static unsigned s = 9917; static double last = -1; static struct { unsigned id; float in; } was[32]; static void (__stdcall *snd)(float, float); static int init;
     static float wet[32], pud[32]; double now = WxSeconds(), dt = last < 0 ? 0 : now - last; int i, j, k;
-    last = now; if (f->puddles <= 0) g_syN = 0; if (dt <= 0 || dt > 0.1) return;   /* (paused: the spray stays) */
+    last = now; if (f->puddles <= 0 && f->snow <= 0) g_syN = 0; if (dt <= 0 || dt > 0.1) return;   /* (paused: the spray stays) */
     g_syN = 0;
     if (!init) { HMODULE m = GetModuleHandleA("rrdsound.dll"); init = 1; snd = m ? (void (__stdcall *)(float, float))GetProcAddress(m, "RR_Splash") : NULL; }
     if (g_w3Pcap < g_w3ns) return;   /* (puddles in the rain; dirt / grass off the tarmac any time) */
@@ -3799,14 +3824,16 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
             if (sp->kind != RRO_PLAYER) { double dd = sp->dObj; st *= dd < 3000 ? (float)(0.5 * (1 - dd / 3000)) : 0; }
             if (st > 0.02f) snd(st, w > 0 ? fx / w : 0.5f); }
         was[slot].in = pd;
-        if (f->puddles > 0 && f->snow <= 0 && g_vid.spray && sp->dObj < 7000) {   /* the spray off the rear tyre: on wet tarmac more with speed and the rain, in a puddle most (render3d.h vsspray) */
+        int snowy = f->snow > 0.05f && !g_w3InTunnel;   /* snow: powder and lumps off the tyre, the same way (user 2026-12-26 "can you add snow coming up from the tyres please kinda like how rain works"); g_sy's puddle -1 = snow */
+        if ((snowy || (f->puddles > 0 && f->snow <= 0)) && g_vid.spray && sp->dObj < 7000) {   /* the spray off the rear tyre: on wet tarmac more with speed and the rain, in a puddle most (render3d.h vsspray) */
             float col[3], k6 = (float)((v - 2) / 24), a = 0; if (k6 < 0) k6 = 0; if (k6 > 1) k6 = 1;
             if (v >= 2 && (pd > 0.3f || !W3GroundAt(foot[0], foot[2], col))) { a = (0.25f + 0.55f * k6) * (f->puddles > 1.8f ? 1.2f : f->puddles > 1.3f ? 1.0f : 0.8f); a += (1 - a) * pd; }
+            if (snowy) a = v < 0.4 ? 0 : (v < 3 ? (float)(v / 3) : 1) * (0.50f + 0.50f * k6) * (0.35f + 0.65f * (f->snow > 1 ? 1 : f->snow)) * (0.80f + 0.20f * sinf(foot[0] / 310 + foot[2] / 270) * sinf(foot[2] / 610 - foot[0] / 530));   /* (in puffs: more here, less there) */
             wet[slot] += (a - wet[slot]) * (float)(dt * 10 > 1 ? 1 : dt * 10); pud[slot] += (pd * (v >= 2) - pud[slot]) * (float)(dt * (pd > pud[slot] ? 25 : 7) > 1 ? 1 : dt * (pd > pud[slot] ? 25 : 7));
             if (wet[slot] > 0.02f && g_syN < 12) {
                 q = vp + sp->objDepth - 1.0; C3_PointF(&g_w3c, W3SprFr(sp->oflags), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3SprFr(sp->oflags), q + 0.5, sp->lat, 0, t1);
                 bk[0] = t0[0] - t1[0]; bk[1] = t0[2] - t1[2]; l = (float)sqrt(bk[0] * bk[0] + bk[1] * bk[1]);
-                if (l >= 1) { float *A = g_sy[g_syN].a, *B = g_sy[g_syN].b; g_syN++; A[0] = foot[0]; A[1] = foot[1]; A[2] = foot[2]; A[3] = wet[slot] > 1 ? 1 : wet[slot]; B[0] = bk[0] / l; B[1] = bk[1] / l; B[2] = k6; B[3] = pud[slot]; } } }
+                if (l >= 1) { float *A = g_sy[g_syN].a, *B = g_sy[g_syN].b; g_syN++; A[0] = foot[0]; A[1] = foot[1]; A[2] = foot[2]; A[3] = wet[slot] > 1 ? 1 : wet[slot]; B[0] = bk[0] / l; B[1] = bk[1] / l; B[2] = snowy ? 0.25f + 0.75f * k6 : k6; B[3] = snowy ? -1 : pud[slot]; } } }
         if (f->snow > 0 && v >= 1.5 && g_vid.spray && g_blN < BL_N - 40 && sp->dObj < 6000) {   /* in the snow bank: powder blown up in a cloud, lumps thrown out behind */
             float sb; q = vp + sp->objDepth - 1.0; sb = W3SnowBankAt(q, sp->lat, W3SprFr(sp->oflags));
             if (sb > 0.08f) {
@@ -3820,6 +3847,7 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
                         d->water = big ? 10 : 2; d->size = big ? 20 + 30 * GfRnd(&s) : 2.5f + 4.5f * GfRnd(&s); d->max = d->life = big ? 0.5f + 0.5f * GfRnd(&s) : 0.35f + 0.35f * GfRnd(&s);
                         d->col[0] = sh * 0.98f; d->col[1] = sh * 0.99f; d->col[2] = sh; } }
                 continue; } }
+        if (snowy && f->snow > 0.3f) continue;   /* (the ground under the snow: no dirt or grass off it) */
         if (pd < 0.3f && v >= 1.5 && g_vid.spray && g_blN < BL_N - 8 && sp->dObj < 6000) {   /* off the tarmac: dirt / grass thrown up from the rear tyre */
             float col[3]; int gk = W3GroundAt(foot[0], foot[2], col);
             if (gk) {
@@ -4602,7 +4630,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     W3FallMist(vp);   /* mist where the waterfalls crash down (above) */
     W3TunnelPlanes(&f, vp);   /* a tunnel's darkness, between its openings (above) */
     g_w3snowNow = f.snow;
-    if (f.snow > 0) { TkUpdate(&f, vp, eye, fwd); f.tracks = g_tkSrv; f.flat = g_tbSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
+    if (f.snow > 0) { g_tkW = w; g_tkH = h; TkUpdate(&f, vp, eye, fwd); f.tracks = g_tkSrv; f.flat = g_tbSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
     else g_tkInit = 0;
     { int q; for (q = 0; q < 4; q++) g_w3cullW[q] = f.vp[q * 4 + 3]; g_w3cullD = f.fadeEnd > f.fadeStart ? f.fadeEnd : 0; }
     if (g_w3lo >= 0) f.liveBatches = W3Cull(&g_w3sgL[g_w3sgCur], f.liveBatches, NULL, &f.nLive, f.reflect, f.reflectY);

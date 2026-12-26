@@ -15,7 +15,7 @@
  * of sprite NNN, exactly 4x), m<A>_<B>_<k>.png / n<A>_<B>_<k>.png (in-between k of A -> B and its part map, 4x the canvas).
  * Part maps: grey value = part * 40 (0 = keep the picture's colour, 1 helmet, 2 jacket, 3 stripes, 4 trousers, 5 bike).
  * Test switch RR_HDRIDER=0 / 1 instead of the setting; RR_HRLOG=1 logs the pictures as they are made. */
-#define HR_SPR 726                  /* (the HiBob sprites 0..325, then the guard poses HR_GUARD_L / _R: HrGuardPose, then the katana canvases 328..335: weapons.inc WP_KATSLOT,
+#define HR_SPR 736                  /* (the HiBob sprites 0..325, then the guard poses HR_GUARD_L / _R: HrGuardPose, then the katana canvases 328..335: weapons.inc WP_KATSLOT,
                                        then the weapon guard and its block reaction 336..345: HR_BLK) */
 #define HR_BLK 336                  /* the guard with a weapon (pose 176, the arm lowered 40 degrees) and the reaction to a blow turned, the left arm: 336 the guard, 337 hit (the arm
                                        level, the body leant 6 degrees away), 338 (raised, leant 12), 339 (raised, leant 6), 340 (level, upright); 341..345 the same mirrored -
@@ -777,18 +777,20 @@ static int HrGunFrame(int tm, int step, int right)
     while (w < 18 && g_g3Az[w] < 10 * step - 3) w++;   /* the game's own angle: somebody beside him, or not on the screen */
     if (dt > 150 || was != right) { el = 0; out = 0; held = -1; az = w; dt = 0; was = right; g_g3WantT = 0; }   /* (just drawn, or the other arm) */
     if (g_cmProg.aimId) { if (step > 2 && now - g_g3WantT < 100) { if (held < 0 && el < 2) az = g_g3Want; held = g_g3Want; } else if (step <= 2) held = w; }   /* (at the reticle - weapons.inc WpG3Aim) */
+    if (g_cmProg.aimId && step > 2 && held < 0) { w = 18; az = 18; }   /* (ahead of him, not yet known where on the screen - the first picture of the arm: raised straight ahead, never out to the side first; user 2026-12-26 "we dont need it to go outwards") */
     if (held >= 0) w = held;   /* (nobody aimed at any more, the shot fired: it stays where it was) */
     d = w - az; az += d > dt / 14 ? dt / 14 : d < -dt / 14 ? -dt / 14 : d;
     if (tm != 1) out = 1; to = tm != 1 ? 4 : out ? 0 : 3;
     d = to - el; el += d > dt / 25 ? dt / 25 : d < -dt / 25 ? -dt / 25 : d;
     a = (int)(az + 0.5); if (a < 0) a = 0; if (a > 18) a = 18;
-    if (tm >= 6) {   /* the long guns worked with one hand (gun3d_sg.inc).  The shotgun, 15 pictures of 58 ms (44 before: user 2026-12-26 "slow down the animations a bit"): held up beside him, the hand on the pump, heaved up - the gun runs on, open -, its own weight drops it home, up again (0..5
-                        HR_BR's, 10 + n the arm on its way up).  The rifle, 14 of 66 ms (as long a reload as the shotgun's): spun round the lever, muzzle down first, the arm
+    if (tm >= 6) {   /* the long guns worked with one hand (gun3d_sg.inc).  The shotgun, 21 pictures of 42 ms: held up beside him by the pump, the arm jerked down - the pump dragged open -, and back up - the gun lags, it shuts -, up again (user 2026-12-26 "shotgun cock needs to go down and then back up again"; 0..10
+                        HR_BR's, 102 / 103 the muzzle coming down onto the target, the kick's pictures).  The rifle, 14 of 66 ms (as long a reload as the shotgun's): spun round the lever, muzzle down first, the arm
                         swinging it (HR_RF's 12 for each of 4 ways he aims: thrown down, scooped in, up and over), up again */
-        static const unsigned char pump[15] = { 0, 1, 1, 4, 2, 3, 3, 3, 5, 4, 4, 1, 0, 12, 13 };
-        static double t0; static int lt; int k, sg = g_cmProg.ranged == RRA_SHOTGUN, n = sg ? 15 : RF_RL + 2; if (tm < lt || now - t0 > 1000) t0 = now - 33.0 * (tm - 6); lt = tm; k = (int)((now - t0) / (sg ? 58 : 66)); if (k > n - 1) k = n - 1; if (k < 0) k = 0;
-        el = 4; if (sg) return pump[k] >= 10 ? 49 + 4 * ((a + 1) / 3) + pump[k] - 10 + (right ? G3_N : 0) : HR_BR - HR_GUN + pump[k] + (right ? HR_BRN : 0);
-        return k >= RF_RL ? 49 + 4 * ((a + 1) / 3) + 2 + k - RF_RL + (right ? G3_N : 0)
+        static const unsigned char pump[21] = { 0, 0, 1, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9, 9, 10, 0, 102, 103 };
+        static double t0; static int lt; int k, sg = g_cmProg.ranged == RRA_SHOTGUN, n = sg ? 21 : RF_RL + 2; if (tm < lt || now - t0 > 1000) t0 = now - 33.0 * (tm - 6); lt = tm; { double e = now - t0, f = 33.4 * (tm - 6); if (e < f) e = f; if (e > f + 34) e = f + 34; k = (int)(e / (sg ? 42 : 66)); }   /* (never apart from the race's own ticks: all of it is seen) */
+         if (k > n - 1) k = n - 1; if (k < 0) k = 0;
+        el = 4; if (sg) return pump[k] >= 100 ? 19 + 3 * ((a + 1) / 2) + 103 - pump[k] + (right ? G3_N : 0) : HR_BR - HR_GUN + pump[k] + (right ? HR_BRN : 0);
+        return k >= RF_RL ? a + (right ? G3_N : 0)   /* (round once, straight onto the target: the arm's pictures on its way up dipped the muzzle again - it looked like the spin turning back, user 2026-12-26) */
             : HR_RF - HR_GUN + RF_RL * (g_g3Az[a] < 27 ? 0 : g_g3Az[a] < 57 ? 1 : g_g3Az[a] < 78 ? 2 : 3) + k + (right ? HR_RFN : 0); }
     if (g_cmProg.ranged == RRA_UZI) {   /* the Uzi: no kick up - every shot drives the arm and the gun straight back and lets them forward again (user 2026-12-26 "it should recoil backwards"): half way, all the way, half way */
         static int la = -1; static double t0; int s = g_cmProg.starAge; double ms; if (s >= 0 && (la < 0 || s < la)) t0 = now; la = s; ms = now - t0;

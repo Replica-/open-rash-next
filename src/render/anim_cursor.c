@@ -644,6 +644,8 @@ void __fastcall rr_ScriptRowEmit(int *cur, int obj)
                         static int jn; int skipJ = jog && g_tpTrack == 3 && !TownPedsPchOld() && (jn++ & 1);   /* (the Peninsula: every other one of its own joggers left out - user
                                                                      2026-12-21 "reduce the amount of joggers please by 50%"; TownPedsPchOld) */
                         if (jog) { extern int g_tpCourse; g_tpTag = cs; g_tpFlip = 2; g_tpCourse = 1; }
+                        if ((&rec_playerRecord.g_playerBike)[1] == 2 && (e[0] & 0xf) < 10 && I32(I32(obj, 0x28), 8) >> 8 < 200) skipJ = 1;   /* (Sierra Nevada's start: nobody standing about on the
+                                                                     road and beside it, only the girl with the flag (kind 10) - user 2026-12-26 "remove all the pedestrians from the start of sierra nevada") */
                         if (!skipJ) DebrisSpawn((int)(e[0] & 0xf), cd,
                                      (int)((base + ofs) * 0x100 + spread * (unsigned)-2 + rnd % (spread * 4 + 1)) + (x - x0) * 0x100,
                                      (int)(e[1] >> 24), obj);

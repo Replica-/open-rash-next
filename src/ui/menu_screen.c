@@ -115,6 +115,7 @@ int rr_LevelRiders(int lv); int rr_LevelEdgePct(int lv);
 typedef int (__stdcall *MsGetDCFn)(void *self, HDC *out);
 typedef int (__stdcall *MsReleaseDCFn)(void *self, HDC dc);
 static HFONT s_lmFont;
+int rr_lmTrack;   /* the track shown, 1..5 (window.c, the focused track's button) */
 void rr_LevelModsDraw(void)
 {
     static const char *const agg[5] = { "Low", "Moderate", "High", "Very high", "Ruthless" };
@@ -131,7 +132,7 @@ void rr_LevelModsDraw(void)
            roll for this level (platform\ddraw\weather.inc RR_LevelWx; nothing when Game Options > Weather by level is off) - two lines more, the panel taller */
         static int (__stdcall *lw)(int, char *, char *, int); static int looked;
         if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; lw = m ? (int (__stdcall *)(int, char *, char *, int))GetProcAddress(m, "RR_LevelWx") : 0; }
-        if (lw && lw(lv, t[3], t[4], 64)) { nt = 5; rc.top = 196; } }
+        if (lw && lw(lv | rr_lmTrack << 8, t[3], t[4], 64)) { nt = 5; rc.top = 196; } }
     {   /* a price on the player's head (user, 2026-12-20 "That someone is out to get you should appear in the level selection not in the game"): assassins in the next race -
            race\rules.c rr_AssassinThreat; one line more, in red */
         int rr_AssassinThreat(void); char * __fastcall rr_CharacterNameOf(unsigned char slot); int who = rr_AssassinThreat();

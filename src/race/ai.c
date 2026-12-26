@@ -840,6 +840,7 @@ void __fastcall rr_AiTargetUpdate(int a, int b, unsigned char kind)
         side = I32(a, 0x28) < I32(b, 0x28);
     }
     lane = (char)I32(owner, 0x1d4);
+    { int rr_ArsenalSignSwing(void); if (a == g_playerRider && lane == 1 && rr_ArsenalSignSwing()) kind = 1; }   /* (the Stop Sign: backhanded only, whatever started the blow - arsenal.c) */
     if (side) cmp = *(int *)(&tbl_laneSlotsB1_as_char + ((int)lane + (unsigned)kind * 4) * 4);
     else      cmp = *(int *)(&tbl_laneSlotsA1_as_char + ((int)lane + (unsigned)kind * 4) * 4);
     expected = cmp;

@@ -54,7 +54,7 @@ Every track is one long road raced at every level (each level goes further), reb
 - **Secondary weapon:** hold **Ranged weapon** (Space, or A) to raise your arm and aim: a cross hair shows who at. Riders beside you come first, then
   whoever is ahead - shurikens and bo-shurikens only go out to the left or right. Let go to fire; Block lowers the arm. No cross hair, no shot.
 - **Pepper shotgun:** from level 3, a pump action that hits hard close up and fades with distance: it reaches a third as far as the
-  pepper gun. After every shot you hold it up by the pump and its own weight works it; only then can you fire again. It carries twice the flare gun's shots.
+  pepper gun. After every shot you hold it up by the pump and jerk it down and back up; only then can you fire again. It carries twice the flare gun's shots.
 - **Pepper rifle:** from level 2, a lever-action repeater with the longest reach of all but far less punch. You cock it after every shot by spinning
   it round your hand, as slow as the shotgun's pump. Whichever of these two you have equipped rides on your back until you draw it.
 - **Pepper Uzi:** from level 2, fully automatic. Hold the button and it fires without a break, somebody to aim at or not, until the clip runs out; the empty clip drops out and you lower your arm to reload,
@@ -102,7 +102,7 @@ Use the arrow keys or the mouse; **Close** rides on and **Exit Race** leaves the
 
 ![A storm at night](docs/screenshots/true3d_storm_night.jpg)
 
-- **Snow:** falling flakes, snow on the road with tyre-wide tracks behind every wheel, bumpy banks of snow along the curbs, and snow on the roofs.
+- **Snow:** falling flakes, snow on the road with tyre-wide tracks behind every wheel, powder thrown up behind the tyres, bumpy banks of snow along the curbs, and snow on the roofs.
 
 ![Snow: tyre tracks and banks along the curbs](docs/screenshots/true3d_snow.jpg)
 

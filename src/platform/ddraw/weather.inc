@@ -57,7 +57,7 @@ static void LwRoll(void)
    and out over a third of it each side (LwWxAt).  nw / w[1..] are no longer used (the old stretches of changing weather) */
 typedef struct LwPlan { int lv, nw, w[4], day; double t0, span; int nb; double bc[3], bl; } LwPlan;
 static int LwLevel(void) { const char *e = getenv("RR_LWLEVEL"); int l = e && *e ? atoi(e) - 1 : CpLevelNow(); return l < 0 ? 0 : l > 4 ? 4 : l; }
-static LwPlan LwMakeLv(int lv)
+static LwPlan LwMakeLv(int lv, int track)   /* (track 1..5) */
 {   LwPlan P; unsigned r; int i;
     static const int pool3[6] = { 0, 0, 1, 2, 3, 4 };   /* (level 3: clear more often; no torrent) */
     if (!g_lwRolled) LwRoll();
@@ -66,15 +66,17 @@ static LwPlan LwMakeLv(int lv)
     P.day = LW_R() % 7; P.nw = 1; P.t0 = 0.5;
     if (P.lv >= 1) P.t0 = (LW_R() % 1000) / 1000.0;
     if (P.lv == 2) P.w[0] = pool3[LW_R() % 6];
+    if (track == 5 && (P.w[0] == 2 || P.w[0] == 4)) P.w[0]--;   /* never snow on the Pacific Highway: rain / heavy rain instead (user 2026-12-26 "it never snows in the PCH btw") */
     if (P.lv >= 3) { static const int pool45[5] = { 0, 1, 2, 3, 4 };   /* (torrential: only as the rain's stretches below) */
         P.span = P.lv == 3 ? 0.3 : 0.85; P.w[0] = pool45[LW_R() % 5];
+        if (track == 5 && (P.w[0] == 2 || P.w[0] == 4)) P.w[0]--;   /* (as below) */
         if (P.w[0] == 1 || P.w[0] == 3) {   /* a rainy run: torrential stretches - level 4 one, level 5 two and longer, spread over the course */
             P.nb = P.lv == 3 ? 1 : 2; P.bl = P.lv == 3 ? 0.08 : 0.11;
             for (i = 0; i < P.nb; i++) { double lo = 0.12 + 0.78 * i / P.nb, hi = 0.12 + 0.78 * (i + 1) / P.nb - P.bl; P.bc[i] = lo + P.bl / 2 + (hi - lo > 0 ? (hi - lo) * (LW_R() % 1000) / 1000.0 : 0); } } }
     (void)i;
 #undef LW_R
     return P; }
-static LwPlan LwMake(void) { return LwMakeLv(LwLevel()); }
+static LwPlan LwMake(void) { return LwMakeLv(LwLevel(), g_w3hdTrack); }
 static int LwOnTime(void) { const char *a = getenv("RR_TOD"), *b = getenv("RR_TOD_CLOCK"); return RuleOn(RULE_WEATHER) && !(a && *a) && !(b && *b); }
 static int LwOnWx(void) { const char *a = getenv("RR_WEATHER"); return RuleOn(RULE_WEATHER) && !(a && *a); }
 static double LwProgress(void)   /* how far into the course the camera is, 0 .. 1 */
@@ -99,7 +101,7 @@ static void LwTimeText(double t, int day, char *o, size_t n)
 __declspec(dllexport) int __stdcall RR_LevelWx(int lv, char *wx, char *tm, int n)
 {   LwPlan P; char t[64]; const char *e = getenv("RR_LWLEVEL");
     if (!RuleOn(RULE_WEATHER) || !wx || !tm || n < 8) return 0;
-    P = e && *e ? LwMake() : LwMakeLv(lv);
+    P = LwMakeLv(e && *e ? LwLevel() : lv & 0xff, lv >> 8);   /* (lv: + the track shown << 8, 1..5) */
     LwTimeText(P.t0, P.day, t, sizeof t);
     switch (P.lv) {
     case 0: _snprintf(wx, n, "Weather: Clear"); _snprintf(tm, n, "Time: Daylight"); break;
@@ -563,7 +565,8 @@ static void WxRainDraw(const R3Frame *f, const float *fwd)
 static void WxSprayDraw(const R3Frame *f)
 {   float c[104]; int i; if (g_syN <= 0 || !g_w3r.vsSpray) return;
     memset(c, 0, sizeof c); for (i = 0; i < g_syN; i++) { memcpy(c + i * 4, g_sy[i].a, 16); memcpy(c + 48 + i * 4, g_sy[i].b, 16); }
-    WxWaterLight(c + 96, 0.16f, 0.09f); c[99] = (float)fmod(g_wxTime, 600.0);
+    if (g_sy[0].b[3] < 0) WxWaterLight(c + 96, 0.30f, 0.16f); else WxWaterLight(c + 96, 0.16f, 0.09f);   /* (snow: whiter) */
+    c[99] = (float)fmod(g_wxTime, 600.0);
     c[100] = 0.5f * f->w; c[101] = 0.5f * f->h; c[102] = 0.5f * f->h * (float)sqrt(f->vp[1] * f->vp[1] + f->vp[5] * f->vp[5] + f->vp[9] * f->vp[9]); c[103] = 0.7f;
     SDL_FlushRenderer(g_ren); R3_Drops(&g_w3r, f, g_w3r.vsSpray, g_w3r.psSpray, c, 104, g_syN * 520); }
 static void WxParticles(int fw, int fh)
