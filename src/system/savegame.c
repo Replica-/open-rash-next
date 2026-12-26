@@ -22,7 +22,7 @@
 #include "../platform/playercfg_api.h"
 
 #define RRN_MAGIC     0x314E5252u   /* "RRN1" */
-#define RRN_VERSION   9          /* 9: version 8's layout; five body armours, the armoured vest is 3 (2026-12-26); 8: fourteen weapons (the hockey stick), the repair kits (2026-12-23); 7: version 6's layout; reachLv is the durability upgrades, slot 7 (the nunchucks) is the mace (2026-12-23); 6: thirteen weapons (the bo-shuriken, the flare gun); slot 2 (the claw hammer) is the ball bearing gun (2026-12-22); 5: version 4's layout; weapon slot 6 (the wooden bat, gone since 2026-12-20) is the ninja stars (2026-12-22); 4: the wrench (eleven weapons), reputation, bribes, the knockout bounty (2026-12-20, rrn_from_v3); 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
+#define RRN_VERSION   11         /* 11: version 10's layout; weapon 8, the sledgehammer, is the BB Uzi (2026-12-26); 10: sixteen weapons (the BB shotgun, the BB rifle, 2026-12-26); 9: version 8's layout; five body armours, the armoured vest is 3 (2026-12-26); 8: fourteen weapons (the hockey stick), the repair kits (2026-12-23); 7: version 6's layout; reachLv is the durability upgrades, slot 7 (the nunchucks) is the mace (2026-12-23); 6: thirteen weapons (the bo-shuriken, the flare gun); slot 2 (the claw hammer) is the ball bearing gun (2026-12-22); 5: version 4's layout; weapon slot 6 (the wooden bat, gone since 2026-12-20) is the ninja stars (2026-12-22); 4: the wrench (eleven weapons), reputation, bribes, the knockout bounty (2026-12-20, rrn_from_v3); 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
 #define REC_COUNT     10
 #define REC_STRIDE    0x204      /* bytes between consecutive records of the 10 */
 #define REC_SIZE      12
@@ -186,6 +186,42 @@ static void rrn_from_v7(const RrnFileV7 *o, RrnFile *f)
     s->bribes = a->bribes; s->koBy = a->koBy; s->koN = a->koN; s->wingmen = a->wingmen; s->koReward = a->koReward;
 }
 
+/* versions 8 and 9: fourteen weapons (frozen) */
+#define V9N 14
+typedef struct RrArsenalSaveV9 {
+    unsigned short owned;
+    unsigned char equipped, bountyChar, dmgLv[V9N], reachLv[V9N], backLv[V9N], bountyBy, medikits;
+    int bountyReward, bountyPenalty;
+    unsigned char nitroPacks, bootDmg, bootPush, vest, adrenaline, scanners, gearBits, charms, ammoCharms, wear[V9N], pad2[3], armGuards;
+    signed char rep[8];
+    unsigned char bribes, koBy, koN, wingmen;
+    int koReward;
+    unsigned char repairKits, pad4[3];
+} RrArsenalSaveV9;
+typedef struct RrnFileV9 {
+    uint32_t magic, version, size, checksum, player[8], rec[REC_COUNT][3];
+    RrArsenalSaveV9 arsenal;
+    RrPlayerCfg cfg;
+} RrnFileV9;
+typedef char rrn_v9_file_is_376_bytes[sizeof (RrnFileV9) == 376 ? 1 : -1];
+static void rrn_from_v9(const RrnFileV9 *o, RrnFile *f)
+{
+    const RrArsenalSaveV9 *a = &o->arsenal;
+    RrArsenalSave *s = &f->arsenal;
+    int w;
+    memset(f, 0, sizeof *f);
+    memcpy(f->player, o->player, sizeof f->player);
+    memcpy(f->rec, o->rec, sizeof f->rec);
+    f->cfg = o->cfg;
+    s->owned = a->owned; s->equipped = a->equipped; s->bountyChar = a->bountyChar; s->bountyBy = a->bountyBy; s->medikits = a->medikits;
+    for (w = 0; w < V9N; w++) { s->dmgLv[w] = a->dmgLv[w]; s->reachLv[w] = a->reachLv[w]; s->backLv[w] = a->backLv[w]; s->wear[w] = a->wear[w]; }
+    s->bountyReward = a->bountyReward; s->bountyPenalty = a->bountyPenalty;
+    s->nitroPacks = a->nitroPacks; s->bootDmg = a->bootDmg; s->bootPush = a->bootPush; s->vest = a->vest; s->adrenaline = a->adrenaline;
+    s->scanners = a->scanners; s->gearBits = a->gearBits; s->charms = a->charms; s->ammoCharms = a->ammoCharms;
+    memcpy(s->pad2, a->pad2, sizeof s->pad2); s->armGuards = a->armGuards; memcpy(s->rep, a->rep, sizeof s->rep);
+    s->bribes = a->bribes; s->koBy = a->koBy; s->koN = a->koN; s->wingmen = a->wingmen; s->koReward = a->koReward;
+    s->repairKits = a->repairKits; memcpy(s->pad4, a->pad4, sizeof s->pad4);
+}
 extern RrArsenal g_arsenal;      /* race\arsenal.c */
 void rr_ArsenalReset(void);
 void rr_ArsenalSet(const RrArsenalSave *s);
@@ -279,8 +315,8 @@ void __stdcall rr_LoadPlayerFile(void)
     DWORD got = 0;
     int i, k;
     RrnFile f;
-    union { RrnFile v2; RrnFileV1 v1; RrnFileV2 old2; RrnFileV3 old3; RrnFileV5 old5; RrnFileV7 old7; } raw;
-    int v1 = 0, v2 = 0, v3 = 0, v5 = 0, v7 = 0;
+    union { RrnFile v2; RrnFileV1 v1; RrnFileV2 old2; RrnFileV3 old3; RrnFileV5 old5; RrnFileV7 old7; RrnFileV9 old9; } raw;
+    int v1 = 0, v2 = 0, v3 = 0, v5 = 0, v7 = 0, v9 = 0;
 
     rr_hcDead = 0;   /* (a player loaded: saving is allowed again) */
     h = CreateFileA(&g_playerFilePath, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
@@ -297,16 +333,27 @@ void __stdcall rr_LoadPlayerFile(void)
                     || (v3 = raw.v2.version == 3 && got == sizeof raw.old3 && raw.v2.size == sizeof raw.old3)
                     || (v5 = (raw.v2.version == 4 || raw.v2.version == 5) && got == sizeof raw.old5 && raw.v2.size == sizeof raw.old5)
                     || (v7 = (raw.v2.version == 6 || raw.v2.version == 7) && got == sizeof raw.old7 && raw.v2.size == sizeof raw.old7)
-                    || ((raw.v2.version == RRN_VERSION || raw.v2.version == 8) && got == sizeof raw.v2 && raw.v2.size == sizeof raw.v2))) {   /* (an old .RRS file too) */
+                    || (v9 = (raw.v2.version == 8 || raw.v2.version == 9) && got == sizeof raw.old9 && raw.v2.size == sizeof raw.old9)
+                    || ((raw.v2.version == RRN_VERSION || raw.v2.version == 10) && got == sizeof raw.v2 && raw.v2.size == sizeof raw.v2))) {   /* (an old .RRS file too) */
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c4));
     } else if (Checksum((unsigned char *)&raw + 16, raw.v2.size - 16) != raw.v2.checksum) {
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c8));
     } else {
-        if (v1) rrn_from_v1(&raw.v1, &f); else if (v2) rrn_from_v2(&raw.old2, &f); else if (v3) rrn_from_v3(&raw.old3, &f); else if (v5) rrn_from_v5(&raw.old5, &f); else if (v7) rrn_from_v7(&raw.old7, &f); else f = raw.v2;
+        if (v1) rrn_from_v1(&raw.v1, &f); else if (v2) rrn_from_v2(&raw.old2, &f); else if (v3) rrn_from_v3(&raw.old3, &f); else if (v5) rrn_from_v5(&raw.old5, &f); else if (v7) rrn_from_v7(&raw.old7, &f); else if (v9) rrn_from_v9(&raw.old9, &f); else f = raw.v2;
+        if (raw.v2.version < 11) { f.arsenal.owned &= (unsigned short)~(1 << RRA_UZI); if (f.arsenal.equipped == RRA_UZI) f.arsenal.equipped = 0;   /* (an old file's sledgehammer is not the Uzi) */
+            f.arsenal.dmgLv[RRA_UZI] = f.arsenal.reachLv[RRA_UZI] = f.arsenal.backLv[RRA_UZI] = f.arsenal.wear[RRA_UZI] = 0;
+            for (i = 0; i < 2; i++) if (RraSlot(&f.arsenal, i) == RRA_UZI) RraSlot(&f.arsenal, i) = 0; }
         for (i = RRA_BEARING; i <= RRA_STARS; i += RRA_STARS - RRA_BEARING) if (raw.v2.version < (i == RRA_STARS ? 5u : 6u)) {   /* (an old file's wooden bat is not the ninja stars, its claw hammer not the bearing gun) */
             f.arsenal.owned &= (unsigned short)~(1 << i); if (f.arsenal.equipped == i) f.arsenal.equipped = 0;
             if (i != RRA_STARS && f.arsenal.reachLv[RRA_STARS] == i) f.arsenal.reachLv[RRA_STARS] = 0;
             f.arsenal.dmgLv[i] = f.arsenal.reachLv[i] = f.arsenal.backLv[i] = f.arsenal.wear[i] = 0; }
+        int back = 0;   /* (the hockey stick is gone, user 2026-12-26: its price and its upgrades' back) */
+        if (RraOwns(&f.arsenal, RRA_HOCKEY)) { back = g_rraWeapons[RRA_HOCKEY].price; f.arsenal.owned &= (unsigned short)~(1 << RRA_HOCKEY); if (f.arsenal.equipped == RRA_HOCKEY) f.arsenal.equipped = 0;
+            for (i = 0; i < 2; i++) if (RraSlot(&f.arsenal, i) == RRA_HOCKEY) RraSlot(&f.arsenal, i) = 0;
+            for (i = 0; i < f.arsenal.dmgLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RraUpgradeCost(RRA_HOCKEY, i);
+            for (i = 0; i < f.arsenal.reachLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RraUpgradeCost(RRA_HOCKEY, i);
+            for (i = 0; i < f.arsenal.backLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RRA_BACK_PRICE(i);
+            f.arsenal.dmgLv[RRA_HOCKEY] = f.arsenal.reachLv[RRA_HOCKEY] = f.arsenal.backLv[RRA_HOCKEY] = f.arsenal.wear[RRA_HOCKEY] = 0; }
         if (raw.v2.version < 7) for (i = 0; i < RRA_N; i++) if (i != RRA_STARS) f.arsenal.reachLv[i] = 0;
         if (raw.v2.version < 7) for (i = 1; i < RRA_N; i++) if (i != f.arsenal.equipped && !RraRanged(i) && RraOwns(&f.arsenal, i)) RraSlot(&f.arsenal, 1) = (unsigned char)i;   /* (his dearest other weapon: the second at hand) */   /* (old reach upgrades are not durability; the stars' is the secondary weapon equipped) */
         if (raw.v2.version < 9 && f.arsenal.vest >= 2) f.arsenal.vest = RRA_VEST_BLADE;   /* (the armoured vest) */
@@ -319,6 +366,7 @@ void __stdcall rr_LoadPlayerFile(void)
             for (k = 0; k < 3; k++)
                 dst[k] = f.rec[i][k];
         }
+        rec_playerRecord.g_playerCash += back;
         rr_ArsenalSet(&f.arsenal);
         if (f.cfg.size == sizeof f.cfg) player_cfg(&f.cfg, 1);
         {   HMODULE sh = GetModuleHandleA("rrddraw.dll");   /* (his pictures in the save's colours: painted behind the menus - platform\ddraw\ridercol.inc) */

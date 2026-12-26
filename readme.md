@@ -51,9 +51,15 @@ Every track is one long road raced at every level (each level goes further), reb
 - **Weapons wear and break:** every hit wears your weapon down; repair it or sell it at Hurt Hardware. You carry two weapons at most, and a rival
   who knocks you off can take yours.
 - **Attack:** each press is a swing or a backhand, picked at random (a plain swing and a plain backhand have buttons of their own).
-- **Secondary weapon:** hold **Ranged weapon** (Space, or A) to raise your arm and aim: a reticle shows who at. Riders beside you come first, then
-  whoever is ahead - shurikens and bo-shurikens only go out to the left or right. Let go to fire; Block lowers the arm. No reticle, no shot.
-- **Armour:** five sets of body armour, one opening each level. Your rivals wear better armour every level too: the bearing gun drops them in
+- **Secondary weapon:** hold **Ranged weapon** (Space, or A) to raise your arm and aim: a cross hair shows who at. Riders beside you come first, then
+  whoever is ahead - shurikens and bo-shurikens only go out to the left or right. Let go to fire; Block lowers the arm. No cross hair, no shot.
+- **Pepper shotgun:** from level 3, a pump action that hits hard close up and fades with distance: it reaches a third as far as the
+  pepper gun. After every shot you hold it up by the pump and its own weight works it; only then can you fire again. It carries twice the flare gun's shots.
+- **Pepper rifle:** from level 2, a lever-action repeater with the longest reach of all but far less punch. You cock it after every shot by spinning
+  it round your hand, as slow as the shotgun's pump. Whichever of these two you have equipped rides on your back until you draw it.
+- **Pepper Uzi:** from level 2, fully automatic. Hold the button and it fires without a break, somebody to aim at or not, until the clip runs out; the empty clip drops out and you lower your arm to reload,
+  then it carries on. Each pepper ball only stings, but it takes four damage upgrades.
+- **Armour:** five sets of body armour, one opening each level. Your rivals wear better armour every level too: the pepper gun drops them in
   about three shots on level 1 but is nearly useless from level 4, where the taser (it only stuns) and the flare gun take over.
 - **Police:** tougher with each level (up to half as much health again at level 5); from level 4 their batons are live tasers.
 - **Block and parry:** hold **Block** (B, or Y on a controller) to guard against a swing; time it to parry.
@@ -125,7 +131,7 @@ Big Game's hub has Der Panzer Klub, Olley's Skoot-A-Rama, **Hurt Hardware** and 
 
 ### Hurt Hardware
 A shop for your Big Game rider: weapons and their upgrades (damage, reach, backhand) - with an Exotic counter of pool cue, baseball bat,
-nunchucks, sledgehammer and stop sign - gear (boots, an armoured vest), supplies (medikits, nitro packs, adrenaline shots, jail cards,
+mace and stop sign - gear (boots, an armoured vest), supplies (medikits, nitro packs, adrenaline shots, jail cards,
 police scanners), insurance and charms. Worn weapons can be repaired and old ones sold. Schmooze can also offer you a bounty on another rider.
 
 ![Hurt Hardware](docs/screenshots/menu_shop.jpg)

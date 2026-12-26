@@ -18,8 +18,8 @@ enum { G_W0 = 0, G_BOOTS = RRA_N, G_VEST, G_ARMG, G_BARM, G_PSCAN, G_AUTO, G_MED
 static const char *const g_shTab[SH_TABS] = { "PRIMARY", "SECONDARY", "GEAR", "SUPPLIES", "CHARMS", "GANG" };
 /* (user 2026-12-22 "categorise primary weapons vs secondary weapons. (Not weapons vs exotic)"): a tab's goods are places g_shTabFirst[t] .. in ShGd's order: the primary weapons by
    price, then the secondary - ranged - ones by the level they come at; every other goods in its own place */
-#define SH_NPRIM 9
-static const unsigned char g_shWpOrder[RRA_N] = { 0, 1, RRA_HOCKEY, 3, RRA_WRENCH, RRA_MACE, RRA_SHIELD, 8, 4,  RRA_BEARING, RRA_STARS, RRA_BO, RRA_TASER, RRA_FLARE };
+#define SH_NPRIM 8
+static const unsigned char g_shWpOrder[RRA_N] = { 0, 1, RRA_HOCKEY, 3, RRA_WRENCH, RRA_MACE, RRA_SHIELD, 4,  RRA_BEARING, RRA_UZI, RRA_STARS, RRA_BO, RRA_RIFLE, RRA_SHOTGUN, RRA_TASER, RRA_FLARE };
 static const unsigned char g_shChOrder[RRC_N] = { RRC_TORCH, RRC_BOOST, RRC_NITRO, RRC_GOGGLES, RRC_THIEF, RRC_BULLET, RRC_FEATHER, RRC_LEECH, RRC_TAIL };   /* (the charms by the level they come at, then price) */
 static int ShGd(int p) { return p < RRA_N ? g_shWpOrder[p] : p >= G_CH0 && p < G_WING ? G_CH0 + g_shChOrder[p - G_CH0] : p; }
 static int ShPl(int g) { int p; for (p = 0; p < G_N - 1 && ShGd(p) != g; p++) {} return p; }
@@ -61,7 +61,7 @@ static int ShLocked(int g)
     if (ShWeapon(g)) return !(g > 0 && RraOwns(a, g));
     if (ShCharm(g)) return !RraCharm(a, g - G_CH0);
     return g == G_ARMG ? !a->armGuards : g == G_PSCAN ? !a->scanners : g == G_AUTO ? !RraAutoMed(a) : 1; }
-static int ShHidden(int g) { return ShLocked(g) || ShNeedsNitro(g); }
+static int ShHidden(int g) { return g == RRA_HOCKEY || ShLocked(g) || ShNeedsNitro(g); }
 static int ShUpLocked(int lv) { return g_ars->level < RraUpgradeReq(lv); }   /* an upgrade of tier lv (0..2) */
 static void ShMsg(ShState *s, const char *t) { strncpy(s->msg, t, sizeof s->msg - 1); s->msg[sizeof s->msg - 1] = 0; s->msgT = GetTickCount(); }
 
@@ -319,7 +319,7 @@ static void ShMakePic(int g, WpImg *m)
 /* the goods' HD pictures (user, 2026-12-04: "can you do sprites for the items please in the shop"): data\mod\shop\<key>.png (analysis\shop\items.py), ARGB
    with alpha, taken over the pictures drawn here; a missing file falls back to those (tried once) */
 static const char *ShKey(int g)
-{   static const char *const w[RRA_N] = { "bare_knuckles", "metal_bat", "bearing_gun", "tire_iron", "bike_chain", "taser", "ninja_star", "mace", "sledgehammer", "shield", "wrench", "bo_shuriken", "flare_gun", "hockey_stick" };
+{   static const char *const w[RRA_N] = { "bare_knuckles", "metal_bat", "bearing_gun", "tire_iron", "bike_chain", "taser", "ninja_star", "mace", "bb_uzi", "shield", "wrench", "bo_shuriken", "flare_gun", "hockey_stick", "bb_shotgun", "bb_rifle" };
     static const char *const o[] = { "boots", "armoured_vest", "arm_guards", "bike_armour", "police_scanner", "auto_medikit", "medikit", "adrenaline_shot", "repair_kit", "nitro_pack", "police_bribe" };
     static const char *const c[RRC_N] = { "spark_plug_charm", "rabbits_foot", "vampire_fang", "miners_lamp", "vr_goggles", "pickpockets_glove", "lucky_bullet", "magpie_feather", "lizards_tail" };
     if (g == 0) { static const char *const k[4] = { "bare_knuckles", "brass_knuckles", "brass_knuckles_2", "brass_knuckles_3" }; return k[g_ars->s.dmgLv[0] & 3]; }

@@ -2706,6 +2706,7 @@ static int W3PedTown(int k, int sd)   /* piece k's side sd is a town */
                                                                      more pedestrians on its footpaths, on top of its own; not across a cross street's mouth - anim_cursor.c TownPeds' City rate) */
     if (!C3_SideBld(&g_w3a, s0, k, 0, sd)) return 0;
     cc = g_w3a.ncab >= C3_NCABCODE ? C3_CabCode(&g_w3a, k, 0, sd) : -1;
+    if (cc >= 0 && g_c3GroundTrack == 2 && (cc == C3_CAB_LOG || cc == C3_CAB_AFRAME || cc == C3_CAB_LODGE || cc == C3_CAB_RANGER || cc == C3_CAB_MIX || cc == C3_CAB_CAMP)) return 1;   /* (Sierra Nevada's cabins, lodges, camps - not its sheds, log piles, sawmills: user 2026-12-26 "make sure theres pedestrians around the houses in sierra nevada across the map but dont over do it") */
     if (cc >= 0) return cc == C3_CAB_BEACHMIX || cc == C3_CAB_BEACH || cc == C3_CAB_SHACK || cc == C3_CAB_SUBURB || cc == C3_CAB_HOUSE || cc == C3_CAB_HOUSE2;
     return g_c3GroundTrack == 3; }   /* (the Peninsula's city: its facades) */
 static double W3PedLane(int k, int sd)   /* the pavement's lateral on piece k's side sd: between the road's edge and the buildings' front line; 1e9 = no room */
@@ -2733,10 +2734,12 @@ __declspec(dllexport) int __stdcall RR_PedSpot(int pos, int sd, int *lat)   /* (
             C3_SectionAt(&g_w3a, &g_w3c.piece[k].halfA, k, 0, 0, &row); ue = row.u[sd & 1 ? 8 : 6]; uo = row.u[sd & 1 ? 10 : 4]; w = (uo - ue) * sg;   /* (else the verge and P1) */
             if (lg && nlog++ % 10 == 0 && nlog < 4000) LOG("ped jog spot piece %d side %d: edge %.0f out %.0f", k, sd & 1, ue, uo);
             if (w >= 120) { w *= 0.4; if (w < 70) w = 70; if (w > 300) w = 300; *lat = (int)(ue + sg * w); return 6; } } }
+    if (lg && g_c3GroundTrack == 2 && k >= 0 && k + 1 < g_w3c.n && g_w3a.ext && C3_SideBld(&g_w3a, &g_w3c.piece[k].halfA, k, 0, sd & 1)) LOG("sierra house piece %d side %d code %d town %d lane %.0f", k, sd & 1, g_w3a.ncab >= C3_NCABCODE ? C3_CabCode(&g_w3a, k, 0, sd & 1) : -1, W3PedTown(k, sd & 1), W3PedLane(k, sd & 1));
     if (!W3PedTown(k, sd & 1)) return 0;
     u = W3PedLane(k, sd & 1); if (u > 1e8) return 0;
     *lat = (int)u;
     if (lg && nlog++ % 10 == 0 && nlog < 4000) LOG("ped spot piece %d side %d lateral %d (1 in 10)", k, sd & 1, *lat);
+    if (g_c3GroundTrack == 2 && !W3PedTown(k - 12, sd & 1) && !W3PedTown(k + 12, sd & 1)) return 7;   /* (Sierra: a house or a camp on its own - somebody there for sure) */
     return g_c3GroundTrack > 0 ? g_c3GroundTrack : 1; }   /* (the course's track: which of its pedestrians - anim_cursor.c TownPeds) */
 /* the course data's own pedestrians kept out of the buildings (user note 2026-12-17 Peninsula 57 "dont spawn pedestrians into buildings": the original's laterals, ~650 out, stood
    in the True 3D shop fronts): RR_PedFront(pos, lat) = lat, or where that side has buildings and lat is within 50 of their front line or past it, 60 in front of it (no nearer the
@@ -4142,6 +4145,7 @@ static void W3StarFind(int w, int h, int hand, float hx, float hy)
 {   static int last = -1; float x0, y0, x1, y1; int a = g_cmHaveProg ? g_cmProg.starAge : -1;
     if (a < 0 || a > g_cmProg.starFly + W3ShotEnd()) { g_stB.on = 0; last = -1; return; }
     if (last < 0 || a < last) { g_stB.hx = hand ? hx : w * 0.5f; g_stB.hy = hand ? hy : h * 0.55f; g_stB.box = 0; g_stB.dir = g_wpTzDir; g_stB.ph = g_stB.bh = h * 0.22f; g_stB.tx = g_stB.hx + g_stB.dir * w * 0.4f; g_stB.ty = g_stB.hy; { int j; for (j = 0; j < g_w3ns; j++) if (g_w3s[j].tx && g_w3s[j].kind == RRO_PLAYER && !W3IsGameShadow(&g_w3s[j]) && W3SprBox(g_w3s[j].id, &x0, &y0, &x1, &y1)) { if (y1 - y0 > 4) g_stB.ph = g_stB.bh = y1 - y0; break; } } g_stB.mx = g_stB.hx; g_stB.my = g_stB.hy; }
+    if (g_cmProg.ranged == RRA_UZI && !g_stB.box && g_wpMzFwd) { g_stB.tx = g_stB.hx; g_stB.ty = g_stB.hy - h * 0.06f; g_stB.bh = g_stB.ph * 0.15f; }   /* (at nobody, the arm ahead: away down the road) */
     if (hand) { g_stB.mx = hx; g_stB.my = hy; }
     last = a; g_stB.on = 1; g_stB.lost++;
     if (g_cmProg.starId && W3SprBox(g_cmProg.starId, &x0, &y0, &x1, &y1)) {   /* (aimed at him: it bursts on his back) */
@@ -4185,8 +4189,8 @@ static void W3Muzzle(const SDL_FRect *r, float k, float p, float sz)
     if (p < 0 || p > 11) return; if (!g_wxGlow) WxGlowMake();
     if (p > 0.5f) { float a = 1 - p / 11; SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
         for (i = 0; i < 4; i++) W3SoftDisk(x + g_stB.dir * H * (0.012f + 0.016f * i) * (1 + p * 0.12f), y - H * (0.004f * p + 0.006f * i), H * (0.010f + 0.003f * p), (SDL_FColor){ 0.78f, 0.77f, 0.75f, 0.20f * a }); }
-    if (p >= 3) return;
-    m = p < 1 ? 1 : 1 - (p - 1) / 2;
+    int sil = g_cmProg.ranged == RRA_UZI; if (p >= (sil ? 1.6f : 3)) return;   /* (the Uzi's silencer: a flicker - user 2026-12-26 "much smaller muzzle flash") */
+    m = sil ? 0.7f * (1 - p / 1.6f) : p < 1 ? 1 : 1 - (p - 1) / 2;
     WxSpot(x, y, H * 0.24f, 1, 0.45f, 0.12f, 0.75f * m, SDL_BLENDMODE_ADD); WxSpot(x + g_stB.dir * H * 0.03f, y, H * 0.11f, 1, 0.70f, 0.30f, m, SDL_BLENDMODE_ADD);
     SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_ADD);
     for (i = 0; i < 6; i++) { float l = H * (g_wpMzFwd ? 0.065f : ln[i]) * (0.8f + 0.4f * GfRnd(&s)) * (0.4f + 0.6f * m), a2 = fw + (g_wpMzFwd ? i * 1.0472f : an[i]) + 0.12f * (GfRnd(&s) - 0.5f);
@@ -4227,6 +4231,16 @@ static void W3StarDraw0(const SDL_FRect *r, int w)
         { static int st; int s = f > 0.4f && f < 0.8f ? 1 : f >= 1 && g_stB.box ? 2 : 0; if (s && s != st && n > 0) { g_gpuReq = 820 + n; n--; } st = s; } }
     if (g_cmProg.ranged == RRA_FLARE) { if (p >= 0) W3FlareDraw(r, k, p); return; }
     s0 = r->h * 0.085f;
+    if (g_cmProg.ranged == RRA_SHOTGUN) {   /* a shell's load of balls, spreading; where they land each a spark */
+        static const float sp = 0.13f; float q = f > 1 ? 1 : f, a = f >= 1 ? 1 - (p - g_cmProg.starFly) / (W3ShotEnd() - 1) : 1; if (p < 0 || a <= 0) return;
+        SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+        for (i = 0; i < 14; i++) { float rd = sqrtf((i + 0.5f) / 14), an = i * 2.39996f + g_stB.hx, dx = cosf(an) * rd, dy = sinf(an) * rd, x2, y2, z, sc, h2 = (f >= 1 ? g_stB.bh : g_stB.ph) * k;
+            sc = W3ShotAt(p, &x, &y); if (sc > 1) sc = 1; if (f < 1) h2 *= sc;
+            x = r->x + x * k + dx * h2 * sp * (0.25f + 0.75f * q); y = r->y + y * k + dy * h2 * sp * (0.25f + 0.75f * q);
+            if (f >= 1) { unsigned s = i * 2654435761u + (unsigned)g_gpuFrame; float l = g_stB.bh * k * 0.05f * (0.5f + GfRnd(&s)); if (!g_stB.box) return; ExQuad(x, y, x + dx * l * (1 + 2 * (1 - a)), y + dy * l * (1 + 2 * (1 - a)), 1.6f, (SDL_FColor){ 1, 0.85f, 0.45f, a }); continue; }
+            W3ShotAt(p - 0.7f, &x2, &y2); z = p < 0.7f ? p / 0.7f : 1; { float bx = r->x + x2 * k + dx * h2 * sp * (0.25f + 0.75f * q) * 0.8f, by = r->y + y2 * k + dy * h2 * sp * (0.25f + 0.75f * q) * 0.8f; ExQuad(bx, by, x, y, r->h * 0.0022f, (SDL_FColor){ 0.85f, 0.9f, 1, 0.35f * z * fd }); }
+            ExQuad(x - r->h * 0.0018f, y, x + r->h * 0.0018f, y, r->h * 0.0036f, (SDL_FColor){ 0.16f, 0.17f, 0.20f, fd }); ExQuad(x - r->h * 0.0012f, y - r->h * 0.0006f, x + r->h * 0.0006f, y - r->h * 0.0006f, r->h * 0.0014f, (SDL_FColor){ 0.92f, 0.95f, 1, fd }); }
+        return; }
     if (f >= 1) {   /* landed: sparks off him for a moment */
         unsigned s = (unsigned)g_gpuFrame * 2654435761u + 5; float a = 1 - (p - g_cmProg.starFly) / (W3ShotEnd() - 1), l = g_stB.bh * k * 0.34f;
         if (!g_stB.box || a <= 0) return;
@@ -4240,7 +4254,7 @@ static void W3StarDraw0(const SDL_FRect *r, int w)
         for (i = n; i >= 0; i--) {
             float g = p - i * 0.25f, z = s0, x2, y2, sc2; if (g < 0) continue;
             sc2 = W3ShotAt(g, &x, &y); W3ShotAt(g + 0.5f, &x2, &y2); if (sc2 > 1) sc2 = 1; z *= 0.25f + 0.75f * sc2; x2 = (x2 - x) * g_stB.dir; y2 = (y2 - y) * g_stB.dir; x = r->x + x * k; y = r->y + y * k;
-            if (wp == RRA_BEARING) { if (px) ExQuad(px, py, x, y, z * 0.07f, (SDL_FColor){ 0.85f, 0.9f, 1, (0.20f + 0.10f * (n - i)) * fd });
+            if (wp == RRA_BEARING || wp == RRA_RIFLE || wp == RRA_UZI) { if (px) ExQuad(px, py, x, y, z * 0.07f, (SDL_FColor){ 0.85f, 0.9f, 1, (0.20f + 0.10f * (n - i)) * fd });
                 if (!i && p < 3) { float ox = x - (r->x + g_stB.mx * k), oy = y - (r->y + g_stB.my * k), o = (sqrtf(ox * ox + oy * oy) / (r->h * 0.05f) - 1) / 0.6f; fd *= o < 0 ? 0 : o > 1 ? 1 : o; }   /* (not in the muzzle
                     flash: it is out of the glare before it is seen - user 2026-12-24 "why can i see the ball bearing behind the muzzle flash") */
                 if (!i && (t = HudPic("bearing_ball", &pw, &ph)) != NULL) { q.w = q.h = z * 0.12f; if (q.w < r->h * 0.0055f) q.w = q.h = r->h * 0.0055f;   /* (0.30, 0.011 before: user 2026-12-24 "the ball bearing is way too big") */ q.x = x - q.w / 2; q.y = y - q.h / 2; SDL_SetTextureColorMod(t, 255, 255, 255); SDL_SetTextureAlphaMod(t, (Uint8)(255 * fd)); SDL_RenderTexture(g_ren, t, NULL, &q); SDL_SetTextureAlphaMod(t, 255); } }
@@ -4258,10 +4272,24 @@ static void W3StarDraw0(const SDL_FRect *r, int w)
         SDL_SetTextureColorMod(t, 255, 255, 255); SDL_SetTextureAlphaMod(t, (Uint8)((i ? 90 - i * 22 : 255) * fd));
         SDL_RenderTextureRotated(g_ren, t, NULL, &q, (now % 240) * 1.5f - i * 25.0f, NULL, SDL_FLIP_NONE); }
     SDL_SetTextureAlphaMod(t, 255); }
+/* the long guns' empty shell (user 2026-12-26): red, its brass end, out of the breech as the pump goes back, turning over and falling behind */
+static double G3Ms(void);   /* (weapons.inc) */
+static struct { float x, y, h, dir; double t; } g_shell; static int g_sgEjSpr = -1, g_sgEjNew; static float g_sgEjDir;   /* (it starts at a speck at the breech among g_w3s: weapons.inc WpGun3D) */
+static void W3ShellDraw(const SDL_FRect *r, float k)
+{   float a = (float)((G3Ms() - g_shell.t) / 1000), H = g_shell.h * k, x, y, l, wd, an, c, s; if (!g_shell.t || a < 0 || a > 0.6f) return;
+    x = r->x + g_shell.x * k + g_shell.dir * H * 0.75f * a; y = r->y + g_shell.y * k - H * 0.95f * a + H * 4.4f * a * a; l = H * 0.034f * (1 + 0.8f * a); wd = l * 0.52f; an = a * 17 * g_shell.dir + 0.6f; c = cosf(an) * l / 2; s = sinf(an) * l / 2;
+    { static int n = -1; static double last; if (n < 0) { const char *e = getenv("RR_EJECTDUMP"); n = e ? atoi(e) : 0; } if (n > 0 && G3Ms() - last > 70) { last = G3Ms(); g_gpuReq = 700 + n--; } }   /* (test switch RR_EJECTDUMP=<pictures>: a shell or magazine in the air) */
+    if (g_cmProg.ranged == RRA_UZI) { int pw, ph; SDL_Texture *t = HudPic("bb_uzi_mag", &pw, &ph); SDL_FRect q;   /* the empty magazine: down out of the grip and clear of him, turning over slowly */
+        if (!t || pw <= 1) return; q.h = H * 0.09f; q.w = q.h * pw / ph; q.x = r->x + g_shell.x * k + g_shell.dir * H * (0.05f + 0.60f * a) - q.w / 2; q.y = r->y + g_shell.y * k + H * (0.05f + 0.25f * a + 2.4f * a * a) - q.h / 2;
+        if (q.y > r->y + r->h) return; SDL_SetTextureColorMod(t, 255, 255, 255); SDL_SetTextureAlphaMod(t, (Uint8)(a > 0.5f ? 255 * (0.6f - a) * 10 : 255)); SDL_RenderTextureRotated(g_ren, t, NULL, &q, -g_shell.dir * a * 200, NULL, g_shell.dir > 0 ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE); return; }
+    if (y > r->y + r->h) return;
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    ExQuad(x - c * 1.08f, y - s * 1.08f, x + c * 1.08f, y + s * 1.08f, wd * 1.25f, (SDL_FColor){ 0.12f, 0.02f, 0.02f, 0.8f }); ExQuad(x - c, y - s, x + c * 0.45f, y + s * 0.45f, wd, g_cmProg.ranged == RRA_RIFLE ? (SDL_FColor){ 0.88f, 0.66f, 0.24f, 1 } : (SDL_FColor){ 0.80f, 0.07f, 0.05f, 1 });   /* (the rifle's: brass, all of it) */
+    ExQuad(x + c * 0.45f, y + s * 0.45f, x + c, y + s, wd, (SDL_FColor){ 0.88f, 0.66f, 0.24f, 1 }); }
 static void W3StarDraw(const SDL_FRect *r, int w)   /* the shot, then a gun's muzzle flash over it */
-{   float k = r->w / (float)w, p; W3StarDraw0(r, w); p = W3ShotP(); if (!g_stB.on) return;
-    if (g_cmProg.ranged == RRA_BEARING && p >= 0) { SDL_Rect old, cr; bool had = SDL_RenderClipEnabled(g_ren); cr.x = (int)r->x; cr.y = (int)r->y; cr.w = (int)r->w; cr.h = (int)r->h;
-        if (had) SDL_GetRenderClipRect(g_ren, &old); SDL_SetRenderClipRect(g_ren, &cr); W3Muzzle(r, k, p, 0.65f); SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); SDL_SetRenderClipRect(g_ren, had ? &old : NULL); } }
+{   float k = r->w / (float)w, p; W3StarDraw0(r, w); W3ShellDraw(r, k); p = W3ShotP(); if (!g_stB.on) return;
+    if ((g_cmProg.ranged == RRA_BEARING || RraPellet(g_cmProg.ranged)) && p >= 0) { SDL_Rect old, cr; bool had = SDL_RenderClipEnabled(g_ren); cr.x = (int)r->x; cr.y = (int)r->y; cr.w = (int)r->w; cr.h = (int)r->h;
+        if (had) SDL_GetRenderClipRect(g_ren, &old); SDL_SetRenderClipRect(g_ren, &cr); W3Muzzle(r, k, p, g_cmProg.ranged == RRA_SHOTGUN ? 1.15f : g_cmProg.ranged == RRA_RIFLE ? 0.80f : g_cmProg.ranged == RRA_UZI ? 0.17f : 0.65f); SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); SDL_SetRenderClipRect(g_ren, had ? &old : NULL); } }
 static struct { float x0, y0, x1, y1, a; unsigned id; } g_zpB[4]; static int g_zpN;   /* the stunned riders on the picture (RrCourseProgress.zapId) */
 static struct { float hx, hy, ex, ey, h, x0, y0, x1, y1; int on, hit; } g_ctB[2];   /* (hx, hy .. ex, ey: his baton, tip to grip; on 2 = he strikes with it) */   /* the police's tasers (RrCourseProgress.copTz*): the hand that holds it, the rider hit */
 static struct { float hx, hy, h, tx, ty, ppu; int on; } g_asB[2];   /* the assassins' bo-shurikens (RrCourseProgress.asTh*): the hand, where it goes, pixels per x 0x1000 across */
@@ -4305,8 +4333,8 @@ static void W3AssThrow(const SDL_FRect *r, float k)   /* the spike in his hand a
             q.w = q0; q.h = q.w * ph / pw; q.x = x - q.w / 2; q.y = y - q.h / 2; SDL_SetTextureColorMod(t, 255, 255, 255); SDL_SetTextureAlphaMod(t, (Uint8)(i ? 80 - i * 18 : 255));
             SDL_RenderTextureRotated(g_ren, t, NULL, &q, 0, NULL, d > 0 ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE); }
         SDL_SetTextureAlphaMod(t, 255); } }
-/* the reticle on the rider the secondary weapon is aimed at (user 2026-12-24 "it should show the target its aiming for with a reticle"; RrCourseProgress.aimId): four corners and a cross
-   closing on him as he is picked, then a slow pulse; nobody aimed at, no reticle - and no shot */
+/* the reticle on the rider the secondary weapon is aimed at (user 2026-12-24 "it should show the target its aiming for with a reticle"; RrCourseProgress.aimId): a small cross hair, one size
+   however near he is (user 2026-12-26 "instead of the huge target reticle could you just put a target cross hair"), closing on him as he is picked; nobody aimed at, no cross hair - and no shot */
 static struct { float x, y, h; int on; } g_amB;
 static void WpG3Aim(float tx, float ty);   /* (weapons.inc) */
 static void W3AimFind(int w, int h)
@@ -4318,18 +4346,19 @@ static void W3AimDraw(const SDL_FRect *r, float k)
     if (!g_amB.on) { id = 0; return; }
     if (id != g_cmProg.aimId) { id = g_cmProg.aimId; t0 = now; }
     el = (now - t0) / 1000.0f; g = el < 0.18f ? 1 - el / 0.18f : 0; a = 1 - 0.7f * g;
-    s = g_amB.h * k * 0.34f; if (s < r->h * 0.020f) s = r->h * 0.020f; if (s > r->h * 0.13f) s = r->h * 0.13f; s *= 1 + 1.4f * g * g; if (!g) s *= 1 + 0.05f * sinf(el * 7);
-    th = r->h / 480.0f; if (th < 1) th = 1; th *= 1.9f; l = s * 0.45f; x = r->x + g_amB.x * k; y = r->y + g_amB.y * k;
+    s = r->h * 0.024f * (1 + 1.2f * g * g); l = s * 0.36f;   /* (from the middle to an arm's end; the gap round the dot) */
+    th = r->h / 480.0f; if (th < 1) th = 1; th *= 1.4f; x = r->x + g_amB.x * k; y = r->y + g_amB.y * k;
     c = g > 0 ? (SDL_FColor){ 1, 0.85f, 0.25f, a } : (SDL_FColor){ 1, 0.22f, 0.12f, 1 }; bk.a *= a;
     SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
-    for (pass = 0; pass < 2; pass++) { float w = pass ? th : th + 2; SDL_FColor q = pass ? c : bk;
-        for (i = 0; i < 4; i++) { float sx = i & 1 ? 1.0f : -1.0f, sy = i & 2 ? 1.0f : -1.0f, cx = x + sx * s, cy = y + sy * s;
-            ExQuad(cx + sx * w / 2, cy, cx - sx * l, cy, w, q); ExQuad(cx, cy + sy * w / 2, cx, cy - sy * l, w, q); }
-        ExQuad(x - s * 0.34f, y, x - s * 0.12f, y, w, q); ExQuad(x + s * 0.12f, y, x + s * 0.34f, y, w, q); ExQuad(x, y - s * 0.34f, x, y - s * 0.12f, w, q); ExQuad(x, y + s * 0.12f, x, y + s * 0.34f, w, q); } }
+    for (pass = 0; pass < 2; pass++) { float w = pass ? th : th + 2, e = pass ? 0 : 1.0f; SDL_FColor q = pass ? c : bk;   /* (a dark edge under it) */
+        for (i = 0; i < 4; i++) { float dx = i == 0 ? -1.0f : i == 1 ? 1.0f : 0, dy = i == 2 ? -1.0f : i == 3 ? 1.0f : 0; ExQuad(x + dx * (l - e), y + dy * (l - e), x + dx * (s + e), y + dy * (s + e), w, q); }
+        ExQuad(x - w / 2, y, x + w / 2, y, w, q); } }
 static void W3TaserFind(int w, int h)
 {   W3AimFind(w, h); {   int j = g_wpTzSpr, k, hand = 0; float hx = 0, hy = 0; g_wpTzSpr = -1; g_tzB.on = g_tzB.hand = 0;
     if (j >= 0 && j < g_w3ns && g_w3Pcap >= g_w3ns) { hand = 1; for (k = 0; k < 4; k++) { hx += g_w3P[8 * j + k] / 4; hy += g_w3P[8 * j + 4 + k] / 4; } }
     W3StarFind(w, h, hand, hx, hy);
+    if (g_sgEjNew) { int e = g_sgEjSpr, q; g_sgEjNew = 0; if (e >= 0 && e < g_w3ns && g_w3Pcap >= g_w3ns) { float x0, y0, x1, y1; g_shell.x = g_shell.y = 0; for (q = 0; q < 4; q++) { g_shell.x += g_w3P[8 * e + q] / 4; g_shell.y += g_w3P[8 * e + 4 + q] / 4; }
+        g_shell.h = h * 0.3f; for (q = 0; q < g_w3ns; q++) if (g_w3s[q].tx && g_w3s[q].kind == RRO_PLAYER && !W3IsGameShadow(&g_w3s[q]) && W3SprBox(g_w3s[q].id, &x0, &y0, &x1, &y1)) { if (y1 - y0 > 4) g_shell.h = y1 - y0; break; } g_shell.dir = g_sgEjDir; g_shell.t = G3Ms(); } }   /* (the shotgun's shell) */
     g_zpN = 0; if (g_cmHaveProg) for (k = 0; k < g_cmProg.zapN && k < 4; k++) { float x0, y0, x1, y1;
         if (!W3SprBox(g_cmProg.zapId[k], &x0, &y0, &x1, &y1) || x1 < 0 || x0 > w || y1 < 0 || y0 > h) continue;
         g_zpB[g_zpN].x0 = x0; g_zpB[g_zpN].y0 = y0; g_zpB[g_zpN].x1 = x1; g_zpB[g_zpN].y1 = y1; g_zpB[g_zpN].id = g_cmProg.zapId[k]; g_zpB[g_zpN++].a = g_cmProg.zapLeft[k] < 15 ? g_cmProg.zapLeft[k] / 15.0f : 1; }

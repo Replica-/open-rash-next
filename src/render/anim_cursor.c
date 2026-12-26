@@ -532,6 +532,7 @@ static void TownPedsFire(void)   /* the queued spots the rider has come near: sp
                 else for (m = 0; m < nk && TownPedsSuit(kset[q], kid[q]); m++) q = (q + 1) % nk; }   /* (no jogger loaded: the next not in a suit) */
             else if (halfJog && !TownPedsOld()) { int m; for (m = 0; m < nk && (TownPedsSuit(kset[q], kid[q]) || TownPedsJog(kset[q], kid[q])); m++) q = (q + 1) % nk; }   /* (the Peninsula's
                                                                      halved: neither a suit nor a jogger - one of its other people; none loaded: as it falls) */
+            else if (s_tq[i].tk == 2) { int m; for (m = 0; m < nk && TownPedsSuit(kset[q], kid[q]); m++) q = (q + 1) % nk; }   /* (nobody in a suit up in the mountains) */
             g_tpFlip = (s_tq[i].tk == 3 || s_tq[i].tk == 6 || (s_tq[i].tk == 1 && !TownPedsCityOld())) && !TownPedsOld() && TownPedsJog(kset[q], kid[q]) ? 2 | ((h >> 2) & 1) : 0;   /* (a jogger: either way, at random - user 2026-12-16
                                                                      "the joggers should run in both directions ... just make it random") */
             {   static int on = -1, nl; char e[4], t[120]; void (__stdcall *dl)(const char *);   /* (RR_PEDLOG: a jogger's record) */
@@ -547,6 +548,7 @@ static int TownPedsCityRate(void)
 {   static int r = -1; char e[12]; int i;
     if (r < 0) { r = TownPedsCityOld() ? TP_CITY0 : TP_CITY; if (GetEnvironmentVariableA("RR_CITYPEDS", e, sizeof e) > 0) { for (r = 0, i = 0; e[i] >= '0' && e[i] <= '9'; i++) r = r * 10 + e[i] - '0'; if (r < 1) r = 1; } }
     return r; }
+#define TP_SIERRA 4   /* (Sierra Nevada's houses: one piece-side in 4 - user 2026-12-26 "dont over do it. just a good amount") */
 static void TownPeds(const int *cur, int obj)
 {   static int (__stdcall *spot)(int, int, int *); static int looked, rate = -1, last = -0x7fffffff; int pos = I32(obj, 4), ab, sd, lat, i, tk = 0;   /* (pos: the section's, from its block's start; ab: the course's -
                                                                      the rider's I32(rider, 0x1c), the True 3D course's pieces) */
@@ -564,12 +566,13 @@ static void TownPeds(const int *cur, int obj)
     last = ab;
     for (sd = 0; sd < 2; sd++) {
         unsigned h = (unsigned)(ab >> 8) * 2654435761u ^ (unsigned)sd * 0x27d4eb2du ^ 0x51ed270bu; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
-        {   tk = spot(ab, sd, &lat); if (tk <= 0) continue; if (tk != 6) g_tpTrack = tk;
+        {   int lone = 0; tk = spot(ab, sd, &lat); if (tk <= 0) continue; if (tk == 7) { tk = 2; lone = 1; } if (tk != 6) g_tpTrack = tk;
             if (tk == 6 && rate == TP_RATE) { unsigned jp = (unsigned)(ab >> 8) + 6u * sd, jb = jp / 12u * 2654435761u ^ (unsigned)sd * 0x27d4eb2du; jb ^= jb >> 15; if (jp % 12u != jb % 4u) continue; }   /* (a jogger stretch: one in every 12 pieces a side, its place in them 0 .. 3 at random - 9 pieces apart at least -, the sides staggered;
                                                                      one every 4th before: user 2026-12-25 "on pacific highway can you make sure the joggers are spaced apart please they are too concentrated") */
             else if (tk == 3 && rate == TP_RATE) { if (((ab >> 8) + sd) & 1) continue; }   /* (the Peninsula: one every other piece, the sides staggered - more, and evenly spaced, not in clumps;
                                                                      user, 2026-12-05 "can you add abit more pedistrains space them out abit") */
             else if (tk == 1 && rate == TP_RATE) { if (h % (unsigned)TownPedsCityRate()) continue; }   /* (The City's levels 4 - 5: its own pedestrians + 30 % - TP_CITY) */
+            else if (tk == 2 && rate == TP_RATE) { if (lone ? ((ab >> 8) + sd) & 1 : h % TP_SIERRA) continue; }   /* (lone: every other piece) */
             else if (h % (unsigned)rate) continue; }
         for (i = 0; i < TP_Q && s_tq[i].obj; i++) ;
         if (i < TP_Q) { s_tq[i].obj = obj; s_tq[i].pos = pos; s_tq[i].ab = ab; s_tq[i].lat = lat; s_tq[i].h = h; s_tq[i].tk = tk; }

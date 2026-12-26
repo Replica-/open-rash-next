@@ -131,7 +131,7 @@ void __fastcall rr_RiderApplyHit(int r, int *p2, int *p3, int kind)
     {   /* the shim (world3d.inc RR_HitFx): blood sprays from the rider who is hit (object f) - drawing only, nothing here changes */
         static void (__stdcall *fx)(unsigned); static int init;
         if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"); init = 1; fx = m ? (void (__stdcall *)(unsigned))GetProcAddress(m, "RR_HitFx") : 0; }
-        if (fx) fx((unsigned)f);
+        { extern int rr_noBlood; if (fx && !rr_noBlood) fx((unsigned)f); }
     }
     if (RrCopRec(f)) SfxEventQueue(0x13, 0, 0);   /* the "player was hit" event (0x403e44) */
     memcpy((int *)(f + 0x1c), (int *)(r + 0x1c), 5 * 4);

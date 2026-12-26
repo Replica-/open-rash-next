@@ -707,9 +707,9 @@ static void HudPlate(float x, float y, float w, float h, float rad, SDL_FColor f
     for (k = 1; k < n; k++) { int j = k + 1 < n ? k + 1 : 1; ExQuad(v[k].position.x, v[k].position.y, v[j].position.x, v[j].position.y, 1.2f, rim); } }
 /* the shop's picture of an item (data\mod\shop\<key>.png) as a texture, kept */
 static SDL_Texture *HudPic(const char *key, int *w, int *h)
-{   static struct { char k[24]; SDL_Texture *t; int w, h; } c[64]; static int n; int i; char p[MAX_PATH]; SDL_Surface *s;   /* (the shop's pictures and the eight gang symbols) */
+{   static struct { char k[24]; SDL_Texture *t; int w, h; } c[80]; static int n; int i; char p[MAX_PATH]; SDL_Surface *s;   /* (the shop's pictures and the eight gang symbols) */
     for (i = 0; i < n; i++) if (!strcmp(c[i].k, key)) { *w = c[i].w; *h = c[i].h; return c[i].t; }
-    if (n >= 64) return NULL;
+    if (n >= 80) return NULL;
     lstrcpynA(c[n].k, key, sizeof c[n].k); c[n].t = NULL; c[n].w = c[n].h = 1;
     _snprintf(p, sizeof p, "mod\\shop\\%s.png", key); p[sizeof p - 1] = 0;
     if ((s = SDL_LoadPNG(p)) != NULL) { c[n].t = SDL_CreateTextureFromSurface(g_ren, s); c[n].w = s->w; c[n].h = s->h; SDL_DestroySurface(s);
@@ -744,7 +744,7 @@ static void GpuItemHud(int w, int h)
     T = 46 * s; gap = 6 * s; x = 10 * s; y = 10 * s;
     if (big) {
         float x0 = x;
-        static const char *const key[RRA_N] = { "bare_knuckles", "metal_bat", "bearing_gun", "tire_iron", "bike_chain", "taser", "ninja_star", "mace", "sledgehammer", "shield", "wrench", "bo_shuriken", "flare_gun", "hockey_stick" }, *const brk[4] = { "bare_knuckles", "brass_knuckles", "brass_knuckles_2", "brass_knuckles_3" };
+        static const char *const key[RRA_N] = { "bare_knuckles", "metal_bat", "bearing_gun", "tire_iron", "bike_chain", "taser", "ninja_star", "mace", "bb_uzi", "shield", "wrench", "bo_shuriken", "flare_gun", "hockey_stick", "bb_shotgun", "bb_rifle" }, *const brk[4] = { "bare_knuckles", "brass_knuckles", "brass_knuckles_2", "brass_knuckles_3" };
         {   /* the weapon: its picture, the condition under it; no weapon: the fist */
             int wi = p->wpnIdx >= 0 && p->wpnIdx < RRA_N ? p->wpnIdx : 0, broken = p->wpnCond == 0;
             HudTile(x, y, T, wi == 0 && p->brass ? brk[p->brass & 3] : key[wi], -1, 0, -1, 0, broken);
@@ -757,6 +757,7 @@ static void GpuItemHud(int w, int h)
                 if (any) x += T * 0.48f + gap * 0.6f; }
             x += T + gap * 2; }
         if (p->taser >= 0) {   /* the ranged weapon equipped: its shots left, its own key (user 2026-12-22 "put a button for it") */
+            { static int warm; int a, b2; if (p->ranged != warm) { warm = p->ranged; if (RraPellet(warm)) { HudPic(warm == RRA_UZI ? "bb_uzi_a1" : warm == RRA_RIFLE ? "bb_rifle_a1" : "bb_shotgun_a1", &a, &b2); HudPic(warm == RRA_UZI ? "bb_uzi_a2" : warm == RRA_RIFLE ? "bb_rifle_a2" : "bb_shotgun_a2", &a, &b2); } } }   /* (its big picture read now, not at the first shot) */
             HudTile(x, y, T, key[p->ranged > 0 && p->ranged < RRA_N ? p->ranged : RRA_TASER], p->taser, 0, 16, p->taserNoAge >= 0 && p->taserNoAge < 12 ? (float)((p->taserNoAge & 2) ? 3 : -3) * s : 0, p->taser <= 0);
             if (p->ammoGain > 0) { _snprintf(b, sizeof b, "+%d", p->ammoGain); b[sizeof b - 1] = 0; HudText(x + T - T * 0.06f, y + T + 1 * s, b, (int)(T * 0.36f), RR_FONT_IMPACT, (SDL_Color){ 115, 255, 115, 255 }, 2); }   /* (an ammo charm) */
             x += T + gap * 2; }
