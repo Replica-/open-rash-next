@@ -586,11 +586,11 @@ static int WpPlayerPic(int spr)
    (and the player outside a Big Game): the game's class of the weapon carried (object +0x1c8: 1 club, 2 chain).  Not while the club is swung (the
    weapon is in the hand then).  The weapon number is the HD rider job's bits 16.. (hdrider.inc).  Drawing only. */
 #define WP_KATANA 9                 /* the assassins' katana: g_wp's picture (WpList) */
-#define WP_BACK_KATANA RRA_N        /* ... and its slot in g_wpBack, past the arsenal's weapons (not one of them: only the assassins carry it) */
+#define WP_BACK_KATANA RRA_N        /* ... and its slot in g_wpBack, past the arsenal's weapons (the player's own is RRA_KATANA, 2026-12-26) */
 #define WP_BACK_N (RRA_N + 1)
 static WpImg g_wpBack[WP_BACK_N]; static int g_wpBackLoaded;
 static void WpBackLoad(void)   /* (the main thread: the worker only looks at them) */
-{   static const char *key[WP_BACK_N] = { NULL, "metal_bat", NULL, "tire_iron", "bike_chain", NULL, NULL, "mace", NULL, "shield", "wrench", NULL, NULL, NULL, "bb_shotgun_back", "bb_rifle_back", "katana" };
+{   static const char *key[WP_BACK_N] = { NULL, "metal_bat", NULL, "tire_iron", "bike_chain", NULL, NULL, "mace", NULL, "shield", "wrench", NULL, NULL, "katana", "bb_shotgun_back", "bb_rifle_back", "katana" };
     int i, y; if (g_wpBackLoaded) return; g_wpBackLoaded = 1;
     for (i = 1; i < WP_BACK_N; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wpBack[i];
         if (!key[i]) continue;
@@ -665,7 +665,7 @@ static int WpBackOf(const RrGpuQuad *q)   /* the weapon on rider q's back: an ar
         || !WpRidingPose(q->riderSprite)) return 0;
     WpBackLoad();
 
-    if (q->objKind == RRO_PLAYER && WpBigGame()) w = RraBroken(&g_ars->s, g_ars->s.equipped) ? 0 : g_ars->s.equipped;   /* (broken: nothing on the back) */
+    if (q->objKind == RRO_PLAYER && WpBigGame()) w = g_ars->s.equipped;
     else if (q->objKind == RRO_RIDER && q->riderRow == 15) w = WP_BACK_KATANA;   /* (an assassin - colour row 15, race\rankings.c: his katana) */
     else if (q->objKind == RRO_PLAYER && WpChoice() > 0 && (size_t)q->objId >= 0x10000u && *(const int *)((size_t)q->objId + 0x1c8) == 1) w = WpBackOfPic(WpChoice());   /* (a plain race / the
                                                                      Course Editor's race option: the chosen weapon - it was the class's billy club, a katana chosen showed a club on the back) */
@@ -834,7 +834,7 @@ static void WpBackGun(int pi, int pw, int ph, int gun, int spr, int mir, const f
 #define WPG_TILT 0.26f                     /* radians (15 degrees): HR_GUARD_L's weapon, up from across (WpGuardWeapon's ang) */
 static const float g_wpgFist[2] = { 15.5f, 3.5f };   /* HR_GUARD_L's fist (sprite pixels: analysis\rider_hd\block\block_L.png at 4x, the glove's middle) */
 static const struct { float len, back; } g_wpgShape[WP_BACK_N] = {   /* g_wpBack's: the length (x the club's) and the part behind the fist (x the length) - weapons.inc WpList's where it has them */
-    { 0, 0 }, { 1.0f, 0.12f }, { 1.0f, 0.10f }, { 1.0f, 0.08f }, { 0.9f, 0.05f }, { 1.10f, 0.55f }, { 1.12f, 0.06f }, { 1.38f, 0.23f }, { 1.15f, 0.10f }, { 0.62f, 1.0f }, { 0.95f, 0.08f }, { 0, 0 }, { 0, 0 }, { 1.5f, 0.10f }, { 0, 0 }, { 0, 0 }, { 1.6f, 0.084f } };   /* (11, 12, 14, 15: ranged; the hockey stick; the katana) */
+    { 0, 0 }, { 1.0f, 0.12f }, { 1.0f, 0.10f }, { 1.0f, 0.08f }, { 0.9f, 0.05f }, { 1.10f, 0.55f }, { 1.12f, 0.06f }, { 1.38f, 0.23f }, { 1.15f, 0.10f }, { 0.62f, 1.0f }, { 0.95f, 0.08f }, { 0, 0 }, { 0, 0 }, { 1.6f, 0.084f }, { 0, 0 }, { 0, 0 }, { 1.6f, 0.084f } };   /* (11, 12, 14, 15: ranged; the player's katana and the assassins') */
 static void WpGuardWeapon(int right, int back, int pw, int ph, float fx, float fy, float ang, int front)
 {   static struct { const DWORD *px; SDL_Texture *t; } tex[WP_BACK_N]; const WpImg *m; W3Spr like, *s; float umin, umax, vmin, vmax, dx, dy, gx, gy, ex, ey, ax, ay, nx, ny, sc, Lw, bk, hw; int k, flip;
     if (g_w3ns < 1 || back <= 0 || back >= WP_BACK_N || pw <= 0 || ph <= 0 || !(m = &g_wpBack[back])->px || m->w <= 0 || m->h <= 0) return;

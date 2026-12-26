@@ -669,6 +669,10 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
             for (y = 0; y < S; y++) for (x = 0; x < S; x++) if (!(((x + y) / (S / 4)) & 1)) { unsigned q = dp ? dp[(y * dh / S) * dw + x * dw / S] : 0xff304a6eu; int j; unsigned o = 0xff000000u;
                 for (j = 0; j < 3; j++) o |= (unsigned)(((q >> (8 * j)) & 255) * 7 / 10) << (8 * j);
                 px[y * S + x] = o; } } }
+    {   static unsigned *forkPx; ra->forkTex = 0; free(forkPx); forkPx = NULL;   /* the lit sign before a fork (user 2026-12-26) */
+        _snprintf(p, sizeof p - 1, "%s\\ground\\FORKLIGHT.png", hdDir); p[sizeof p - 1] = 0;
+        if (hdDir[0] && ra->ntex < 8192 && (forkPx = C3G_LoadPng(p, 512, 1024)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
+            strcpy(x->name, "FORKLT"); x->w = 512; x->h = 1024; x->gen = forkPx; x->gpu = -1; x->key = 1; ra->forkTex = ++ra->ntex; } }
     {   static unsigned *castlePx; ra->castleTex = 0; free(castlePx); castlePx = NULL;   /* the sandcastle (user note 2026-12-08 "make the stepped box a sandcastle sprite") */
         _snprintf(p, sizeof p - 1, "%s\\ground\\SANDCASTLE.png", hdDir); p[sizeof p - 1] = 0;
         if (hdDir[0] && ra->ntex < 8192 && (castlePx = C3G_LoadPng(p, 512, 512)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);

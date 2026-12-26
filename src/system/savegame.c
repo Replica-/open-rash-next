@@ -22,7 +22,7 @@
 #include "../platform/playercfg_api.h"
 
 #define RRN_MAGIC     0x314E5252u   /* "RRN1" */
-#define RRN_VERSION   11         /* 11: version 10's layout; weapon 8, the sledgehammer, is the BB Uzi (2026-12-26); 10: sixteen weapons (the BB shotgun, the BB rifle, 2026-12-26); 9: version 8's layout; five body armours, the armoured vest is 3 (2026-12-26); 8: fourteen weapons (the hockey stick), the repair kits (2026-12-23); 7: version 6's layout; reachLv is the durability upgrades, slot 7 (the nunchucks) is the mace (2026-12-23); 6: thirteen weapons (the bo-shuriken, the flare gun); slot 2 (the claw hammer) is the ball bearing gun (2026-12-22); 5: version 4's layout; weapon slot 6 (the wooden bat, gone since 2026-12-20) is the ninja stars (2026-12-22); 4: the wrench (eleven weapons), reputation, bribes, the knockout bounty (2026-12-20, rrn_from_v3); 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
+#define RRN_VERSION   12         /* 12: version 11's layout; weapon 13, the hockey stick, is the katana (2026-12-26); 11: version 10's layout; weapon 8, the sledgehammer, is the BB Uzi (2026-12-26); 10: sixteen weapons (the BB shotgun, the BB rifle, 2026-12-26); 9: version 8's layout; five body armours, the armoured vest is 3 (2026-12-26); 8: fourteen weapons (the hockey stick), the repair kits (2026-12-23); 7: version 6's layout; reachLv is the durability upgrades, slot 7 (the nunchucks) is the mace (2026-12-23); 6: thirteen weapons (the bo-shuriken, the flare gun); slot 2 (the claw hammer) is the ball bearing gun (2026-12-22); 5: version 4's layout; weapon slot 6 (the wooden bat, gone since 2026-12-20) is the ninja stars (2026-12-22); 4: the wrench (eleven weapons), reputation, bribes, the knockout bounty (2026-12-20, rrn_from_v3); 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
 #define REC_COUNT     10
 #define REC_STRIDE    0x204      /* bytes between consecutive records of the 10 */
 #define REC_SIZE      12
@@ -334,7 +334,7 @@ void __stdcall rr_LoadPlayerFile(void)
                     || (v5 = (raw.v2.version == 4 || raw.v2.version == 5) && got == sizeof raw.old5 && raw.v2.size == sizeof raw.old5)
                     || (v7 = (raw.v2.version == 6 || raw.v2.version == 7) && got == sizeof raw.old7 && raw.v2.size == sizeof raw.old7)
                     || (v9 = (raw.v2.version == 8 || raw.v2.version == 9) && got == sizeof raw.old9 && raw.v2.size == sizeof raw.old9)
-                    || ((raw.v2.version == RRN_VERSION || raw.v2.version == 10) && got == sizeof raw.v2 && raw.v2.size == sizeof raw.v2))) {   /* (an old .RRS file too) */
+                    || ((raw.v2.version == RRN_VERSION || raw.v2.version == 11 || raw.v2.version == 10) && got == sizeof raw.v2 && raw.v2.size == sizeof raw.v2))) {   /* (an old .RRS file too) */
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c4));
     } else if (Checksum((unsigned char *)&raw + 16, raw.v2.size - 16) != raw.v2.checksum) {
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c8));
@@ -347,14 +347,18 @@ void __stdcall rr_LoadPlayerFile(void)
             f.arsenal.owned &= (unsigned short)~(1 << i); if (f.arsenal.equipped == i) f.arsenal.equipped = 0;
             if (i != RRA_STARS && f.arsenal.reachLv[RRA_STARS] == i) f.arsenal.reachLv[RRA_STARS] = 0;
             f.arsenal.dmgLv[i] = f.arsenal.reachLv[i] = f.arsenal.backLv[i] = f.arsenal.wear[i] = 0; }
+#define RRA_HOCKEY RRA_KATANA   /* (its number) */
+#define RRA_HOCKEY_PRICE 1400
         int back = 0;   /* (the hockey stick is gone, user 2026-12-26: its price and its upgrades' back) */
-        if (RraOwns(&f.arsenal, RRA_HOCKEY)) { back = g_rraWeapons[RRA_HOCKEY].price; f.arsenal.owned &= (unsigned short)~(1 << RRA_HOCKEY); if (f.arsenal.equipped == RRA_HOCKEY) f.arsenal.equipped = 0;
+        if (raw.v2.version < 12 && RraOwns(&f.arsenal, RRA_HOCKEY)) { back = RRA_HOCKEY_PRICE; f.arsenal.owned &= (unsigned short)~(1 << RRA_HOCKEY); if (f.arsenal.equipped == RRA_HOCKEY) f.arsenal.equipped = 0;
             for (i = 0; i < 2; i++) if (RraSlot(&f.arsenal, i) == RRA_HOCKEY) RraSlot(&f.arsenal, i) = 0;
-            for (i = 0; i < f.arsenal.dmgLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RraUpgradeCost(RRA_HOCKEY, i);
-            for (i = 0; i < f.arsenal.reachLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RraUpgradeCost(RRA_HOCKEY, i);
+            for (i = 0; i < f.arsenal.dmgLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RraUpgradeCost(RRA_HOCKEY, i) * RRA_HOCKEY_PRICE / g_rraWeapons[RRA_KATANA].price;
+            for (i = 0; i < f.arsenal.reachLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RraUpgradeCost(RRA_HOCKEY, i) * RRA_HOCKEY_PRICE / g_rraWeapons[RRA_KATANA].price;
             for (i = 0; i < f.arsenal.backLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RRA_BACK_PRICE(i);
             f.arsenal.dmgLv[RRA_HOCKEY] = f.arsenal.reachLv[RRA_HOCKEY] = f.arsenal.backLv[RRA_HOCKEY] = f.arsenal.wear[RRA_HOCKEY] = 0; }
         if (raw.v2.version < 7) for (i = 0; i < RRA_N; i++) if (i != RRA_STARS) f.arsenal.reachLv[i] = 0;
+        if (raw.v2.version < 12) for (i = 1; i < RRA_N; i++) if (!RraRanged(i)) { int l;   /* (durability is gone, user 2026-12-26: its upgrades' price back; the ranged weapons' places hold other things) */
+            for (l = 0; l < f.arsenal.reachLv[i] && l < RRA_MAXLV; l++) back += RraUpgradeCost(i, l); f.arsenal.reachLv[i] = 0; }
         if (raw.v2.version < 7) for (i = 1; i < RRA_N; i++) if (i != f.arsenal.equipped && !RraRanged(i) && RraOwns(&f.arsenal, i)) RraSlot(&f.arsenal, 1) = (unsigned char)i;   /* (his dearest other weapon: the second at hand) */   /* (old reach upgrades are not durability; the stars' is the secondary weapon equipped) */
         if (raw.v2.version < 9 && f.arsenal.vest >= 2) f.arsenal.vest = RRA_VEST_BLADE;   /* (the armoured vest) */
         SkillTablesRegenerate();

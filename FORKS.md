@@ -88,6 +88,10 @@ Each row: what it looks like / what caused it before / where to look.
 28. **The course's own object rows left on a footpath at the split** (CE_FORKPROPS moved them off the
     road): City 2986 B chevron barrels CONTNBY2 (note 2026-12-17 "Why is this here?"). Find them with
     RR_SPRLOG=* (logs "row <name> piece <k><A|B>"); take one out with CE_ROWDROP="<piece> <half> <path>".
+29. **Lit fork signs missing, in the road, or behind something** (2026-12-26): course3d.h C3_ForkLights puts three pairs 100 / 64 / 28
+    pieces before each first split piece, both verges, on the single road only (so once for A and B); a side with a side street or
+    tunnel there moves up to 9 pieces. The signs follow the split pieces, no course edit needed. Check: RR_FORKLIGHTLOG=1 (three
+    "fork light" pairs a fork), pictures with RR_DUMP_PIECES="<k>,<k>" + RR_DUMP_GPU. RR_NOFORKLIGHTS=1 = without.
 
 ### Traffic, riders, objects
 15. **Cars or riders jumping across the road** ("zoom from left to right") or driving on the wrong

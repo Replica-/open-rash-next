@@ -54,7 +54,7 @@ static void LwRoll(void)
 /* one weather for the whole run (user, 2026-12-20: "the weather effect should be consistent across the entire run (with the exception of sierra nevada where snow always takes over
    where its been flagged to do so). However, where the weather can be torrential it will transition to torrential for abit of the course periodically depending on the Level"):
    w[0] the run's weather; at levels 4 and 5 a rainy run (rain, heavy rain) builds to torrential rain for nb stretches - centred at bc[k] (0..1 of the course), bl long, easing in
-   and out over a third of it each side (LwWxAt).  nw / w[1..] are no longer used (the old stretches of changing weather) */
+   and out (by the clock since 2026-12-26: LwTick).  nw / w[1..] are no longer used (the old stretches of changing weather) */
 typedef struct LwPlan { int lv, nw, w[4], day; double t0, span; int nb; double bc[3], bl; } LwPlan;
 static int LwLevel(void) { const char *e = getenv("RR_LWLEVEL"); int l = e && *e ? atoi(e) - 1 : CpLevelNow(); return l < 0 ? 0 : l > 4 ? 4 : l; }
 static LwPlan LwMakeLv(int lv, int track)   /* (track 1..5) */
@@ -84,11 +84,25 @@ static double LwProgress(void)   /* how far into the course the camera is, 0 .. 
     if (!g_w3On || f <= s) return 0; p = (double)(g_pfPiece - s) / (double)(f - s); return p < 0 ? 0 : p > 1 ? 1 : p; }
 static double LwClock(void) { LwPlan P = LwMake(); double t = P.t0 + P.span * LwProgress(); return t - floor(t); }
 /* the weather here: *a the run's, *b what it is turning into (a torrential stretch: 5) and how far (*t, 0 = all *a) */
+/* a torrential spell lasts LW_SPELL + LW_FADE = 10 seconds from its first drop to its last however fast he rides (user 2026-12-26 "make it last for 10 seconds at a time"; it was 8 .. 11 % of the course): it starts where the plan's stretch
+   does, comes on and eases off over LW_FADE seconds each, stands still in the pause.  g_lwAge: seconds since each began, -1 = not reached */
+#define LW_SPELL 8.0
+#define LW_FADE 2.0
+#define LW_GAP 30.0   /* (at least so long between one's end and the next) */
+static double g_lwAge[3] = { -1, -1, -1 };
+static void LwTick(double dt)
+{   LwPlan P = LwMake(); double p = LwProgress(); int k;
+    for (k = 0; k < 3; k++) { double s = P.bc[k] - P.bl / 2;
+        if (k >= P.nb || p < s) g_lwAge[k] = -1;
+        else if (g_lwAge[k] >= 0) { double o = g_lwAge[k]; g_lwAge[k] += dt; if (o < LW_SPELL + LW_FADE && g_lwAge[k] >= LW_SPELL + LW_FADE) LOG("weather: torrential spell %d over at %.3f of the course", k + 1, p); }
+        else if (k && g_lwAge[k - 1] >= 0 && g_lwAge[k - 1] < LW_SPELL + LW_FADE + LW_GAP) continue;   /* ("there has to be a delay between them": the last one not long enough over - it waits) */
+        else if (p < s + 0.3) {   /* (room for the wait: at full speed 40 s are a quarter of a course) */
+             g_lwAge[k] = 0; LOG("weather: torrential spell %d begins at %.3f of the course", k + 1, p); } } }
 static void LwWxAt(int *a, int *b, float *t)
-{   LwPlan P = LwMake(); double p = LwProgress(); int k; float u = 0;
+{   LwPlan P = LwMake(); int k; float u = 0;
     *a = *b = P.w[0];
-    for (k = 0; k < P.nb; k++) { double d = fabs(p - P.bc[k]) / (P.bl / 2), e;   /* (0 in the middle of a torrential stretch, 1 at its ends) */
-        if (d >= 1) continue; e = d < 1.0 / 3 ? 1 : (1 - d) / (2.0 / 3); if ((float)e > u) u = (float)e; }
+    for (k = 0; k < P.nb && k < 3; k++) { double e = g_lwAge[k]; if (e < 0) continue;
+        if (e > LW_SPELL) e = LW_SPELL + LW_FADE - e; e /= LW_FADE; if (e > 1) e = 1; if ((float)e > u) u = (float)e; }
     if (u > 0) { *b = 5; *t = u * u * (3 - 2 * u); } else *t = 0; }
 static int LwWeatherNow(void) { int a, b; float t; LwWxAt(&a, &b, &t); return t < 0.5f ? a : b; }
 static const char *const g_lwWxName[6] = { "Clear", "Rain", "Snow", "Heavy rain", "Heavy snow", "Torrential rain" };
@@ -234,6 +248,18 @@ static void WxCompute1(float dt)
     if (w->flash > 0) for (i = 0; i < 3; i++) { float b = w->flash * (WxTorrent() ? 0.35f : 1.0f);   /* (in the torrent's fog a flash only lights it up a little) */
         w->tint[i] += b * 0.9f; w->skyTop[i] = WxL(w->skyTop[i], 0.80f, b * 0.8f); w->skyHor[i] = WxL(w->skyHor[i], 0.90f, b * 0.8f); w->fog[i] = WxL(w->fog[i], 0.85f, b * 0.6f); }
 }
+/* nobody on the Pacific Highway's and the Peninsula's beaches in the dark, the rain or the snow (user 2026-12-26): 1 = out of there.  Only the course's place, the hour and the weather set
+   decide it (the solid things and the pedestrians ask too).  g_bchD: how far from the eye people still are - as the weather turns the beach empties from far off to near, over a few seconds */
+static float g_bchD = -1;
+#define BCH_FAR 48000.0f
+static int WxBeachOut(void)
+{   if (g_c3GroundTrack != 3 && g_c3GroundTrack != 5) return 0;
+    return WxWeather() != 0 || 1 - WxS(-0.12f, 0.18f, (float)-cos(2 * 3.14159265358979 * WxT())) > 0.5f; }
+static void WxBeachTick(double dt)
+{   int out = WxBeachOut(); static int was = -1;
+    if (g_bchD < 0 || LwProgress() <= 0 || g_vwHold) g_bchD = out ? 0 : BCH_FAR;   /* (a race's start, the viewer: at once) */
+    else { g_bchD += (float)(out ? -9000 * dt : 9000 * dt); if (g_bchD < 0) g_bchD = 0; if (g_bchD > BCH_FAR) g_bchD = BCH_FAR; }
+    if (out != was) { was = out; if (g_c3GroundTrack == 3 || g_c3GroundTrack == 5) LOG("weather: the beaches %s at piece %d", out ? "empty" : "busy", g_pfPiece); } }
 /* the light on the dashboard (hdhud.inc; user, 2026-12-20: "make the hud be effected by the ingame lighting ... at night the speedometer is lit up so its visible and so is the
    text"): mul = the colour the dash is drawn in (the world's tint, never darker than a dim floor, darker still in a tunnel), night 0..1 = how dark it is (the gauges' own
    light and the lettering take over as it grows) */
@@ -266,6 +292,8 @@ static void WxUpdate(void)
     if (!g_w3On) { WxSound(0, 0); return; }
     if (getenv("RR_TEST_PAUSE") && !g_wxPause && g_wxTime > atof(getenv("RR_TEST_PAUSE"))) { g_wxPause = 1; g_wxSel = 1; }   /* test switch RR_TEST_PAUSE=<s>: the pause panel shown (a picture of it) */
     WxSound(WxWeather(), (g_wxPause ? 0.25f : WxHeavy() ? 1.0f : 0.8f) * (1 - 0.7f * g_wxShelter) * WxSnowShare());   /* (quieter in the pause, louder when heavy) */
+    if (!g_wxPause) LwTick(dt);
+    WxBeachTick(dt);
     g_wxTime += dt;   /* (on in the pause too: the rain / snow, clouds, water and a setting changed there keep moving behind the panel - only the day stands still) */
     if (!WxTod() && !g_wxPause) g_wxClock = fmod(g_wxClock + dt / (g_vid.dayMin * 60.0), 1.0);
     WxCompute((float)dt);
@@ -326,7 +354,7 @@ static void WxWorld(R3Frame *f)
     f->fogColour[3] = 0;   /* (render3d.h fogc.w: ground mist's top, over the eye; 0 = the fog everywhere) */
     if (w->mist > 0) { f->fogColour[3] = (float)(520 - g_w3cam.camY); if (fabsf(f->fogColour[3]) < 1) f->fogColour[3] = 1; }
     f->fogStart = (float)(w->fogStart * W3_L); f->fogScale = (float)(1.0 / ((w->fogEnd - w->fogStart) * W3_L)); f->fogMax = w->fogMax;
-    f->snow = w->snow; f->night = w->dark;
+    f->snow = w->snow; f->night = w->dark; f->beach = g_bchD >= BCH_FAR || g_bchD < 0 ? 0 : 1 + g_bchD;
     f->fadeStart = (float)(W3Far() * 0.62); f->fadeEnd = (float)(W3Far() * 0.97);   /* the far world fades into the sky: no pop-in at the draw distance */
     f->opt[0] = 1.0f;   /* the improved street textures: road, sidewalk, curb (render3d.h) - always on (user, 2026-11-14: no option) */
     f->opt[1] = g_vid.interior ? 1.0f : 0.0f;   /* True 3D detail > Window interiors: the rooms behind the City set's windows (render3d.h) */

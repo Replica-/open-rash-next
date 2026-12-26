@@ -549,6 +549,9 @@ static int TownPedsCityRate(void)
     if (r < 0) { r = TownPedsCityOld() ? TP_CITY0 : TP_CITY; if (GetEnvironmentVariableA("RR_CITYPEDS", e, sizeof e) > 0) { for (r = 0, i = 0; e[i] >= '0' && e[i] <= '9'; i++) r = r * 10 + e[i] - '0'; if (r < 1) r = 1; } }
     return r; }
 #define TP_SIERRA 4   /* (Sierra Nevada's houses: one piece-side in 4 - user 2026-12-26 "dont over do it. just a good amount") */
+static int PedNone(int pos, int lat)   /* (nobody at this place: a tunnel, a beach in the dark or the rain - world3d.inc RR_PedNone) */
+{   static int (__stdcall *f)(int, int); static int lk; if (!lk) { HMODULE sh = GetModuleHandleA("rrddraw.dll"); f = sh ? (int (__stdcall *)(int, int))GetProcAddress(sh, "RR_PedNone") : 0; lk = 1; }
+    return f && f(pos, lat); }
 static void TownPeds(const int *cur, int obj)
 {   static int (__stdcall *spot)(int, int, int *); static int looked, rate = -1, last = -0x7fffffff; int pos = I32(obj, 4), ab, sd, lat, i, tk = 0;   /* (pos: the section's, from its block's start; ab: the course's -
                                                                      the rider's I32(rider, 0x1c), the True 3D course's pieces) */
@@ -574,6 +577,7 @@ static void TownPeds(const int *cur, int obj)
             else if (tk == 1 && rate == TP_RATE) { if (h % (unsigned)TownPedsCityRate()) continue; }   /* (The City's levels 4 - 5: its own pedestrians + 30 % - TP_CITY) */
             else if (tk == 2 && rate == TP_RATE) { if (lone ? ((ab >> 8) + sd) & 1 : h % TP_SIERRA) continue; }   /* (lone: every other piece) */
             else if (h % (unsigned)rate) continue; }
+        if (PedNone(ab, lat)) continue;
         for (i = 0; i < TP_Q && s_tq[i].obj; i++) ;
         if (i < TP_Q) { s_tq[i].obj = obj; s_tq[i].pos = pos; s_tq[i].ab = ab; s_tq[i].lat = lat; s_tq[i].h = h; s_tq[i].tk = tk; }
         {   static int on = -1, nl; char e[4], t[120]; void (__stdcall *dl)(const char *);
@@ -646,6 +650,7 @@ void __fastcall rr_ScriptRowEmit(int *cur, int obj)
                         if (jog) { extern int g_tpCourse; g_tpTag = cs; g_tpFlip = 2; g_tpCourse = 1; }
                         if ((&rec_playerRecord.g_playerBike)[1] == 2 && (e[0] & 0xf) < 10 && I32(I32(obj, 0x28), 8) >> 8 < 200) skipJ = 1;   /* (Sierra Nevada's start: nobody standing about on the
                                                                      road and beside it, only the girl with the flag (kind 10) - user 2026-12-26 "remove all the pedestrians from the start of sierra nevada") */
+                        if ((e[0] & 0xf) < 0xb && (e[0] & 0xf) != 10 && PedNone(I32(I32(obj, 0x28), 8), x)) skipJ = 1;
                         if (!skipJ) DebrisSpawn((int)(e[0] & 0xf), cd,
                                      (int)((base + ofs) * 0x100 + spread * (unsigned)-2 + rnd % (spread * 4 + 1)) + (x - x0) * 0x100,
                                      (int)(e[1] >> 24), obj);

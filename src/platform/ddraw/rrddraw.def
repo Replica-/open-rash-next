@@ -73,6 +73,7 @@ RR_Police=_RR_Police@0
 RR_TramAt=_RR_TramAt@8
 RR_PedSpot=_RR_PedSpot@12
 RR_PedFront=_RR_PedFront@8
+RR_PedNone=_RR_PedNone@8
 RR_OtherHalfShown=_RR_OtherHalfShown@4
 RR_Bump=_RR_Bump@4
 RR_TramAhead=_RR_TramAhead@16

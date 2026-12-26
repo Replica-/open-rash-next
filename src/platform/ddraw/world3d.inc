@@ -618,7 +618,7 @@ static void W3Live(void)
    (COPCAR*), found once among the built billboards.  Each frame the nearest ones light the world (render3d.h point lights) and every one in sight gets a halo
    (a billboard added to the picture, batch alpha 3); the bike's headlight and a chasing police rider (RRO_COP) light it too ---- */
 static float WxDark(void); static double WxSeconds(void); static void WxWorld(R3Frame *f); static void WxRainDraw(const R3Frame *f, const float *fwd); static void WxSprayDraw(const R3Frame *f); static float WxSunShadow(float *bear, float *len); static void WxView(double hd); static int WxEnv(const char *n, int v, int lo, int hi); static float WxSunDir(const float *fwd, const float *right, float *dir);   /* weather.inc */
-typedef struct W3Lamp { float x, y, z, gox, goy, w; int piece, cop, glow, refl; } W3Lamp;   /* (glow: a railing light - a small halo, no light; refl: a reflector post's
+typedef struct W3Lamp { float x, y, z, gox, goy, w; int piece, cop, glow, refl, fork; } W3Lamp;   /* (fork: a lamp of the lit sign before a fork, 1 left / 2 right - they flash by turns: course3d.h C3_ForkLights) */   /* (glow: a railing light - a small halo, no light; refl: a reflector post's
                                                                      circle - it shines back at the headlight, W3Lights) */
 static W3Lamp *g_w3lamp; static int g_w3nlamp;
 #define W3_SMKMAX 512
@@ -680,14 +680,14 @@ static void W3Lamps(void)
                 LOG("world3d: reflector picture %.8s: %d circle(s)%s", g_w3a.tex[t].name, rfn[t], rfn[t] ? "" : " (no orange found)"); }
             for (c2 = 0; c2 < rfn[t]; c2++) { W3Lamp *R;
                 if (g_w3nlamp == cap) { W3Lamp *nl = (W3Lamp *)realloc(g_w3lamp, sizeof(W3Lamp) * (cap = cap ? cap * 2 : 256)); if (!nl) break; g_w3lamp = nl; }
-                R = &g_w3lamp[g_w3nlamp++]; R->x = v->x; R->y = v->y; R->z = v->z; R->cop = 0; R->glow = 0; R->refl = 1; R->piece = g_w3c.vpiece ? g_w3c.vpiece[i] : 0;
+                R = &g_w3lamp[g_w3nlamp++]; R->x = v->x; R->y = v->y; R->z = v->z; R->cop = 0; R->glow = 0; R->fork = 0; R->refl = 1; R->piece = g_w3c.vpiece ? g_w3c.vpiece[i] : 0;
                 R->gox = oxa + (oxb - oxa) * (uL < 0.5f ? rf[6 * t + c2] : 1 - rf[6 * t + c2]); R->goy = oyb - (oyb - oya) * rf[6 * t + 2 + c2];
                 R->w = (oxb - oxa) * rf[6 * t + 4 + c2]; }   /* (w: the circle's radius) */
             i = j; continue; }
         if (!have[t]) { have[t] = 1; if (kind == 1) W3Bulb(t, &bu[2 * t], &bu[2 * t + 1]); else { bu[2 * t] = 0.5f; bu[2 * t + 1] = 0.12f; } }
         if (g_w3nlamp == cap) { W3Lamp *nl = (W3Lamp *)realloc(g_w3lamp, sizeof(W3Lamp) * (cap = cap ? cap * 2 : 256)); if (!nl) break; g_w3lamp = nl; }
         L = &g_w3lamp[g_w3nlamp++];
-        L->x = v->x; L->y = v->y; L->z = v->z; L->w = oxb - oxa; L->cop = kind == 2; L->glow = 0; L->refl = 0; L->piece = g_w3c.vpiece ? g_w3c.vpiece[i] : 0;
+        L->x = v->x; L->y = v->y; L->z = v->z; L->w = oxb - oxa; L->cop = kind == 2; L->glow = 0; L->fork = 0; L->refl = 0; L->piece = g_w3c.vpiece ? g_w3c.vpiece[i] : 0;
         L->gox = oxa + (oxb - oxa) * (uL < 0.5f ? bu[2 * t] : 1 - bu[2 * t]); L->goy = oyb - (oyb - oya) * bu[2 * t + 1];
         i = j;
     }
@@ -720,7 +720,8 @@ static void W3Lamps(void)
     if (g_w3c.lw && g_w3c.obN >= g_w3c.n) for (j = 0; j < g_w3c.n; j++) for (kind = 0; kind < 8; kind++) if (g_w3c.lw[j][kind][3] != 0) {   /* the lamps the course builds itself (course3d.h C3_Lamp: the bridge's) */
         W3Lamp *L; if (g_w3nlamp == cap) { W3Lamp *nl = (W3Lamp *)realloc(g_w3lamp, sizeof(W3Lamp) * (cap = cap ? cap * 2 : 256)); if (!nl) break; g_w3lamp = nl; }
         L = &g_w3lamp[g_w3nlamp++]; L->x = g_w3c.lw[j][kind][0]; L->y = g_w3c.lw[j][kind][1]; L->z = g_w3c.lw[j][kind][2]; L->gox = 0; L->cop = 0; L->refl = 0; L->piece = j;
-        L->glow = g_w3c.lw[j][kind][3] < 0; L->goy = L->glow ? -g_w3c.lw[j][kind][3] : g_w3c.lw[j][kind][3]; L->w = L->glow ? 150 : 640; }
+        L->glow = g_w3c.lw[j][kind][3] < 0; L->goy = L->glow ? -g_w3c.lw[j][kind][3] : g_w3c.lw[j][kind][3]; L->w = L->glow ? 150 : 640; L->fork = 0;
+        if (L->glow && L->goy > C3_FKCODE) { L->fork = L->goy > 2 * C3_FKCODE ? 2 : 1; L->goy -= (float)(L->fork * C3_FKCODE); L->gox = (float)((L->fork == 1 ? -1 : 1) * C3_FKLAMPX * C3_FKUNIT); L->glow = 0; L->w = 200; } }
     if (g_w3nlamp) qsort(g_w3lamp, g_w3nlamp, sizeof(W3Lamp), W3LampCmp);
     {   int j, lo = -1, hi = -1, nw = 0; for (j = 0; j < g_w3c.nv; j++) if ((g_w3c.v[j].rgba >> 24) == 0xfd) { int pc = g_w3c.vpiece ? g_w3c.vpiece[j] : 0; if (lo < 0 || pc < lo) lo = pc; if (pc > hi) hi = pc; nw++; }
         if (nw) LOG("world3d: water %d vertices, pieces %d..%d", nw, lo, hi); }
@@ -1286,6 +1287,9 @@ static R3Vert *W3Halo(R3Vert *o, const W3Lamp *L, float dx, float hs, unsigned r
         if (o->ox == 0 && o->oy == 0) o->ox = 0.01f;
         o->u = (q == 0 || q == 3) ? 0.0f : 1.0f; o->v = q < 2 ? 1.0f : 0.0f; o++; }
     return o; }
+static R3Vert g_fkV[12 * 24]; static int g_fkN;   /* the wide amber glow of the fork signs' lamps: laid over the picture (batch alpha 5), not added - added light does not show on white snow (user 2026-12-26) */
+static R3Vert *W3HaloFar(R3Vert *o, const W3Lamp *L, float hs, unsigned rgba)   /* a halo that carries through the fog (render3d.h psglow / pslens: u + 8) */
+{   R3Vert *e = W3Halo(o, L, 0, hs, rgba); for (; o < e; o++) o->u += 8; return e; }
 /* the sprites pass (clip-space vertices): the world point at frame pixel (px, py) and view distance d - the shader lights / fogs the sprites per pixel
    from it (render3d.h: R3Vert tex, ox, oy hold it).  wf = the world pass's frame (eye, right) */
 static void W3Unproj(const R3Frame *wf, float px, float py, double d, float *o)
@@ -2237,6 +2241,7 @@ __declspec(dllexport) int __stdcall RR_CliffLimits(unsigned pos, int lat, int *l
 static struct { double q, u, r; } g_w3bo[96 * 4]; static int g_w3nbo;   /* (this frame's fallen boulders, solid - W3Boulders below, RR_ObstacleAt) */
 static volatile int g_w3snowPuff;   /* (the player rode into snow: W3Splash throws it up at the bike, next frame) */
 static int g_w3obRoad;   /* the carriageway of the rider being checked: 0 A (or the one road), 1 a fork's B (RR_ObstacleAtB) - a split piece's solid things of the other road are not his */
+static int WxBeachOut(void);   /* (weather.inc) */
 static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's tables: the whole course's - the fences, posts - or the live stretch's - the trees, boulders) */
 {   int k = (int)(pos >> 8), q, i; double kp = pos / 256.0; static int old = -1;
     if (old < 0) old = getenv("RR_OLDBIKEREACH") != NULL;   /* (the bike's reach: 45 along the road, 25 across - it was 45 every way, so a lamp post (6) knocked the bike off
@@ -2254,6 +2259,7 @@ static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's
             C3_PointF(c, Fm, kp, lat, 0, P);
             for (q = ko - 2; q <= ko + 2; q++) if (q >= 0 && q < c->n && c->piece[q].layout == 2) for (i = 0; i < c->nob[q]; i++) { const float *e = c->ob[q][i]; int snow = e[2] >= C3_OBSNOW;
                 double dx, dz, da, dl, r0 = e[2] - (snow ? C3_OBSNOW : 0), r = r0 + 45, ra = r0 + (old ? 45 : 25);
+                if (e[3] < 0 && WxBeachOut()) continue;   /* (people's things, the beach empty) */
                 if ((int)e[4] == g_w3obRoad) continue;   /* (his own road's: below) */
                 C3_PointF(c, Fo, e[0], e[1], 0, E); dx = E[0] - P[0]; dz = E[2] - P[2];
                 dl = dx * cs - dz * sn; da = dx * sn + dz * cs;   /* (across: the road's right (cos, -sin); along: square to it) */
@@ -2266,7 +2272,7 @@ static int W3ObstIn(const C3Course *c, unsigned pos, int lat)   /* (one course's
                     return 1; } } } }
     for (q = k - 1; q <= k + 1; q++) if (q >= 0 && q < c->n) for (i = 0; i < c->nob[q]; i++) { const float *e = c->ob[q][i]; int snow = e[2] >= C3_OBSNOW; double da = (e[0] - kp) * c->L, dl = e[1] - lat, r0 = e[2] - (snow ? C3_OBSNOW : 0), r = r0 + 45, ra = r0 + (old ? 45 : 25);
         if (c->piece[q].layout == 2 ? (int)e[4] != g_w3obRoad : g_w3obRoad && e[4] != 0) continue;   /* (a split piece: his own road's only - the other's above; past the split, the one road's) */
-        if ((da * da) / (r * r) + (dl * dl) / (ra * ra) < 1) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL; if (lg) LOG("obstacle: the bike at %.2f x %d hit piece %.2f x %.0f r %.0f%s road %d", kp, lat, e[0], e[1], r - 45, snow ? " (snow)" : "", g_w3obRoad);
+        if ((da * da) / (r * r) + (dl * dl) / (ra * ra) < 1 && !(e[3] < 0 && WxBeachOut())) { static int lg = -1; if (lg < 0) lg = getenv("RR_OBSTLOG") != NULL; if (lg) LOG("obstacle: the bike at %.2f x %d hit piece %.2f x %.0f r %.0f%s road %d", kp, lat, e[0], e[1], r - 45, snow ? " (snow)" : "", g_w3obRoad);
             if (snow) g_w3snowPuff = 1;   /* (a snowman, a drift: a burst of snow - W3Splash; user note 2026-12-15 Sierra 3577 "if someone rides into a snowman or a mound snow mist occurs") */
             return 1; } }   /* (test switch RR_OBSTLOG=1) */
     return 0; }
@@ -2300,6 +2306,7 @@ static int W3ObstShow(R3Vert *v, int cap, double vp)   /* this frame's solid thi
     for (pass = 0; pass < 2; pass++) { const C3Course *c = pass ? &g_w3c : &g_w3l;   /* (the live stretch's - the trees, rocks - and the whole course's - the fences, posts) */
         if (!c->nob || c->obN < c->n || (!pass && g_w3lo < 0)) continue;
         for (k = k0; k <= k1; k++) if (k >= 0 && k < c->n && !(g_w3camB && c->piece[k].layout == 2 && !W3ObstShowOldB() && C3_OldObstB())) for (i = 0; i < c->nob[k]; i++) { const float *e = c->ob[k][i]; int sn = e[2] >= C3_OBSNOW; double r = e[2] - (sn ? C3_OBSNOW : 0);
+            if (e[3] < 0 && WxBeachOut()) continue;
             if (c->piece[k].layout == 2 && (int)e[4] != (g_w3camB ? 1 : 0)) continue;   /* (a split piece: the camera's road's - its frames draw them) */
             nv += W3ObstColumn(v + nv, cap - nv, e[0], e[1], r < 4 ? 4 : r, e[3] > 0 ? e[3] : r > 150 ? 300 : 220, sn ? snow : red, sn ? snowT : redT); } }   /* (a picture's: its own height) */
     for (i = 0; i < g_w3nbo; i++) { double q = g_w3bo[i].q;   /* (fallen boulders) */
@@ -2741,6 +2748,22 @@ __declspec(dllexport) int __stdcall RR_PedSpot(int pos, int sd, int *lat)   /* (
     if (lg && nlog++ % 10 == 0 && nlog < 4000) LOG("ped spot piece %d side %d lateral %d (1 in 10)", k, sd & 1, *lat);
     if (g_c3GroundTrack == 2 && !W3PedTown(k - 12, sd & 1) && !W3PedTown(k + 12, sd & 1)) return 7;   /* (Sierra: a house or a camp on its own - somebody there for sure) */
     return g_c3GroundTrack > 0 ? g_c3GroundTrack : 1; }   /* (the course's track: which of its pedestrians - anim_cursor.c TownPeds) */
+/* nobody here: RR_PedNone(pos, lat) = 1 in a tunnel of the Pacific Highway and just outside it (user 2026-12-26 "in pch remove the pedestrians from all tunnels"), and on a beach's sand in the
+   dark or the rain (WxBeachOut): both sides of the road all along a beach, the sand before the beach houses too.  render\anim_cursor.c: the course's own pedestrians and the towns' */
+#define W3_PEDTUN 8   /* (pieces outside a tunnel's mouth) */
+__declspec(dllexport) int __stdcall RR_PedNone(int pos, int lat)
+{   int k, j;
+    if (!g_w3On || g_w3c.n < 2 || (g_c3GroundTrack != 5 && g_c3GroundTrack != 3)) return 0;
+    k = (int)floor(((double)pos - g_w3Piece0) / 256.0 + 0.01) + g_w3off;
+    if (k < 0 || k + 1 >= g_w3c.n) return 0;
+    if (g_c3GroundTrack == 5) for (j = k - W3_PEDTUN; j <= k + W3_PEDTUN; j++) if (j >= 0 && j < g_w3c.n)
+        if (g_w3c.piece[j].halfA.kind == SEC_WALL_SPLIT || (g_w3c.piece[j].layout == 2 && g_w3c.piece[j].halfB.kind == SEC_WALL_SPLIT)) {
+            if (getenv("RR_PEDLOG")) LOG("ped none: piece %d, a tunnel at %d", k, j); return 1; }
+    if (!g_w3a.ext || !WxBeachOut()) return 0;
+    for (j = 0; j < 4 && !(C3_ExtSideHas(&g_w3a, k, j >> 1, j & 1, C3_GBEACH) || C3_ExtSideHas(&g_w3a, k, j >> 1, j & 1, C3_GSURF)); j++) ;
+    if (j == 4) return 0;
+    if (getenv("RR_PEDLOG")) LOG("ped none: piece %d lateral %d, an empty beach", k, lat);
+    return 1; }
 /* the course data's own pedestrians kept out of the buildings (user note 2026-12-17 Peninsula 57 "dont spawn pedestrians into buildings": the original's laterals, ~650 out, stood
    in the True 3D shop fronts): RR_PedFront(pos, lat) = lat, or where that side has buildings and lat is within 50 of their front line or past it, 60 in front of it (no nearer the
    road than the pavement's middle, W3PedLane).  render\anim_cursor.c rr_ScriptRowEmit; RR_OLDPEDFRONT=1 as before */
@@ -3084,6 +3107,18 @@ static int W3Lights(R3Frame *f, R3Vert *v, int cap, double p, const float *eye, 
     while (lo < hi) { int m = (lo + hi) / 2; if (g_w3lamp[m].piece < kc - 1) lo = m + 1; else hi = m; }
     for (i = lo; i < g_w3nlamp && g_w3lamp[i].piece <= kEnd; i++) {
         const W3Lamp *L = &g_w3lamp[i]; float lx = L->x + f->right[0] * L->gox, ly = L->y + L->goy, lz = L->z + f->right[2] * L->gox, d2, a;
+        if (L->fork) {   /* the sign before a fork: its two amber lamps flash by turns, day and night; in the dark, the rain and the snow they glow wide, light the road under them and carry far
+                            through the fog (user 2026-12-26) */
+            float b = 0.5f + 0.5f * sinf((float)fmod(sec * 1.1, 1.0) * 6.2831853f + (L->fork == 2 ? 3.14159265f : 0)), s = dark > 0.35f || WxWeather() ? 1.0f : 0.35f + 1.8f * dark, dh; b = 0.12f + 0.88f * b * b * (3 - 2 * b);
+            dh = sqrtf((lx - eye[0]) * (lx - eye[0]) + (lz - eye[2]) * (lz - eye[2])); if (s > 1) s = 1;
+            if (s > 0.6f && b > 0.4f) { float d3 = dh * dh; int fresh = nb < 15, k = fresh ? nb++ : 14; if (fresh || d3 < bd[14]) { while (k > 0 && bd[k - 1] > d3) { bd[k] = bd[k - 1]; best[k] = best[k - 1]; k--; } bd[k] = d3; best[k] = i; } }
+            if (nv + 18 > cap || !W3InView(lx, ly, lz, 400)) continue;
+            {   float core = 40, far1 = dh * 0.009f; if (core < far1) core = far1;   /* (far off: still a point of light) */
+                if (g_fkN + 12 <= (int)(sizeof g_fkV / sizeof g_fkV[0])) {
+                    if (s > 0.6f) g_fkN = (int)(W3HaloFar(g_fkV + g_fkN, L, core * 6.5f, W3Rgba(1.0f, 0.50f, 0.05f, s * b)) - g_fkV);
+                    g_fkN = (int)(W3HaloFar(g_fkV + g_fkN, L, core * 3.0f, W3Rgba(1.0f, 0.56f, 0.06f, s * b)) - g_fkV); }
+                nv = (int)(W3HaloFar(v + nv, L, core * 1.3f, W3Rgba(1.0f, 0.90f, 0.62f, b)) - v); }
+            continue; }
         if (!L->cop && dark < 0.02f) continue;
         if (L->refl) {   /* a reflector post's circle (user 2026-12-16 "at night can you make the reflector .. reflect the headlights from a distance please they should just shine
                             abit where the circles are"): it shines back when it is in the bike's headlight - ahead, within ~20 degrees of the view's heading - brighter near the beam's
@@ -3117,6 +3152,7 @@ static int W3Lights(R3Frame *f, R3Vert *v, int cap, double p, const float *eye, 
         if (a > 0) { W3AddLight(f, pt, 320 + 40 * dark, 1.9f * m * a, 0.34f * m * a, 0.20f * m * a); if (nb > 14) nb = 14; } }
     for (i = 0; i < nb; i++) { const W3Lamp *L = &g_w3lamp[best[i]]; float pt[3]; pt[0] = L->x + f->right[0] * L->gox; pt[1] = L->y + L->goy * 0.9f; pt[2] = L->z + f->right[2] * L->gox;
         if (L->cop) { float a = (dark > 0.4f ? dark : 0.4f) * 1.2f; W3AddLight(f, pt, 1400, flash ? a : 0.1f * a, 0.05f * a, flash ? 0.05f * a : a * 1.1f); }
+        else if (L->fork) { float b = 0.5f + 0.5f * sinf((float)fmod(sec * 1.1, 1.0) * 6.2831853f + (L->fork == 2 ? 3.14159265f : 0)), a = (dark > 0.5f ? dark : 0.5f) * b; W3AddLight(f, pt, 1100, 1.0f * a, 0.55f * a, 0.10f * a); }
         else { float rad = L->goy * 1.7f; if (rad < 1000) rad = 1000; W3AddLight(f, pt, rad, 0.80f * dark, 0.56f * dark, 0.28f * dark); } }   /* sodium: warm, a pool under each lamp */
     memset(f->spot, 0, sizeof f->spot); f->nSpots = 0;
     if (dark > 0.02f) {   /* headlights: a cone from each bike's front down the road ahead of it - the player's first, then the nearest others (6 at most) */
@@ -4276,12 +4312,13 @@ static void W3StarDraw0(const SDL_FRect *r, int w)
         for (i = 0; i < 9; i++) { float an = GfRnd(&s) * 6.2832f, d = l * (0.4f + GfRnd(&s)), c = cosf(an), sn = sinf(an); ExQuad(x + c * d * 0.3f, y + sn * d * 0.3f, x + c * d, y + sn * d, 1.0f, (SDL_FColor){ 1, 0.85f, 0.45f, a }); }
         return; }
     if (g_cmProg.ranged != RRA_STARS) {   /* the others: a spike point first, a steel ball */
-        int wp = g_cmProg.ranged, n = 4; float px = 0, py = 0;
+        int wp = g_cmProg.ranged, n = 4, tw, two = wp == RRA_UZI; float px = 0, py = 0, fd0 = fd, ox2, oy2;   /* (two: the Uzi's two pellets a shot, one a little over the other and drawing apart) */
         sz = g_stB.ph * k * 0.22f; if (sz < r->h * 0.03f) sz = r->h * 0.03f; if (sz > s0) sz = s0; s0 = sz;
         SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
-        for (i = n; i >= 0; i--) {
+        for (tw = 0; tw <= two; tw++, fd = fd0, px = py = 0) for (i = n; i >= 0; i--) {
             float g = p - i * 0.25f, z = s0, x2, y2, sc2; if (g < 0) continue;
-            sc2 = W3ShotAt(g, &x, &y); W3ShotAt(g + 0.5f, &x2, &y2); if (sc2 > 1) sc2 = 1; z *= 0.25f + 0.75f * sc2; x2 = (x2 - x) * g_stB.dir; y2 = (y2 - y) * g_stB.dir; x = r->x + x * k; y = r->y + y * k;
+            oy2 = two ? (tw ? 1 : -1) * r->h * (0.004f + 0.002f * g) : 0; ox2 = oy2 * 0.7f;
+            sc2 = W3ShotAt(g, &x, &y); W3ShotAt(g + 0.5f, &x2, &y2); if (sc2 > 1) sc2 = 1; z *= 0.25f + 0.75f * sc2; x2 = (x2 - x) * g_stB.dir; y2 = (y2 - y) * g_stB.dir; x = r->x + x * k + ox2; y = r->y + y * k + oy2;
             if (wp == RRA_BEARING || wp == RRA_RIFLE || wp == RRA_UZI) { if (px) ExQuad(px, py, x, y, z * 0.07f, (SDL_FColor){ 0.85f, 0.9f, 1, (0.20f + 0.10f * (n - i)) * fd });
                 if (!i && p < 3) { float ox = x - (r->x + g_stB.mx * k), oy = y - (r->y + g_stB.my * k), o = (sqrtf(ox * ox + oy * oy) / (r->h * 0.05f) - 1) / 0.6f; fd *= o < 0 ? 0 : o > 1 ? 1 : o; }   /* (not in the muzzle
                     flash: it is out of the glare before it is seen - user 2026-12-24 "why can i see the ball bearing behind the muzzle flash") */
@@ -4595,7 +4632,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         static R3Vert *cv; static int ccap; static R3Batch cb[68 + 256]; int i, nb = 0, nv = 0, need, nh;
         static int grRoom = 24000; int grN = g_w3ngr && g_vid.grass && !W3GrassGpu(&f, eye) ? grRoom : 0;   /* (room for the grass, doubled when a frame fills it - the furthest tufts wait for the next: it was W3_GRMAX always, 130 MB in one block - on Pacific Highway,
                                                                     whose course nearly fills a 32-bit game's memory, sometimes not to be had: no gulls, shadows, halos that race; 2026-12-25) */
-        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + grN * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000 + (W3ObstShowOn() ? W3_OBSTVX : 0);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke; the hitboxes) */
+        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 12 * 24 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + grN * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000 + (W3ObstShowOn() ? W3_OBSTVX : 0);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke; the hitboxes) */
         W3HydCheck(p);   /* (a rider on a fire hydrant breaks it) */
         if (ccap < need) { free(cv); ccap = need; cv = (R3Vert *)malloc(sizeof(R3Vert) * ccap); if (!cv) { static int said; ccap = 0; if (!said++) LOG("world3d: no memory for the frame's extras (%d vertices)", need); } }
         if (cv) {
@@ -4614,7 +4651,10 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
             nv += W3CasterShadows(&f, cv, nv, ccap - 18 * 400, p, cb, &nb, 64 + 200);   /* trees, lamps, poles: shadows on the ground (before the halos) */
             if (W3ObstShowOn() && W3SolidTex() >= 0 && nb < 64 + 250) { int no = W3ObstShow(cv + nv, ccap - nv - 18 * 400 > W3_OBSTVX ? W3_OBSTVX : ccap - nv - 18 * 400, vp); if (no > 0) { cb[nb].first = nv; cb[nb].count = no; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 6; nb++; nv += no; } }   /* (the hitboxes: RR_SHOWOBST, W3ObstShow) */
 
-            if ((nh = W3Lights(&f, cv + nv, ccap - nv, p, eye, w, h)) > 0 && g_vid.halos && W3GlowTex() >= 0) { cb[nb].first = nv; cb[nb].count = nh; cb[nb].tex = W3GlowTex(); cb[nb].alpha = 3; nb++; nv += nh; }
+            g_fkN = 0; nh = W3Lights(&f, cv + nv, ccap - nv - (int)(sizeof g_fkV / sizeof g_fkV[0]), p, eye, w, h);
+            if (g_fkN > 0 && W3GlowTex() >= 0 && nv + (nh > 0 ? nh : 0) + g_fkN <= ccap) { int at = nv + (nh > 0 ? nh : 0); memcpy(cv + at, g_fkV, sizeof(R3Vert) * g_fkN); cb[nb].first = at; cb[nb].count = g_fkN; cb[nb].tex = W3GlowTex(); cb[nb].alpha = 5; nb++; } else g_fkN = 0;   /* (the fork signs' glow, under the added lights) */
+            if (nh > 0 && g_vid.halos && W3GlowTex() >= 0) { cb[nb].first = nv; cb[nb].count = nh; cb[nb].tex = W3GlowTex(); cb[nb].alpha = 3; nb++; }
+            nv += (nh > 0 ? nh : 0) + g_fkN;
             PF_ADD(PF_EXTRAS, pfX);
             if (nb) { f.dyn = cv; f.nDyn = nv; f.dynBatches = cb; f.nDynBatches = nb; } }
     }

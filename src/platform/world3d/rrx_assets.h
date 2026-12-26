@@ -59,6 +59,7 @@ typedef struct RxAssets {
     int hedgeSnowTex[4], treeSnowTex[4];       /* the same for grounds 0 .. 3's walls (groundHedge) and trees (groundTree): REDWOOD's giants (tex index + 1; 0 none) */
     int forestSnowTex, firSnowTex;           /* FOREST's wall and its firs with snow on their tops (made at load from forestTex / groundTree[FOREST]: ground_art.h C3G_Frost; tex index + 1; 0 none) - the Sierra's high road */
     int basaltTex;                             /* the sea's black rocks (hd\ground\BASALT.png, 512 x 512, Fooocus; tex index + 1; 0 none: course3d.h C3_RockFloor flat black) */
+    int forkTex;                              /* the lit sign before a fork (hd\ground\FORKLIGHT.png, 512 x 1024 on alpha, analysis\forklight\make.py; tex index + 1; 0 none: course3d.h C3_ForkLights) */
     int castleTex;                            /* the beach's sandcastle (hd\ground\SANDCASTLE.png, 512 x 512 on alpha; tex index + 1; 0 none: course3d.h C3_BeachFloor's boxes) */
     int shrubTex;                              /* SHRUB's blocks (ground_art.h): the hedge picture on their sides (tex index + 1; 0 none - course3d.h C3_Shrub) */
     int cab0, ncab;                            /* the forest buildings (ground_art.h C3_CabinArt): their materials tex[cab0 + C3C_*], each kind's thumbnail tex[cab0 + C3C_NTEX + kind]; ncab 0 = none */

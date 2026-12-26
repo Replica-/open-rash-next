@@ -69,6 +69,7 @@ static const char r3_hlsl[] =
     "  if (eye.w > 0 && any(i.o != 0)) { float3 d = w - eye.xyz; float l = length(d), bb = abs(i.c.a - 0.9294) < 0.0015 ? 25 : eye.w; w = eye.xyz + d * (max(l - bb, l * 0.5) / l); }\n"   /* (grass tufts, vertex alpha 237 (world3d.inc W3Grass): only 25 - the rails and fences in front of them still cover them) */   /* billboards: eye.w units nearer along the view ray (same place on screen): the ground / a rail just in front of the foot cannot cover them (the game draws sprites over their surroundings) */
     "  else if (eye.w > 0 && abs(i.c.a - 0.984) < 0.002) { float3 d = w - eye.xyz; float l = length(d); w = eye.xyz + d * (max(l - 160, l * 0.7) / l); }\n"   /* a shadow on the ground (world3d.inc): a little nearer too - the hillside beside the road rises above the caster's foot */
     "  if (abs(i.c.a - 0.980) < 0.0015 && lit.y > 0) w.y -= i.t.y * 0.88 * Fl.SampleLevel(S, i.p.xz * trk.x, 0).r;\n"   /* a snow bank: ridden flat along the wheels' way (Fl: world3d.inc TbStamp; t.y = its height) */
+    "  if (shp.w > 0 && abs(i.c.a - 0.8784) < 0.0015 && i.t.x == 9.5) w.y -= 700 * saturate((length(w.xz - eye.xz) - shp.w) / 1500 + 1);\n"   /* what people bring to the beach (course3d.h C3_BeachMark): sunk under the sand past shp.w */
     "  o.p = mul(float4(w, 1), vp); o.t = i.t; o.c = i.c; o.d = o.p.w; o.w = w; return o; }\n"
     /* the grass tufts (user 2026-12-25 "I want to do more tuffs drawing distance to remove the popin on both steam deck and pc"): all the course's in one buffer, one instance each (R3Tuft), six
        corners made here.  gP = the reach, where it starts to thin out, the least half width per unit of distance.  Thinning: fewer and fewer towards the reach's end, a tuft growing up out of the
@@ -404,10 +405,10 @@ static const char r3_hlsl[] =
     "  o.c = float4(l * fogp.w, al * (1 - Fog(A.w, w))); return o; }\n"
     "float4 psspray(YO i) : SV_Target { float2 q = i.q; if (i.s.x < 0.5) return float4(i.c.rgb, i.c.a * exp(-2.5 * q.x * q.x) * saturate(1.3 - abs(q.y) * 1.3));\n"
     "  float r2 = dot(q, q), n = Sg(q * 2.1 + i.s.y) * 0.6 + Sg(q * 5.3 + i.s.y * 1.7) * 0.4; return float4(i.c.rgb, i.c.a * saturate(1 - r2) * saturate(1 - r2) * smoothstep(0.30, 0.66, n + 0.18 * (1 - r2)) * 1.5); }\n"   /* mist: torn, not a round puff */
-    "float4 psglow(VO i) : SV_Target { float4 c = T.Sample(S, i.t) * i.c; float f = Fog(i.d, i.w);\n"   /* light halos (batch alpha 3): added, the target's alpha kept */
+    "float4 psglow(VO i) : SV_Target { float4 c = T.Sample(S, i.t) * i.c; float f = Fog(i.d, i.w); if (i.t.x > 7.5) f *= 0.15;\n"   /* (texture u + 8: a fork sign's lamp, carrying through the fog) */   /* light halos (batch alpha 3): added, the target's alpha kept */
     "  return float4(c.rgb * c.a * (1 - f * 0.85) * fogp.w, 0); }\n"
     "float4 psid(VO i) : SV_Target { return float4(i.c.rgb, 1); }\n"   /* (test switch RR_PIECEID=1: every surface its vertex colour as is - world3d.inc W3PieceIdTint writes the piece number there) */
-    "float4 pslens(VO i) : SV_Target { float4 c = T.Sample(S, i.t) * i.c; float f = Fog(i.d, i.w);\n"   /* a lamp lens (batch alpha 5): its own light, laid over (alpha blend), the target's alpha kept */
+    "float4 pslens(VO i) : SV_Target { float4 c = T.Sample(S, i.t) * i.c; float f = Fog(i.d, i.w); if (i.t.x > 7.5) f *= 0.15;\n"   /* (texture u + 8: a fork sign's lamp, carrying through the fog) */   /* a lamp lens (batch alpha 5): its own light, laid over (alpha blend), the target's alpha kept */
     "  return float4(lerp(c.rgb, fogc.rgb, f * 0.85) * fogp.w, c.a); }\n";
 
 typedef HRESULT (WINAPI *R3Compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
@@ -767,6 +768,7 @@ typedef struct R3Frame {
     float sun[4];                       /* the sun: direction to it (world) + how strongly it shapes the buildings' walls (0 = none) */
     int reflect; float reflectY;        /* 1 = the puddles mirror the world: it is drawn mirrored in the plane y = reflectY first (half size) */
     ID3D11ShaderResourceView *tracks, *flat; float trackScale, trackAmt;   /* snow tracks map (world x / z, wrapping every 1 / trackScale units), how much it clears the snow */
+    float beach;                        /* 0 = people and their things on the beach; else 1 + the distance from the eye past which they are gone (vertex alpha 224, course3d.h C3_BeachMark) */
     float shadow; float shadowVP[16];   /* the buildings' shadows: how dark (0 = none), the sun's view-projection (orthographic, reversed depth): R3_Render draws the walls' depth map first */
     float tunnelWin[8][4];              /* its windows (course3d.h C3_TunnelWin): the middle of each opening at the road's right edge (world), w the daylight's reach in from it; 0 none */
     float tunnelPath[8][4];             /* its tube: 8 points along it (world), w the radius of the stretch to the next (W3TunnelPlanes) */
@@ -906,7 +908,7 @@ static void R3_Consts(R3 *r, const R3Frame *f, const float *vpm, const float *rf
         c[240] = f->trackScale; c[241] = f->tracks ? f->trackAmt : 0.0f; c[242] = (float)(f->nSpots < 6 ? f->nSpots : 6); c[243] = f->night;
         c[244] = f->fadeStart; c[245] = f->fadeEnd > f->fadeStart ? 1.0f / (f->fadeEnd - f->fadeStart) : 0.0f; c[246] = f->puddles; c[247] = f->time; memcpy(c + 248, f->water, 16);
         memcpy(c + 252, rfl, 16); memcpy(c + 256, f->sun, 16); memcpy(c + 260, f->opt, 16);
-        memcpy(c + 264, f->shadowVP, 64); c[280] = r->shSrv ? f->shadow : 0.0f; c[281] = 1.0f / R3_SHMAP; c[282] = 0.0004f; c[283] = 0;
+        memcpy(c + 264, f->shadowVP, 64); c[280] = r->shSrv ? f->shadow : 0.0f; c[281] = 1.0f / R3_SHMAP; c[282] = 0.0004f; c[283] = f->beach;
         memcpy(c + 284, f->tunnel, 64); memcpy(c + 300, f->tunnelPath, 128); memcpy(c + 332, f->tunnelWin, 128);
         ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)r->cb, 0);
     }

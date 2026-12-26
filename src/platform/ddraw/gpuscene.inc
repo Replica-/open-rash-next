@@ -727,7 +727,7 @@ static void HudTile(float x, float y, float T, const char *key, int count, int s
     if (count >= 0) { _snprintf(b, sizeof b, "%d", count); b[sizeof b - 1] = 0; HudText(x + T - T * 0.06f, y + T - T * 0.42f, b, (int)(T * 0.36f), RR_FONT_IMPACT, count ? (SDL_Color){ 255, 255, 255, 255 } : (SDL_Color){ 160, 160, 170, 220 }, 2); }
     if (row >= 0) { IcHudLabel(row, b, sizeof b); HudText(x + T * 0.07f, y + T * 0.02f, b, (int)(T * 0.22f), RR_FONT_ARIAL, (SDL_Color){ 190, 215, 255, 230 }, 0); } }
 /* the Big Game item HUD (race\arsenal.c through RR_GpuCourseProgress), top left of the window (user, 2026-12-05 "introduce a hud top left corner which has items
-   listed there with their actual pictures"): a row of tiles - the weapon carried (its condition), the ranged one, medikits, adrenaline, repair kits - the
+   listed there with their actual pictures"): a row of tiles - the weapon carried, the ranged one, medikits, adrenaline, repair kits - the
    selected one (Use item) framed in gold with the Use item / Next item inputs under it; below, the race's messages (block, parry, the bounty, the scanner) */
 static void GpuItemHud(int w, int h)
 {   const RrCourseProgress *p = &g_cmProg; float s = h / 480.0f, T, x, y, gap, ty; char b[64], k1[16], k2[16]; int n = 0, big; DWORD now = GetTickCount();
@@ -744,16 +744,12 @@ static void GpuItemHud(int w, int h)
     T = 46 * s; gap = 6 * s; x = 10 * s; y = 10 * s;
     if (big) {
         float x0 = x;
-        static const char *const key[RRA_N] = { "bare_knuckles", "metal_bat", "bearing_gun", "tire_iron", "bike_chain", "taser", "ninja_star", "mace", "bb_uzi", "shield", "wrench", "bo_shuriken", "flare_gun", "hockey_stick", "bb_shotgun", "bb_rifle" }, *const brk[4] = { "bare_knuckles", "brass_knuckles", "brass_knuckles_2", "brass_knuckles_3" };
-        {   /* the weapon: its picture, the condition under it; no weapon: the fist */
-            int wi = p->wpnIdx >= 0 && p->wpnIdx < RRA_N ? p->wpnIdx : 0, broken = p->wpnCond == 0;
-            HudTile(x, y, T, wi == 0 && p->brass ? brk[p->brass & 3] : key[wi], -1, 0, -1, 0, broken);
-            if (p->wpnCond > 0) { SDL_FColor c = p->wpnCond > 50 ? (SDL_FColor){ 0.35f, 0.9f, 0.4f, 1 } : p->wpnCond > 20 ? (SDL_FColor){ 1, 0.8f, 0.2f, 1 } : (SDL_FColor){ 1, 0.25f, 0.2f, (now / 250) & 1 ? 1.0f : 0.5f };
-                ExQuad(x + T * 0.12f, y + T * 0.9f, x + T * 0.88f, y + T * 0.9f, 3.0f * s, (SDL_FColor){ 0, 0, 0, 0.7f });
-                ExQuad(x + T * 0.12f, y + T * 0.9f, x + T * (0.12f + 0.76f * p->wpnCond / 100.0f), y + T * 0.9f, 2.2f * s, c); }
-            if (broken) { ExQuad(x + T * 0.2f, y + T * 0.2f, x + T * 0.8f, y + T * 0.8f, 3 * s, (SDL_FColor){ 1, 0.2f, 0.15f, 0.9f }); ExQuad(x + T * 0.8f, y + T * 0.2f, x + T * 0.2f, y + T * 0.8f, 3 * s, (SDL_FColor){ 1, 0.2f, 0.15f, 0.9f }); }
+        static const char *const key[RRA_N] = { "bare_knuckles", "metal_bat", "bearing_gun", "tire_iron", "bike_chain", "taser", "ninja_star", "mace", "bb_uzi", "shield", "wrench", "bo_shuriken", "flare_gun", "katana", "bb_shotgun", "bb_rifle" }, *const brk[4] = { "bare_knuckles", "brass_knuckles", "brass_knuckles_2", "brass_knuckles_3" };
+        {   /* the weapon: its picture; no weapon: the fist */
+            int wi = p->wpnIdx >= 0 && p->wpnIdx < RRA_N ? p->wpnIdx : 0;
+            HudTile(x, y, T, wi == 0 && p->brass ? brk[p->brass & 3] : key[wi], -1, 0, -1, 0, 0);
             {   int q, any = 0; for (q = 0; q < 2; q++) if (p->wpnAlt[q] >= 0) { int aw = p->wpnAlt[q] & 0xff, sm = (int)(T * 0.48f);   /* what the weapon switch goes to: small, beside it (user 2026-12-23) */
-                    if (aw < RRA_N) { HudTile(x + T + gap * 0.6f, y + q * (T - sm), (float)sm, aw == 0 && p->brass ? brk[p->brass & 3] : key[aw], -1, 0, -1, 0, p->wpnAlt[q] >= 0x100); any = 1; } }
+                    if (aw < RRA_N) { HudTile(x + T + gap * 0.6f, y + q * (T - sm), (float)sm, aw == 0 && p->brass ? brk[p->brass & 3] : key[aw], -1, 0, -1, 0, 0); any = 1; } }
                 if (any) x += T * 0.48f + gap * 0.6f; }
             x += T + gap * 2; }
         if (p->taser >= 0) {   /* the ranged weapon equipped: its shots left, its own key (user 2026-12-22 "put a button for it") */
@@ -800,10 +796,9 @@ static void GpuItemHud(int w, int h)
                         SDL_SetTextureColorMod(gt, 255, 255, 255); SDL_SetTextureAlphaMod(gt, p->targetDone ? 140 : 255); SDL_RenderTexture(g_ren, gt, NULL, &r); }
                     n++; } }
             if (p->healAge >= 0 && p->healAge < 60) LINE("+HEALTH", grn);
-            if (p->wpnAge >= 0 && p->wpnAge < 120 && p->wpnEvent >= 1 && p->wpnEvent <= 4) {
-                static const char *const ev[5] = { "", "%s BROKE!", "STOLE %s", "ALREADY GOT %s", "HANDS FULL" };
-                _snprintf(b, sizeof b, ev[p->wpnEvent], p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); LINE(b, p->wpnEvent == 1 ? ((p->wpnAge / 4) & 1 ? red : wht) : p->wpnEvent == 2 ? yel : wht); }
-            else if (p->wpnCond == 0) { _snprintf(b, sizeof b, "%s BROKEN", p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); { SDL_Color dr = { 200, 100, 90, 255 }; LINE(b, dr); } }
+            if (p->wpnAge >= 0 && p->wpnAge < 120 && p->wpnEvent >= 2 && p->wpnEvent <= 4) {
+                static const char *const ev[5] = { "", "", "STOLE %s", "ALREADY GOT %s", "HANDS FULL" };
+                _snprintf(b, sizeof b, ev[p->wpnEvent], p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); LINE(b, p->wpnEvent == 2 ? yel : wht); }
 
             if (p->scanner) {   /* the scanner (user 2026-12-22: one for both): a line for the cop, one for the nearer assassin; nobody about = nothing (user 2026-12-23 "remove the words Scanner: clear") */
                 int q, best = -1; float bd = 0;

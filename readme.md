@@ -28,9 +28,11 @@ Every track is one long road raced at every level (each level goes further), reb
 
 ![The Peninsula's suburbs](docs/screenshots/true3d_suburbs.jpg)
 
+- **Forks:** before every fork three pairs of yellow fork signs stand on both sides of the road, each with two amber lamps flashing in turn. In the
+  dark, the rain and the snow the lamps glow wide and show through the fog.
 - **Pacific Highway:** it starts on the beach, and the coast road runs through **beach towns**: a boardwalk, umbrellas and towels on the sand,
   lifeguard towers, surf, beach houses with sand dunes behind them, side streets with stop signs, palms and gulls. At one fork the inland road
-  swings away over the hills while the other keeps to the beach.
+  swings away over the hills while the other keeps to the beach. In the rain and after dark the beach is empty: no people, umbrellas or towels.
 
 ![A Pacific Highway beach town](docs/screenshots/true3d_beach_town.jpg)
 
@@ -45,11 +47,11 @@ Every track is one long road raced at every level (each level goes further), reb
 
 ## In the race
 
-- **Items:** a HUD in the top left shows what you carry, with its picture: your weapon (with a bar for its condition, or a red X when it is
-  broken), medikits, adrenaline shots, nitro, jail cards and the police scanner. **Use item** uses the selected one and **Next item** picks the
+- **Items:** a HUD in the top left shows what you carry, with its picture: your weapon,
+  medikits, adrenaline shots, nitro, jail cards and the police scanner. **Use item** uses the selected one and **Next item** picks the
   next; **Medikit** and **Adrenaline** use one at once. By default they are on the D-pad (Up, Right, Left, Down) and on U, I, H and J.
-- **Weapons wear and break:** every hit wears your weapon down; repair it or sell it at Hurt Hardware. You carry two weapons at most, and a rival
-  who knocks you off can take yours.
+- **Weapons:** you carry two at most, and they never wear out. Weapons stolen in a race, by you or from you, go back to their owners at the
+  end of it.
 - **Attack:** each press is a swing or a backhand, picked at random (a plain swing and a plain backhand have buttons of their own).
 - **Secondary weapon:** hold **Ranged weapon** (Space, or A) to raise your arm and aim: a cross hair shows who at. Riders beside you come first, then
   whoever is ahead - shurikens and bo-shurikens only go out to the left or right. Let go to fire; Block lowers the arm. No cross hair, no shot.
@@ -57,7 +59,7 @@ Every track is one long road raced at every level (each level goes further), reb
   pepper gun. After every shot you hold it up by the pump and jerk it down and back up; only then can you fire again. It carries twice the flare gun's shots.
 - **Pepper rifle:** from level 2, a lever-action repeater with the longest reach of all but far less punch. You cock it after every shot by spinning
   it round your hand, as slow as the shotgun's pump. Whichever of these two you have equipped rides on your back until you draw it.
-- **Pepper Uzi:** from level 2, fully automatic. Hold the button and it fires without a break, somebody to aim at or not, until the clip runs out; the empty clip drops out and you lower your arm to reload,
+- **Pepper Uzi:** from level 2, fully automatic. Two pepper balls leave with every shot. Hold the button and it fires without a break, somebody to aim at or not, until the clip runs out; the empty clip drops out and you lower your arm to reload,
   then it carries on. Each pepper ball only stings, but it takes four damage upgrades.
 - **Armour:** five sets of body armour, one opening each level. Your rivals wear better armour every level too: the pepper gun drops them in
   about three shots on level 1 but is nearly useless from level 4, where the taser (it only stuns) and the flare gun take over.
@@ -130,9 +132,9 @@ Big Game's hub has Der Panzer Klub, Olley's Skoot-A-Rama, **Hurt Hardware** and 
 ![The Street](docs/screenshots/menu_street.jpg)
 
 ### Hurt Hardware
-A shop for your Big Game rider: weapons and their upgrades (damage, reach, backhand) - with an Exotic counter of pool cue, baseball bat,
-mace and stop sign - gear (boots, an armoured vest), supplies (medikits, nitro packs, adrenaline shots, jail cards,
-police scanners), insurance and charms. Worn weapons can be repaired and old ones sold. Schmooze can also offer you a bounty on another rider.
+A shop for your Big Game rider: weapons and their upgrades (damage, backhand) - from a metal bat to a mace, a stop sign and
+a katana, and a counter of ranged ones - gear (boots, an armoured vest), supplies (medikits, nitro packs, adrenaline shots, jail cards,
+police scanners), insurance and charms. Schmooze can also offer you a bounty on another rider.
 
 ![Hurt Hardware](docs/screenshots/menu_shop.jpg)
 
