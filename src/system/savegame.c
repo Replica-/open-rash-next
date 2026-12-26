@@ -22,7 +22,7 @@
 #include "../platform/playercfg_api.h"
 
 #define RRN_MAGIC     0x314E5252u   /* "RRN1" */
-#define RRN_VERSION   8          /* 8: fourteen weapons (the hockey stick), the repair kits (2026-12-23); 7: version 6's layout; reachLv is the durability upgrades, slot 7 (the nunchucks) is the mace (2026-12-23); 6: thirteen weapons (the bo-shuriken, the flare gun); slot 2 (the claw hammer) is the ball bearing gun (2026-12-22); 5: version 4's layout; weapon slot 6 (the wooden bat, gone since 2026-12-20) is the ninja stars (2026-12-22); 4: the wrench (eleven weapons), reputation, bribes, the knockout bounty (2026-12-20, rrn_from_v3); 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
+#define RRN_VERSION   9          /* 9: version 8's layout; five body armours, the armoured vest is 3 (2026-12-26); 8: fourteen weapons (the hockey stick), the repair kits (2026-12-23); 7: version 6's layout; reachLv is the durability upgrades, slot 7 (the nunchucks) is the mace (2026-12-23); 6: thirteen weapons (the bo-shuriken, the flare gun); slot 2 (the claw hammer) is the ball bearing gun (2026-12-22); 5: version 4's layout; weapon slot 6 (the wooden bat, gone since 2026-12-20) is the ninja stars (2026-12-22); 4: the wrench (eleven weapons), reputation, bribes, the knockout bounty (2026-12-20, rrn_from_v3); 3: weapon wear (2026-12-05); 2: ten weapons (2026-12-04, rrn_from_v2); 1: five (rrn_from_v1) - still loaded */
 #define REC_COUNT     10
 #define REC_STRIDE    0x204      /* bytes between consecutive records of the 10 */
 #define REC_SIZE      12
@@ -297,7 +297,7 @@ void __stdcall rr_LoadPlayerFile(void)
                     || (v3 = raw.v2.version == 3 && got == sizeof raw.old3 && raw.v2.size == sizeof raw.old3)
                     || (v5 = (raw.v2.version == 4 || raw.v2.version == 5) && got == sizeof raw.old5 && raw.v2.size == sizeof raw.old5)
                     || (v7 = (raw.v2.version == 6 || raw.v2.version == 7) && got == sizeof raw.old7 && raw.v2.size == sizeof raw.old7)
-                    || (raw.v2.version == RRN_VERSION && got == sizeof raw.v2 && raw.v2.size == sizeof raw.v2))) {   /* (an old .RRS file too) */
+                    || ((raw.v2.version == RRN_VERSION || raw.v2.version == 8) && got == sizeof raw.v2 && raw.v2.size == sizeof raw.v2))) {   /* (an old .RRS file too) */
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c4));
     } else if (Checksum((unsigned char *)&raw + 16, raw.v2.size - 16) != raw.v2.checksum) {
         MessageBoxShow(NULL, *(char **)(g_configBlock + 0x5c8));
@@ -309,6 +309,7 @@ void __stdcall rr_LoadPlayerFile(void)
             f.arsenal.dmgLv[i] = f.arsenal.reachLv[i] = f.arsenal.backLv[i] = f.arsenal.wear[i] = 0; }
         if (raw.v2.version < 7) for (i = 0; i < RRA_N; i++) if (i != RRA_STARS) f.arsenal.reachLv[i] = 0;
         if (raw.v2.version < 7) for (i = 1; i < RRA_N; i++) if (i != f.arsenal.equipped && !RraRanged(i) && RraOwns(&f.arsenal, i)) RraSlot(&f.arsenal, 1) = (unsigned char)i;   /* (his dearest other weapon: the second at hand) */   /* (old reach upgrades are not durability; the stars' is the secondary weapon equipped) */
+        if (raw.v2.version < 9 && f.arsenal.vest >= 2) f.arsenal.vest = RRA_VEST_BLADE;   /* (the armoured vest) */
         SkillTablesRegenerate();
         for (i = 0; i < 8; i++)
             (&(*(uint32_t *)&rec_playerRecord.g_playerRecord))[i] = f.player[i];

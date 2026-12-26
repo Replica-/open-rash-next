@@ -32,18 +32,18 @@ typedef struct RrWeaponDef {
 static const RrWeaponDef g_rraWeapons[RRA_N] = {
     { "Knuckles",        0, 0, 0, 100, 50, 100, "What your mother gave you.  Free, and you can't lose them." },
     { "Metal Bat",     300, 1, 4, 110, 72, 105, "Aluminium and grip tape.  Heavier than a club, and it rings off a helmet." },   /* (was the Billy Club; user 2026-12-20: "make the billy club just a metal baseball bat") */
-    { "Bearing Gun",   750, 1, 0,  42, 130,  60, "An air pistol full of steel ball bearings.  Quick, long-legged and plenty of shots, but each one only stings." },   /* (user 2026-12-22 "ball bearing gun"; damage 35 before: user 2026-12-25 "maybe 20%" more, the price kept; slot 2 was the
+    { "Bearing Gun",   750, 1, 0,  42, 130,  60, "An air pistol full of steel ball bearings.  Quick, long-legged and plenty of shots, but each one only stings - and the better armour of riders from level 4 on all but stops them." },   /* (user 2026-12-22 "ball bearing gun"; damage 35 before: user 2026-12-25 "maybe 20%" more, the price kept; slot 2 was the
                                                                     claw hammer - "remove the claw hammer as a weapon outright": savegame.c clears it in files before version 6) */
     { "Tire Iron",    1600, 1, 2, 125, 80, 100, "Cast steel and a long handle: more reach, more hurt." },
     { "Bike Chain",   2600, 2, 0, 110, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
-    { "Taser",        2400, 0, 3,  45, 130, 75, "Stuns a rider beside you for 10 seconds.  Stunned riders take double damage.  It cannot be blocked." },   /* (class 0: the punch pose, arm out - user 2026-12-21 "make the tazer shoot animation the pose where the arm is extended ... bolts half the screen length"; reach 62 -> 130; was the Pool Cue - user 2026-12-20: "remove the pool cue ... in exotic can you put taser"; a hit staggers the rider, arsenal.c) */
+    { "Taser",        2400, 0, 3,   0, 130, 75, "Stuns a rider beside you for 10 seconds.  The shock does no harm itself, but a stunned rider takes double damage.  No armour or block stops it." },   /* (class 0: the punch pose, arm out - user 2026-12-21 "make the tazer shoot animation the pose where the arm is extended ... bolts half the screen length"; reach 62 -> 130; was the Pool Cue - user 2026-12-20: "remove the pool cue ... in exotic can you put taser"; a hit staggers the rider, arsenal.c) */
     { "Shurikens",     950, 1, 0,  60, 130,  75, "Thrown out to your left or right, from well out of a rider's reach.  Each one stings.  A handful a race, and every throw uses one." },   /* (user 2026-12-22 "add ninja stars to the ranged weapons"; slot 6 was the wooden bat until 2026-12-20: savegame.c clears it in files before version 5) */
     { "Mace",         1800, 1, 5, 145,  72, 120, "A spiked steel head on a short steel shaft.  Hits hard enough to hear it, and it gets round quicker than the sledgehammer." },   /* (user 2026-12-23 "remove the nunchucks and replace with a mace": who owned them owns it) */
     { "Sledgehammer", 2400, 1, 7, 165, 72, 165, "Twelve pounds of steel.  Every hit is a wreck - if you can get it round in time." },
     { "Stop Sign",    2000, 1, 6,  60, 55,  85, "Torn off its post at the county line, bullet holes and all.  It bashes like a door, but it turns any blow: a wider parry, and a block soaks up nearly everything." },
     { "Wrench",       1700, 1, 8, 175, 68, 170, "Two feet of chrome-vanadium off a tow truck.  Lands like a truck - but it is slow to swing and you can't block with it." },   /* (user, 2026-12-20: "add a wrench as a weapon please, its slow but does alot of damage and also cant block" - rr_ArsenalGuard) */
     { "Bo-Shurikens", 1550, 1, 0, 110, 115,  75, "The assassins' own throwing spikes.  They hit nearly twice as hard as a shuriken, but you carry fewer and they do not reach as far across." },   /* (user 2026-12-22) */
-    { "Flare Gun",    4000, 1, 0, 250, 135, 110, "A burning flare to your left or right, all the way across the road.  Whoever it hits is off their bike.  Even a block only softens it." },   /* (user 2026-12-22 "flare gun goes across the full screen, and is the most powerful") */
+    { "Flare Gun",    4000, 1, 0, 250, 135, 110, "A burning flare to your left or right, all the way across the road.  One hit and they are off their bike - two for the heaviest armour, on level 5.  Nobody blocks a burning flare." },   /* (user 2026-12-22 "flare gun goes across the full screen, and is the most powerful") */
     { "Hockey Stick", 1400, 1, 10, 85, 105, 105, "Ash wood and grip tape.  Nothing else you can swing reaches so far - but it stings more than it breaks." },   /* (user 2026-12-23 "add hockey stick (long weapon but low damage)") */
 };
 #define RRA_WRENCH 10   /* (9 was the Katana until 2026-12-04 - user: "get rid of the sword please. ... add shield to the list of weapons please a small one"; a save that owned it owns the shield.
@@ -120,7 +120,7 @@ typedef struct RrArsenalSave {
     int bountyReward, bountyPenalty;        /* dollars */
     unsigned char nitroPacks;               /* nitro packs: RRA_NITRO_SHOTS charges each on top of a nitro bike's own (used after them) */
     unsigned char bootDmg, bootPush;        /* boots: steel toes (kick damage), spring heels (kick push), 0..RRA_MAXLV */
-    unsigned char vest;                     /* body armour worn: 0 none, 1 = leather (hits -15 %), 2 = armoured vest (hits -30 %, a blade is not lethal and cuts less) - 2026-12-20; older saves' 1 (the old vest) reads as leather */
+    unsigned char vest;                     /* body armour worn: 0 none, 1..RRA_VEST_MAX = g_rraVests' (2026-12-26; in files before version 9: 1 leather, 2 the armoured vest, 3 now) */
     unsigned char adrenaline;               /* adrenaline shots (the adrenaline key in a race) */
     unsigned char scanners;                 /* the scanner (police and assassins): 1 = owned, a once-off purchase (user 2026-12-20; older saves' stock of up to 5 reads as owned) */
     unsigned char gearBits;                 /* (was the insurance plan, removed 2026-12-20: bits 0-1 always 0 now) bit 2 = the old assassin scanner owned (merged into scanners when loaded), bits 3-4 = wingmen's weapon level, bits 5-6 = wingmen's armour level (0..3) - see RraGear* */
@@ -192,8 +192,32 @@ static int RraRepairCost(const RrArsenalSave *s, int w) { int c = g_rraWeapons[w
 #define RRA_AUTOMED_PCT   35
 static __inline int RraAutoMed(const RrArsenalSave *s) { return s->gearBits >> 7 & 1; }
 /* the assassin scanner and the wingmen's upgrades live in gearBits (user 2026-12-20) */
-#define RRA_LEATHER_PRICE 500               /* body armour: leather (hits -15 %) ... */
-#define RRA_ARMOURED_PRICE 1400             /* ... upgraded to the armoured vest (hits -30 %, blades) - the upgrade's price */
+/* body armour (user 2026-12-26 "make 5 armour upgrade levels ... each armour upgrade should be locked behind the level"; leather and the armoured vest only before): one after the other, armour n
+   from level n.  pct = percent less from every hit.  From RRA_VEST_BLADE on a blade is just a hit.  The rivals wear the armour of the race's level: RraRivalArm */
+#define RRA_VEST_MAX   5
+#define RRA_VEST_BLADE 3
+typedef struct RrVest { const char *name, *key; int price, pct; const char *blurb; } RrVest;
+static const RrVest g_rraVests[RRA_VEST_MAX + 1] = {
+    { "Body Armour", "leather_armour", 0, 0, "Nothing but a T-shirt between you and the road.  Start with leather; every level opens a better set." },
+    { "Leather Armour", "leather_armour", 500, 15, "Heavy riding leathers: hits do 15% less." },
+    { "Padded Leathers", "padded_leathers", 900, 22, "Racing leathers with hard pads at the shoulders, elbows and chest: hits do 22% less." },
+    { "Armoured Vest", "armoured_vest", 1400, 30, "Hard plates over the leather: hits do 30% less, and a blade or spike is just another hit - an assassin's katana no longer kills." },
+    { "Kevlar Suit", "kevlar_suit", 2400, 38, "Woven ballistic cloth from neck to wrist: hits do 38% less, and blades cannot kill you." },
+    { "Riot Armour", "riot_armour", 3800, 45, "Steel plate, collar to belt: hits do 45% less, and blades cannot kill you.  Nothing better is made." } };
+static __inline int RraVestPct(int v) { return v < 0 ? 0 : g_rraVests[v > RRA_VEST_MAX ? RRA_VEST_MAX : v].pct; }
+/* the rivals' armour, 1..5 at race levels 0..4 (user 2026-12-26 "Enemy riders should wear armour appropiate to their level.  The idea is to upgrade weapons to compensate for it"): percent less
+   from the player's and his wingmen's blows and thrown weapons - about what the damage upgrades a level opens put back (+10 % each, and better weapons) */
+static __inline int RraRivalArm(int lvl) { return (lvl < 0 ? 0 : lvl > 4 ? 4 : lvl) + 1; }
+static __inline int RraRivalPct(int arm) { static const unsigned char k[6] = { 0, 5, 12, 20, 30, 40 }; return k[arm < 0 ? 0 : arm > 5 ? 5 : arm]; }
+/* a secondary weapon's bite by the armour it meets, percent of the rider's full health, + 10 % of it a damage upgrade (user 2026-12-26 "the bb gun on level 1 should take maybe 3 shots at most and
+   scale that up depending on the armour level ... only be good until maybe level 3 at most", "rebalance the secondary weapons to follow suite with the BB gun.  The flare gun is a 1-shot weapon ...
+   available at the end of the game roughly but maybe at level 5 it takes two shots per rider.  Tazer - armour doesnt help with this but it doesnt hurt players").  Shots against armour 1..5:
+   ball bearings 3 5 8 17 25, shurikens 2 3 4 4 5 (more when he blocks some), bo-shurikens 1 2 2 3 4, a flare 1 1 1 1 2 (100 = off his bike at once), the taser stuns and does no harm */
+/* the damage upgrades a weapon takes: the bearing gun one only, and it is worth one level of armour (user 2026-12-26 "it can have its damage upgraded but only for 1 level worth"); the taser none */
+static __inline int RraDmgMax(int w) { return w == 2 ? 1 : w == 5 ? 0 : RRA_MAXLV; }
+static int RraShotPct(int w, int arm)
+{   static const unsigned char k[4][6] = { { 40, 34, 21, 13, 6, 4 }, { 70, 55, 35, 30, 26, 22 }, { 100, 100, 60, 52, 35, 26 }, { 100, 100, 100, 100, 100, 55 } };
+    int i = w == RRA_BEARING ? 0 : w == RRA_STARS ? 1 : w == RRA_BO ? 2 : w == RRA_FLARE ? 3 : -1; return i < 0 ? 0 : k[i][arm < 0 ? 0 : arm > 5 ? 5 : arm]; }
 #define RRA_WINGUP_MAX    3
 /* bike armour (user 2026-12-20): 0..3 plating levels, kept in pad2[2] (0 in older files): -8 % damage taken a level, and a taser holds the rider a third shorter a level */
 #define RRA_BARM_MAX      3
@@ -201,7 +225,7 @@ static __inline int RraAutoMed(const RrArsenalSave *s) { return s->gearBits >> 7
 static __inline int RraBikeArmPrice(int lv) { return 700 * (lv + 1); }
 /* the store releases its stock by level (user 2026-12-20: "upgrades are locked behind levels ... the store will release items per level, weapons too"): the player's level
    (0..4, shown as 1..5) a weapon is for sale from, and the level an upgrade of tier lv (0..2: the tier it makes is lv + 1) needs */
-static __inline int RraWeaponReq(int w) { static const unsigned char r[RRA_N] = { 0, 0, 0, 1, 2, 3, 1, 1, 3, 2, 2, 2, 4, 1 }; return w >= 0 && w < RRA_N ? r[w] : 0; }
+static __inline int RraWeaponReq(int w) { static const unsigned char r[RRA_N] = { 0, 0, 0, 1, 2, 3, 1, 1, 3, 2, 2, 2, 3, 1 }; return w >= 0 && w < RRA_N ? r[w] : 0; }
 static __inline int RraUpgradeReq(int lv) { return lv + 1; }
 static __inline int RraWingWpn(const RrArsenalSave *s) { return s->gearBits >> 3 & 3; }
 static __inline int RraWingArm(const RrArsenalSave *s) { return s->gearBits >> 5 & 3; }
@@ -309,6 +333,8 @@ static __inline int RraRanged(int w) { return w > 0 && w < RRA_N && (RRA_RANGED_
 static __inline int RraRangedOn(const RrArsenalSave *s)   /* the ranged weapon equipped (0 = none owned) */
 {   int w = RraRangedSlot(s); if (w == RRA_RANGED_NONE) return 0; if (RraRanged(w) && RraOwns(s, w)) return w;
     for (w = 1; w < RRA_N; w++) if (RraRanged(w) && RraOwns(s, w)) return w; return 0; }
+/* what one of the player's shots takes with his upgrades, percent of the full health of a rider in armour arm */
+static int RraShotBite(const RrArsenalSave *s, int w, int lv, int arm) { (void)s; return w == RRA_BEARING ? RraShotPct(w, arm > lv ? arm - lv : 0) : RraShotPct(w, arm) * (100 + RRA_DMGSTEP * lv) / 100; }
 /* two primary weapons at hand (user 2026-12-23 "the player should be able to equip two primary weapons and switch between them and the fists"): `equipped` is the one in his hand - 0 the
    fists - and always one of the two.  Kept where the secondary weapons' reach upgrades were (never used; savegame.c clears them in files before version 7) */
 #define RraSlot(s, i) ((s)->reachLv[(i) ? RRA_BEARING : RRA_TASER])

@@ -166,6 +166,35 @@ void rr_LevelModsDraw(void)
     WindowInvalidate(0, (int)g_surfaceA, (int)&rc);
 }
 
+/* the chequered flag of a course qualified on, top right under the word (user 2026-12-26 "move the qualified flag maybe top right corner its over lapping the text"): it was painted into the
+   Q postcards, under the level panel.  Worked out once, 4 x 4 samples a pixel; on the background like the panel, so the next course's picture clears it */
+#define QF_W 90
+#define QF_H 112
+void rr_QualifiedDraw(void)
+{
+    static HBITMAP bm; HDC dc = 0, md; HGDIOBJ ob; RECT rc = { 540, 44, 540 + QF_W, 44 + QF_H }; BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    if (!bm) {
+        BITMAPINFO bi; unsigned *px = 0; int x, y, k;
+        memset(&bi, 0, sizeof bi); bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = QF_W; bi.bmiHeader.biHeight = -QF_H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+        bm = CreateDIBSection(0, &bi, DIB_RGB_COLORS, (void **)&px, 0, 0); if (!bm || !px) return;
+        for (y = 0; y < QF_H; y++) for (x = 0; x < QF_W; x++) { int a = 0, c = 0;
+            for (k = 0; k < 16; k++) {
+                float fx = x + (k % 4 + 0.5f) / 4, fy = y + (k / 4 + 0.5f) / 4, pole = 72 + fy * 14 / QF_H, u = (pole - fx) / 66, w, v;
+                if (fx >= pole - 1.5f && fx <= pole + 2.0f && fy >= 1) { a++; c += fx < pole ? 120 : 45; continue; }
+                if (u < 0 || u > 1) continue;
+                w = u < 0.5f ? 16 * u * (0.5f - u) : -16 * (u - 0.5f) * (1 - u);   /* (the wave, -1..1) */
+                v = (fy - 6 - 6 * u - 5 * w) / 46; if (v < 0 || v >= 1) continue;
+                a++; c += (int)((((int)(u * 5.999f) + (int)(v * 4)) & 1 ? 235 : 22) * (0.85f + 0.15f * w)); }
+            c = c / 16; px[y * QF_W + x] = (unsigned)(a * 255 / 16) << 24 | (unsigned)(c << 16 | c << 8 | c); }
+    }
+    if (!g_surfaceA || ((MsGetDCFn)(*(void ***)g_surfaceA)[0x44 / 4])(g_surfaceA, &dc) != 0 || !dc) return;
+    md = CreateCompatibleDC(dc); ob = SelectObject(md, bm);
+    AlphaBlend(dc, rc.left, rc.top, QF_W, QF_H, md, 0, 0, QF_W, QF_H, bf);
+    SelectObject(md, ob); DeleteDC(md);
+    ((MsReleaseDCFn)(*(void ***)g_surfaceA)[0x68 / 4])(g_surfaceA, dc);
+    WindowInvalidate(0, (int)g_surfaceA, (int)&rc);
+}
+
 /* screen = new screen (0 = rebuild the current one). Off the menu thread the request is posted to the window (WM_USER, 2). Per screen:
    8 = options defaults, 9 = the 60 s Game Mode idle timer, 10 / 12 / 27 = choose the button layout, 14 = fill the 8 standings lines,
    16 = MenuGlobalSet, 30 = the "level done" text. Then the old screen's buttons are released (remembering the focused one), the new

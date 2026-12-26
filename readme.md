@@ -53,6 +53,8 @@ Every track is one long road raced at every level (each level goes further), reb
 - **Attack:** each press is a swing or a backhand, picked at random (a plain swing and a plain backhand have buttons of their own).
 - **Secondary weapon:** hold **Ranged weapon** (Space, or A) to raise your arm and aim: a reticle shows who at. Riders beside you come first, then
   whoever is ahead - shurikens and bo-shurikens only go out to the left or right. Let go to fire; Block lowers the arm. No reticle, no shot.
+- **Armour:** five sets of body armour, one opening each level. Your rivals wear better armour every level too: the bearing gun drops them in
+  about three shots on level 1 but is nearly useless from level 4, where the taser (it only stuns) and the flare gun take over.
 - **Police:** tougher with each level (up to half as much health again at level 5); from level 4 their batons are live tasers.
 - **Block and parry:** hold **Block** (B, or Y on a controller) to guard against a swing; time it to parry.
 - **Nitro wheelie:** a nitro shot lifts the front wheel for a moment, until you steer.

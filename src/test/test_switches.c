@@ -19,6 +19,8 @@ void rr_TestTick(void)
         { void (__stdcall *cs)(void *, void *, void *) = (void (__stdcall *)(void *, void *, void *))GetProcAddress(GetModuleHandleA("rrddraw.dll"), "RR_CampState"); if (cs) cs(&(*(unsigned char *)&rec_playerRecord.g_playerLevel), &(*(unsigned char *)&rec_playerRecord.g_tracksWonMask), &rec_playerRecord.g_playerCash); }   /* campaign driver: where level, tracks-won mask and cash really are in this build */
         if (GetEnvironmentVariableA("RR_CASH", b, sizeof b) > 0) { int i; for (i = 0; b[i] >= '0' && b[i] <= '9'; i++) ccash = ccash * 10 + (b[i] - '0'); }
     }
+    {   static int qm = -1; char b[8]; if (qm < 0) { qm = 0; if (GetEnvironmentVariableA("RR_TRACKSWON", b, sizeof b) > 0) { int i; for (i = 0; b[i] >= '0' && b[i] <= '9'; i++) qm = qm * 10 + b[i] - '0'; } }   /* test switch RR_TRACKSWON=<mask>: those courses qualified on */
+        if (qm) (*(unsigned char *)&rec_playerRecord.g_tracksWonMask) = (unsigned char)qm; }
     if (bike >= 0 && (*(unsigned char *)&rec_playerRecord.g_playerCharacter) != 0) rec_playerRecord.g_playerBike = (unsigned char)bike;
     if (ccash != 0 && !done && (*(unsigned char *)&rec_playerRecord.g_playerCharacter) != 0 && (*(unsigned char *)&rec_playerRecord.g_playerLevel) == 0) {
         if (rec_playerRecord.g_playerCash == ccash) done = 1;                            /* it stuck (the character select did not overwrite it): stop */

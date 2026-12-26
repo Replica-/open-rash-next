@@ -94,7 +94,7 @@ void rr_ArsenalSet(const RrArsenalSave *s)
     if (g_arsenal.s.nitroPacks > RRA_NITRO_MAX) g_arsenal.s.nitroPacks = RRA_NITRO_MAX;
     if (g_arsenal.s.equipped >= RRA_N || !RraOwns(&g_arsenal.s, g_arsenal.s.equipped)) g_arsenal.s.equipped = 0;
     for (w = 0; w < RRA_N; w++) {
-        if (g_arsenal.s.dmgLv[w] > RRA_MAXLV) g_arsenal.s.dmgLv[w] = RRA_MAXLV;
+        if (g_arsenal.s.dmgLv[w] > RraDmgMax(w)) g_arsenal.s.dmgLv[w] = (unsigned char)RraDmgMax(w);
         if (!RraRanged(w) && g_arsenal.s.reachLv[w] > RRA_MAXLV) g_arsenal.s.reachLv[w] = RRA_MAXLV;
         if (g_arsenal.s.backLv[w] > RRA_MAXLV) g_arsenal.s.backLv[w] = RRA_MAXLV;
         if (g_arsenal.s.wear[w] > RRA_WEAR_BROKEN || !w) g_arsenal.s.wear[w] = w ? RRA_WEAR_BROKEN : 0;
@@ -109,7 +109,7 @@ void rr_ArsenalSet(const RrArsenalSave *s)
     g_arsenal.s.gearBits &= 0xfc;   /* (bits 0-1 were the insurance plan: gone, user 2026-12-20) */
     if (g_arsenal.s.scanners) g_arsenal.s.scanners = 1;   /* (the police scanner is a once-off purchase now) */
     if (g_arsenal.s.pad2[2] > RRA_BARM_MAX) g_arsenal.s.pad2[2] = RRA_BARM_MAX;
-    if (g_arsenal.s.vest > 2) g_arsenal.s.vest = 2;   /* (0 none, 1 leather, 2 armoured vest) */
+    if (g_arsenal.s.vest > RRA_VEST_MAX) g_arsenal.s.vest = RRA_VEST_MAX;
     if (!RraRanged(RraRangedSlot(&g_arsenal.s)) && RraRangedSlot(&g_arsenal.s) != RRA_RANGED_NONE) RraRangedSlot(&g_arsenal.s) = 0;   /* (the ranged weapon equipped) */
     if (RraRanged(g_arsenal.s.equipped)) {   /* (a save from before 2026-12-22, the taser carried: another weapon he owns, else his fists) */
         g_arsenal.s.equipped = 0; for (w = 1; w < RRA_N; w++) if (!RraRanged(w) && RraOwns(&g_arsenal.s, w)) { RraCarry(&g_arsenal.s, w); break; } }
@@ -346,6 +346,7 @@ static void ShopFacts(void)
 {
     g_arsenal.bikeNitro = BikeHasNitro((unsigned char)rec_playerRecord.g_playerBike);
     g_arsenal.level = (unsigned char)rec_playerRecord.g_playerLevel;
+    { char e[4]; if (GetEnvironmentVariableA("RR_VEST", e, sizeof e) > 0 && e[0] >= '0' && e[0] <= '5') g_arsenal.s.vest = (unsigned char)(e[0] - '0'); }   /* (test switch: body armour 0..5 worn) */
     { char e[4]; if (GetEnvironmentVariableA("RR_TEST_SHOPLEVEL", e, sizeof e) > 0 && e[0] >= '1' && e[0] <= '5') g_arsenal.level = e[0] - '1'; }   if (BigGame()) RraCharmTrim(&g_arsenal.s, RraCharmMax(g_arsenal.level));   /* (test switch: the store as at level 1..5) */
     if (!g_arsenal.medKey) g_arsenal.medKey = 'H';
     if (!g_arsenal.adrKey) g_arsenal.adrKey = 'J';
@@ -365,7 +366,7 @@ static void RaceBegin(void)
     g_arsenal.bigGame = BigGame();
     { char e[12]; if (BigGame() && GetEnvironmentVariableA("RR_RANGED", e, sizeof e) > 0) {   /* (test switch RR_RANGED=<weapon>[,<upgrades>]: that ranged weapon owned and equipped) */
         int w = 0, k = 0; while (e[k] >= '0' && e[k] <= '9') w = w * 10 + e[k++] - '0';
-        if (RraRanged(w)) { g_arsenal.s.owned |= (unsigned short)(1 << w); RraRangedSlot(&g_arsenal.s) = (unsigned char)w; if (e[k] == ',' && e[k + 1] >= '0' && e[k + 1] <= '3') g_arsenal.s.backLv[w] = (unsigned char)(e[k + 1] - '0'); } } }
+        if (RraRanged(w)) { g_arsenal.s.owned |= (unsigned short)(1 << w); RraRangedSlot(&g_arsenal.s) = (unsigned char)w; if (e[k] == ',' && e[k + 1] >= '0' && e[k + 1] <= '3') { g_arsenal.s.backLv[w] = (unsigned char)(e[k + 1] - '0'); if (e[k + 2] == ',') g_arsenal.s.dmgLv[w] = (unsigned char)(e[k + 3] - '0'); } } } }   /* (a third number: damage upgrades) */
     { char e[4]; if (BigGame() && GetEnvironmentVariableA("RR_TASER", e, sizeof e) > 0) { g_arsenal.s.owned |= 1 << RRA_TASER; g_arsenal.s.wear[RRA_TASER] = 0; RraRangedSlot(&g_arsenal.s) = RRA_TASER; if (e[0] > '0') g_arsenal.s.backLv[RRA_TASER] = (unsigned char)(e[0] - '0'); } }   /* (test switch RR_TASER=<battery level>: the taser owned) */
     EquipCheck();
     {   /* the keys of Configure Input's own rows (the shim's RR_ItemKey: 0 Block, 1 Use item, 2 Next item, 3 Medikit, 4 Adrenaline, 5 Taser, 6 / 7 Previous / Next weapon - the pad types them), else free ones */
@@ -590,7 +591,7 @@ static void ZapPain(int o, int a)   /* the pained pose, seen from behind (animat
     fr = *(char *)(st + 0x11);
     if (fr >= 1 && I32(st, 0x14) != -1 && I32(st, 0x14) <= (int)RaceT() + 1) { *(char *)(st + 0x11) = 0; I32(st, 0x14) = (int)RaceT() + 10; }   /* (its two pictures over and over, no riding pose between) */
 }
-#define ZAP_DRAIN 15   /* percent of his full health the current takes over the whole stun (user 2026-12-23 "while being electrocuted also lose abit of health") */
+#define ZAP_DRAIN 0    /* percent of his full health the current takes over the whole stun (15, user 2026-12-23 "while being electrocuted also lose abit of health"; none since 2026-12-26 "it doesnt hurt players") */
 #define ZAP_FLOOR 10   /* ... but never the last tenth: it does not put him off his bike by itself */
 static void ZapDrain(int k, int a)
 {   int h = I32(g_zap[k].rec, 0x1e0), full, cur, lose, lo; if (!h) return;
@@ -633,26 +634,36 @@ void rr_ArsenalBlade(int a, int b, int guard)
 /* a ball bearing does a fifth more than it did (user 2026-12-25 "a little bit more powerful ... maybe 20%").  A hit is only 2 or 3 points, so a plain +20 % is lost in the rounding or
    comes out as +50 %: the hit is worked out as before (BB_OLD under the table's figure), the fifth put on it and the rest of a point kept for the next one */
 #define BB_OLD 7
+/* the armour rider o wears, 0..5: the player's own; a rival's, an assassin's, a cop's by the race's level (arsenal_api.h RraRivalArm); a wingman's none here (his gang's upgrade: rr_ArsenalStrength).
+   RivalPct: percent it takes off the player's and his wingmen's blows (a cop's better health by level is his: rider.c) */
+static int ArmourOf(int o)
+{   int RrWingBike(int b), rr_PoliceLevel(void);
+    return !BigGame() || !o ? 0 : o == g_playerRider ? g_arsenal.s.vest : RrWingBike(o) ? 0 : RraRivalArm(rr_PoliceLevel()); }
+static int RivalPct(int o) { int RrCopBike(int b); return !o || o == g_playerRider || RrCopBike(o) ? 0 : RraRivalPct(ArmourOf(o)); }
 static int g_bbRest[2];   /* hundredths of a point left over: [1] the player's shots, [0] everybody else's */
 static void ShotHit(int w, int a, int v)
 {   unsigned int __fastcall RiderCollide(int a1, int a2, int a3, int a4), __fastcall SfxEventQueue(int a1, int a2, int a3);
     const RrRangedDef *rd = RraRng(w); int me = a == g_playerRider, heavy = rd->blk >= 0, blk, pct = 100;
-    int rec = I32(I32(a, 0x2fc), 0x1e0), base = ((I32(rec, 0x38) << 8) / I32(rec, 0x34)) * I32(rec, 0x30) >> 8, dmg; char m[128];
-    if (v == g_playerRider) blk = ShotBlockedByPlayer(a, v); else { blk = me && w != RRA_TASER && rr_ArsenalAiDefend(a, v, 0);   /* (a rival cannot block the taser: user 2026-12-23) */ rr_ArsenalResolveBegin(); }   /* (its cut is made here, not in the blow's own way) */
+    int rec = I32(I32(a, 0x2fc), 0x1e0), base = ((I32(rec, 0x38) << 8) / I32(rec, 0x34)) * I32(rec, 0x30) >> 8, dmg, share = me && BigGame() ? RraShotBite(&g_arsenal.s, w, g_arsenal.s.dmgLv[w], ArmourOf(v)) : 0; char m[128];
+    if (v == g_playerRider) blk = ShotBlockedByPlayer(a, v); else { blk = me && w != RRA_TASER && w != RRA_FLARE && rr_ArsenalAiDefend(a, v, 0);   /* (a rival cannot block the taser: user 2026-12-23; nor a flare: one shot, two against armour 5 - user 2026-12-26) */ rr_ArsenalResolveBegin(); }   /* (its cut is made here, not in the blow's own way) */
     if (!blk && ZapAge(v) >= 0) pct = 200;   /* (stunned: double) */
     if (blk) pct = heavy ? rd->blk : v == g_playerRider ? (g_arsenal.s.armGuards ? 0 : GuardCutPct()) : RRA_BLOCK_PCT;
     if (base < I32(rec, 0x30) / 2) base = I32(rec, 0x30) / 2;
     dmg = (*(int *)((char *)&tbl_aiThrottleByClass + 4) * base / 256) * ((me ? RraDamage(&g_arsenal.s, w) : g_rraWeapons[w].dmg) - (w == RRA_BEARING ? BB_OLD : 0)) / 100 * pct / 100; if (dmg < 1) dmg = pct ? 1 : 0;
-    if (w == RRA_BEARING && dmg) { int q = dmg * 120 + g_bbRest[me]; dmg = q / 100; g_bbRest[me] = q % 100; }
+    if (share) {   /* the player's: a share of the rider's full health, by his armour */
+        int full = I32(I32(I32(v, 0x2fc), 0x1e0), 0x34); dmg = (full / 64 * share * pct / 100 + 99) / 100; }
+    else if (w == RRA_BEARING && dmg) { int q = dmg * 120 + g_bbRest[me]; dmg = q / 100; g_bbRest[me] = q % 100; }
+    if (v == g_playerRider && BigGame()) { int k = 100 - RraVestPct(g_arsenal.s.vest); if (dmg) { dmg = (dmg * k + 50) / 100; if (dmg < 1) dmg = 1; } }   /* (armour: arsenal_api.h) */
+    if (w == RRA_TASER) dmg = 0;   /* (it only stuns - user 2026-12-26 "it doesnt hurt players") */
     if (me) { rr_RulesHit(a, v); if (g_bountyOwn && I32(v, 0x2fc) == g_bountyOwn) g_bountyHitT = RaceT() + 1; }   /* (his doing: the bounty, the gangs) */
     if (w == RRA_BEARING) Leather(1, v, blk ? 0.45f : 0.95f);
     if (dmg) { if (!blk && w != RRA_BEARING) SfxEventQueue(9, v + 0x1c, v + 0xec); RiderCollide(v, dmg, 0, 4); }
     if (w == RRA_TASER && !blk) { if (I32(v, 0x2f4) == 0) ZapStart(v); }
-    else if (heavy && !blk && I32(v, 0x2f4) == 0) RiderCollide(v, 0x2000000, 0, 2);
+    else if (heavy && !blk && (!share || share >= 100) && I32(v, 0x2f4) == 0) RiderCollide(v, 0x2000000, 0, 2);
     if (dmg && I32(v, 0x2f4) == 0 && (w != RRA_TASER || blk)) {
         int cut = heavy ? 900 : 300; if (I32(v, 0xec) > 2 * cut) I32(v, 0xec) -= cut;
         if (heavy && v != g_playerRider) Stagger(v, RaceT() + 20); }
-    sprintf(m, "race: %s hit rider %d for %d%s%s", g_rraWeapons[w].name, *(signed char *)(v + 0x328), dmg, blk ? ", blocked" : "", I32(v, 0x2f4) ? ", off his bike" : ""); ArsLog(m); }
+    { int vr = I32(I32(v, 0x2fc), 0x1e0); sprintf(m, "race: %s hit rider %d for %d%s%s, health %d of %d", g_rraWeapons[w].name, *(signed char *)(v + 0x328), dmg, blk ? ", blocked" : "", I32(v, 0x2f4) ? ", off his bike" : "", I32(vr, 0x3c) >> 6, I32(vr, 0x34) >> 6); } ArsLog(m); }
 /* player_control.c: the arm is out with the taser - no blow of the game's own is dealt */
 int rr_ArsenalTasing(void) { return g_tzT != 0; }
 /* the secondary weapon (user 2026-12-22 "make a key or button to use a tazer"; 2026-12-24 "a hold down button to prime it and fire to release"): its button held raises the arm at whoever
@@ -663,6 +674,15 @@ static void RangedLower(int st, const char *why)
 static void RangedTick(int self, int start)
 {   static int was, spent, want, sw, sobj; BYTE keys[256]; int w = RangedW(), down = 0, blk = 0, st = self + 0x70, md = *(unsigned char *)(st + 0x10), v, cls, thrown = w == RRA_STARS || w == RRA_BO; unsigned t = RaceT(); char m[128];
     unsigned int __fastcall AnimModeWithFallback(int a1, int a2);
+    {   static int me = -1, vo, n; char e[4]; if (me < 0) { me = 0; if (GetEnvironmentVariableA("RR_SHOOTAI", e, sizeof e) > 0) { char *q = e; while (*q >= '0' && *q <= '9') me = me * 10 + *q++ - '0'; } }   /* (test switch RR_SHOOTAI=<weapon>: the player's shots land on one
+                                                                    rival after another, one a second, and how many each took is logged) */
+        if (RraRanged(me) && start) vo = n = 0;
+        if (RraRanged(me) && t > 60 && t % (me == RRA_TASER || me == RRA_FLARE ? 60 : 20) == 0) { int RrWingBike(int b), i;
+            #define SHOOTAI_NEAR(o) (I32(o, 0x2c) && I32(o, 0x1c) - I32(g_playerRider, 0x1c) < 0x1800 && I32(g_playerRider, 0x1c) - I32(o, 0x1c) < 0x800)   /* (a real shot's reach: a rider off the loaded road cannot be thrown off) */
+            if (vo && (I32(vo, 0x2f4) || (n > 0 && !SHOOTAI_NEAR(vo)))) vo = 0;
+            for (i = 0; !vo && i < RrFieldN(); i++) { int o = RrRiderAt(i); if (o && o != g_playerRider && !RrWingBike(o) && I32(o, 0x2f4) == 0 && SHOOTAI_NEAR(o) && I32(I32(I32(o, 0x2fc), 0x1e0), 0x3c) == I32(I32(I32(o, 0x2fc), 0x1e0), 0x34)) { static int seen[64], ns; int k; if (start) ns = 0;
+                for (k = 0; k < ns && seen[k] != o; k++); if (k == ns && ns < 64) { seen[ns++] = o; vo = o; n = 0; } } }
+            if (vo) { int h = I32(I32(I32(vo, 0x2fc), 0x1e0), 0x34) >> 6; ShotHit(me, g_playerRider, vo); n++; if (I32(vo, 0x2f4)) { sprintf(m, "shootai: big game %d, armour %d, %s, rider %d (health %d) down after %d", BigGame(), ArmourOf(vo), g_rraWeapons[me].name, *(signed char *)(vo + 0x328), h, n); ArsLog(m); } } } }
     if (g_tzTest < 0) { char e[4]; g_tzTest = GetEnvironmentVariableA("RR_TASERTEST", e, sizeof e) > 0 ? e[0] - '0' : 0; }
     if (start) { g_taserCh = w ? RraRangedShots(&g_arsenal.s, w) : 0; g_ammoHits = g_ammoBacks = 0; g_ammoT = 0; g_stT = 0; g_atkBy = 0; g_atkByT = 0; g_stDir = g_stRec = 0; g_taserShotT = g_tzT = g_tzLast = g_tzNoT = 0; g_tzVictim = 0; was = spent = 1; want = 0;
         g_aimT = g_low = 0; g_lockObj = g_lockRec = 0; g_aimObj = g_aimRec = g_aimRel = g_aimStep = 0; memset(g_zap, 0, sizeof g_zap); }
@@ -873,7 +893,7 @@ static int Carried(int cls)
 }
 static int Pct(int t, int pct) { return t / 100 * pct + t % 100 * pct / 100; }
 /* ai.c rr_RiderHitBonus: the strength t of a hit by rider object a on b with class cls - dealt by the player: the carried weapon's damage (a kick:
-   the boots' steel toes), +50 % on adrenaline; taken by the player: -25 % in the vest, -50 % on adrenaline */
+   the boots' steel toes), +50 % on adrenaline; taken by the player: less by his armour, -50 % on adrenaline */
 int rr_ArsenalStrength(int a, int b, int cls, int t)
 {
     int RrWingBike(int b);
@@ -890,15 +910,14 @@ int rr_ArsenalStrength(int a, int b, int cls, int t)
         if (Adrenal()) t = Pct(t, 150);
     } else if (b == g_playerRider) {
         int RrAssassinBike(int b);
-        if (g_arsenal.s.vest == 1) t = Pct(t, 85);        /* leather: -15 % */
-        else if (g_arsenal.s.vest >= 2) {                 /* the armoured vest: -30 %, and a blade (an assassin's katana) cuts a third less again */
-            t = Pct(t, 70);
-            if (RrAssassinBike(a)) t = Pct(t, 67); }
+        t = Pct(t, 100 - RraVestPct(g_arsenal.s.vest));   /* body armour; from the armoured vest on a blade (an assassin's katana) cuts a third less again */
+        if (g_arsenal.s.vest >= RRA_VEST_BLADE && RrAssassinBike(a)) t = Pct(t, 67);
         t = Pct(t, 100 - 8 * g_arsenal.s.pad2[2]);        /* bike armour (RraBikeArm): -8 % a level */
         if (Adrenal()) t = Pct(t, 50);
     } else if (BigGame() && RrWingBike(a)) {              /* the wingmen's weapons upgrade (user 2026-12-20): +15 % a level */
         t = Pct(t, 100 + 15 * RraWingWpn(&g_arsenal.s));
     }
+    if (a == g_playerRider || RrWingBike(a)) t = Pct(t, 100 - RivalPct(b));   /* (the rivals' armour) */
     if (BigGame() && a != g_playerRider && b != g_playerRider && RrWingBike(b)) t = Pct(t, 100 - 12 * RraWingArm(&g_arsenal.s));   /* (and their armour: -12 % a level) */
     return t;
 }
@@ -908,7 +927,7 @@ int rr_ArsenalLethal(int a, int b)
 {
     int RrAssassinBike(int b), rec;
     int rr_TdAssassins(void);   /* (rules.c: the Course Editor's "Assassins" - lethal there too, no arm guards in a test drive) */
-    if (!(BigGame() || rr_TdAssassins()) || b != g_playerRider || !RrAssassinBike(a) || (BigGame() && (g_arsenal.s.armGuards || g_arsenal.s.vest >= 2))) return 0;   /* (arm guards or the armoured vest: the blade is just a hit) */
+    if (!(BigGame() || rr_TdAssassins()) || b != g_playerRider || !RrAssassinBike(a) || (BigGame() && (g_arsenal.s.armGuards || g_arsenal.s.vest >= RRA_VEST_BLADE))) return 0;   /* (arm guards or the armoured vest: the blade is just a hit) */
     if ((rec = I32(I32(b, 0x2fc), 0x1e0)) != 0) I32(rec, 0x3c) = 0;   /* (health now: none - full again when he is back on the bike) */
     ArsLog("race: an assassin's katana - lethal (no arm guards)");
     return 1;
@@ -1533,7 +1552,7 @@ static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
         sprintf(text, "This %s brought me luck.  Yours for %s.", g_rraCharms[c].name, Money(m1, *price));
     } else {
         int lv = g_arsenal.s.dmgLv[w];   /* (damage only: no reach upgrades - user 2026-12-21) */
-        if (lv >= RRA_MAXLV) return 0;
+        if (lv >= RraDmgMax(w)) return 0;
         *what = 0;
         *price = TOPSALE(RraUpgradeCost(w, lv) / 2 / 10 * 10);
         if (*price > cash) return 0;
@@ -1554,7 +1573,7 @@ static int OfferStale(const OfferT *o)
     case 6: return SupHave(o->what) >= SupMax(o->what);
     case 2: return RraOwns(&g_arsenal.s, o->what);
     case 4: return RraCharm(&g_arsenal.s, o->what);
-    case 3: return w <= 0 || (o->what == 0 ? g_arsenal.s.dmgLv[w] : g_arsenal.s.reachLv[w]) >= RRA_MAXLV;
+    case 3: return w <= 0 || (o->what == 0 ? g_arsenal.s.dmgLv[w] >= RraDmgMax(w) : g_arsenal.s.reachLv[w] >= RRA_MAXLV);
     }
     return 0;
 }

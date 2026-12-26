@@ -10,6 +10,7 @@
 #include <stdbool.h>
 
 RR_DATA(int,              g_configBlock);
+RR_DATA(int,              g_gameMode);
 RR_DATA(char,             g_demoMode);
 RR_DATA(char,             g_hiResRace);
 RR_DATA(char,             g_searchFirstRoot);
@@ -202,6 +203,7 @@ int __stdcall rr_WinMainLoop(HINSTANCE inst, int created, int unused, int cmdSho
             char lv[8];
             (*(int *)&rec_demoPage.g_raceTrack) = autoTrack; (*(int *)&rec_menuScreen.g_menuScreen) = autoTrack; (&(*(int *)&g_menuScreens.tbl_screenGameMode))[12] = autoTrack - 1;
             if (GetEnvironmentVariableA("RR_LEVEL", lv, sizeof lv) > 0 && lv[0] >= '1' && lv[0] <= '5') (*(unsigned char *)&rec_playerRecord.g_playerLevel) = (unsigned char)(lv[0] - '1');   /* test switch: level 1..5 (the course extractor, world3d_feed.c) */
+            if (GetEnvironmentVariableA("RR_BIGRACE", lv, sizeof lv) > 0) { g_gameMode = 2; rec_playerRecord.g_playerCharacter = 1; rec_fadeFactors.g_selectedRecordSet = (char)DirectionMirror(1); }   /* test switch: the race is a Big Game's (weapons, armour, gangs) */
             if (GetEnvironmentVariableA("RR_BIKE", lv, sizeof lv) > 0 && lv[0] >= '0' && lv[0] <= '9') { int b = 0, i; for (i = 0; lv[i] >= '0' && lv[i] <= '9'; i++) b = b * 10 + (lv[i] - '0'); if (b <= 14) rec_playerRecord.g_playerBike = (unsigned char)b; }   /* test switch: the player's bike 0..14 (rider.c rr_RiderBikeCreate reads it for the player in this race) */
             else if (testDrive == 2) rec_playerRecord.g_playerBike = 12;   /* (an AI drive: the fastest bike - analysis\bike_race.ps1, City level 1: 12 at frame 14252, the default 15348;
                                                                              user, 2026-11-27 "the ai drive ... should just be a default thing") */

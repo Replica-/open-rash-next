@@ -252,6 +252,13 @@ Each row: what it looks like / what caused it before / where to look.
     step up to 16 a piece mid-fork while the road is drawn smooth. The player's bend push on B is now the curve averaged
     over 8 pieces either side, and half of it (race/physics.c ForkBPush; RR_OLDFORKPUSH=1 as before). AI drive over City B:
     sideways travel 1711 -> 1005, direction flips 22 -> 7 (rows 42 and 44 together).
+45. **Lanes out of order on the one road some way past the join.** User 2026-12-26 Sierra fork 1 ("after the fork joins there
+    is some problem with the road there. Can you check the lanes following it"): the join (771) was 2 + 2 lanes round 500;
+    at 820..828 the original's own change came through - the road two lanes to the left in 8 pieces, lane counts 0.5 + 3.4 on
+    the way (the yellow line out to one edge and back), then 1 + 2 lanes to 946. Now 2 + 2 all the way to 961, the move eased
+    over 780..860 (data: analysis\sierra_lanes772.py, backup t2.rrc.bak_20261226_beforelanes772). Check every fork 200 pieces
+    past its join: `python analysis\rrc_lanes.py <course> <from> <to>` prints the lanes where they change - offset, laneL and
+    laneR must not jump, and laneL / laneR stay whole lanes except in a plain widening.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

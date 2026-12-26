@@ -157,8 +157,38 @@ static LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 static LONG WINAPI CrashVeh(EXCEPTION_POINTERS *ep);
+/* ---- a freeze: the game window has not answered for 20 s -> hang.txt next to crash.txt (once a run): every thread's registers and the return addresses on its stack, by module + offset
+   (rrddraw.map / the pdb name them: analysis\hang_syms.py).  2026-12-26: a test race froze and nothing said where.  A thread is stopped only while its registers and stack are copied - printing
+   then could wait for a lock it holds ---- */
+static HWND HangWnd(void);
+static DWORD WINAPI HangThread(LPVOID arg)
+{   static DWORD stk[4096]; DWORD since = 0; (void)arg;
+    for (;;)
+    {   HWND w; HANDLE sn; THREADENTRY32 te; FILE *f; char path[MAX_PATH], sym[300], *e = getenv("RR_CRASH"), *sl; DWORD game;
+        Sleep(1000); w = HangWnd(); if (!w || IsDebuggerPresent() || !IsHungAppWindow(w)) { since = 0; continue; }
+        if (!since) { since = GetTickCount(); continue; } if (GetTickCount() - since < 15000) continue;   /* (+ the 5 s Windows itself waits) */
+        strncpy(path, (e && *e) ? e : "crash.txt", sizeof path - 10); path[sizeof path - 10] = 0; sl = strrchr(path, '\\'); { char *s2 = strrchr(path, '/'); if (s2 > sl) sl = s2; } strcpy(sl ? sl + 1 : path, "hang.txt");
+        f = fopen(path, "w"); if (!f) return 0;
+        game = GetWindowThreadProcessId(w, NULL); fprintf(f, "the game has not answered for 20 s (tick %lu); its thread %lu\n", GetTickCount(), game); fflush(f);
+        sn = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); te.dwSize = sizeof te;
+        if (sn != INVALID_HANDLE_VALUE && Thread32First(sn, &te)) do
+        {   HANDLE t; CONTEXT c; SIZE_T got = 0; int ok, i, n = 0; if (te.th32OwnerProcessID != GetCurrentProcessId() || te.th32ThreadID == GetCurrentThreadId()) continue;
+            t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID); if (!t) continue;
+            memset(&c, 0, sizeof c); c.ContextFlags = CONTEXT_FULL; ok = 0;
+            if (SuspendThread(t) != (DWORD)-1) { if (GetThreadContext(t, &c)) { int k; ok = 1; for (k = 4096; k >= 64 && !ReadProcessMemory(GetCurrentProcess(), (void *)c.Esp, stk, k * 4, &got); k /= 2) got = 0; } ResumeThread(t); }
+            CloseHandle(t); if (!ok) continue;
+            fprintf(f, "\nthread %lu%s  eip=%08x %s  esp=%08x ebp=%08x eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x\n", te.th32ThreadID, te.th32ThreadID == game ? " (the game)" : "", (unsigned)c.Eip,
+                ModOf(c.Eip, sym, sizeof sym), (unsigned)c.Esp, (unsigned)c.Ebp, (unsigned)c.Eax, (unsigned)c.Ebx, (unsigned)c.Ecx, (unsigned)c.Edx, (unsigned)c.Esi, (unsigned)c.Edi);
+            for (i = 0; i < (int)(got / 4) && n < 60; i++) { MEMORY_BASIC_INFORMATION mi; if (stk[i] < 0x10000 || !VirtualQuery((void *)stk[i], &mi, sizeof mi) || mi.State != MEM_COMMIT || !(mi.Protect & 0xF0)) continue;   /* (code only) */
+                fprintf(f, "  esp+%04x: %08x %s", i * 4, (unsigned)stk[i], ModOf(stk[i], sym, sizeof sym)); if (MapSym(stk[i], sym, sizeof sym)) fprintf(f, "  %s", sym); fputc('\n', f); n++; }
+            fflush(f);
+        } while (Thread32Next(sn, &te));
+        if (sn != INVALID_HANDLE_VALUE) CloseHandle(sn); fclose(f); return 0;
+    }
+}
 static void CrashInit(void)
 {   MapInit(); SetUnhandledExceptionFilter(CrashFilter); AddVectoredExceptionHandler(1, CrashVeh); WatchInit();
+    CreateThread(NULL, 0, HangThread, NULL, 0, NULL);
     if (getenv("RR_MEMLOG")) CreateThread(NULL, 0, MemLogThread, NULL, 0, NULL);
 }
 

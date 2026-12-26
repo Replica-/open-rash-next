@@ -156,9 +156,11 @@ static DWORD WINAPI ExitLater(LPVOID p){ Sleep(2500); ExitProcess(0); return 0; 
  * The post-race part of a scripted run therefore ticks on the wall clock instead: pn = 10 ms ticks since the last 3D-scene present ("@post <pn> KEY ..." lines, RR_DUMP_POST=<pn,..> dumps post<pn>.bmp).
  * The race frames before it stay frame-locked/exact; these screens are static, so the timing only decides when the next key is pressed. */
 static int SurfBlank(Surf *ls){ if(ls && ls->bits){ const unsigned *q=(const unsigned *)ls->bits; size_t k, n=(size_t)ls->pitch*ls->h/4; for(k=0;k<n;k++) if(q[k]) return 0; } return 1; }
+static HWND HangWnd(void){ return g_hwnd; }   /* crashlog.inc HangThread */
 static DWORD WINAPI PostThread(LPVOID p)
 {   unsigned long pn=0, pending=0; int ended=0; char path[MAX_PATH+16]; (void)p; timeBeginPeriod(1);
     for(;;){ Sleep(10);
+        { static int fl=-1; if(fl<0) fl=getenv("RR_SNDFLIP")!=NULL; if(fl && g_raceFrame0 && g_raceN>=100){ HMODULE ds=GetModuleHandleA("rrdsound.dll"); void (__stdcall *rt)(void)=ds?(void(__stdcall*)(void))GetProcAddress(ds,"RR_SndRealtime"):0; if(rt) rt(); } }   /* test switch RR_SNDFLIP=1: a race taken for ended all the time (the sound back to the mixer's thread) */
         if(!(g_raceFrame0 && g_raceN>=100 && g_lastSceneTick && (int)(GetTickCount()-g_lastSceneTick)>400)){ pn=0; pending=0; ended=0; continue; }
         if(!ended){ ended=1; { HMODULE ds=GetModuleHandleA("rrdsound.dll"); void (__stdcall *rt)(void)=ds?(void(__stdcall*)(void))GetProcAddress(ds,"RR_SndRealtime"):0; if(rt) rt(); } LOG("end of race: post-race ticks start"); }
         pn++;

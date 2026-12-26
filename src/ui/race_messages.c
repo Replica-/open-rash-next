@@ -216,17 +216,15 @@ char * __fastcall rr_TauntText(int ev, int rec)
             return &s_Chars_Axle_N;
         switch (state) {
         case 0x10:
-            return (g_tracksWonMask_as_uchar & 1) != 0 ? &s_Postcard_QCity : &s_Postcard_City;
+            return &s_Postcard_City;   /* (never the Q pictures, with a chequered flag painted in under the level panel: the flag is drawn top right, ui\menu_screen.c rr_QualifiedDraw - user 2026-12-26) */
         case 0x11:
-            if ((g_tracksWonMask_as_uchar & 2) == 0)
-                return g_altArtwork != '\0' ? &s_Postcard_SierraR : &s_Postcard_Sierra;
-            return g_altArtwork != '\0' ? &s_Postcard_QSierraR : &s_Postcard_QSierra;
+            return g_altArtwork != '\0' ? &s_Postcard_SierraR : &s_Postcard_Sierra;
         case 0x12:
-            return (g_tracksWonMask_as_uchar & 4) != 0 ? &s_Postcard_QPenin : &s_Postcard_Penin;
+            return &s_Postcard_Penin;
         case 0x13:
-            return (g_tracksWonMask_as_uchar & 8) != 0 ? &s_Postcard_QNapa : &s_Postcard_Napa;
+            return &s_Postcard_Napa;
         case 0x14:
-            return (g_tracksWonMask_as_uchar & 0x10) != 0 ? &s_Postcard_QPCH : &s_Postcard_PCH;
+            return &s_Postcard_PCH;
         }
     } else if (state < 0x5b) {
         if (state == 0x5a) {

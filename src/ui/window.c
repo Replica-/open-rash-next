@@ -152,18 +152,23 @@ LRESULT __stdcall rr_MenuItemWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         case 0x14: bit = (*(unsigned char *)&rec_playerRecord.g_tracksWonMask) & 0x10; break;
         }
         if (bit != 0) {
+            void rr_QualifiedDraw(void);
             typedef long (__stdcall *GetDCFn)(void *, HDC *);
             typedef long (__stdcall *ReleaseDCFn)(void *, HDC);
             HDC dc;
+            rr_QualifiedDraw();   /* (the flag: ui\menu_screen.c) */
             if (((GetDCFn)VT(g_screenSurface, 0x44))(g_screenSurface, &dc) == 0) {
                 const char *s = (const char *)I32(g_configBlock, 0x2d4);
                 int n = (int)strlen(s);
                 SetBkMode(dc, 1);
                 SelectObject(dc, g_fontBadloc_as_HGDIOBJ);
                 SetTextColor(dc, 0);
-                TextOutA(dc, 0x1c4, 0x110, s, n);
+                /* top right (user 2026-12-26 "move the qualified flag maybe top right corner its over lapping the text"): it was at 450, 270, under the level panel now */
+                SetTextAlign(dc, TA_RIGHT | TA_TOP);
+                TextOutA(dc, 630, 8, s, n);
                 SetTextColor(dc, 0xffff);
-                TextOutA(dc, 0x1c2, 0x10e, s, n);
+                TextOutA(dc, 628, 6, s, n);
+                SetTextAlign(dc, TA_LEFT | TA_TOP);
                 ((ReleaseDCFn)VT(g_screenSurface, 0x68))(g_screenSurface, dc);
             }
         }
