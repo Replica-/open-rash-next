@@ -241,9 +241,9 @@ static void EngVoiceMix(EngVoice *v,float *acc,int frames)
         /* the gearbox's clunk: a low thump and a metallic click */
         if(v->clunk>0.001f){ out+=(float)sin(v->thPh*6.2831853*68.0)*v->clunk*0.35f; v->clunk*=0.99935f; }
         if(v->click>0.001f){ out+=EngRes(v->cl,EngRand(v),2300.0f,6.0f)*v->click*0.5f; v->click*=0.9965f; }
-        /* the nitro: its blast, its roar (up in ~50 ms, away in ~200) */
+        /* the nitro: its snap of gas, its light hiss (up in ~50 ms, away in ~200) */
         if(v->nLev>0 || v->nRoar>0.001f){ int q=(int)v->nPos; float a=k_nitroRoar[q], z=k_nitroRoar[q+1<NITRO_ROAR?q+1:0];
-            out+=(a+(z-a)*(v->nPos-q))/32768.0f*v->nRoar*0.95f; v->nPos+=0.5f; if(v->nPos>=NITRO_ROAR) v->nPos-=NITRO_ROAR; v->nRoar+=(v->nLev-v->nRoar)*(v->nLev>0?0.0004f:0.0001f); }
+            out+=(a+(z-a)*(v->nPos-q))/32768.0f*v->nRoar*0.45f; v->nPos+=0.5f; if(v->nPos>=NITRO_ROAR) v->nPos-=NITRO_ROAR; v->nRoar+=(v->nLev-v->nRoar)*(v->nLev>0?0.0004f:0.0001f); }
         if(v->nBlast<NITRO_BLAST*2-2){ int q=v->nBlast>>1; out+=(k_nitroBlast[q]+k_nitroBlast[q+(v->nBlast&1)])/65536.0f*1.9f; v->nBlast++; }
         if(g_engDb!=0) out*=(float)pow(10.0,g_engDb/20.0);
         /* gain, a soft limit only above full scale, DC out */
