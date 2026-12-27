@@ -532,6 +532,7 @@ static void TownPedsFire(void)   /* the queued spots the rider has come near: sp
                 else for (m = 0; m < nk && TownPedsSuit(kset[q], kid[q]); m++) q = (q + 1) % nk; }   /* (no jogger loaded: the next not in a suit) */
             else if (halfJog && !TownPedsOld()) { int m; for (m = 0; m < nk && (TownPedsSuit(kset[q], kid[q]) || TownPedsJog(kset[q], kid[q])); m++) q = (q + 1) % nk; }   /* (the Peninsula's
                                                                      halved: neither a suit nor a jogger - one of its other people; none loaded: as it falls) */
+            else if (s_tq[i].tk == 4) { int m; for (m = 0; m < nk && (TownPedsSuit(kset[q], kid[q]) || TownPedsJog(kset[q], kid[q])); m++) q = (q + 1) % nk; }   /* (a country town: no suits, no joggers) */
             else if (s_tq[i].tk == 2) { int m; for (m = 0; m < nk && TownPedsSuit(kset[q], kid[q]); m++) q = (q + 1) % nk; }   /* (nobody in a suit up in the mountains) */
             g_tpFlip = (s_tq[i].tk == 3 || s_tq[i].tk == 6 || (s_tq[i].tk == 1 && !TownPedsCityOld())) && !TownPedsOld() && TownPedsJog(kset[q], kid[q]) ? 2 | ((h >> 2) & 1) : 0;   /* (a jogger: either way, at random - user 2026-12-16
                                                                      "the joggers should run in both directions ... just make it random") */
@@ -575,6 +576,7 @@ static void TownPeds(const int *cur, int obj)
             else if (tk == 3 && rate == TP_RATE) { if (((ab >> 8) + sd) & 1) continue; }   /* (the Peninsula: one every other piece, the sides staggered - more, and evenly spaced, not in clumps;
                                                                      user, 2026-12-05 "can you add abit more pedistrains space them out abit") */
             else if (tk == 1 && rate == TP_RATE) { if (h % (unsigned)TownPedsCityRate()) continue; }   /* (The City's levels 4 - 5: its own pedestrians + 30 % - TP_CITY) */
+            else if (tk == 4 && rate == TP_RATE) { unsigned jp = (unsigned)(ab >> 8) + 2u * sd, jb = jp / 4u * 2654435761u ^ (unsigned)sd * 0x27d4eb2du; jb ^= jb >> 15; if (jp % 4u != jb % 3u) continue; }   /* (Napa's town: one in every 4 pieces a side, the sides staggered - "dont make them too dense") */
             else if (tk == 2 && rate == TP_RATE) { if (lone ? ((ab >> 8) + sd) & 1 : h % TP_SIERRA) continue; }   /* (lone: every other piece) */
             else if (h % (unsigned)rate) continue; }
         if (PedNone(ab, lat)) continue;

@@ -142,8 +142,16 @@ static const char r3_hlsl[] =
     "      [branch] if (c.a < 0.5 && s < (rd ? 1.1 : 0.97)) { float4 l = Ls(p, w, ld, px); if (l.a > 0.5) { c.rgb = l.rgb * i.c.rgb; c.a = 1; }\n"
     "        else if (rd) { float cz = max(0.9, px * 0.85); if (Hu(floor(p / cz)) < 0.40 - 0.55 * saturate(w)) { c.rgb = lerp(float3(0.36, 0.34, 0.31), float3(0.52, 0.49, 0.44), Hu(floor(p / cz) + 7)) * i.c.rgb; c.a = 1; } } } } }\n"   /* grit between them */
     "  float3 c0 = c.rgb;\n"   /* (the texel as painted, before the light: a neon tube's own colour - below) */
-    "  if (abs(i.c.a - 0.9137) < 0.0015) { float2 q = i.t; float t = fad.w, a1 = Nu(float2(q.x * 55, q.y * 3.0 - t * 1.6)), a2 = Nu(float2(q.x * 140 + 3.1, q.y * 7.0 - t * 3.9)), a3 = Nu(float2(q.x * 22 + 9.7, q.y * 1.5 - t * 0.8));\n"
-    "    float fo = saturate((a1 * 0.55 + a2 * 0.45 + a3 * 0.40 - 0.42) * 1.9); c.rgb = lerp(float3(0.20, 0.40, 0.50), float3(0.96, 0.98, 1.0), fo) * (0.92 + 0.16 * a2) * i.c.rgb; }\n"   /* falling water (user note 2026-12-06 "dynamic water ... instead of a texture"): */
+    "  float wA = 1; if (abs(i.c.a - 0.9137) < 0.0015) { float2 q = i.t; float t = fad.w;\n"   /* water of a waterfall, see-through (user 2026-12-27 "Improve them"): u from 8 the pool at its foot, from 2 the thin strands in front, else the fall */
+    "    if (q.x > 7.9) { float u = q.x - 8, v = q.y * 1700; float2 fl = float2(u * 960, v - t * 110); float n0 = Nu(i.w.xz / 90 + t * 0.35), n1 = Nu(fl / 60 + n0 * 1.6), n2 = Nu(fl / 21 + float2(t * 0.7, 3)), n3 = Nu(fl / 8 + float2(9 - t * 1.1, 0));\n"   /* (ripples and foam, no streaks: user 2026-12-27 "i dont think the water should be streaky once it hits the bottom") */
+    "      float rp = n1 * 0.45 + n2 * 0.33 + n3 * 0.22, fr = pow(1 - saturate(normalize(eye.xyz - i.w).y), 3), fo = saturate(exp(-v / 190) * (0.55 + 1.3 * rp) - 0.10) + smoothstep(0.62, 0.78, rp) * 0.55 * exp(-v / 800);\n"
+    "      c.rgb = lerp(lerp(float3(0.13, 0.25, 0.26), float3(0.27, 0.43, 0.44), rp), float3(0.62, 0.74, 0.82), saturate(fr * (0.25 + 0.5 * n2))); c.rgb = lerp(c.rgb, float3(0.95, 0.98, 1.0), saturate(fo)) * i.c.rgb;\n"
+    "      wA = saturate(min(u, 1 - u) * 26 - n1 * 0.9 + 0.2) * lerp(0.84, 1, saturate(fo)); }\n"
+    "    else { bool ft = q.x > 1.9; float u = ft ? q.x - 2 : q.x, v = q.y, pxu = max(abs(dx.x), abs(dy.x)), u2 = u + (Nu(float2(u * 6, v * 5 - t * 3.0)) - 0.5) * 0.035;\n"
+    "      float a1 = Nu(float2(u2 * 26, v * 1.6 - t * 1.0)), a2 = lerp(Nu(float2(u2 * 85 + 3.1, v * 4 - t * 2.6)), 0.5, saturate(pxu * 60 - 0.4)), a3 = lerp(Nu(float2(u2 * 230 + 9.7, v * 11 - t * 6.8)), 0.5, saturate(pxu * 160 - 0.4)), a0 = Nu(float2(u2 * 9 + 5.2, v * 0.9 - t * 0.55)), d = a0 * 0.26 + a1 * 0.30 + a2 * 0.25 + a3 * 0.19, fo = smoothstep(0.30, 0.66, d);\n"   /* (streaks finer than a pixel evened out: no shimmer) */
+    "      c.rgb = lerp(float3(0.46, 0.60, 0.68), float3(0.86, 0.95, 1.04), fo) * i.c.rgb;\n"
+    "      float e = smoothstep(0, 0.17, min(u, 1 - u) - Nu(float2(u > 0.5 ? 7.5 : 2.5, v * 4 - t * 1.8)) * 0.05 - (1 - d) * 0.05); wA = e * (ft ? smoothstep(0.44, 0.70, d) * 0.7 : lerp(0.30, 0.95, fo)); }\n"
+    "    if (wA < 0.01) discard; c.a = 1; }\n"   /* falling water (user note 2026-12-06 "dynamic water ... instead of a texture"): */
                                                                                                                                                                                       /* foam streaks of three speeds running down over deep water, made here each frame */
     "  if (abs(i.c.a - 0.9255) < 0.0015 && lit.w == 0 && rfl.y <= 0) { float b = smoothstep(0.32, 0.68, Nu(i.w.xz / 2300 + 31)); if (b > 0.002) c = lerp(c, T.SampleGrad(S, uv + float2(0.37, 0.61), dx, dy) * i.c, b);\n"   /* the ground (vertex alpha 236, course3d.h C3_GROUNDA - not sprites): less alike */
     "    c.rgb *= 0.9 + 0.2 * Nu(i.w.xz / 5200 + 7); }\n"   /* from copy to copy (user, 2026-11-26 "less monotonous"): the same picture moved half over itself where a slow noise says, and light / dark patches */
@@ -402,7 +410,7 @@ static const char r3_hlsl[] =
     "  if (abs(i.c.a - 0.9216) < 0.0015) { float2 g = i.t * float2(4, 4), ce = floor(g), fq = frac(g); float t = fad.w, wv = 0.5 + 0.5 * sin(ce.y * 0.45 - t * 3.0 + ce.x * 0.6),\n"   /* the rainbow road (vertex alpha 235, course3d.h C3_Lanes - ground_art.h RAINBOW; user, 2026-11-19): */
     "      hu = frac(ce.y * 0.035 + ce.x * 0.06 - t * 0.15), ed = smoothstep(0.0, 0.09, min(min(fq.x, 1 - fq.x), min(fq.y, 1 - fq.y)));\n"   /* squares, each a hue that drifts along the road, */
     "      float3 rc = saturate(abs(frac(hu + float3(0, 2.0 / 3, 1.0 / 3)) * 6 - 3) - 1); c.rgb = rc * (0.35 + 0.75 * wv) * (0.15 + 0.85 * ed) + rc * ed * 0.35 * wv * wv; }\n"   /* brightening in waves running down the road, dark gaps */
-    "  float f = Fog(i.d, i.w), fa = 1 - saturate((i.d - fad.x) * fad.y); c.rgb = lerp(c.rgb, fogc.rgb, f) * fogp.w;\n"   /* fogp.w = brightness (fades) */
+    "  float f = Fog(i.d, i.w), fa = 1 - saturate((i.d - fad.x) * fad.y); c.rgb = lerp(c.rgb, fogc.rgb, f) * fogp.w; fa *= wA;\n"   /* fogp.w = brightness (fades) */
     "  return float4(c.rgb * fa, fa); }\n"   /* towards the draw distance the world fades into the sky behind it (premultiplied: GpuCompose) - nothing pops in */
     "float4 psskirt(VO i) : SV_Target { float4 c = psmain(i); float2 dd = i.w.xz - eye.xz; clip((i.w.y < eye.y - 40 || dot(dd, dd) < 2.25e8) ? 1 : -1); return c; }\n"   /* the skirts (pass 2, course3d.h C3_Skirt):
                                                                        none above the eye past 15000 (nearer, beyond a hill's cut end, its underside is that hill's ground: Pacific Highway 1547) - a skirt there showed only its underside, a flat band floating across the horizon, near part green,
@@ -714,7 +722,8 @@ static int R3_Init(R3 *r, ID3D11Device *dev)
     bl.RenderTarget[0].BlendEnable = TRUE; bl.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA; bl.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
     bl.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD; bl.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE; bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
     bl.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-    ID3D11Device_CreateBlendState(dev, &bl, &r->bsAlpha);
+    {   D3D11_BLEND_DESC pm = bl; pm.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE; pm.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;   /* (psmain gives its colour already times its alpha: the waterfalls' see-through water over what is behind, the picture's own alpha whole) */
+        ID3D11Device_CreateBlendState(dev, &pm, &r->bsAlpha); }
     bl.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO; bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;   /* the same, the target's alpha kept (lamp lenses) */
     ID3D11Device_CreateBlendState(dev, &bl, &r->bsLens);
     bl.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE; bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;   /* smoke (batch alpha 6): over, its alpha into the target's too -

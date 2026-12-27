@@ -1648,7 +1648,7 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
                               (their B offsets come from the game at the race start) */
         unsigned long long key = W3MeshKey(path);
         LsStep(500, "Loading the course's 3D mesh");
-        if (W3MeshLoad(path, key)) { g_w3c.L = W3_L; C3_Frames(&g_w3c); C3_FramesB(&g_w3c); g_w3c.fr = g_w3c.frame; g_w3compiled = 1; }   /* (what C3_Build does besides the mesh) */
+        if (W3MeshLoad(path, key)) { g_w3c.L = W3_L; C3_Frames(&g_w3c); C3_FramesB(&g_w3c); g_w3c.fr = g_w3c.frame; C3_SmoothLaterals(&g_w3c, &g_w3a); g_w3compiled = 1; }   /* (what C3_Build does besides the mesh) */
         else if (getenv("RR_W3COMPILE")) {
             g_w3c.skirts = 1; C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; g_w3c.skirts = 0;
             g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); W3MeshSave(path, key); g_w3compiled = 1; } }
@@ -2783,6 +2783,7 @@ static int W3PedTown(int k, int sd)   /* piece k's side sd is a town */
     s0 = &g_w3c.piece[k].halfA;
     if (g_c3GroundTrack == 1) return k > W3_CITYPED0 && C3_SideKind(&g_w3a, s0, k, 0, sd) == SEC_OPEN && !(s0->kindFlags & 0x20);   /* (The City past level 3's finish - levels 4 and 5:
                                                                      more pedestrians on its footpaths, on top of its own; not across a cross street's mouth - anim_cursor.c TownPeds' City rate) */
+    if (g_c3GroundTrack == 4) return C3_TownPiece(&g_w3c, &g_w3a, k, 0, sd);   /* (the Napa Valley's old-time town: user 2026-12-27 "in those old timey towns can you put some pedestrians in them please dont make them too dense") */
     if (!C3_SideBld(&g_w3a, s0, k, 0, sd)) return 0;
     cc = g_w3a.ncab >= C3_NCABCODE ? C3_CabCode(&g_w3a, k, 0, sd) : -1;
     if (cc >= 0 && g_c3GroundTrack == 2 && (cc == C3_CAB_LOG || cc == C3_CAB_AFRAME || cc == C3_CAB_LODGE || cc == C3_CAB_RANGER || cc == C3_CAB_MIX || cc == C3_CAB_CAMP)) return 1;   /* (Sierra Nevada's cabins, lodges, camps - not its sheds, log piles, sawmills: user 2026-12-26 "make sure theres pedestrians around the houses in sierra nevada across the map but dont over do it") */
@@ -2790,7 +2791,7 @@ static int W3PedTown(int k, int sd)   /* piece k's side sd is a town */
     return g_c3GroundTrack == 3; }   /* (the Peninsula's city: its facades) */
 static double W3PedLane(int k, int sd)   /* the pavement's lateral on piece k's side sd: between the road's edge and the buildings' front line; 1e9 = no room */
 {   C3Row row; const RoadSection *s0 = &g_w3c.piece[k].halfA; double sg = sd ? 1 : -1, ue, uf, w; int fb, pt;
-    if (g_c3GroundTrack == 1) {   /* (The City: on its footpath - between the curb and the building fronts, C3_Roadside) */
+    if (g_c3GroundTrack == 1 || g_c3GroundTrack == 4) {   /* (The City, Napa's town: on its footpath - between the curb and the building fronts, C3_Roadside) */
         ue = sd ? (s0->laneEdgeR < s0->edgeR ? s0->laneEdgeR : s0->edgeR) : (s0->laneEdgeL > s0->edgeL ? s0->laneEdgeL : s0->edgeL); uf = sd ? s0->outerR : s0->outerL; w = (uf - ue) * sg;
         return w < 120 ? 1e9 : ue + sg * w * 0.5; }
     C3_SectionAt(&g_w3a, s0, k, 0, 0, &row); ue = row.u[sd ? 8 : 6];
