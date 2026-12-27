@@ -507,10 +507,19 @@ static unsigned *C3G_RailThumb(void)   /* (GUARD RAIL's thumbnail: a W-beam on p
     return c; }
 /* the materials and the thumbnails into ra's textures: tex[cab0 + C3C_*], thumbnails tex[cab0 + C3C_NTEX + kind] (C3_NCAB: the mix); drawn once, shared */
 static unsigned *C3G_LoadPng(const char *path, int w, int h);
+static unsigned *g_c3TownPx[13];
+static void C3_TownArt(RxAssets *ra, const char *hdDir)   /* the pictures of town_mesh.h's models (user 2026-12-27: Napa's "old timey" town, the beach huts, the surfboards; analysis\oop3d), in its materials' order; loaded once */
+{   static const char *const f[13] = { "house\\P_CLAP", "house\\P_BOARD", "town\\PBRICK", "house\\P_METAL", "house\\P_TILE", "house\\S_STONE", "house\\P_WINDOW", "house\\P_DOOR", "town\\BRICK", "town\\SIGN", "town\\LACE", "town\\SHOP", "town\\SURF" }; int i;
+    ra->tw0 = 0;
+    if (g_c3GroundTrack < 3 || g_c3GroundTrack > 5 || !hdDir || !hdDir[0] || getenv("RR_OLDTOWNART") || ra->ntex + 13 > 8192) return;
+    for (i = 0; i < 13; i++) { char p[600]; int n = i == 9 ? 1024 : 512; if (g_c3TownPx[i]) continue; _snprintf(p, sizeof p - 1, "%s\\%s.png", hdDir, f[i]); p[sizeof p - 1] = 0; if (!(g_c3TownPx[i] = C3G_LoadPng(p, n, n))) return; }
+    ra->tw0 = ra->ntex + 1;
+    for (i = 0; i < 13; i++) { RxTex *x = &ra->tex[ra->ntex++]; memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name, "TOWN%d", i); x->w = x->h = i == 9 ? 1024 : 512; x->gen = g_c3TownPx[i]; x->gpu = -1; x->facade = i == 6; x->key = i == 10; } }
 static unsigned *g_c3RLogPx;   /* (<hdDir>\t4\LOGS2.png, 512 x 192: the Napa Valley's log pile from the HD pack - the Sierra's logs on the road, user 2026-12-01 "the logs on the road, can you convert them into sprites please or use sprites existing if they exist") */
 static unsigned *g_c3FieldPx[C3C_NTEX - C3C_VINE0];   /* (<hdDir>\fields\VINE0 / 1, FLW0 .. 5.png, 256 x 256: Napa Valley's vines and flowers - user, 2026-12-05 "can you use sprites for vines please" / "and use sprites for flowers please") */
 static unsigned *g_c3HousePx[C3C_NTEX];   /* (<hdDir>\house\CLAP / TILE / BRICK / GARAGE / HWIN / HDOOR.png, 256 x 256: the houses' materials photographed - user, 2026-11-29 "texture the houses properly please"; none: drawn here) */
 static unsigned *g_c3HsPx[C3C_DOOR + 1];   /* (<hdDir>\house\S_*.png, 512 x 512: the Sierra's houses modelled in Blender - user 2026-12-27 "can you do the houses too please"; RR_OLDHOUSES=1 as before) */
+static unsigned *g_c3PcPx[C3C_NTEX];   /* (<hdDir>\house\P_*.png, 512 x 512: the Pacific coast's, from Blender too - user 2026-12-27 "can you replace the houses in pch please"; analysis\beach3d) */
 static void C3_CabinArt(RxAssets *ra, const char *hdDir)
 {   {   static const int ht[11] = { C3C_CLAP, C3C_TILE, C3C_BRICK, C3C_GARAGE, C3C_HWIN, C3C_HDOOR, C3C_LOGS, C3C_BOARD, C3C_SHINGLE, C3C_METAL, C3C_STONE }; static const char *const hn[11] = { "CLAP", "TILE", "BRICK", "GARAGE", "HWIN", "HDOOR", "LOGS", "BOARD", "SHINGLE", "METAL", "STONE" };   /* (LOGS .. STONE: the Sierra cabins' materials, user 2026-11-30 "texture the houses ... and their roofs") */ static char at[520] = "?"; int i;
         if (hdDir && strcmp(at, hdDir)) { strncpy(at, hdDir, sizeof at - 1);
@@ -522,7 +531,9 @@ static void C3_CabinArt(RxAssets *ra, const char *hdDir)
                 p[sizeof p - 1] = 0; g_c3FieldPx[i - C3C_VINE0] = C3G_LoadPng(p, k_c3CabTexW[i], k_c3CabTexH[i]); } } }   static const char *const nm[C3C_NTEX] = { "CABLOGS", "CABBOARD", "CABSHING", "CABMETAL", "CABSTONE", "CABWIN", "CABDOOR", "CABFERN", "CABCLAP", "CABTILE", "CABBRICK", "CABGARAG", "HSEWIN", "HSEDOOR", "PICKET", "SGNCL", "SGNCR", "SGNSL", "SGNSR", "SGNSLR", "SGNSRL", "SGNFORK", "SGNHILL", "SGNDIP", "SGNCREST", "SGNCHVL", "SGNCHVR", "SGNSLOW", "CABCLOUD", "RDLOGS", "SNOWMAN", "VINE0", "VINE1", "FLW0", "FLW1", "FLW2", "FLW3", "FLW4", "FLW5", "MARSH0", "MARSH1", "MARSH2", "MARSH3", "SWTREE0", "SWTREE1", "SWTREE2", "SWWALL", "SWGRASS", "SWPROP0", "SWPROP1", "SWPROP2", "SWPROP3" }; int t;
     {   static const char *const sn[C3C_DOOR + 1] = { "LOGS", "BOARD", "SHINGLE", "METAL", "STONE", "WINDOW", "DOOR" }; int q; ra->houseHD = 0;
         if (g_c3GroundTrack == 2 && hdDir && hdDir[0] && !getenv("RR_OLDHOUSES")) { ra->houseHD = 1;
-            for (q = 0; q <= C3C_DOOR; q++) { char p[600]; if (!g_c3HsPx[q]) { _snprintf(p, sizeof p - 1, "%s\\house\\S_%s.png", hdDir, sn[q]); p[sizeof p - 1] = 0; g_c3HsPx[q] = C3G_LoadPng(p, 512, 512); } if (!g_c3HsPx[q]) ra->houseHD = 0; } } }
+            for (q = 0; q <= C3C_DOOR; q++) { char p[600]; if (!g_c3HsPx[q]) { _snprintf(p, sizeof p - 1, "%s\\house\\S_%s.png", hdDir, sn[q]); p[sizeof p - 1] = 0; g_c3HsPx[q] = C3G_LoadPng(p, 512, 512); } if (!g_c3HsPx[q]) ra->houseHD = 0; } }
+        if (g_c3GroundTrack == 5 && hdDir && hdDir[0] && !getenv("RR_OLDHOUSES")) { static const int pt[9] = { C3C_BOARD, C3C_METAL, C3C_WINDOW, C3C_DOOR, C3C_CLAP, C3C_TILE, C3C_LOGS, C3C_SHINGLE, C3C_STONE }; static const char *const pn[9] = { "P_BOARD", "P_METAL", "P_WINDOW", "P_DOOR", "P_CLAP", "P_TILE", "S_LOGS", "S_SHINGLE", "S_STONE" }; ra->houseHD = 1;
+            for (q = 0; q < 9; q++) { char p[600]; if (!g_c3PcPx[pt[q]]) { _snprintf(p, sizeof p - 1, "%s\\house\\%s.png", hdDir, pn[q]); p[sizeof p - 1] = 0; g_c3PcPx[pt[q]] = C3G_LoadPng(p, 512, 512); } if (!g_c3PcPx[pt[q]]) ra->houseHD = 0; } } }
     ra->railTex = 0;
     if (ra->ntex < 8192) { RxTex *x = &ra->tex[ra->ntex];   /* (the original guard rail picture: rail_art.h) */
         memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name, "RRRAIL1"); x->name[8] = 0; x->w = 64; x->h = 16; x->gen = k_c3RailPx; x->gpu = -1; x->key = 1; ra->railTex = ++ra->ntex; }
@@ -540,7 +551,8 @@ static void C3_CabinArt(RxAssets *ra, const char *hdDir)
         if (t == C3C_RLOG) { x->key = 1; if (g_c3RLogPx) { x->gen = g_c3RLogPx; x->w = 512; x->h = 192; } }   /* (the game's own log pile, hd\t4\LOGS2.png - cut out) */
         if (t >= C3C_VINE0 && t < C3C_NTEX) { x->key = 1; if (g_c3FieldPx[t - C3C_VINE0]) x->gen = g_c3FieldPx[t - C3C_VINE0]; }   /* (the field sprites - cut out) */
         if (t < C3C_NTEX && g_c3HousePx[t]) { x->gen = g_c3HousePx[t]; x->w = x->h = 256; }
-        if (t <= C3C_DOOR && ra->houseHD) { x->gen = g_c3HsPx[t]; x->w = x->h = 512; }   /* (the photographed house materials, hd\house\*.png) */ }
+        if (t < C3C_NTEX && g_c3GroundTrack == 5 && ra->houseHD && g_c3PcPx[t]) { x->gen = g_c3PcPx[t]; x->w = x->h = 512; }
+        else if (t <= C3C_DOOR && ra->houseHD) { x->gen = g_c3HsPx[t]; x->w = x->h = 512; }   /* (the photographed house materials, hd\house\*.png) */ }
     ra->ncab = C3_NCABCODE; }
 /* falling water (the Pacific Coast Highway's waterfalls, user 2026-12-03 - course3d.h C3_Waterfalls): W x H, white-blue streaks down it (v), repeating in v; its sides (u near 0
    and 1) ragged and cut out.  The world shader scrolls it down (render3d.h: vertex alpha 233) */
@@ -678,6 +690,9 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
     {   static unsigned *grPx; ra->gravelTex = 0; free(grPx); grPx = NULL;   /* real gravel (user 2026-12-27 "i was thinking real gravel? can you do something in blender?"): RR_OLDGRAVEL=1 as before */
         if (hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDGRAVEL")) { _snprintf(p, sizeof p - 1, "%s\\ground\\GRAVELHD.png", hdDir); p[sizeof p - 1] = 0; grPx = C3G_LoadPng(p, 1024, 1024);
             if (grPx) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, "GRAVLHD"); x->w = 1024; x->h = 1024; x->gen = grPx; x->gpu = -1; ra->gravelTex = ++ra->ntex; } } }
+    {   static unsigned *boPx; ra->boulderTex = 0; free(boPx); boPx = NULL;   /* the redwood forest's boulders (user 2026-12-27 "maybe use blender to redo the boulders in the redwood"): RR_OLDFORESTROCKS=1 as before */
+        if (hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDFORESTROCKS")) { _snprintf(p, sizeof p - 1, "%s\\ground\\BOULDER.png", hdDir); p[sizeof p - 1] = 0; boPx = C3G_LoadPng(p, 1024, 1024);
+            if (boPx) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, "BOULDER"); x->w = 1024; x->h = 1024; x->gen = boPx; x->gpu = -1; ra->boulderTex = ++ra->ntex; } } }
     {   static unsigned *tmPx[2]; static const char *const tn[2] = { "TIMBERBARK", "TIMBEREND" }; int j; ra->timberTex = ra->timberEndTex = 0;   /* the logs (user 2026-12-27 "can you blender the timber logs please"): RR_OLDTIMBER=1 as before */
         for (j = 0; j < 2; j++) { free(tmPx[j]); tmPx[j] = NULL; }
         if (hdDir[0] && ra->ntex + 1 < 8192 && !getenv("RR_OLDTIMBER")) { for (j = 0; j < 2; j++) { _snprintf(p, sizeof p - 1, "%s\\ground\\%s.png", hdDir, tn[j]); p[sizeof p - 1] = 0; tmPx[j] = C3G_LoadPng(p, 1024, j ? 1024 : 512); }
@@ -698,6 +713,10 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         _snprintf(p, sizeof p - 1, "%s\\ground\\FORKLIGHT.png", hdDir); p[sizeof p - 1] = 0;
         if (hdDir[0] && ra->ntex < 8192 && (forkPx = C3G_LoadPng(p, 512, 1024)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
             strcpy(x->name, "FORKLT"); x->w = 512; x->h = 1024; x->gen = forkPx; x->gpu = -1; x->key = 1; ra->forkTex = ++ra->ntex; } }
+    {   static unsigned *px[13]; static const char *const nm[13] = { "LIE1", "LIE2", "LIE3", "SIT1", "SIT2", "CHAIR1", "CHAIR2", "STAND1", "STAND2", "STAND3", "WALK1", "BALL1", "BALL2" }; int q;   /* the beach goers (user 2026-12-27 "replace the beach goers as just sprites please") */
+        for (q = 0; q < 13; q++) { ra->beachP[q] = 0; if (!hdDir[0] || g_c3GroundTrack != 5 || ra->ntex >= 8192) continue;
+            if (!px[q]) { _snprintf(p, sizeof p - 1, "%s\\beach\\%s.png", hdDir, nm[q]); p[sizeof p - 1] = 0; px[q] = C3G_LoadPng(p, 512, 512); }
+            if (px[q]) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name - 1, "BP%s", nm[q]); x->w = x->h = 512; x->gen = px[q]; x->gpu = -1; x->key = 1; ra->beachP[q] = ++ra->ntex; } } }
     {   static unsigned *castlePx; ra->castleTex = 0; free(castlePx); castlePx = NULL;   /* the sandcastle (user note 2026-12-08 "make the stepped box a sandcastle sprite") */
         _snprintf(p, sizeof p - 1, "%s\\ground\\SANDCASTLE.png", hdDir); p[sizeof p - 1] = 0;
         if (hdDir[0] && ra->ntex < 8192 && (castlePx = C3G_LoadPng(p, 512, 512)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
@@ -736,6 +755,12 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         g_c3RoadPx[n] = px; x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
         _snprintf(x->name, sizeof x->name, "%.8s", k_c3Road[n]); x->name[8] = 0; x->w = W; x->h = H; x->gen = px; x->gpu = -1;
         ra->nroad++; ra->ntex++; }
+    C3_TownArt(ra, hdDir);
+    {   static unsigned *bkPx; int i; ra->bankTex = ra->bankOf = 0;   /* (user 2026-12-27 "fix 11", a stretched dirt bank: RR_OLDBANK=1 as before) */
+        if (g_c3GroundTrack == 4 && hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDBANK")) {
+            if (!bkPx) { _snprintf(p, sizeof p - 1, "%s\\t4\\ground\\BANK.png", hdDir); p[sizeof p - 1] = 0; bkPx = C3G_LoadPng(p, 1024, 1024); }
+            for (i = 0; bkPx && i < ra->ntex; i++) if (!strcmp(ra->tex[i].name, "HILL20D")) { ra->bankOf = i + 1; break; }
+            if (ra->bankOf) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, "BANK"); x->w = x->h = 1024; x->gen = bkPx; x->gpu = -1; ra->bankTex = ++ra->ntex; } } }
     C3_CabinArt(ra, hdDir);   /* (the forest buildings' materials: course3d.h C3_Cabin) */
     {   /* the Pacific Coast Highway's cliffs by level (user, 2026-12-03: "Can you do different Cliff faces ... for each level 3,4,5"): the game's own cliff pictures,
            hd\t5\<name>.png (256 x 512) - level 3 layered sandstone, level 4 streaked rock, level 5 dark weathered rock - two side by side, the second mirrored
@@ -743,7 +768,9 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         static const char *const nm[3] = { "t5\\CLIFF6A", "t5\\CLIFFMA", "t2\\ground\\CLIFF" }; static unsigned *lvPx[3], *tallPx[3]; int lv;
         for (lv = 0; lv < 6; lv++) g_c3CliffLvTex[lv] = g_c3CliffLvTall[lv] = 0;
         g_c3FallTex = 0;
-        if (g_c3GroundTrack == 5 && ra->ntex < 8192) { static unsigned *fallPx; int fw = getenv("RR_OLDFALL") ? 64 : 256, fh = fw * 4; unsigned *px = C3G_Waterfall(fw, fh); RxTex *t;   /* (the waterfalls' water: course3d.h C3_Waterfalls) */
+        if (g_c3GroundTrack == 5 && ra->ntex < 8192) { static unsigned *fallPx; int fw = getenv("RR_OLDFALL") ? 64 : 256, fh = fw * 4; unsigned *px = NULL; RxTex *t;
+            if (hdDir[0] && fw > 64 && !getenv("RR_FLATFALL")) { _snprintf(p, sizeof p - 1, "%s\\ground\\WFALL.png", hdDir); p[sizeof p - 1] = 0; if ((px = C3G_LoadPng(p, 512, 1024)) != NULL) { fw = 512; fh = 1024; } }   /* (photographed water - user 2026-12-27 "fix 9") */
+            if (!px) px = C3G_Waterfall(fw, fh);   /* (the waterfalls' water: course3d.h C3_Waterfalls) */
             if (px) { free(fallPx); fallPx = px; t = &ra->tex[ra->ntex]; memset(t, 0, sizeof *t); _snprintf(t->name, sizeof t->name, "WFALL"); t->w = fw; t->h = fh; t->gen = px; t->gpu = -1; t->key = 1; if (fw > 64) t->alpha = 200;   /* (a little see-through, blended: user 2026-12-13 "make the waterfall abit transparent") */ g_c3FallTex = ++ra->ntex; } }
         for (lv = 0; lv < 3 && hdDir[0] && g_c3GroundTrack == 5 && ra->ntex + 2 < 8192; lv++) { unsigned *src, *px, *tp; int x, y, sw = 256; RxTex *t;
             _snprintf(p, sizeof p - 1, "%s\\%s.png", hdDir, nm[lv]); p[sizeof p - 1] = 0;

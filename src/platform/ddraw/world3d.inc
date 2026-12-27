@@ -307,15 +307,23 @@ static void W3WindowMask(unsigned *px, int w, int h, unsigned seed)
 static void W3Casters(void);   /* (below) */
 static void W3HydHideLive(void); static void W3Hydrants(void);   /* (below: the fire hydrants) */
 static int W3IsCaster(const char *nm)
-{   static const char *pre[] = { "TREE", "BUSH", "BSH", "LAMPPST", "LMPPST", "PRKGLMP", "STRTLTE", "TELE" }; int i;
+{   static const char *pre[] = { "TREE", "BUSH", "BSH", "LAMPPST", "LMPPST", "PRKGLMP", "STRTLTE", "TELE", "TLIGHTTR" }; int i;
     for (i = 0; i < (int)(sizeof pre / sizeof pre[0]); i++) if (!strncmp(nm, pre[i], strlen(pre[i]))) return 1;
     return 0; }
 /* the painted shadow: dark navy (the original's 8,24,40 / 14,24,30; the HD pictures' the same), in the bottom fifth -> transparent.  Only the bluish
    texels: the dark foliage and trunks there are neutral black (user, 2026-11-15: "this bush is floating" - taking every dark texel cut its foot off) */
-static void W3StripShadow(unsigned *px, int w, int h)
+static void W3StripShadow(unsigned *px, int w, int h, const char *nm)
 {   int x, y;
     for (y = h * 4 / 5; y < h; y++) for (x = 0; x < w; x++) { unsigned c = px[y * w + x]; int r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
-        if ((c >> 24) >= 128 && r + g + b < 330 && b >= g + 6 && b >= r + 10) px[y * w + x] = c & 0x00ffffffu; } }
+        if ((c >> 24) >= 128 && r + g + b < 330 && b >= g + 6 && b >= r + 10) px[y * w + x] = c & 0x00ffffffu; }
+    if (strncmp(nm, "TREE", 4) && strncmp(nm, "BUSH", 4) && strncmp(nm, "BSH", 3) && !getenv("RR_OLDPOLESHADOW")) {   /* (a lamp, a pole, traffic lights: the rest of the painted shadow - its neutral black specks were left lying by the
+                                                                     post, 2026-12-27 "Fix 2": all that lies beyond the foot, and what is dark from the outside in; RR_OLDPOLESHADOW=1 as before) */
+        int lo = w, hi = -1, m, sd;
+        for (y = h * 70 / 100; y < h * 78 / 100; y++) for (x = 0; x < w; x++) if ((px[y * w + x] >> 24) >= 128) { if (x < lo) lo = x; if (x > hi) hi = x; }
+        if (hi < lo || hi - lo > w / 3) return;
+        m = (hi - lo + 1) * 3 / 2;
+        for (y = h * 4 / 5; y < h; y++) for (sd = 0; sd < 2; sd++) for (x = sd ? w - 1 : 0; sd ? x > hi : x < lo; x += sd ? -1 : 1) { unsigned c = px[y * w + x]; int s = (int)((c & 255) + ((c >> 8) & 255) + ((c >> 16) & 255));
+            if ((c >> 24) < 128 || s < 190 || x < lo - m || x > hi + m) px[y * w + x] = c & 0x00ffffffu; else break; } } }
 /* the renderer texture of course texture t (made on first use; -1 = flat colour) */
 static int W3GpuTex(int t)
 {   RxTex *x;
@@ -338,9 +346,9 @@ static int W3GpuTex(int t)
         if (hp) { unsigned *rgba = (unsigned *)malloc((size_t)16 * x->w * x->h * 4); int j;
             if (rgba) { for (j = 0; j < 16 * x->w * x->h; j++) { DWORD p = hp[j]; rgba[j] = (p & 0xFF00FF00u) | ((p >> 16) & 0xFF) | ((p & 0xFF) << 16); }   /* ARGB -> ABGR */
                         if (x->facade) W3WindowMask(rgba, 4 * x->w, 4 * x->h, seed);
-                        if (W3IsCaster(x->name)) W3StripShadow(rgba, 4 * x->w, 4 * x->h);
+                        if (W3IsCaster(x->name)) W3StripShadow(rgba, 4 * x->w, 4 * x->h, x->name);
                         x->gpu = R3_Texture(&g_w3r, rgba, 4 * x->w, 4 * x->h); free(rgba); } }
-        if (x->gpu < 0) { unsigned *rgba = RX_Rgba(&g_w3a, x); if (rgba && x->facade && !x->gen) W3WindowMask(rgba, x->w, x->h, seed); if (rgba && W3IsCaster(x->name)) W3StripShadow(rgba, x->w, x->h); x->gpu = R3_Texture(&g_w3r, rgba, x->w, x->h); free(rgba); } }
+        if (x->gpu < 0) { unsigned *rgba = RX_Rgba(&g_w3a, x); if (rgba && x->facade && !x->gen) W3WindowMask(rgba, x->w, x->h, seed); if (rgba && W3IsCaster(x->name)) W3StripShadow(rgba, x->w, x->h, x->name); x->gpu = R3_Texture(&g_w3r, rgba, x->w, x->h); free(rgba); } }
     return x->gpu; }
 /* the textures of a race's batches made ahead, W3_TXN at a time: which picture (HdTexFind) and the renderer's textures on this thread, in the order W3GpuBatches asks for them - so with the
    same numbers -, all the pixel work (PNGs decoded, windows, torn edges, mip levels: 2.3 .. 3.3 s of Pacific Highway's load) on all cores.  The same pixels as W3GpuTex makes, which makes
@@ -356,7 +364,7 @@ static void W3TxOne(int i, void *ctx)
     else { unsigned seed = 2166136261u; const char *c; for (c = x->name; *c; c++) seed = (seed ^ (unsigned char)*c) * 16777619u;
         if (J->hp && (px = W3FromHd(J->hp, 16 * x->w * x->h)) != NULL) { w = 4 * x->w; h = 4 * x->h; if (x->facade) W3WindowMask(px, w, h, seed); }
         else if (!J->hp && (px = RX_Rgba(&g_w3a, x)) != NULL) { w = x->w; h = x->h; if (x->facade && !x->gen) W3WindowMask(px, w, h, seed); }
-        if (px && W3IsCaster(x->name)) W3StripShadow(px, w, h); }
+        if (px && W3IsCaster(x->name)) W3StripShadow(px, w, h, x->name); }
     if (px) { R3_MakeMips(px, w, h, &J->m); J->px = px; } }
 static void W3TexAhead(const C3Batch *cb, int n)
 {   static W3TxJob J[W3_TXN]; unsigned char *seen; int i = 0, k, nj, p; if (getenv("RR_NOTEXAHEAD") || !(seen = (unsigned char *)calloc(g_w3a.ntex + 1, 1))) return;
@@ -1694,6 +1702,8 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
     LtMark("live copy"); W3Names(); W3Lamps(); LtMark("lamps"); W3Casters(); LtMark("casters"); W3GrassInit(); LtMark("grass"); W3Hydrants(); LtMark("hydrants");
     LsStep(970, NULL);
     LOG("world3d: %s: %d pieces, %d vertices, %d batches, %d textures", path, g_w3c.n, g_w3c.nv, g_w3nb, g_w3a.ntex);
+    if (getenv("RR_W3VHIST")) { static int hv[8200], hf[8200]; int q, z; for (q = 0; q < g_w3c.nv; q++) { int tx = (int)g_w3c.v[q].tex + 1; if (tx < 0 || tx > 8199) tx = 8199; hv[tx]++; }   /* (test: what fills the course's vertices, by picture) */
+        for (z = 0; z < 30; z++) { int b = -1; for (q = 0; q < 8200; q++) if (!hf[q] && hv[q] && (b < 0 || hv[q] > hv[b])) b = q; if (b < 0) break; hf[b] = 1; LOG("world3d vhist: %8d %s", hv[b], b == 0 ? "(flat)" : b - 1 < g_w3a.ntex ? g_w3a.tex[b - 1].name : "?"); } }
     if (getenv("RR_W3SUM")) { unsigned long long h = 14695981039346656037ull; const unsigned *q = (const unsigned *)g_w3c.v; size_t j, n = sizeof(C3Vert) / 4 * (size_t)g_w3c.nv; for (j = 0; j < n; j++) h = (h ^ q[j]) * 1099511628211ull;
         for (j = 0; j < (size_t)g_w3c.nv; j++) h = (h ^ (unsigned)g_w3c.vpiece[j]) * 1099511628211ull; unsigned gs = 0; int k; for (k = 0; k < g_grCkN; k++) { int z; for (z = g_grCk[k].first; z < g_grCk[k].first + g_grCk[k].n; z++) { const unsigned *p = (const unsigned *)&g_grBk[z]; unsigned o = 2166136261u + (unsigned)k; int y; for (y = 0; y < (int)(sizeof(W3GrSp) / 4); y++) o = (o ^ p[y]) * 16777619u; gs += o; } }   /* (a piece's tufts in any order) */
         LOG("w3sum %08x%08x lamps %d grass %d tufts %d %08x textures %d %08x", (unsigned)(h >> 32), (unsigned)h, g_w3nlamp, g_w3ngr, g_grBkN, gs, g_w3r.ntex, r3_texSum); }   /* (test switch RR_W3SUM=1: the built course's checksum) */
@@ -1930,6 +1940,20 @@ __declspec(dllexport) int __stdcall RR_OtherHalfShown(int rel)
    to the same point of the true-3D course, so riders and cars stand on the 3D road, hidden by a crest or a building like the world */
 static double g_w3plQ = -1, g_w3plU; static unsigned long g_w3plFr;   /* (where the player's bike was drawn: its piece and lateral, and the frame - the hitboxes' bike column, W3ObstShow) */
 static int g_w3mapOther;   /* (W3MapObj: the object it placed is on the other fork road than the camera's) */
+/* a bike off the road's edge (the player, the riders, the cops): how far the 3D ground there stands over the road the game rides on - a raised footpath, a boardwalk, a verge - 0 .. 80
+   units (more: W3MapObj lifts it itself); up the kerb over the 36 units about it (user 2026-12-27 "this is a raised surface but the bike doesnt seem to get raised when on it").  All of an
+   object's polygons alike: from its lateral.  Test switch RR_NOWALKLIFT=1: as before */
+static double W3WalkLift(const W3Spr *s, double vp)
+{   static int off = -1; double q = vp + s->objDepth - 1.0, f, g = 0; int k = (int)floor(q), h, i; C3Course *c; const RoadSection *sc; C3Row r0, r1;
+    if (off < 0) off = getenv("RR_NOWALKLIFT") != NULL;
+    if (off || (s->kind != RRO_PLAYER && s->kind != RRO_RIDER && s->kind != RRO_COP) || s->objDepth < 0 || k < 0 || k >= g_w3c.n - 1) return 0;
+    c = (g_w3l.piece && k >= g_w3lo && k < g_w3hi && k < g_w3l.n - 1) ? &g_w3l : &g_w3c;
+    h = c->piece[k].layout == 2 && ((s->oflags & RRQ_SPLIT) ? (s->oflags & RRQ_ONB) != 0 : g_w3camB != 0); sc = h ? &c->piece[k].halfB : &c->piece[k].halfA;
+    if (sc->kind != SEC_OPEN && sc->kind != SEC_PROFILE) return 0;
+    if (s->lat > (sc->laneEdgeL > sc->edgeL ? sc->laneEdgeL : sc->edgeL) + 20 && s->lat < (sc->laneEdgeR < sc->edgeR ? sc->laneEdgeR : sc->edgeR) - 20) return 0;   /* (on the road) */
+    f = q - k; C3_GroundRows(c, k, h, &r0, &r1);
+    for (i = -3; i <= 3; i++) { double x = s->lat + i * 6.0, y = C3_RowHeight(&r0, x) * (1 - f) + C3_RowHeight(&r1, x) * f; g += y < 0 ? 0 : y > 80 ? 80 : y; }
+    return g / 7; }
 static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, float *ox, float *oy, double *dist)
 {   double cx, ry, sc, q = vp + s->objDepth - 1.0, dmin = 1e30, U[4], H[4], lift = 0; int k; unsigned of = s->oflags;   /* (of: its road - kept on its fork road below) */
     g_w3mapOther = 0;
@@ -2023,7 +2047,8 @@ static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, flo
         cc = (g_w3l.piece && kp >= g_w3lo && kp < g_w3hi) ? &g_w3l : &g_w3c;
         if (kp >= 0 && kp < g_w3c.n - 1 && (!half || cc->piece[kp].layout == 2)) {
             g = C3_GroundAt(cc, kp, half && cc->piece[kp].layout == 2, fu);
-            if (g > H[kf] + (s->kind == RRO_CAR ? 10 : 80)) lift = g - H[kf]; } }   /* (a car: onto the road whenever it is under it - sunk its 40 .. 80 units, an uphill cut a third of it off
+            if (g > H[kf] + (s->kind == RRO_CAR ? 10 : 80)) lift = g - H[kf]; }
+        if (lift == 0) lift = W3WalkLift(s, vp); }   /* (a car: onto the road whenever it is under it - sunk its 40 .. 80 units, an uphill cut a third of it off
                                                                      until it came near: user, 2026-11-30 "the cars get incorrectly clipped in the city the 1/3 of their bottoms are cut off") */
     {   static double lastVp = -1; static int lb = -1; int logb; if (lb < 0) { const char *e = getenv("RR_W3LOGBIKE"); lb = e ? atoi(e) : 0; } logb = s->kind == RRO_PLAYER && lb && (vp != lastVp || lb > 1);   /* (2: every polygon of the player, not the first alone) */   /* (test switch RR_W3LOGBIKE=1: the player's lateral as mapped (U) against the game's own (lat), and where it lands on the screen, each frame) */
     for (k = 0; k < 4; k++) { float pt[3]; double X, Y, W;
@@ -2041,7 +2066,7 @@ static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, flo
         if (W < dmin) dmin = W; }
     if (s->kind == RRO_PLAYER) { g_w3plQ = q; g_w3plU = s->lat; g_w3plFr = g_frame; }
     if (logb) { double mx = (s->x[0] + s->x[1] + s->x[2] + s->x[3]) / 4, fu2 = (U[0] + U[1] + U[2] + U[3]) / 4; lastVp = vp;
-        LOG("w3bike vp %.3f D %.3f U %.1f lat %.1f diff %.1f mx %.1f cx %.1f sc %.4f camX %d sx %.1f H %.1f %.1f %.1f %.1f lift %.1f fl %x '%.8s'", vp, s->objDepth, fu2, s->lat, fu2 - s->lat, mx, cx, sc, g_w3cam.camX, (ox[0] + ox[1] + ox[2] + ox[3]) / 4, H[0], H[1], H[2], H[3], lift, s->oflags, s->name); } }   /* (H: the corners' heights over the road, in the game's units) */
+        LOG("w3bike walk %.1f vp %.3f D %.3f U %.1f lat %.1f diff %.1f mx %.1f cx %.1f sc %.4f camX %d sx %.1f H %.1f %.1f %.1f %.1f lift %.1f fl %x '%.8s'", W3WalkLift(s, vp), vp, s->objDepth, fu2, s->lat, fu2 - s->lat, mx, cx, sc, g_w3cam.camX, (ox[0] + ox[1] + ox[2] + ox[3]) / 4, H[0], H[1], H[2], H[3], lift, s->oflags, s->name); } }   /* (H: the corners' heights over the road, in the game's units) */
     *dist = dmin;
     return 1; }
 
@@ -2070,12 +2095,33 @@ static void W3RoadXf(void *ctx, const float *l, float *out)
 #define W3_TRAMN 170.0   /* (each end's nose: this long, drawn in to its front face) */
 #define W3_TRAMNA 4   /* (the roof's curve: in this many steps) */
 #define W3_TRAMRP (2 * W3_TRAMNA + 4)   /* (the section's points) */
-#define W3_TRAMVX (16 * 10 * 12 * 6 * 2)   /* (room for the trams in sight: 16 x 10 slices x 12 quads x 6 vertices, x 2) */
+#define W3_TRAMVX 60000   /* (room for the trams in sight: 16 x 10 slices x 12 quads x 6 vertices, x 2) */
 typedef struct W3TramRun { int k0, k1, j, dir; } W3TramRun;
 static W3TramRun g_w3tr[64]; static int g_w3ntr = -1; static const void *g_w3trExt; static int g_w3trN;
 static struct { double mid, u; int dir; } g_w3tm[256]; static int g_w3ntm;   /* (every tram this frame: its middle (piece position) and lateral - RR_TramAt) */
+#include "../world3d/tram_mesh.h"
+static int W3Tram2Tex(void)   /* the tram made in Blender (user 2026-12-27, their photo "can you use blender to draw a replacement tram"): <mod>\hd\tram\TRAM2.png 2048 x 1024, its mesh tram_mesh.h (analysis\tram3d); -1: none, or RR_OLDTRAM=1 - the box as before */
+{   static int tex = -1, gen = -1, no = -1; int d; unsigned *a = NULL;
+    if (no < 0) no = getenv("RR_OLDTRAM") != NULL;
+    if (no) return -1;
+    if (gen == g_w3texGen) return tex;
+    if (g_mwNDir < 0) MwDirs();
+    for (d = 0; d < g_mwNDir && !a; d++) { char p[MAX_PATH]; _snprintf(p, sizeof p - 1, "%s\\hd\\tram\\TRAM2.png", g_mwDir[d]); p[sizeof p - 1] = 0; a = C3G_LoadPng(p, 2048, 1024); }
+    tex = a ? R3_Texture(&g_w3r, a, 2048, 1024) : -1; gen = g_w3texGen; free(a); return tex; }
+static void W3Tram2(Mesh3DOut *o)   /* one, at o's pose: each point put on the road once, shaded by its own normal turned as the road there (9 places along it) */
+{   static float P[W3_NTRAMV][3]; static unsigned col[W3_NTRAMV]; float ax[9][3][3]; int i, j, k; static const float sun[3] = { -0.35f, 0.85f, 0.4f };
+    if (o->n + W3_NTRAMQ * 6 > o->cap) return;
+    for (i = 0; i < 9; i++) { float a[3] = { 0, 0, (float)((i - 4) * 300) }, w0[3]; o->xf(o->ctx, a, w0);
+        for (j = 0; j < 3; j++) { float b[3], l = 0; b[0] = a[0]; b[1] = a[1]; b[2] = a[2]; b[j] += 10; o->xf(o->ctx, b, ax[i][j]); for (k = 0; k < 3; k++) { ax[i][j][k] -= w0[k]; l += ax[i][j][k] * ax[i][j][k]; }
+            l = sqrtf(l); for (k = 0; k < 3; k++) ax[i][j][k] = l > 0 ? ax[i][j][k] / l : 0; } }
+    for (i = 0; i < W3_NTRAMV; i++) { const W3TramV *q = &k_w3TramV[i]; float p[3], s = 0; int st = (q->z + 1350) / 300; unsigned g;
+        p[0] = q->x; p[1] = q->y; p[2] = q->z; o->xf(o->ctx, p, P[i]); if (st < 0) st = 0; if (st > 8) st = 8;
+        for (j = 0; j < 3; j++) for (k = 0; k < 3; k++) s += q->n[j] / 127.0f * ax[st][j][k] * sun[k];
+        s = 0.78f + 0.3f * (s > 0 ? s : 0); g = (unsigned)((s > 1 ? 1 : s) * 255); col[i] = 0xfe000000u | g << 16 | g << 8 | g; }   /* (alpha 254: the shader lights its glass, lamps and sign at night) */
+    for (i = 0; i < W3_NTRAMQ; i++) { static const int e[6] = { 0, 1, 2, 0, 2, 3 }; for (j = 0; j < 6; j++) { int m = k_w3TramQ[i][e[j]]; R3Vert *v = &o->v[o->n++];
+        v->x = P[m][0]; v->y = P[m][1]; v->z = P[m][2]; v->u = 16 + k_w3TramV[m].u / 2048.0f; v->v = k_w3TramV[m].v / 1024.0f; v->rgba = col[m]; v->tex = 0; v->ox = v->oy = 0; } } }   /* (u from 16: lit warm - course3d.h C3_HsLit's code) */
 static int W3TramTex(void)   /* the atlas: side (v 0 .. 0.5), front (u 0 .. 0.25, v 0.5 .. 1), roof grey (u 0.25 .. 1, v 0.5 .. 1) */
-{   static int tex = -1, gen = -1; unsigned *a, *sd = NULL, *fr = NULL, *rf = NULL; int x, y, d;   /* (rf: <mod>\hd\tram\ROOF.png, 768 x 256 - the roof's steel, vents, pole base: analysis\tram\tram.py) */
+{   static int tex = -1, gen = -1; unsigned *a, *sd = NULL, *fr = NULL, *rf = NULL; int x, y, d; if (W3Tram2Tex() >= 0) return W3Tram2Tex();   /* (rf: <mod>\hd\tram\ROOF.png, 768 x 256 - the roof's steel, vents, pole base: analysis\tram\tram.py) */
     if (tex >= 0 && gen == g_w3texGen) return tex;
     if (!(a = (unsigned *)malloc(1024 * 512 * 4))) return -1;
     if (g_mwNDir < 0) MwDirs();
@@ -2428,6 +2474,7 @@ static int W3Trams(R3Vert *v, int cap, double vp)   /* this frame's trams into v
                 for (i = 0; i < g_w3ns; i++) if (g_w3s[i].kind == RRO_PLAYER) { lat = g_w3s[i].lat; break; }
                 if ((fabs(mid - cp) < TL * 0.5 + 0.4 && fabs(um - g_w3cam.camX) < W3_TRAMW * 0.5 + 80) || (fabs(mid - pl) < TL * 0.5 + 0.2 && fabs(um - lat) < W3_TRAMW * 0.5 + 60)) continue; }
             pose.q = mid; pose.u0 = W3LaneMid((int)mid, R->j); pose.L = L; pose.c = R->dir > 0 ? 1 : -1; pose.s = 0; o.ctx = &pose;
+            if (W3Tram2Tex() >= 0) { W3Tram2(&o); continue; }
             {   /* a modern tram (user, 2026-11-21: "the trams need to be abit more rounded or modern looking"): a rounded section - the sides curving into the roof
                    (W3_TRAMR) - in slices along it (bent with the road), and at each end a short nose (W3_TRAMN) drawn in narrower and lower to its front face */
                 float ring[2][W3_TRAMRP][2], rv[W3_TRAMRP]; int np = 0, k, e, sl; const float hw = (float)(W3_TRAMW * 0.5), y0 = 25, y1 = (float)W3_TRAMH, Rr = (float)W3_TRAMR;
@@ -2920,6 +2967,7 @@ static void W3Place(int w, int h, const float *m, double vp)
             camera's height band moved the eye off the game's camera height: the game's own place of an object near the camera (blended into the 3D one by depth 6, below)
             down the screen as far as the road there moved - else the bikes hung over the road on a hill, City 850..859 up to 76 units: user, 2026-12-03 screenshot,
             "the bike is floating in the air at certain points for no reason") */
+        {   double wl = W3WalkLift(s, vp), cx, ry, sc; if (wl > 0 && W3OrigAt(s->objDepth, &cx, &ry, &sc)) for (k = 0; k < 4; k++) py[k] -= (float)(wl * sc); }   /* (up on the footpath: the game's own place too) */
         if (!mapOff && s->objDepth >= 0 && W3MapObj(s, w, h, m, vp, mx, my, &md)) {
             /* near the camera the game's own placement already agrees with the 3D road (its scale is clamped there, so the map would shrink the
                objects): the game's place up to 3 segments, the true-3D one from 6 */
@@ -4587,9 +4635,9 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     {   double hd = W3RoadHeading(vp);   /* looking along the road's heading at the view's start, level */
         fwd[0] = (float)sin(hd); fwd[1] = 0; fwd[2] = (float)cos(hd); WxView(hd);   /* (the sun's bearing from it: weather.inc) */
         g_w3view[0] = eye[0]; g_w3view[1] = eye[2]; g_w3view[2] = hd; g_w3view[3] = u; g_w3view[4] = p;   /* (the player's bike straight ahead of it: W3MapObj) */
-        {   static int up = -1; static float cu, cb, cp; const char *e;   /* (test switch RR_W3CAMUP="<up> <back> <pitch degrees>": the camera lifted, pulled back and looking down - pictures of the road from above) */
-            if (up < 0) { up = 0; if ((e = getenv("RR_W3CAMUP")) != NULL && sscanf(e, "%f %f %f", &cu, &cb, &cp) == 3) up = 1; }
-            if (up) { double pr = cp * 3.14159265358979 / 180; eye[0] -= (float)(sin(hd) * cb); eye[2] -= (float)(cos(hd) * cb); eye[1] += cu;
+        {   static int up = -1; static float cu, cb, cp, cw, cs; const char *e;   /* (test switch RR_W3CAMUP="<up> <back> <pitch degrees> [<yaw degrees, right> <sideways>]": the camera lifted, pulled back and looking down - pictures of the road from above) */
+            if (up < 0) { up = 0; if ((e = getenv("RR_W3CAMUP")) != NULL && sscanf(e, "%f %f %f %f %f", &cu, &cb, &cp, &cw, &cs) >= 3) up = 1; }
+            if (up) { double pr = cp * 3.14159265358979 / 180; eye[0] -= (float)(sin(hd) * cb); eye[2] -= (float)(cos(hd) * cb); eye[1] += cu; eye[0] += (float)(cos(hd) * cs); eye[2] -= (float)(sin(hd) * cs); hd += cw * 3.14159265358979 / 180;
                 fwd[0] = (float)(sin(hd) * cos(pr)); fwd[1] = (float)-sin(pr); fwd[2] = (float)(cos(hd) * cos(pr)); } }
         if (follow) {   /* Game Options > Camera = Follow bike (user, 2026-12-10 "decouple the camera from the track ... follow the biker where they move"): the eye swung round the
                            player's bike to look the way the bike travels - the road's heading + the bike's own angle to it (its slide across against its run along, smoothed) -

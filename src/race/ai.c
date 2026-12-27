@@ -554,7 +554,7 @@ void __fastcall rr_AiSteerBackToLane(int o)
 static int rr_AiForkMargin(void) { static int v; char e[4]; if (!v) v = GetEnvironmentVariableA("RR_OLDFORKRAIL", e, sizeof e) > 0 ? 60 : 110; return v; }   /* a rider's goal so far inside a fork road's edges: clear of the rails (RR_OLDFORKRAIL=1: 60, as before) */
 static int AiTestLane(int want)
 {   static int on = -1, n; char e[16];
-    if (on < 0) { on = GetEnvironmentVariableA("RR_TESTLANE", e, sizeof e) > 0; { char *q = e; n = 0; while (on && *q >= '0' && *q <= '9') n = n * 10 + *q++ - '0'; } }
+    if (on < 0) { on = GetEnvironmentVariableA("RR_TESTLANE", e, sizeof e) > 0; { char *q = e; int ng = *q == '-'; n = 0; q += ng; while (on && *q >= '0' && *q <= '9') n = n * 10 + *q++ - '0'; if (ng) n = -n;   /* (-n: outside it, on the footpath) */ } }
     return want ? n : on; }
 static int AiForkAheadLane(int obj, int *dist)   /* the section to count the goal lane from: the road this rider takes at an editor fork ahead (*dist pieces on); 0 = none ahead */
 {   int s = I32(obj, 0x2c), i, sx, ss, blk, a;
