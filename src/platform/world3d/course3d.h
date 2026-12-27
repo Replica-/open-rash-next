@@ -3764,8 +3764,16 @@ static void C3_CabRoof(const C3Cab *b, const double q[4][3], int tex, double rep
     C3_CabQ(b, q, tex, uv, tint);
     for (i = 0; i < 4; i++) { sn[i][0] = q[i][0]; sn[i][1] = q[i][1]; sn[i][2] = q[i][2] + (i < 2 ? 4 : 9); }
     C3_CabQ(b, sn, -1, NULL, 0xfaf2f4f8u); }
+/* the Sierra's windows at night (user 2026-12-27 "at night can you light up random windows of the houses"): each one by its own dice, in its picture's u (8 x code more, half a unit in: the picture repeats) -
+   1 dark, 2 lit, 3 a dim lamp, 4 a television; the shader (render3d.h) lights it */
+static float C3_HsLit(const C3Cab *b, double x, double y)
+{   unsigned h; if (!g_c3PbRa || !g_c3PbRa->houseHD) return 0; h = (unsigned)(int)(b->p0 * 256) * 2654435761u ^ (unsigned)(int)(x + 5000) * 2246822519u ^ (unsigned)(int)(y - b->p0 * 7) * 3266489917u ^ (unsigned)(b->sg > 0 ? 77 : 0); h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h %= 100;
+    return h < 46 ? 8.0f : h < 78 ? 16.0f : h < 93 ? 24.0f : 32.0f; }
 static void C3_CabWin(const C3Cab *b, int alongA, double at, double on, double w, double y0, double y1, unsigned tint)   /* a window w wide centred at `at` on a wall: alongA - the wall runs along a at d = on, else along d at a = on (stood 3 out) */
-{   if (alongA) C3_CabRect(b, at - w * 0.5, on, at + w * 0.5, on, y0, y1, C3C_WINDOW, 0, 0, tint); else C3_CabRect(b, on, at - w * 0.5, on, at + w * 0.5, y0, y1, C3C_WINDOW, 0, 0, tint); }
+{   float lt = C3_HsLit(b, at * 3 + on, y0);
+    if (lt > 0) { double x0 = at - w * 0.5, x1 = at + w * 0.5, q[4][3] = { { alongA ? x0 : on, alongA ? on : x0, y0 }, { alongA ? x1 : on, alongA ? on : x1, y0 }, { alongA ? x1 : on, alongA ? on : x1, y1 }, { alongA ? x0 : on, alongA ? on : x0, y1 } }; float uv[8] = { 1, 1, 2, 1, 2, 0, 1, 0 }; int i;
+        for (i = 0; i < 4; i++) uv[i * 2] += lt; C3_CabQ(b, q, C3C_WINDOW, uv, tint); return; }
+    if (alongA) C3_CabRect(b, at - w * 0.5, on, at + w * 0.5, on, y0, y1, C3C_WINDOW, 0, 0, tint); else C3_CabRect(b, on, at - w * 0.5, on, at + w * 0.5, y0, y1, C3C_WINDOW, 0, 0, tint); }
 static void C3_CabWinH(const C3Cab *b, int alongA, double at, double on, double w, double y0, double y1, unsigned tint)   /* (a house's window: C3C_HWIN) */
 {   (void)tint; if (alongA) C3_CabRect(b, at - w * 0.5, on, at + w * 0.5, on, y0, y1, C3C_HWIN, 0, 0, C3_CT(0xffffffu)); else C3_CabRect(b, on, at - w * 0.5, on, at + w * 0.5, y0, y1, C3C_HWIN, 0, 0, C3_CT(0xffffffu)); }
 static void C3_CabLog(const C3Cab *b, double a0, double a1, double d0, double d1, double y, double r, unsigned bark, int dark)   /* a log from (a0, d0) to (a1, d1), its middle at y: eight
@@ -3809,6 +3817,46 @@ static int C3_LawnTree(const C3CabPlan *P, int i, double *a, double *d, unsigned
         {   int e, clash = 0; for (e = 0; e < i && !clash; e++) { double a0, d0; unsigned p0; clash = C3_LawnTree(P, e, &a0, &d0, &p0) && fabs(a0 - *a) < 260; } if (clash) continue; }   /* (not on top of the ones before) */
         *pick = q >> 22; return 1; }
     return 0; }
+/* the Sierra's houses' real parts (user 2026-12-27 "can you do the houses too please"; the materials: analysis\house3d\house.py): roofs with thickness, barge boards, ridge caps and rafter
+   ends, frames and sills round the windows and doors, shutters, log ends crossing at a log cabin's corners, porch rails, chimney caps, skylights on the A-frames.  Not on the back rows (g_c3CabBack) */
+static int C3_HsOn(void) { return g_c3PbRa && g_c3PbRa->houseHD && !g_c3CabBack; }
+#define C3_HSTRIM C3_CT(0x5a84a8u)
+static void C3_HsBar(const C3Cab *b, const double p[3], const double q[3], double wa, double wd, double wy, unsigned tint)   /* a beam from p to q, its section wa / wd / wy to each side (one of them 0: along it): four long faces */
+{   double e[4][3]; int i, j;
+    for (i = 0; i < 4; i++) { double s1 = i == 0 || i == 3 ? -1 : 1, s2 = i < 2 ? -1 : 1; if (wa == 0) { e[i][0] = 0; e[i][1] = s1 * wd; e[i][2] = s2 * wy; } else if (wd == 0) { e[i][0] = s1 * wa; e[i][1] = 0; e[i][2] = s2 * wy; } else { e[i][0] = s1 * wa; e[i][1] = s2 * wd; e[i][2] = 0; } }
+    for (i = 0; i < 4; i++) { double f[4][3], l = 0; float uv[8]; int k = (i + 1) % 4; for (j = 0; j < 3; j++) { f[0][j] = p[j] + e[i][j]; f[1][j] = p[j] + e[k][j]; f[2][j] = q[j] + e[k][j]; f[3][j] = q[j] + e[i][j]; l += (q[j] - p[j]) * (q[j] - p[j]); }
+        l = sqrt(l) / 240; uv[0] = 0.05f; uv[1] = (float)l; uv[2] = 0.2f; uv[3] = (float)l; uv[4] = 0.2f; uv[5] = 0; uv[6] = 0.05f; uv[7] = 0; C3_CabQ(b, f, C3C_BOARD, uv, tint); } }
+static void C3_HsRoof(const C3Cab *b, const double q[4][3], unsigned trim, int rafters)   /* round a roof plane (C3_CabRoof's q: eave, eave, ridge, ridge): its underside 16 lower, boards along the eave and both slopes, rafter ends under the eave */
+{   double u[4][3]; int i, j; float uv[8] = { 0, 1, 4, 1, 4, 0, 0, 0 };
+    for (i = 0; i < 4; i++) { memcpy(u[i], q[i], sizeof u[i]); u[i][2] -= 16; }
+    C3_CabQ(b, u, C3C_BOARD, uv, C3_CT(0x48606cu));
+    for (i = 0; i < 3; i++) { static const int f[3] = { 0, 1, 3 }, t[3] = { 1, 2, 0 }; double p0[3], p1[3]; int al = fabs(q[f[i]][0] - q[t[i]][0]) > 1, ad = fabs(q[f[i]][1] - q[t[i]][1]) > 1; memcpy(p0, q[f[i]], sizeof p0); memcpy(p1, q[t[i]], sizeof p1); p0[2] -= 9; p1[2] -= 9;
+        C3_HsBar(b, p0, p1, al ? 0 : 6, ad && !al ? 0 : 6, 15, trim); }
+    for (i = 0; i < rafters; i++) { double t = (i + 0.5) / rafters, p0[3], p1[3]; int al = fabs(q[0][0] - q[1][0]) > 1; for (j = 0; j < 3; j++) { double ev = q[0][j] + (q[1][j] - q[0][j]) * t, ri = q[3][j] + (q[2][j] - q[3][j]) * t; p0[j] = ev + (ri - ev) * 0.01; p1[j] = ev + (ri - ev) * 0.16; } p0[2] -= 28; p1[2] -= 28;
+        C3_HsBar(b, p0, p1, al ? 7 : 0, al ? 0 : 7, 11, C3_CT(0x486480u)); } }
+static void C3_HsFrame(const C3Cab *b, int alongA, double at, double on, double out, double w, double y0, double y1, int door, unsigned trim, unsigned shut)   /* round an opening w wide at `at` on a wall at `on`, facing out (+-1): posts, head, sill; shutters (0: none) */
+{   int i; double p[3], q[3], o = on + out * 7;
+#define C3_HP(v, x, y) (v[alongA ? 0 : 1] = (x), v[alongA ? 1 : 0] = o, v[2] = (y))
+    for (i = 0; i < 2; i++) { double x = at + (i ? 0.5 : -0.5) * (w + 14); C3_HP(p, x, y0 - 8); C3_HP(q, x, y1 + 8); C3_HsBar(b, p, q, alongA ? 9 : 10, alongA ? 10 : 9, 0, trim); }
+    o = on + out * 10; C3_HP(p, at - w * 0.5 - 28, y1 + 12); C3_HP(q, at + w * 0.5 + 28, y1 + 12); C3_HsBar(b, p, q, alongA ? 0 : 14, alongA ? 14 : 0, 12, trim);
+    if (!door) { o = on + out * 14; C3_HP(p, at - w * 0.5 - 24, y0 - 8); C3_HP(q, at + w * 0.5 + 24, y0 - 8); C3_HsBar(b, p, q, alongA ? 0 : 18, alongA ? 18 : 0, 8, trim); }
+#undef C3_HP
+    if (shut) for (i = 0; i < 2; i++) { double x0 = at + (i ? w * 0.5 + 20 : -w * 0.5 - 20 - w * 0.36), x1 = x0 + w * 0.36, oo = on + out * 6;
+        if (alongA) C3_CabRect(b, x0, oo, x1, oo, y0 - 6, y1 + 6, C3C_BOARD, 130, y1, shut); else C3_CabRect(b, oo, x0, oo, x1, y0 - 6, y1 + 6, C3C_BOARD, 130, y1, shut); } }
+static void C3_HsStub(const C3Cab *b, double a0, double d0, double a1, double d1, double y, double r, unsigned tint)   /* a peeled log's end sticking out of a corner, from (a0, d0) on the wall to (a1, d1): six sides, sawn (timberEndTex) */
+{   double la = a1 - a0, ld = d1 - d0, l = sqrt(la * la + ld * ld), pa = -ld / l, pd = la / l; int j, et = g_c3PbRa->timberEndTex - 1; float o[6][3], uv[8];
+    for (j = 0; j < 6; j++) { double t0 = j * 1.0471976, t1 = t0 + 1.0471976, q[4][3] = { { a0 + pa * cos(t0) * r, d0 + pd * cos(t0) * r, y + sin(t0) * r }, { a1 + pa * cos(t0) * r, d1 + pd * cos(t0) * r, y + sin(t0) * r }, { a1 + pa * cos(t1) * r, d1 + pd * cos(t1) * r, y + sin(t1) * r }, { a0 + pa * cos(t1) * r, d0 + pd * cos(t1) * r, y + sin(t1) * r } };
+        double v0 = 0.125 - 0.10 * sin(t0), v1 = 0.125 - 0.10 * sin(t1); uv[0] = 0.1f; uv[1] = (float)v0; uv[2] = 0.35f; uv[3] = (float)v0; uv[4] = 0.35f; uv[5] = (float)v1; uv[6] = 0.1f; uv[7] = (float)v1; C3_CabQ(b, q, C3C_LOGS, uv, tint); C3_CabPt(b, q[1][0], q[1][1], q[1][2], o[j]); }
+    if (et < 0) return;
+    for (j = 0; j < 2; j++) { int k = j * 3, m; for (m = 0; m < 4; m++) { double t = (k + m) * 1.0471976; uv[m * 2] = (float)(0.25 + 0.21 * cos(t)); uv[m * 2 + 1] = (float)(0.25 + 0.21 * sin(t)); } C3_QuadTint(b->c, o[k], o[k + 1], o[(k + 2) % 6], o[(k + 3) % 6], 0xffffffffu, et, uv, C3_CT(0xe0f0ffu)); } }
+static void C3_HsRail(const C3Cab *b, double a0, double a1, double d, double y, double ht, unsigned tint)   /* a porch rail along a at d: two rails, balusters every 46 */
+{   int n = (int)((a1 - a0) / 46), i; double p[3], q[3]; if (a1 - a0 < 60) return;
+    p[1] = q[1] = d; p[0] = a0; q[0] = a1; p[2] = q[2] = y + ht; C3_HsBar(b, p, q, 0, 9, 6, tint); p[2] = q[2] = y + 14; C3_HsBar(b, p, q, 0, 6, 5, tint);
+    for (i = 1; i < n; i++) { double a = a0 + (a1 - a0) * i / n; C3_CabRect(b, a - 5, d - 3, a + 5, d - 3, y + 14, y + ht, C3C_BOARD, 240, y + ht, tint); } }
+static void C3_HsCap(const C3Cab *b, double a0, double a1, double d0, double d1, double y)   /* a chimney's cap: a stone slab, two flues */
+{   int i; C3_CabBox(b, a0 - 14, a1 + 14, d0 - 14, d1 + 14, y, y + 18, C3C_STONE, 160, C3_CT(0xc8d0d8u)); for (i = 0; i < 2; i++) { double a = a0 + (a1 - a0) * (i ? 0.72 : 0.28), d = (d0 + d1) * 0.5; C3_CabBox(b, a - 17, a + 17, d - 17, d + 17, y + 18, y + 62, C3C_STONE, 60, C3_CT(0x5878b0u)); } }
+static unsigned C3_HsShut(unsigned s) { static const unsigned t[5] = { 0x5a7a4au, 0x3a48a0u, 0x8a6a48u, 0x4a6a98u, 0x68887au }; return C3_CT(t[(s >> 13) % 5]); }
+
 static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int side, double uf, double hr)   /* the lot's building (built with its first piece) - uf, hr: the front line's lateral and height there */
 {   C3Cab B; double W = P->W, D = P->D, fl, foot, ymin = 1e30, ymax = -1e30, E, R; unsigned s = P->s; int i; const unsigned WH = C3_CT(0xffffffu);
     B.c = c; B.sg = side ? 1 : -1; B.p0 = P->start + P->a0 / c->L; B.uf = uf + B.sg * P->sb; B.t0 = ra->cab0; B.h = h; B.gk = -1; B.ys = 0; B.yb = 0;
@@ -3839,6 +3887,25 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
             for (j = 0; j < np; j++) { double a = pa + 24 + (pb - pa - 48) * j / (np - 1); C3_CabBox(&B, a - 12, a + 12, -pd + 6, -pd + 30, fl, py - 80.0 * (pd - 6) / (pd + 40) - 6, C3C_BOARD, 240, C3_CT(0x5a7088u)); }   /* (each post up to the porch roof where it stands - it slopes down outwards: user note 2026-11-26 "the wood is sticking through the roof") */
             {   double q[4][3] = { { pa - 30, -pd - 40, py - 80 }, { pb + 30, -pd - 40, py - 80 }, { pb + 30, 0, py }, { pa - 30, 0, py } }; C3_CabRoof(&B, q, roofX, roofX == C3C_METAL ? 128 : 200, roofT); } }
         C3_CabRect(&B, W * 0.5 - 75, -3, W * 0.5 + 75, -3, fl, fl + 272, C3C_DOOR, 0, 0, WH);   /* the door, the windows */
+        if (C3_HsOn()) { unsigned tr = kd == C3_CAB_LODGE ? C3_CT(0x486c94u) : kd == C3_CAB_RANGER ? C3_CT(0xb8d4dcu) : C3_CT(0x4a749cu), sh = kd == C3_CAB_RANGER ? 0 : C3_HsShut(s), pt = kd == C3_CAB_LODGE ? C3_CT(0x5c84a8u) : C3_CT(0x6890b0u); int j, rf = (int)(W / 130);
+            double qf[4][3] = { { -oh, -oh, E - oh * sl }, { W + oh, -oh, E - oh * sl }, { W + oh, D * 0.5, R + 6 }, { -oh, D * 0.5, R + 6 } }, qb[4][3] = { { W + oh, D + oh, E - oh * sl }, { -oh, D + oh, E - oh * sl }, { -oh, D * 0.5, R + 6 }, { W + oh, D * 0.5, R + 6 } };
+            C3_HsRoof(&B, qf, tr, rf); C3_HsRoof(&B, qb, tr, 0);
+            {   double p[3], q[3]; p[0] = -oh - 6; q[0] = W + oh + 6; p[1] = q[1] = D * 0.5; p[2] = q[2] = R + 10; C3_HsBar(&B, p, q, 0, 16, 8, roofX == C3C_METAL ? roofT : C3_CT(0x486078u)); }   /* (the ridge) */
+            C3_HsFrame(&B, 1, W * 0.5, -3, -1, 150, fl, fl + 272, 1, tr, 0);
+            if (kd == C3_CAB_LODGE) { for (i = 0; i < 4; i++) { double a = W * (0.14 + 0.24 * i); if (fabs(a - W * 0.5) > 150) C3_HsFrame(&B, 1, a, -3, -1, 190, fl + 110, fl + 280, 0, tr, sh); C3_HsFrame(&B, 1, a, -3, -1, 190, fl + 420, fl + 600, 0, tr, sh); }
+                C3_HsFrame(&B, 0, D * 0.25, W + 3, 1, 170, fl + 420, fl + 600, 0, tr, sh); C3_HsFrame(&B, 0, D * 0.75, W + 3, 1, 170, fl + 110, fl + 280, 0, tr, sh);
+                C3_CabRect(&B, 0, -9, W, -9, fl, fl + 84, C3C_STONE, 160, fl + 84, WH); C3_CabRect(&B, W + 9, 0, W + 9, D, fl, fl + 84, C3C_STONE, 160, fl + 84, WH);   /* (stone to the window sills) */
+                {   double p[3] = { -8, -12, fl + 366 }, q[3] = { W + 8, -12, fl + 366 }; C3_HsBar(&B, p, q, 0, 12, 16, tr); }   /* (the floor beam) */
+                C3_HsCap(&B, -170, -10, D * 0.5 - 120, D * 0.5 + 120, R + 170); }
+            else { C3_HsFrame(&B, 1, W * 0.25, -3, -1, 170, fl + 110, fl + 265, 0, tr, sh); C3_HsFrame(&B, 1, W * 0.75, -3, -1, 170, fl + 110, fl + 265, 0, tr, sh);
+                C3_HsFrame(&B, 0, D * 0.5, -3, -1, 150, fl + 110, fl + 255, 0, tr, sh); C3_HsFrame(&B, 0, D * 0.5, W + 3, 1, 150, fl + 110, fl + 255, 0, tr, sh);
+                if (kd == C3_CAB_LOG) C3_HsCap(&B, W - 270, W - 140, D * 0.62, D * 0.62 + 130, R + 140); }
+            if (kd == C3_CAB_LOG) for (j = 0; j * 44.0 + 22 < E - fl; j++) { double y = E - 22 - j * 44.0; if (y < fl + 8) break;   /* (the walls' logs crossing at the corners, every other one the other way) */
+                if (j & 1) { C3_HsStub(&B, 0, 16, -44, 16, y, 21, wt); C3_HsStub(&B, W, 16, W + 44, 16, y, 21, wt); C3_HsStub(&B, 0, D - 16, -44, D - 16, y, 21, wt); C3_HsStub(&B, W, D - 16, W + 44, D - 16, y, 21, wt); }
+                else { C3_HsStub(&B, 16, 0, 16, -44, y, 21, wt); C3_HsStub(&B, W - 16, 0, W - 16, -44, y, 21, wt); } }
+            {   double pa = kd == C3_CAB_LODGE ? -40 : kd == C3_CAB_RANGER ? W * 0.3 : W * 0.12, pb = kd == C3_CAB_LODGE ? W + 40 : kd == C3_CAB_RANGER ? W * 0.7 : W * 0.88, pd = kd == C3_CAB_LODGE ? 320 : 240, md = (pa + pb) * 0.5, py = kd == C3_CAB_LODGE ? fl + 330 : E - 70;
+                double q[4][3] = { { pa - 30, -pd - 40, py - 80 }, { pb + 30, -pd - 40, py - 80 }, { pb + 30, 0, py }, { pa - 30, 0, py } }, p0[3] = { pa, -pd + 18, py - 104 }, p1[3] = { pb, -pd + 18, py - 104 };
+                C3_HsRoof(&B, q, tr, (int)((pb - pa) / 130)); C3_HsBar(&B, p0, p1, 0, 11, 14, pt); C3_HsRail(&B, pa + 24, md - 130, -pd + 18, fl, 92, pt); C3_HsRail(&B, md + 130, pb - 24, -pd + 18, fl, 92, pt); } }
         if (kd == C3_CAB_LODGE) { for (i = 0; i < 4; i++) { double a = W * (0.14 + 0.24 * i); if (fabs(a - W * 0.5) > 150) C3_CabWin(&B, 1, a, -3, 190, fl + 110, fl + 280, winT); C3_CabWin(&B, 1, a, -3, 190, fl + 420, fl + 600, winT); C3_CabWin(&B, 1, a, D + 3, 190, fl + 420, fl + 600, winT); }
             C3_CabWin(&B, 0, D * 0.25, W + 3, 170, fl + 420, fl + 600, winT); C3_CabWin(&B, 0, D * 0.75, W + 3, 170, fl + 110, fl + 280, winT); }
         else { C3_CabWin(&B, 1, W * 0.25, -3, 170, fl + 110, fl + 265, winT); C3_CabWin(&B, 1, W * 0.75, -3, 170, fl + 110, fl + 265, winT); C3_CabWin(&B, 1, W * 0.5, D + 3, 170, fl + 110, fl + 265, winT);
@@ -3859,13 +3926,26 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
             C3_CabRect(&B, 0, d, W, d, fl, ya, C3C_BOARD, 240, ya, bt); C3_CabGable(&B, 0, d, W, d, ya, R - 20, C3C_BOARD, 240, bt); }
         {   double q[4][3] = { { W * 0.16, -3, fl + 330 }, { W * 0.84, -3, fl + 330 }, { W * 0.5, -3, R - 150 }, { W * 0.5, -3, R - 150 } }; float uv[8];
             double gw = W * 0.68 / 230, gh = (R - 150 - fl - 330) / 230; uv[0] = 0; uv[1] = (float)gh; uv[2] = (float)gw; uv[3] = (float)gh; uv[4] = (float)(gw * 0.5); uv[5] = 0; uv[6] = uv[4]; uv[7] = 0;
+            {   float lt = C3_HsLit(&B, 9999, fl); if (lt > 0) for (i = 0; i < 4; i++) uv[i * 2] += lt + 1; }
             C3_CabQ(&B, q, C3C_WINDOW, uv, WH); }   /* (the glass: panes every 230) */
         C3_CabWin(&B, 1, W * 0.25, -3, 150, fl + 60, fl + 290, WH); C3_CabWin(&B, 1, W * 0.75, -3, 150, fl + 60, fl + 290, WH); C3_CabWin(&B, 1, W * 0.5, D + 3, 140, fl + 380, fl + 520, WH);
         C3_CabRect(&B, W * 0.5 - 70, -3, W * 0.5 + 70, -3, fl, fl + 290, C3C_DOOR, 0, 0, WH);
         C3_CabBox(&B, -oh, W + oh, -300, 0, fl - 34, fl, C3C_BOARD, 240, C3_CT(0x7090a8u));   /* the deck, its rail */
         C3_CabBox(&B, -oh, W + oh, -300, -288, fl + 88, fl + 104, C3C_BOARD, 240, C3_CT(0x5a7088u));
         for (i = 0; i < 4; i++) { double a = -oh + 8 + (W + 2 * oh - 16) * i / 3; C3_CabBox(&B, a - 8, a + 8, -300, -284, fl, fl + 104, C3C_BOARD, 240, C3_CT(0x5a7088u)); }
-        C3_CabBox(&B, W * 0.5 - 140, W * 0.5 - 106, D * 0.7, D * 0.7 + 34, R - 320, R + 110, C3C_METAL, 64, C3_CT(0x383838u)); }   /* (a stovepipe) */
+        C3_CabBox(&B, W * 0.5 - 140, W * 0.5 - 106, D * 0.7, D * 0.7 + 34, R - 320, R + 110, C3C_METAL, 64, C3_CT(0x383838u));   /* (a stovepipe) */
+        if (C3_HsOn()) { unsigned tr = C3_CT(0x4a749cu), pt = C3_CT(0x6890b0u); double yb = fl + 322, hw = (W * 0.5) * (R - yb) / (R - y0); int j;   /* the A-frame's: the roof's edges, the ridge, a balcony over the door, skylights, frames */
+            C3_HsRoof(&B, ql, tr, 0); C3_HsRoof(&B, qr, tr, 0);
+            {   double p[3] = { W * 0.5, -oh - 34, R - 2 }, q[3] = { W * 0.5, D + oh + 10, R - 2 }; C3_HsBar(&B, p, q, 15, 0, 15, tr); }
+            C3_HsFrame(&B, 1, W * 0.5, -3, -1, 140, fl, fl + 286, 1, tr, 0); C3_HsFrame(&B, 1, W * 0.25, -3, -1, 150, fl + 60, fl + 290, 0, tr, 0); C3_HsFrame(&B, 1, W * 0.75, -3, -1, 150, fl + 60, fl + 290, 0, tr, 0);
+            hw -= 26; C3_CabBox(&B, W * 0.5 - hw, W * 0.5 + hw, -110, 0, yb - 14, yb, C3C_BOARD, 240, C3_CT(0x7090a8u)); C3_HsRail(&B, W * 0.5 - hw, W * 0.5 + hw, -104, yb, 80, pt);
+            for (j = 0; j < 2; j++) { double x = W * 0.5 + (j ? 1 : -1) * W * 0.17, p[3] = { x, -9, yb }, q[3] = { x, -9, R - (R - y0) * 0.17 / 0.5 - 40 }; C3_HsBar(&B, p, q, 7, 7, 0, tr); }   /* (the glass's posts) */
+            {   double p[3] = { W * 0.5, -9, yb }, q[3] = { W * 0.5, -9, R - 150 }; C3_HsBar(&B, p, q, 7, 7, 0, tr); }
+            C3_HsRail(&B, -oh + 8, W * 0.5 - 90, -294, fl, 92, pt); C3_HsRail(&B, W * 0.5 + 90, W + oh - 8, -294, fl, 92, pt);
+            for (i = 0; i < 2; i++) for (j = 0; j < 2; j++) { double sgn = i ? 1 : -1, d0 = D * (j ? 0.58 : 0.20), d1 = d0 + 170, t0 = 0.42, t1 = 0.60, q[4][3], xo = W * 0.5 + sgn * (W * 0.5 + oh), hy = R - y0; float uv[8] = { 0, 1, 1, 1, 1, 0, 0, 0 }; int e;   /* skylights: two a side, their frames */
+                for (e = 0; e < 4; e++) { double t = e < 2 ? t0 : t1; q[e][0] = xo + (W * 0.5 - xo) * t + sgn * 12; q[e][1] = e == 0 || e == 3 ? d0 : d1; q[e][2] = y0 + hy * t + 7; }
+                for (e = 0; e < 4; e++) uv[e * 2] += 1 + C3_HsLit(&B, sgn * 700 + d0, fl);
+                C3_CabQ(&B, q, C3C_WINDOW, uv, WH); C3_HsBar(&B, q[0], q[1], 9, 0, 9, tr); C3_HsBar(&B, q[3], q[2], 9, 0, 9, tr); C3_HsBar(&B, q[0], q[3], 0, 9, 9, tr); C3_HsBar(&B, q[1], q[2], 0, 9, 9, tr); } } }
     else if (P->kind == C3_CAB_LOGPILE) {   /* a log deck: logs lying along the road in a pyramid on two bunks, strapped down (user, 2026-11-26 "logs tied up in piles") */
         double r = 34 + s % 16, yb = (ymin + ymax) * 0.5 + 30; if (getenv("RR_TIMBERLOG")) LOG("log deck: piece %.2f side %.0f x %.0f", B.p0, B.sg, B.uf); int nb = (int)(D / (2 * r)), row, i, q;
         if (nb > 6) nb = 6; if (nb < 2) nb = 2;
