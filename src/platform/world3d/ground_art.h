@@ -673,6 +673,10 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
     {   static unsigned *grPx; ra->gravelTex = 0; free(grPx); grPx = NULL;   /* real gravel (user 2026-12-27 "i was thinking real gravel? can you do something in blender?"): RR_OLDGRAVEL=1 as before */
         if (hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDGRAVEL")) { _snprintf(p, sizeof p - 1, "%s\\ground\\GRAVELHD.png", hdDir); p[sizeof p - 1] = 0; grPx = C3G_LoadPng(p, 1024, 1024);
             if (grPx) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, "GRAVLHD"); x->w = 1024; x->h = 1024; x->gen = grPx; x->gpu = -1; ra->gravelTex = ++ra->ntex; } } }
+    {   static unsigned *tmPx[2]; static const char *const tn[2] = { "TIMBERBARK", "TIMBEREND" }; int j; ra->timberTex = ra->timberEndTex = 0;   /* the logs (user 2026-12-27 "can you blender the timber logs please"): RR_OLDTIMBER=1 as before */
+        for (j = 0; j < 2; j++) { free(tmPx[j]); tmPx[j] = NULL; }
+        if (hdDir[0] && ra->ntex + 1 < 8192 && !getenv("RR_OLDTIMBER")) { for (j = 0; j < 2; j++) { _snprintf(p, sizeof p - 1, "%s\\ground\\%s.png", hdDir, tn[j]); p[sizeof p - 1] = 0; tmPx[j] = C3G_LoadPng(p, 1024, j ? 1024 : 512); }
+            if (tmPx[0] && tmPx[1]) for (j = 0; j < 2; j++) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, j ? "TIMBERE" : "TIMBERB"); x->w = 1024; x->h = j ? 1024 : 512; x->gen = tmPx[j]; x->gpu = -1; ra->ntex++; if (j) ra->timberEndTex = ra->ntex; else ra->timberTex = ra->ntex; } } }
     {   static unsigned *rockPx, *rockH, *rockN; ra->cliffTex = ra->cliffNTex = 0; ra->cliffH = NULL; free(rockPx); free(rockH); rockPx = rockH = NULL;   /* the cliffs' rock (user 2026-12-27 "lets try use blender for a proper cliff face") */
         if (hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDCLIFFFACE")) { _snprintf(p, sizeof p - 1, "%s\\ground\\CLIFFROCK_H.png", hdDir); p[sizeof p - 1] = 0; rockH = C3G_LoadPng(p, 256, 256);
             _snprintf(p, sizeof p - 1, "%s\\ground\\CLIFFROCK.png", hdDir); p[sizeof p - 1] = 0; if (rockH) rockPx = C3G_LoadPng(p, 1024, 1024);

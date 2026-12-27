@@ -1395,6 +1395,39 @@ enum { C3_SG_CURVEL, C3_SG_CURVER, C3_SG_SHARPL, C3_SG_SHARPR, C3_SG_SLR, C3_SG_
 enum { C3_CAB_LOG, C3_CAB_AFRAME, C3_CAB_LODGE, C3_CAB_RANGER, C3_CAB_SHED, C3_CAB_MIX, C3_CAB_LOGPILE, C3_CAB_SAWMILL, C3_CAB_CAMP, C3_CAB_BEACH, C3_CAB_SHACK, C3_CAB_BEACHMIX, C3_CAB_HOUSE, C3_CAB_HOUSE2, C3_CAB_SUBURB, C3_NCABCODE };   /* (BEACH a beach house on stilts, SHACK a surf shack, BEACHMIX the BEACH HOUSES mix; HOUSE a bungalow, HOUSE2 two storeys, SUBURB the SUBURB mix - user, 2026-11-28) */   /* (codes as saved: C3_CABGEN + code - only ever added to;
    C3_CAB_MIX the CABINS mix, C3_CAB_CAMP the LOGGING CAMP mix - user, 2026-11-26 "a logging camp ... logs tied up in piles") */
 #define C3_NCAB C3_CAB_MIX
+/* a log (user 2026-12-27 "sierra nevada can you blender the timber logs please"): one of timber_logs.h's five shapes from a to b ({ piece position, lateral, height } of its two ends' middles), r its radius, in real bark, its
+   ends sawn (RxAssets.timberTex / timberEndTex; analysis\timber3d\timber.py).  ns sides, nr rings (2 .. 4) along it; lit from above in its vertex colours, so its sides look round.  fl: 1 moss on top, 2 weathered
+   ends, 4 no end at a (it stands on it), 8 the heights are the world's, not over the road (the buildings' own: C3_CabPt) */
+#include "timber_logs.h"
+static int C3_TimberOn(const RxAssets *ra) { return ra && ra->timberTex && ra->timberEndTex; }
+static void C3_TmPush(C3Course *c, const double *P, int ab, double l, double moss, int tex, double u, double v)
+{   float f[3]; int n0 = c->nv; double q[3]; unsigned o = 0xff000000u; int j; C3Vert *V;
+    q[0] = l * (1 - 0.42 * moss); q[1] = l * (1 + 0.10 * moss); q[2] = l * (1 - 0.40 * moss);
+    for (j = 0; j < 3; j++) { double z = 255 * q[j]; o |= (unsigned)(z > 255 ? 255 : z < 0 ? 0 : z) << (j * 8); }
+    C3_Point(c, P[0], P[1], ab ? 0 : P[2], f); if (ab) f[1] = (float)P[2]; C3_Push(c, f, o); if (c->nv == n0) return;
+    V = &c->v[c->nv - 1]; V->tex = (float)tex; V->u = (float)u; V->v = (float)v; }
+static void C3_TimberLog(C3Course *c, const RxAssets *ra, const double a[3], const double b[3], double r, unsigned s, int ns, int nr, int fl)
+{   double d[3], e[3], f[3], l, L = c->L, P[C3_TMRING][12][3], sh[12], ms[12], rep, us, u0, v0, br; int i, j, q, kd, spin;
+    s = (s ^ (s >> 13)) * 2654435761u; s ^= s >> 15; kd = (int)(s % C3_NTIMBER); spin = (int)((s >> 4) % C3_TMSIDE); u0 = ((s >> 8) & 255) / 256.0; v0 = ((s >> 16) & 255) / 256.0; br = 0.90 + 0.22 * ((s >> 24) / 255.0);
+    if (ns > 12) ns = 12; if (nr > C3_TMRING) nr = C3_TMRING;
+    d[0] = (b[0] - a[0]) * L; d[1] = b[1] - a[1]; d[2] = b[2] - a[2]; l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); if (l < 1) return;
+    for (q = 0; q < 3; q++) d[q] /= l;
+    {   double h = sqrt(d[0] * d[0] + d[1] * d[1]); if (h < 0.05) { e[0] = 1; e[1] = 0; } else { e[0] = -d[1] / h; e[1] = d[0] / h; } e[2] = 0; }   /* (across it, level) */
+    f[0] = d[1] * e[2] - d[2] * e[1]; f[1] = d[2] * e[0] - d[0] * e[2]; f[2] = d[0] * e[1] - d[1] * e[0]; if (f[2] < 0) for (q = 0; q < 3; q++) f[q] = -f[q];
+    for (j = 0; j < ns; j++) { double t = j * 6.2831853 / ns, up = cos(t) * e[2] + sin(t) * f[2]; sh[j] = br * (fabs(d[2]) > 0.8 ? 0.70 + 0.22 * cos(t + 0.8) : 0.70 + 0.38 * up); ms[j] = (fl & 1) && up > 0.3 ? (up - 0.3) * 1.35 : 0; }
+    for (i = 0; i < nr; i++) { int ri = nr < 2 ? 0 : i * (C3_TMRING - 1) / (nr - 1); double t = (double)i / (nr - 1);
+        for (j = 0; j < ns; j++) { double w = (double)j * C3_TMSIDE / ns + spin, z = w - floor(w), g[2], sa = spin * 6.2831853 / C3_TMSIDE, x, y; int k0 = (int)floor(w) % C3_TMSIDE, k1 = (k0 + 1) % C3_TMSIDE;
+            for (q = 0; q < 2; q++) g[q] = (k_c3Timber[kd][ri][k0][q] * (1 - z) + k_c3Timber[kd][ri][k1][q] * z) * 0.001 * r;
+            x = g[0] * cos(sa) + g[1] * sin(sa); y = g[1] * cos(sa) - g[0] * sin(sa);
+            P[i][j][0] = a[0] + (b[0] - a[0]) * t + (e[0] * x + f[0] * y) / L; P[i][j][1] = a[1] + (b[1] - a[1]) * t + e[1] * x + f[1] * y; P[i][j][2] = a[2] + (b[2] - a[2]) * t + e[2] * x + f[2] * y; } }
+    rep = floor(6.2831853 * r / 150 + 0.5); if (rep < 1) rep = 1; us = l / (300 * (6.2831853 * r / rep / 150)) / (nr - 1);   /* (the bark a whole number of times round) */
+    for (i = 0; i + 1 < nr; i++) for (j = 0; j < ns; j++) { static const int qi[6] = { 0, 0, 1, 0, 1, 1 }, qj[6] = { 0, 1, 1, 0, 1, 0 };
+        for (q = 0; q < 6; q++) { int jj = (j + qj[q]) % ns; C3_TmPush(c, P[i + qi[q]][jj], fl & 8, sh[jj], ms[jj], ra->timberTex - 1, u0 + (i + qi[q]) * us, v0 + (double)(j + qj[q]) / ns * rep); } }
+    for (i = (fl & 4) ? 1 : 0; i < 2; i++) { int cl = (int)((s >> (i ? 11 : 6)) & 3); double cu = 0.25 + 0.5 * (cl & 1), cv = 0.25 + 0.5 * (cl >> 1), le = ((fl & 2) ? 0.62 : 0.97) * (d[2] * (i ? 1 : -1) > 0.5 ? 1.03 : 0.94);
+        for (j = 1; j + 1 < ns; j++) for (q = 0; q < 3; q++) { int jj = q == 0 ? 0 : j + q - 1; double t = jj * 6.2831853 / ns; C3_TmPush(c, P[i ? nr - 1 : 0][jj], fl & 8, le, 0, ra->timberEndTex - 1, cu + 0.226 * cos(t), cv + 0.226 * sin(t)); } } }
+static void C3_TimberUp(C3Course *c, const RxAssets *ra, double p, double x, double y, double r, double ht, unsigned s, int ns)   /* a stump, a sawn round: standing at (p, x, y) */
+{   double a[3], b[3]; a[0] = b[0] = p; a[1] = b[1] = x; a[2] = y - 8; b[2] = y + ht; C3_TimberLog(c, ra, a, b, r, s, ns, 2, 4); }
+
 /* the forest floor of a REDWOOD DUFF cell (user note 2026-11-26: "this is too bland, the dirt here cant just be dirt maybe fill it up with random stuff suitable?"): on each
    quad of it clumps of sword ferns (the C3C_FERN picture, crossed), a fallen log now and then (bark, its sawn / broken ends pale, moss on top), mossy rocks, a stump, a low bush
    (SHRUB's picture), and a litter of cones and twigs; the logs, rocks over 50 and stumps solid (C3_Obst).  Not on the verge, not where
@@ -1431,6 +1464,11 @@ static void C3_DuffFloor(C3Course *c, int k, double u0, double u1, double h0, do
         else if (kind < 50 && yard) { if (bush >= 0) { double ht = 90 + (s >> 8) % 90; const RxTex *bt = &ra->tex[bush];   /* (a house's yard: a low bush, no log - user note 2026-12-15 at 514
                                                                                          "not just random logs in front of the houses") */
                 C3_Upright(c, pp, x, y, ht * (bt->h > 0 ? (double)bt->w / bt->h : 1.0), ht, ((s >> 5) % 314) / 100.0, bush, 0xe8c8f0d0u); C3_Obst(c, pp, x, 30); } }
+        else if (kind < 50 && C3_TimberOn(ra)) {   /* a fallen log: real bark, moss on it, half sunk in the litter */
+            double ln = 240 + (s >> 8) % 320, rr = 15 + (s >> 13) % 16, th = ((s >> 3) % 628) / 100.0, ca = cos(th), sa = sin(th), A[3], B[3]; int j;
+            A[0] = pp - 0.46 * ln * ca / c->L; A[1] = x - 0.46 * ln * sa; B[0] = pp + 0.5 * ln * ca / c->L; B[1] = x + 0.5 * ln * sa; A[2] = B[2] = y + rr * 0.45;
+            C3_TimberLog(c, ra, A, B, rr, s, 7, 3, 1 | 2);
+            for (j = -1; j <= 1; j++) { double pj = pp + j * 0.33 * ln * ca / c->L, xj = x + j * 0.33 * ln * sa; if ((int)floor(pj) == k) C3_Obst(c, pj, xj, rr + 14); } }
         else if (kind < 50) {   /* a fallen log: an six-sided trunk lying half sunk in the litter */
             double ln = 240 + (s >> 8) % 320, rr = 15 + (s >> 13) % 16, th = ((s >> 3) % 628) / 100.0, ca = cos(th), sa = sin(th); float P[2][6][3]; int e, j;
             int bv = (int)((s >> 17) % 18); unsigned bark = 0xff000000u | (unsigned)(34 + bv) << 16 | (unsigned)(46 + bv) << 8 | (unsigned)(64 + bv * 2);
@@ -1443,6 +1481,7 @@ static void C3_DuffFloor(C3Course *c, int k, double u0, double u1, double h0, do
         else if (kind < 66) { r = 24 + (s >> 8) % 70; g = 110 + (int)((s >> 16) % 50);   /* a mossy rock */
             col = 0xff000000u | (unsigned)(g * 0.66) << 16 | (unsigned)(g * 0.95) << 8 | (unsigned)(g * 0.76);
             C3_Rock(c, pp, x, y - r * 0.2, r, s, col, ra->rockTex); if (r > 30) C3_Obst(c, pp, x, r * 0.8); }   /* (every rock you could hit solid: user 2026-12-15 "all courses respect obstacles ... the same way") */
+        else if (kind < 74 && C3_TimberOn(ra)) { double sr = 16 + (s >> 8) % 14, sh = 24 + (s >> 12) % 40; C3_TimberUp(c, ra, pp, x, y, sr * 1.2, sh, s, 8); C3_Obst(c, pp, x, sr + 6); }   /* a stump */
         else if (kind < 74) { double sr = 16 + (s >> 8) % 14, sh = 24 + (s >> 12) % 40, dp = sr / c->L; float q[8][3]; int j, f2; static const int fc[5][4] = { { 0, 1, 5, 4 }, { 1, 3, 7, 5 }, { 3, 2, 6, 7 }, { 2, 0, 4, 6 }, { 4, 5, 7, 6 } };
             for (j = 0; j < 8; j++) C3_Point(c, pp + (j & 1 ? dp : -dp), x + (j & 2 ? sr : -sr), y - 10 + (j & 4 ? sh + 10 : 0), q[j]);   /* a stump */
             for (f2 = 0; f2 < 5; f2++) C3_Quad(c, q[fc[f2][0]], q[fc[f2][1]], q[fc[f2][2]], q[fc[f2][3]], f2 == 4 ? 0xff5c88b4u : 0xff28405au);
@@ -2553,18 +2592,22 @@ static void C3_YardFloor(C3Course *c, int k, double u0, double u1, double h0, do
             int m, nm = 1 + (int)((s >> 4) % 3);
             for (m = 0; m < nm; m++) { double rr = 24 + (s >> 9) % 16, hh = 30 + (s >> 13) % 26, cx = x + m * 70 - 40, cp = pp + ((double)((s >> 17) % 60) - 30) / c->L; float ring[8][3], top[8][3], ctr[3]; int j;
                 s = s * 1664525u + 1013904223u;
+                if (C3_TimberOn(g_c3PbRa)) { C3_TimberUp(c, g_c3PbRa, cp, cx, y, rr, hh, s, 10); C3_Obst(c, cp, cx, rr + 6); continue; }
                 for (j = 0; j < 8; j++) { double t = j * 0.7853982; C3_Point(c, cp + sin(t) * rr / c->L, cx + cos(t) * rr, y - 4, ring[j]); C3_Point(c, cp + sin(t) * rr / c->L, cx + cos(t) * rr, y + hh, top[j]); }
                 C3_Point(c, cp, cx, y + hh, ctr);
                 for (j = 0; j < 8; j++) { int j2 = (j + 1) % 8; C3_Quad(c, ring[j], ring[j2], top[j2], top[j], 0xff34485eu); C3_Quad(c, ctr, top[j], top[j2], top[j2], 0xff70a2ccu); }
                 C3_Obst(c, cp, cx, rr + 6); } }
         else if (kind < 62) {   /* a log end lying about */
             double ln = 160 + (s >> 8) % 200, rr = 18 + (s >> 13) % 12, th = ((s >> 3) % 628) / 100.0, ca = cos(th), sa = sin(th); float P[2][6][3]; int e, j;
+            if (C3_TimberOn(g_c3PbRa)) { double A[3], B[3]; A[0] = pp - 0.5 * ln * ca / c->L; A[1] = x - 0.5 * ln * sa; B[0] = pp + 0.5 * ln * ca / c->L; B[1] = x + 0.5 * ln * sa; A[2] = B[2] = y + rr * 0.8;
+                C3_TimberLog(c, g_c3PbRa, A, B, rr, s, 8, 3, 0); C3_Obst(c, pp, x, rr + 20); continue; }
             for (e = 0; e < 2; e++) for (j = 0; j < 6; j++) { double a = j * 1.0471976, along = (e ? 0.5 : -0.5) * ln, sd2 = cos(a) * rr, up = sin(a) * rr + rr * 0.7;
                 C3_Point(c, pp + (along * ca - sd2 * sa) / c->L, x + along * sa + sd2 * ca, y + up, P[e][j]); }
             for (j = 0; j < 6; j++) C3_Quad(c, P[0][j], P[0][(j + 1) % 6], P[1][(j + 1) % 6], P[1][j], 0xff30445au);
             for (e = 0; e < 2; e++) for (j = 1; j < 5; j++) C3_Quad(c, P[e][0], P[e][j], P[e][j + 1], P[e][j + 1], 0xff6c9ec8u);
             C3_Obst(c, pp, x, rr + 20); }
         else if (kind < 84) { C3_Rock(c, pp, x, y - 8, 40 + (s >> 8) % 40, s, 0xff28405eu, -1); C3_Obst(c, pp, x, 40); }   /* (a heap of bark) */
+        else if (C3_TimberOn(g_c3PbRa)) { double sr = 22 + (s >> 8) % 16, sh = 26 + (s >> 12) % 40; C3_TimberUp(c, g_c3PbRa, pp, x, y, sr * 1.15, sh, s, 9); C3_Obst(c, pp, x, sr + 6); }   /* (a stump) */
         else { double sr = 22 + (s >> 8) % 16, sh = 26 + (s >> 12) % 40, dp = sr / c->L; float q2[8][3]; int j, f2; static const int fc[5][4] = { { 0, 1, 5, 4 }, { 1, 3, 7, 5 }, { 3, 2, 6, 7 }, { 2, 0, 4, 6 }, { 4, 5, 7, 6 } };
             for (j = 0; j < 8; j++) C3_Point(c, pp + (j & 1 ? dp : -dp), x + (j & 2 ? sr : -sr), y - 10 + (j & 4 ? sh + 10 : 0), q2[j]);   /* (a stump) */
             for (f2 = 0; f2 < 5; f2++) C3_Quad(c, q2[fc[f2][0]], q2[fc[f2][1]], q2[fc[f2][2]], q2[fc[f2][3]], f2 == 4 ? 0xff5c88b4u : 0xff28405au);
@@ -3729,6 +3772,8 @@ static void C3_CabLog(const C3Cab *b, double a0, double a1, double d0, double d1
                                                                     sides of bark, its sawn ends pale with a darker heart (dark: weathered ends) */
 {   double la = a1 - a0, ld = d1 - d0, l = sqrt(la * la + ld * ld), pa, pd; double q[2][8][3]; int e, j;
     if (l < 1) return;
+    if (C3_TimberOn(g_c3PbRa)) { double A[3], B[3]; A[0] = b->p0 + a0 / b->c->L; A[1] = b->uf + b->sg * d0; B[0] = b->p0 + a1 / b->c->L; B[1] = b->uf + b->sg * d1; A[2] = B[2] = b->ys > 0 && y > b->yb ? b->yb + (y - b->yb) * b->ys : y;
+        C3_TimberLog(b->c, g_c3PbRa, A, B, r, (unsigned)(int)(a0 * 7 + d0 * 131 + y * 17 + b->p0 * 977), 10, 4, 8 | (dark ? 2 : 0)); return; }
     pa = -ld / l; pd = la / l;   /* (across the log, level) */
     for (e = 0; e < 2; e++) for (j = 0; j < 8; j++) { double t = j * 0.7853982, ca = cos(t) * r, sa = sin(t) * r;
         q[e][j][0] = (e ? a1 : a0) + pa * ca; q[e][j][1] = (e ? d1 : d0) + pd * ca; q[e][j][2] = y + sa; }
@@ -3822,7 +3867,7 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
         for (i = 0; i < 4; i++) { double a = -oh + 8 + (W + 2 * oh - 16) * i / 3; C3_CabBox(&B, a - 8, a + 8, -300, -284, fl, fl + 104, C3C_BOARD, 240, C3_CT(0x5a7088u)); }
         C3_CabBox(&B, W * 0.5 - 140, W * 0.5 - 106, D * 0.7, D * 0.7 + 34, R - 320, R + 110, C3C_METAL, 64, C3_CT(0x383838u)); }   /* (a stovepipe) */
     else if (P->kind == C3_CAB_LOGPILE) {   /* a log deck: logs lying along the road in a pyramid on two bunks, strapped down (user, 2026-11-26 "logs tied up in piles") */
-        double r = 34 + s % 16, yb = (ymin + ymax) * 0.5 + 30; int nb = (int)(D / (2 * r)), row, i, q;
+        double r = 34 + s % 16, yb = (ymin + ymax) * 0.5 + 30; if (getenv("RR_TIMBERLOG")) LOG("log deck: piece %.2f side %.0f x %.0f", B.p0, B.sg, B.uf); int nb = (int)(D / (2 * r)), row, i, q;
         if (nb > 6) nb = 6; if (nb < 2) nb = 2;
         for (q = 0; q < 2; q++) { double a = W * (q ? 0.82 : 0.18); C3_CabLog(&B, a - 0, a + 0, -30, D + 30, yb - 12, 20, 0xff2a3a4eu, 1); }   /* (the bunks, across) */
         for (row = 0; row < nb; row++) for (i = 0; i < nb - row; i++) { unsigned hs = s * 2654435761u + (unsigned)(row * 17 + i * 5) * 40503u; int bv = (int)(hs >> 27);
@@ -6186,7 +6231,13 @@ static void C3_RoadObstacles(C3Course *c, int k, int h, const RoadSection *s0, c
     if (getenv("RR_ROADOBSTLOG")) LOG("road obstacle %d at piece %.2f x %.0f (level %d, lanes %.0f .. %.0f, course %p n %d nv %d)", kind, pp, x, lv, (double)s0->laneEdgeL, (double)s0->laneEdgeR, (void *)c, c->n, c->nv);   /* (test switch RR_ROADOBSTLOG=1) */
     g_c3ObstOnRoad = 1;   /* (solid in the lanes: C3_Obst) */
     if (kind == 1 && ra->ncab < C3_NCABCODE) { g_c3ObstOnRoad = 0; return; }
-    if (kind == 1) {   /* logs: the game's own log pile picture (C3C_RLOG - the Napa Valley's LOGS, user 2026-12-01 "the logs on the road, can you convert them into sprites please or
+    if (kind == 1 && C3_TimberOn(ra)) {   /* logs: a load come off a truck - nine of them, 4 + 3 + 2, lying askew to the road; as big as the picture below was, solid in the same places */
+        double W = 170 + (r >> 15) % 40, rr = W * 0.078, an = ((r >> 19) & 1 ? 0.60 : -0.60), ln = W * 0.72, ca = cos(an), sa = sin(an); int row, i, m = 0;
+        for (row = 0; row < 3; row++) for (i = 0; i < 4 - row; i++, m++) { unsigned tq = (r + (unsigned)m * 977u) * 2246822519u; double A[3], B[3], of = (i - (3 - row) * 0.5) * 2.08 * rr, j1 = ((int)((tq >> 8) % 100) - 50) / 100.0, tw = ((int)((tq >> 16) % 100) - 50) / 100.0 * 0.10, c2 = cos(an + tw), s2 = sin(an + tw), sl = j1 * ln * 0.22;
+            double cx = x + of * ca + sl * sa, cp = pp + (sl * ca - of * sa) / c->L, h = rr * (0.96 + row * 1.76), l2 = ln * (0.42 + 0.10 * ((tq >> 24) & 255) / 255.0);
+            A[0] = cp - l2 * c2 / c->L; A[1] = cx - l2 * s2; B[0] = cp + l2 * c2 / c->L; B[1] = cx + l2 * s2; A[2] = B[2] = h; C3_TimberLog(c, ra, A, B, rr, tq, 9, 3, 0); }
+        C3_Obst(c, pp, x - W * 0.25, 42); C3_Obst(c, pp, x + W * 0.25, 42); }
+    else if (kind == 1) {   /* logs: the game's own log pile picture (C3C_RLOG - the Napa Valley's LOGS, user 2026-12-01 "the logs on the road, can you convert them into sprites please or
                           use sprites existing if they exist"; it was a box of bark - a branch, a log section, a fallen fir), about 190 wide, 70 high */
         const RxTex *tx; double W = 170 + (r >> 15) % 40; float un;
         if (ra->ncab < C3_NCABCODE) return;

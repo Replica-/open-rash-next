@@ -62,6 +62,7 @@ typedef struct RxAssets {
     int basaltTex;                             /* the sea's black rocks (hd\ground\BASALT.png, 512 x 512, Fooocus; tex index + 1; 0 none: course3d.h C3_RockFloor flat black) */
     int cliffNTex;                             /* the same rock in neutral grey, its mean C3_CKMEAN: tinted to another cliff's own colour (course3d.h C3_CkColour) */
     int gravelTex;                             /* the gravel close by (hd\ground\GRAVELHD.png 1024 x 1024, the stones' height in alpha; tex index + 1) - modelled in Blender, analysis\gravel3d; render3d.h */
+    int timberTex, timberEndTex;               /* the logs' bark (hd\ground\TIMBERBARK.png 1024 x 512: u along the log, v round it) and their sawn ends (TIMBEREND.png 1024 x 1024, 2 x 2 of them; tex index + 1; 0 none) - modelled in Blender, analysis\timber3d; course3d.h C3_TimberLog */
     int cliffTex; const unsigned *cliffH;      /* the rock of the cliff faces (hd\\ground\\CLIFFROCK.png, tex index + 1) and its shape (CLIFFROCK_H.png 256 x 256: R out, G light) - modelled in Blender, analysis\\cliff3d; course3d.h C3_CliffRock */
     const unsigned *cliffBig;                  /* the very tall cliffs' own shape (hd\\ground\\CLIFFBIG_H.png 512 x 512: R out, G light: 32000 along, C3_CBH up) - modelled in Blender, analysis\\cliff3d\\big; NULL none */
     int forkTex;                              /* the lit sign before a fork (hd\ground\FORKLIGHT.png, 512 x 1024 on alpha, analysis\forklight\make.py; tex index + 1; 0 none: course3d.h C3_ForkLights) */
