@@ -2258,7 +2258,7 @@ static int GpuTex(int t)   /* the renderer's texture of the view course's textur
     if (c[t] == -2 && g_vra->tex[t].edgeOf > 0 && g_vra->tex[t].edgeOf <= g_vra->ntex) {   /* (a ragged edge - course3d.h C3_Blend: cut from its picture, HD as the game) */
         const RxTex *b = &g_vra->tex[g_vra->tex[t].edgeOf - 1]; int w = 0, h = 0; unsigned *px = HdPicture(b, &w, &h), *e;
         if (!px) { px = RX_Rgba(g_vra, b); w = b->w; h = b->h; }
-        e = px ? RX_EdgeCut(px, w, h, g_vra->tex[t].edgeDir, &w, &h) : NULL; free(px);
+        e = px ? RX_EdgeCut(px, w, h, g_vra->tex[t].edgeDir, RX_EdgeGrain(&g_vra->tex[g_vra->tex[t].edgeOf - 1]), &w, &h) : NULL; free(px);
         c[t] = e ? R3_Texture(&g_r, e, w, h) : -1; free(e); }
     if (c[t] == -2) { int w = 0, h = 0; unsigned *px = HdPicture(&g_vra->tex[t], &w, &h);   /* (the mod's HD picture where there is one, as the game draws it) */
         if (!px) { px = RX_Rgba(g_vra, &g_vra->tex[t]); w = g_vra->tex[t].w; h = g_vra->tex[t].h; }

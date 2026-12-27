@@ -9,6 +9,9 @@
  */
 #include "../rr.h"
 #include "../data/records.h"
+/* MoveWindow without the window's old pixels: Wine / Proton drags them along to the new place, and blocks of the last page then lay over the new one (user 2026-12-27, the Steam Deck: "menus
+   ... dont really paint properly").  The menus' windows are only places for the mouse and the focus: their picture is the game's own */
+#define PLACEWINDOW(w, x, y, cx, cy) SetWindowPos(w, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS)
 
 RR_DATA(int, g_configBlock);   RR_DATA(HWND, g_textWindow);  RR_DATA(void *, g_surfaceA);  RR_DATA(void *, g_surfaceB);  RR_DATA(void *, g_screenSurface);
 RR_DATA(HGDIOBJ, g_gameFont);  RR_DATA(int, tbl_debugText);  RR_DATA(int, tbl_textRight);
@@ -38,10 +41,10 @@ void __fastcall rr_MenuTextDrawId(int id, unsigned flags)
     unsigned fmt;
 
     WindowInvalidate(g_textWindow, g_surfaceA, NULL);
-    if (str == NULL) { MoveWindow(g_textWindow, 0, 0, 0, 0, 0); return; }
+    if (str == NULL) { PLACEWINDOW(g_textWindow, 0, 0, 0, 0); return; }
 
     if (flags & 4) {                                   /* full text page */
-        MoveWindow(g_textWindow, 0, 0, 0x280, 0x12c, 0);
+        PLACEWINDOW(g_textWindow, 0, 0, 0x280, 0x12c);
         rc.right = 0x280; rc.bottom = 0x12c;
         rec_slotCount.g_slotCount = 2;
     } else {
@@ -77,7 +80,7 @@ void __fastcall rr_MenuTextDrawId(int id, unsigned flags)
             }
             boxW = rc.right;
             if (id == 6 && boxW < 0xe6) rc.right = 0xe6;
-            MoveWindow(g_textWindow, rc.left, rc.top, rc.right, rc.bottom, 0);
+            PLACEWINDOW(g_textWindow, rc.left, rc.top, rc.right, rc.bottom);
             PanelListDefaults((*(int *)&rec_menuScreen.g_menuScreen), rc.right);
             SelectObject(dc, old);
             RELEASEDC(g_screenSurface, dc);

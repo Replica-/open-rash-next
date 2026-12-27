@@ -1159,8 +1159,7 @@ static void Stagger(int o, unsigned until)
     if (k < 0) k = 0;
     g_stag[k].obj = o; g_stag[k].until = until;
 }
-/* the effects: sparks off the player (the shim, world3d.inc RR_ParryFx) and the block's clank (rrdsound.dll RR_Clang), a parry's
-   too (user 2026-12-24 "the parry sound should be just a block sound") - kind 1 / 2 */
+/* the effects: sparks off the player (the shim, world3d.inc RR_ParryFx) and the block's clank or the parry's ring (rrdsound.dll RR_Clang) - kind 1 / 2 */
 static void GuardFx(int a, int b, int kind)
 {
     static int init; static void (__stdcall *fx)(unsigned, unsigned, int); static void (__stdcall *snd)(float, float, int);
@@ -1171,7 +1170,7 @@ static void GuardFx(int a, int b, int kind)
                                                                     records: RrGpuQuad.objId; + 0x10 the attacker on the left, 0x20 on the right - the block reaction: hdrider.inc HrReactOf;
                                                                     + 0x40 a parry made with an attack - kind + 4 here) */
     kind &= 3;
-    if (snd) snd(0.7f, I32(a, 0x28) < I32(b, 0x28) ? 0.3f : 0.7f, 1);
+    if (snd) snd(kind == 2 ? 0.85f : 0.7f, I32(a, 0x28) < I32(b, 0x28) ? 0.3f : 0.7f, kind == 2 ? 2 : 1);
 }
 /* ai.c rr_AiAttackResolve, a blow of rider object a about to land on rider object b: 0 = it lands, 1 = blocked (it lands cut: rr_ArsenalStrength, the
    shove), 2 = parried (nothing lands; a staggered, shoved away, slowed) */

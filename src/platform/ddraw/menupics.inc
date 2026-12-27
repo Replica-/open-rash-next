@@ -4,7 +4,7 @@
  * A picture stays while its rectangle on the frame shows what it showed at the first present after it was named (a checksum of those pixels); when the menu
  * draws something else there (another screen, the panel redrawn without it) it is dropped.  Drawing only.  Off: RR_MENUPICS=0. */
 #include "../logo_tint.h"   /* (a "#RRGGBB" path: the player's logo recoloured) */
-#define MP_MAX 16
+#define MP_MAX 24
 typedef struct MpPic { char path[96]; int x, y, w, h; SDL_Texture *tex; unsigned char *mask; DWORD *ref; } MpPic;   /* (mask: w x h, 1 where the picture is solid; ref: its colour there.  The picture is drawn only while the menu frame shows those colours in its rectangle - the low-res
                                      copy the game drew: a symbol over an animated background, user 2026-12-21 "the symbol renders nicely the first frame then goes back to the blurry", and it
                                      stayed over the next screen when the character page was left: the game names the picture once more after the new page is on the surface, so a checksum of "what

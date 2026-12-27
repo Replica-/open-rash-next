@@ -278,7 +278,8 @@ static int RX_ShadowTex(RxAssets *a)
    falls at the same place at any resolution (the HD picture or the original) */
 #define RX_EDGEIN(W) ((W) / 10)   /* (across: reflected this many columns in from the outer edge - its last columns are often a seam line; course3d.h
                                          C3_Blend starts the edge as far into the inner strip) */
-static unsigned *RX_EdgeCut(const unsigned *px, int W, int H, int dir, int *ow, int *oh)
+static double RX_EdgeGrain(const RxTex *b) { return !strcmp(b->name, "TRAIL") ? 0.75 : 0.04; }   /* (loose earth: strewn into the ground beside it - user 2026-12-27) */
+static unsigned *RX_EdgeCut(const unsigned *px, int W, int H, int dir, double grain, int *ow, int *oh)   /* (grain: how far single grains are strewn about the tear - 0.04 a clean one) */
 {
     int w = dir == 1 ? W : dir >= 2 ? W * (dir - 1) : (W / 4 > 1 ? W / 4 : 1), h = dir == 1 ? H : 4 * H, x, y; unsigned *o = (unsigned *)malloc((size_t)w * h * 4);
     if (!o) return NULL;   /* (across: 4 copies down it - one piece along, C3_ALONG - so the tear repeats once a piece, not once a copy) */
@@ -289,7 +290,7 @@ static unsigned *RX_EdgeCut(const unsigned *px, int W, int H, int dir, int *ow, 
         c = px[(size_t)(y % H) * W + col];
         hq = (unsigned)(int)(t * 160) * 2654435761u ^ (unsigned)(int)(s * 40) * 2246822519u; hq ^= hq >> 15; hq *= 2654435761u; hq ^= hq >> 13;
         n = 0.5 + 0.6 * (0.21 * sin(6.2831853 * t + 1.3) + 0.13 * sin(6.2831853 * 2 * t + 0.4) + 0.07 * sin(6.2831853 * 5 * t + 2.2) + 0.035 * sin(6.2831853 * 11 * t + 0.9))   /* (0.6: gentler - user, 2026-11-19) */
-              + ((hq & 1023) / 1023.0 - 0.5) * 0.04;
+              + ((hq & 1023) / 1023.0 - 0.5) * grain;
         o[(size_t)y * w + x] = (s < 0.05 || (s < n && s < 0.95)) && (c >> 24) ? c | 0xff000000u : c & 0x00ffffffu; }   /* (torn away: its colour kept, no dark fringe when filtered) */
     *ow = w; *oh = h; return o;
 }
@@ -298,7 +299,7 @@ static unsigned *RX_Rgba(const RxAssets *a, const RxTex *t)
     if (t->edgeOf > 0 && t->edgeOf <= a->ntex) {   /* (a ragged edge: cut from its picture) */
         const RxTex *b = &a->tex[t->edgeOf - 1]; unsigned *bp = RX_Rgba(a, b), *e; int w, h;
         if (!bp) return NULL;
-        e = RX_EdgeCut(bp, b->w, b->h, t->edgeDir, &w, &h); free(bp); return e; }
+        e = RX_EdgeCut(bp, b->w, b->h, t->edgeDir, RX_EdgeGrain(b), &w, &h); free(bp); return e; }
     {
     unsigned *o = (unsigned *)malloc((size_t)t->w * t->h * 4); int i, key = (t->flags & 0x1000) != 0 || t->key;
     if (!o) return NULL;

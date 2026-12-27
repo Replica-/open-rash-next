@@ -11,6 +11,9 @@
 #include "../platform/logo_tint.h"
 #include "../rr.h"
 #include "../data/records.h"
+/* MoveWindow without the window's old pixels: Wine / Proton drags them along to the new place, and blocks of the last page then lay over the new one (user 2026-12-27, the Steam Deck: "menus
+   ... dont really paint properly").  The menus' windows are only places for the mouse and the focus: their picture is the game's own */
+#define PLACEWINDOW(w, x, y, cx, cy) SetWindowPos(w, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS)
 int __cdecl sprintf(char *dst, const char *fmt, ...);
 char *__cdecl strpbrk(const char *s, const char *set);
 int _fltused = 0x9875;   /* the C runtime symbol the compiler references when floating point is used */
@@ -168,7 +171,7 @@ void __fastcall rr_MenuLabelDraw(HWND hwnd, char *text, unsigned drawFlags, unsi
             y = ((*(int *)&rec_menuScreen.g_menuScreen) == 0xb ? 0 : -0x10) + 0x17c;
         }
         (*(int *)&rec_sndPlayerEngine.g_optionsWidth) = rc.right + 0x10;
-        MoveWindow(hwnd, x, y, (*(int *)&rec_sndPlayerEngine.g_optionsWidth), rc.bottom + 0x10, 0);
+        PLACEWINDOW(hwnd, x, y, (*(int *)&rec_sndPlayerEngine.g_optionsWidth), rc.bottom + 0x10);
         rc.right = (*(int *)&rec_sndPlayerEngine.g_optionsWidth) + x;
         rc.left = x; rc.top = y;
         rc.bottom = rc.bottom + y + 0x10;
@@ -397,6 +400,18 @@ static void DrawGangSymbol(HDC dc, int leader, int x, int y, int size)
 /* the character select page (user 2026-12-20 "in the character selection screen can you put the symbol and name of the gang"): the highlighted character's gang - its
    symbol and name - in the top right corner, over the name's dark panel */
 void rr_DrawGangSymbol(HDC dc, int leader, int x, int y, int size) { DrawGangSymbol(dc, leader, x, y, size); }   /* (ui\menu_screen.c: the track page's "out for you" line) */
+/* a small icon of the menus, data\mod\shop\mod_<name>.raw and the sharp .png over it (made by analysis\shop\mods\make.py): the track page's level modifiers (user 2026-12-27) */
+void rr_DrawMenuIcon(HDC dc, const char *name, int x, int y, int size)
+{   static struct { char nm[16]; HBITMAP b; int w, h; } c[24]; static int n; int i; char p[MAX_PATH];
+    static void (__stdcall *mp)(const char *, int, int, int, int); static int looked;
+    for (i = 0; i < n && lstrcmpA(c[i].nm, name); i++) ;
+    if (i == n) { unsigned *px; if (n == 24) return; n++; lstrcpynA(c[i].nm, name, 16); wsprintfA(p, "mod\\shop\\mod_%s.raw", name); c[i].b = SymLoad(p, &c[i].w, &c[i].h, &px); }
+    if (!c[i].b) return;
+    {   HDC md = CreateCompatibleDC(dc); BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA }; HGDIOBJ old = SelectObject(md, c[i].b);
+        AlphaBlend(dc, x, y, size, size, md, 0, 0, c[i].w, c[i].h, bf); SelectObject(md, old); DeleteDC(md); }
+    if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; mp = m ? (void (__stdcall *)(const char *, int, int, int, int))GetProcAddress(m, "RR_MenuPic") : 0; }
+    if (mp) { wsprintfA(p, "mod\\shop\\mod_%s.png", name); mp(p, x, y, size, size); }
+}
 static void RepText(char *b, int v); static COLORREF RepCol(int v);   /* (below, with the Who's Who) */
 /* gang g's standing v0 -> v1 at (x, y) on a text line h tall in the selected font: its symbol, then the two numbers (each in its colour) with a bold arrow as tall as the digits
    between (user 2026-12-22 "show the before and after with an arrow ... -3 -> -2", "resize the arrow to match the numbers and make it bold").  Returns the x after it */

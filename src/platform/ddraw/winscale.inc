@@ -248,7 +248,7 @@ static int WsSync(HWND h)
     ap.left=g_wsOffX+(int)(g_wsc[k].o.left*g_wsSx+0.5f); ap.top=g_wsOffY+(int)(g_wsc[k].o.top*g_wsSy+0.5f);
     ap.right=g_wsOffX+(int)(g_wsc[k].o.right*g_wsSx+0.5f); ap.bottom=g_wsOffY+(int)(g_wsc[k].o.bottom*g_wsSy+0.5f);
     if(ap.right<=ap.left) ap.right=ap.left+1; if(ap.bottom<=ap.top) ap.bottom=ap.top+1;
-    if(!EqualRect(&cur,&ap)) SetWindowPos(h,NULL,ap.left,ap.top,ap.right-ap.left,ap.bottom-ap.top,SWP_NOZORDER|SWP_NOACTIVATE);
+    if(!EqualRect(&cur,&ap)) SetWindowPos(h,NULL,ap.left,ap.top,ap.right-ap.left,ap.bottom-ap.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);   /* (NOCOPYBITS: Proton dragged the old pixels along - scrambled blocks on the menus, user 2026-12-27) */
     g_wsc[k].a=ap; return k; }
 /* HookGetWindowRect: the game asks for the rectangle of a menu window and must see its own coordinates, not the scaled ones */
 static int WsOrigRect(HWND h,RECT *out)

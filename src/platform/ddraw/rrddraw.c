@@ -214,7 +214,7 @@ static void GdiMirror(void)   /* (before SDL_RenderPresent: the back buffer read
     SDL_SetRenderLogicalPresentation(g_ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);   /* (the whole window, the bars and widescreen strips too) */
     SDL_GetCurrentRenderOutputSize(g_ren, &w, &h);
     if (w > 0 && h > 0 && (px = (DWORD *)malloc((size_t)w * h * 4)) != NULL) {
-        if (ReadPixelsArgb(px, w, h) == 0 && (dc = GetDC(g_hwnd)) != NULL) {
+        if (ReadPixelsArgb(px, w, h) == 0 && (dc = GetDCEx(g_hwnd, NULL, DCX_CACHE)) != NULL) {   /* (not GetDC: the window has WS_CLIPCHILDREN, so nothing was painted under the menu buttons - the user, 2026-12-27, the Deck: "they dont really paint properly") */
             memset(&bi, 0, sizeof bi); bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h; bi.bmiHeader.biPlanes = 1;
             bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
             SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, px, &bi, DIB_RGB_COLORS); ReleaseDC(g_hwnd, dc); }
@@ -450,10 +450,11 @@ static void InitVideo(void)
     if ((e=getenv("RR_DUMP_ON_FILE"))) strncpy(g_dumpOnFile,e,MAX_PATH-1);
     InstallTrace(); StartClock(); StartProfiler(); StartJukebox(); StartSongs();
     if (g_headless && g_hwnd) {   /* headless: window far off-screen, tool window (no taskbar), and made the thread-active/focus window so the game sees focus (GetFocus) without stealing the real focus */
-        SetWindowLongA(g_hwnd,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+        const int shown=getenv("RR_EXTRACT")==NULL;   /* (the course extractor stays hidden: startup.c) */
+        SetWindowLongA(g_hwnd,GWL_STYLE,shown?WS_POPUP|WS_VISIBLE:WS_POPUP);
         SetWindowLongA(g_hwnd,GWL_EXSTYLE,(getenv("RR_QUIET_RECORD")?0:WS_EX_TOOLWINDOW)|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT); SetLayeredWindowAttributes(g_hwnd,0,0,LWA_ALPHA);   /* (test switch
             RR_QUIET_RECORD=1: no tool window - OBS lists only normal windows; its Game Capture takes the frames from Direct3D: analysis\rec\rec_obs_test.ps1) */
-        SetWindowPos(g_hwnd,HWND_BOTTOM,0,0,g_w,g_h,SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_FRAMECHANGED); SetActiveWindow(g_hwnd); SetFocus(g_hwnd);
+        SetWindowPos(g_hwnd,HWND_BOTTOM,0,0,g_w,g_h,SWP_NOACTIVATE|(shown?SWP_SHOWWINDOW:0)|SWP_FRAMECHANGED); SetActiveWindow(g_hwnd); SetFocus(g_hwnd);
         SendMessageA(g_hwnd,WM_ACTIVATEAPP,TRUE,(LPARAM)GetCurrentThreadId()); SendMessageA(g_hwnd,WM_ACTIVATE,WA_ACTIVE,0); SendMessageA(g_hwnd,WM_SETFOCUS,0,0); }   /* fake app activation: the game skips its credits when it is not the active app */
     if (g_quiet && g_hwnd) { g_headless=0;   /* quiet GPU mode: keep the off-screen no-activate window, but go on to create the SDL renderer */
         {   int qw=0, qh=720; if ((e=getenv("RR_QUIET_SIZE"))) { if (sscanf(e,"%dx%d",&qw,&qh)!=2 || qh<240 || qh>4320) qh=720; }
@@ -461,7 +462,8 @@ static void InitVideo(void)
                                                                                                     always 16:9: tests are widescreen only (user, 2026-12-07 "you should only be testing in widescreen please make it mandatory") */
     else if (g_headless || !g_hwnd) { PcAfterVidLoad(); return; }
     VidGfxPreset(VidOnDeck());   /* the True 3D detail defaults (High, or Steam Deck on a Deck) - quiet / test runs too, which read no video.ini */
-    { char *wm=getenv("RR_WINDOW"); g_vidLegacy=(wm && *wm); if(g_quiet || g_vidLegacy) { g_vidPersist=0; if(getenv("RR_VIDEOINI")) { int sc0=g_vid.scale; VidLoad(); g_vid.scale=sc0; } } else { VidLoad(); VidApply(); }   /* (test switch RR_VIDEOINI=<file>: a headless run with those detail settings - a player's video.ini; window and menu scale left as the test has them) */ PcAfterVidLoad(); if((e=getenv("RR_MENUSCALE")) && *e) g_vid.scale=VidClamp(atoi(e),VS_ASPECT,VS_WIDE); if((e=getenv("RR_FILTER")) && *e) g_vid.filter=*e==49; }   /* RR_MENUSCALE / RR_FILTER: tests; video.ini + Restroom > Video Options (winscale.inc); RR_WINDOW keeps the plain fixed window below */
+    { char *wm=getenv("RR_WINDOW"); g_vidLegacy=(wm && *wm); if(g_quiet || g_vidLegacy) { g_vidPersist=0; if(getenv("RR_VIDEOINI")) { int sc0=g_vid.scale; VidLoad(); g_vid.scale=sc0; } } else { VidLoad(); VidApply();
+        if(GdiMirrorOn()){ RECT r; HDC d=GetDCEx(g_hwnd,NULL,DCX_CACHE); if(d){ GetClientRect(g_hwnd,&r); PatBlt(d,0,0,r.right,r.bottom,BLACKNESS); ReleaseDC(g_hwnd,d); } } }   /* (Wine: white until the first picture) */   /* (test switch RR_VIDEOINI=<file>: a headless run with those detail settings - a player's video.ini; window and menu scale left as the test has them) */ PcAfterVidLoad(); if((e=getenv("RR_MENUSCALE")) && *e) g_vid.scale=VidClamp(atoi(e),VS_ASPECT,VS_WIDE); if((e=getenv("RR_FILTER")) && *e) g_vid.filter=*e==49; }   /* RR_MENUSCALE / RR_FILTER: tests; video.ini + Restroom > Video Options (winscale.inc); RR_WINDOW keeps the plain fixed window below */
     if (!g_quiet && g_vidLegacy) {   /* make the game window a normal 640x480 client-area window */
         char *wm=getenv("RR_WINDOW"); int popup=(wm && !_stricmp(wm,"popup")); RECT r; DWORD st=popup ? (WS_POPUP|WS_VISIBLE|WS_CLIPCHILDREN|WS_CLIPSIBLINGS) : (WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_THICKFRAME|WS_VISIBLE|WS_CLIPCHILDREN|WS_CLIPSIBLINGS);   /* default: a normal movable window (GetWindowRect is translated, see inject.inc); RR_WINDOW=popup: borderless at (0,0) */
         r.left=0; r.top=0; r.right=g_w; r.bottom=g_h;

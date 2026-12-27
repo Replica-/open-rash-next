@@ -5,6 +5,9 @@
 #include "../data/records.h"
 #include "../legacy_decls.h"
 #include <string.h>
+/* MoveWindow without the window's old pixels: Wine / Proton drags them along to the new place, and blocks of the last page then lay over the new one (user 2026-12-27, the Steam Deck: "menus
+   ... dont really paint properly").  The menus' windows are only places for the mouse and the focus: their picture is the game's own */
+#define PLACEWINDOW(w, x, y, cx, cy) SetWindowPos(w, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS)
 
 RR_DATA(int,            tbl_menuItems1);
 RR_DATA(int,            tbl_menuItems2);
@@ -103,66 +106,94 @@ static void copy14(int *dst, const int *src)
         *dst++ = *src++;
 }
 
-/* the track page's level panel (user, 2026-12-14: "when selecting a level it should list the level modifiers, these will change as the Level numbers go up. It should show the
-   amount of riders and aggressive level of the riders. It should show the amount of cops that can pursue at once"): three lines bottom right, over the background (g_surfaceA,
-   so the menu's own redraws keep them), the description's font and shadow:
-     Riders            race\rider_slots.c rr_LevelRiders: 7 14 21 28 35
-     Aggression        a name for the level, with the computer riders' flat speed edge (race\ai.c rr_LevelEdgePct: +3 .. +15 %); their hits also come quicker and knock
-                       the player down more often as the level rises (ai.c: 1 in 6 .. 1 in 2)
-     Police at once    1, 2 at levels 4 and 5 (race\rider.c rr_ChaserSpawn, race\rider_slots.c RrCop2Wanted; user 2026-12-19)
+/* the track page's level panel (user, 2026-12-14: "when selecting a level it should list the level modifiers, these will change as the Level numbers go up"), bottom right over the
+   background (g_surfaceA, so the menu's own redraws keep it).  Icons since 2026-12-27 (user "make all the modifiers icons please, weather / time icons, less text"):
+     line 1   a helmet and the riders (race\rider_slots.c rr_LevelRiders: 7 14 21 28 35), a fist and the aggression as five bars (the computer riders' speed edge, race\ai.c rr_LevelEdgePct),
+              a badge and how often the police come as three bars (race\rules.c), a bolt from level 4: they carry tasers (race\arsenal.c CopTaserTick)
+     line 2   the weather, icon and words (torrential spells to come), and line 3 the part of the day (the arrows: the day cycles) - words again since the same day (user "the
+              weather symbols are too ambigious day/night cycle etc maybe put some words there") - the shim's roll for this level (platform\ddraw\weather.inc RR_LevelWxIcons; no lines when Game Options > Weather by level is off)
+     then     the gangs out for him (no heading: user "remove the Out for you"): first the one with a price on his head (race\rules.c rr_AssassinThreat; a skull in a cross hair, the symbol and the gang's name -
+              user "consolidate, put the gang name there instead"), then every other leader at -3 or worse, his symbol and the reputation
    Drawn after every picture the track page puts on the background: the page itself (MenuScreenShow) and each track's picture as it takes the focus (ui\window.c) */
 int rr_LevelRiders(int lv); int rr_LevelEdgePct(int lv);
 typedef int (__stdcall *MsGetDCFn)(void *self, HDC *out);
 typedef int (__stdcall *MsReleaseDCFn)(void *self, HDC dc);
 static HFONT s_lmFont;
 int rr_lmTrack;   /* the track shown, 1..5 (window.c, the focused track's button) */
+#define LM_IC 34      /* an icon, its line's height and the panel's right edge, bottom and widest line (640 x 480 units) */
+#define LM_ROW 40
+#define LM_GS 22      /* (a gang's symbol, and its line) */
+#define LM_GROW 26
+#define LM_RIGHT 626
+#define LM_BOTTOM 346
+#define LM_WMAX 318
+static int LmWidth(HDC dc, const char *s) { SIZE z; GetTextExtentPoint32A(dc, s, lstrlenA(s), &z); return z.cx; }
+static void LmText(HDC dc, int x, int y, const char *s, COLORREF c)   /* (a black outline, heavier down-right) */
+{   int dx, dy, n = lstrlenA(s); SetTextColor(dc, 0);
+    for (dy = -1; dy <= 2; dy++) for (dx = -1; dx <= 2; dx++) if (dx || dy) TextOutA(dc, x + dx, y + dy, s, n);
+    SetTextColor(dc, c); TextOutA(dc, x, y, s, n); }
+static void LmBars(HDC dc, int x, int y, int n, int of, COLORREF c)   /* n of `of` bars lit, each a little taller than the last */
+{   int i; for (i = 0; i < of; i++) { RECT r; HBRUSH b; int h = 10 + i * 14 / of; r.left = x + i * 8; r.right = r.left + 7; r.bottom = y + 29; r.top = r.bottom - h;
+        FillRect(dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH)); InflateRect(&r, -1, -1); b = CreateSolidBrush(i < n ? c : RGB(70, 66, 84)); FillRect(dc, &r, b); DeleteObject(b); } }
 void rr_LevelModsDraw(void)
 {
-    static const char *const agg[5] = { "Low", "Moderate", "High", "Very high", "Ruthless" };
-    int lv = rec_playerRecord.g_playerLevel, i, dx, dy, nt = 3, hit = -1, gl = -1, ng = 0, gang[8]; HDC dc = 0; HGDIOBJ old; char t[8][64]; RECT rc = { 300, 262, 636, 362 };
-    const int GS = 22, GW = 50;   /* (a gang's symbol and its number: one cell of the "out for you" line) */
-    int rr_RepShown(void), rr_Rep(int c); void rr_DrawGangSymbol(HDC dc, int leader, int x, int y, int size);
+    static const char *const wxIcon[6] = { "clear", "rain", "snow", "heavyrain", "heavysnow", "torrent" }, *const todIcon[6] = { "dawn", "morning", "noon", "afternoon", "dusk", "night" };
+    static const char *const wxName[6] = { "Clear", "Rain", "Snow", "Heavy rain", "Heavy snow", "Torrential rain" }, *const todName[6] = { "Dawn", "Morning", "Midday", "Afternoon", "Dusk", "Night" };
+    static const int polBars[5] = { 1, 1, 2, 3, 3 };   /* (Low, Low, Medium, Aggressive, Aggressive) */
+    static int (__stdcall *lw)(int, int *); static void (__stdcall *clr)(int, int, int, int); static int looked;
+    int rr_RepShown(void), rr_Rep(int c), rr_AssassinThreat(void); const char *rr_GangName(int leader);
+    void rr_DrawGangSymbol(HDC dc, int leader, int x, int y, int size), rr_DrawMenuIcon(HDC dc, const char *name, int x, int y, int size);
+    int lv = rec_playerRecord.g_playerLevel, i, k, wx[4], hasWx = 0, w1, w2 = 0, wmax, x, y, h, n = 0, rows = 0, rw[9], who, w3 = 0; char wt[48], tt[48]; HDC dc = 0; HGDIOBJ old; char num[16]; RECT rc;
+    struct { int g, bounty, w, row; char t[48]; } c[9];   /* the gangs out for him: one cell each */
+    if (GetEnvironmentVariableA("RR_LWLEVEL", num, sizeof num) > 0) lv = num[0] - '1';   /* (the weather's test switch: this panel at that level too) */
     if (lv < 0) lv = 0; if (lv > 4) lv = 4;
+    if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; if (m) { lw = (int (__stdcall *)(int, int *))GetProcAddress(m, "RR_LevelWxIcons"); clr = (void (__stdcall *)(int, int, int, int))GetProcAddress(m, "RR_MenuPicClear"); } }
     if (!g_surfaceA || ((MsGetDCFn)(*(void ***)g_surfaceA)[0x44 / 4])(g_surfaceA, &dc) != 0 || !dc) return;
-    wsprintfA(t[0], "Riders: %d", rr_LevelRiders(lv));
-    wsprintfA(t[1], "Aggression: %s (+%d%%)", agg[lv], rr_LevelEdgePct(lv));
-    {   static const char *const pol[5] = { "Low", "Low", "Medium", "Aggressive (tasers)", "Aggressive (tasers)" };   /* (levels 4 and 5: the police carry tasers - user 2026-12-24, race\arsenal.c CopTaserTick) */   /* (user 2026-12-21: "just name it Police: Low vs Medium vs High - remove the percentage"; race\rules.c: how often they come, how likely one is after you, 2 at once from level 4) */
-        wsprintfA(t[2], "Police: %s", pol[lv]); }
-    {   /* weather and time of day by level (user, 2026-12-20 "Weather and time of day should be shown during level select as one of the difficulty modifiers"): the shim's
-           roll for this level (platform\ddraw\weather.inc RR_LevelWx; nothing when Game Options > Weather by level is off) - two lines more, the panel taller */
-        static int (__stdcall *lw)(int, char *, char *, int); static int looked;
-        if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); looked = 1; lw = m ? (int (__stdcall *)(int, char *, char *, int))GetProcAddress(m, "RR_LevelWx") : 0; }
-        if (lw && lw(lv | rr_lmTrack << 8, t[3], t[4], 64)) { nt = 5; rc.top = 196; } }
-    {   /* a price on the player's head (user, 2026-12-20 "That someone is out to get you should appear in the level selection not in the game"): assassins in the next race -
-           race\rules.c rr_AssassinThreat; one line more, in red */
-        int rr_AssassinThreat(void); char * __fastcall rr_CharacterNameOf(unsigned char slot); int who = rr_AssassinThreat();
-        if (who) { wsprintfA(t[nt], "%s has a price on your head", rr_CharacterNameOf((unsigned char)who)); hit = nt++; rc.top -= 25; } }
-    if (rr_RepShown()) {   /* the gangs out for the player (user 2026-12-22 "show the aggression level of the opponents on the race select screen along side the other modifiers"): every
-                              leader at -3 or worse - his riders and he hunt the player in the race (race\rules.c) - his symbol and the reputation, one line, in red */
-        int c; for (c = 1; c <= 8; c++) if (c != (unsigned char)rec_playerRecord.g_playerCharacter && rr_Rep(c) <= -3) gang[ng++] = c;
-        if (ng) { lstrcpyA(t[nt], "Out for you:"); gl = nt++; rc.top -= 25; } }
     if (!s_lmFont) s_lmFont = CreateFontA(-21, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, "Arial");   /* (about the
                                                                      description's size; the shim's sharp text draws it again at the window's scale) */
-    SetBkMode(dc, TRANSPARENT); old = SelectObject(dc, s_lmFont); SetTextAlign(dc, TA_RIGHT | TA_TOP);
-    {   /* a dark translucent panel behind the lines (user 2026-12-21 "why is the text of time of day in the bulletin board black"): the weather and time lines are pale blue, but
-           they fall on the board's light paper where only their black outline showed */
-        int wmax = 0; SIZE sz; RECT pb; HDC md = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1);
-        for (i = 0; i < nt; i++) { GetTextExtentPoint32A(dc, t[i], lstrlenA(t[i]), &sz); if (i == gl) sz.cx += 6 + ng * GW; if (sz.cx > wmax) wmax = sz.cx; }
-        pb.left = rc.right - 8 - wmax - 12; pb.right = rc.right - 2; pb.top = rc.top + 22 - 4; pb.bottom = rc.top + 22 + nt * 25 + 2;
+    SetBkMode(dc, TRANSPARENT); old = SelectObject(dc, s_lmFont); SetTextAlign(dc, TA_LEFT | TA_TOP);
+    hasWx = lw && lw(lv | rr_lmTrack << 8, wx);
+    /* the sizes first: the dark panel goes under it all */
+    wsprintfA(num, "%d", rr_LevelRiders(lv));
+    w1 = LM_IC + 4 + LmWidth(dc, num) + 16 + LM_IC + 4 + 5 * 8 + 16 + LM_IC + 4 + 3 * 8 + (lv >= 3 ? LM_IC - 4 : 0);
+    if (hasWx) { wsprintfA(wt, wx[1] ? "%s, torrential spells" : "%s", wxName[wx[0]]); wsprintfA(tt, wx[3] ? "%s, day/night cycle" : "%s", todName[wx[2]]);
+        w2 = LM_IC + 6 + LmWidth(dc, wt); w3 = LM_IC + 6 + LmWidth(dc, tt); }
+    who = rr_AssassinThreat();
+    if (who) { c[0].g = who; c[0].bounty = 1; lstrcpynA(c[0].t, rr_GangName(who), 32);
+        if (rr_RepShown()) wsprintfA(c[0].t + lstrlenA(c[0].t), " %d", rr_Rep(who));
+        n = 1; }
+    if (rr_RepShown()) for (i = 1; i <= 8; i++) if (i != (unsigned char)rec_playerRecord.g_playerCharacter && rr_Rep(i) <= -3 && !(n && c[0].bounty && c[0].g == i)) { c[n].g = i; c[n].bounty = 0; wsprintfA(c[n].t, "%d", rr_Rep(i)); n++; }
+    wmax = w1 > w2 ? w1 : w2; if (w3 > wmax) wmax = w3;
+    if (n) { rows = 1; rw[0] = 0; }
+    for (i = 0; i < n; i++) {   /* (as many on a line as fit) */
+        c[i].w = (c[i].bounty ? LM_GS + 6 : 0) + (c[i].g ? LM_GS + 4 : 0) + LmWidth(dc, c[i].t);
+        if (rw[rows - 1] && rw[rows - 1] + 12 + c[i].w > LM_WMAX) rw[rows++] = 0;
+        c[i].row = rows - 1; rw[rows - 1] += (rw[rows - 1] ? 12 : 0) + c[i].w; if (rw[rows - 1] > wmax) wmax = rw[rows - 1]; }
+    h = LM_ROW + (hasWx ? LM_ROW * 2 : 0) + (n ? LM_GROW * rows + 2 : 0);
+    rc.left = LM_RIGHT - wmax - 10; rc.right = LM_RIGHT + 8; rc.bottom = LM_BOTTOM; rc.top = LM_BOTTOM - h - 4;
+    {   /* a dark translucent panel behind it (user 2026-12-21 "why is the text of time of day in the bulletin board black": the board's light paper) */
+        HDC md = CreateCompatibleDC(dc); HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1);
         if (md && bm) { BLENDFUNCTION bf = { AC_SRC_OVER, 0, 150, 0 }; HGDIOBJ ob = SelectObject(md, bm); SetPixel(md, 0, 0, RGB(10, 8, 20));
-            AlphaBlend(dc, pb.left, pb.top, pb.right - pb.left, pb.bottom - pb.top, md, 0, 0, 1, 1, bf); SelectObject(md, ob); }
+            AlphaBlend(dc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, md, 0, 0, 1, 1, bf); SelectObject(md, ob); }
         if (bm) DeleteObject(bm); if (md) DeleteDC(md); }
-    for (i = 0; i < nt; i++) { int y = rc.top + 22 + i * 25, x = rc.right - 8;
-        if (i == gl) { int j; x -= 6 + ng * GW;   /* (the symbols right of the words, each with its number) */
-            SetTextAlign(dc, TA_LEFT | TA_TOP);
-            for (j = 0; j < ng; j++) { char vb[8]; int sx = x + 6 + j * GW, v = rr_Rep(gang[j]);
-                rr_DrawGangSymbol(dc, gang[j], sx, y, GS); wsprintfA(vb, "%d", v);
-                SetTextColor(dc, 0); for (dy = -1; dy <= 2; dy++) for (dx = -1; dx <= 2; dx++) if (dx || dy) TextOutA(dc, sx + GS + 2 + dx, y + dy, vb, lstrlenA(vb));
-                SetTextColor(dc, RGB(255, 95, 75)); TextOutA(dc, sx + GS + 2, y, vb, lstrlenA(vb)); }
-            SetTextAlign(dc, TA_RIGHT | TA_TOP); }
-        SetTextColor(dc, 0); for (dy = -1; dy <= 2; dy++) for (dx = -1; dx <= 2; dx++) if (dx || dy) TextOutA(dc, x + dx, y + dy, t[i], lstrlenA(t[i]));   /* (a black outline, heavier down-right) */
-        SetTextColor(dc, i == hit || i == gl ? RGB(255, 70, 60) : i == 1 ? RGB(255, 210, 120) : i >= 3 ? RGB(170, 220, 255) : RGB(255, 255, 255)); TextOutA(dc, x, y, t[i], lstrlenA(t[i])); }
-    SetTextAlign(dc, TA_LEFT | TA_TOP); SelectObject(dc, old);
+    if (clr) clr(LM_RIGHT - LM_WMAX - 40, 100, LM_WMAX + 54, LM_BOTTOM - 100);   /* (the last track's sharp icons) */
+    y = rc.top + 4; x = LM_RIGHT - w1;
+    rr_DrawMenuIcon(dc, "riders", x, y, LM_IC); x += LM_IC + 4; LmText(dc, x, y + 6, num, RGB(255, 255, 255)); x += LmWidth(dc, num) + 16;
+    rr_DrawMenuIcon(dc, "aggro", x, y, LM_IC); x += LM_IC + 4; LmBars(dc, x, y, lv + 1, 5, lv < 2 ? RGB(255, 210, 90) : lv < 4 ? RGB(255, 150, 50) : RGB(255, 70, 50)); x += 5 * 8 + 16;
+    rr_DrawMenuIcon(dc, "police", x, y, LM_IC); x += LM_IC + 4; LmBars(dc, x, y, polBars[lv], 3, RGB(110, 170, 255)); x += 3 * 8;
+    if (lv >= 3) rr_DrawMenuIcon(dc, "taser", x, y + 2, LM_IC - 4);
+    y += LM_ROW;
+    if (hasWx) { x = LM_RIGHT - w2;
+        rr_DrawMenuIcon(dc, wxIcon[wx[0]], x, y, LM_IC); LmText(dc, x + LM_IC + 6, y + 6, wt, RGB(190, 215, 255)); y += LM_ROW; x = LM_RIGHT - w3;
+        rr_DrawMenuIcon(dc, wx[3] ? "cycle" : todIcon[wx[2]], x, y, LM_IC); LmText(dc, x + LM_IC + 6, y + 6, tt, RGB(255, 225, 150));
+        y += LM_ROW; }
+    if (n) {
+        for (k = 0; k < rows; k++, y += LM_GROW) { x = LM_RIGHT - rw[k];
+            for (i = 0; i < n; i++) if (c[i].row == k) {
+                if (c[i].bounty) { rr_DrawMenuIcon(dc, "bounty", x, y, LM_GS + 2); x += LM_GS + 6; }
+                if (c[i].g) { rr_DrawGangSymbol(dc, c[i].g, x, y + 1, LM_GS); x += LM_GS + 4; }
+                LmText(dc, x, y, c[i].t, RGB(255, 95, 75)); x += LmWidth(dc, c[i].t) + 12; } } }
+    SelectObject(dc, old);
     ((MsReleaseDCFn)(*(void ***)g_surfaceA)[0x68 / 4])(g_surfaceA, dc);
     WindowInvalidate(0, (int)g_surfaceA, (int)&rc);
 }
@@ -348,7 +379,7 @@ void __fastcall rr_MenuScreenShow(int screen)
     MenuTextDrawId((&g_menuScreens.g_lastTextId)[s * 5], (&g_menuScreens.g_lastTextFlags)[s * 5]);
     for (i = 0; i < g_controlCount; i++) {
         rec = BREC(i);
-        MoveWindow(BUTTON(i), I32(rec, 0xc), I32(rec, 0x10), I32(rec, 0x14), I32(rec, 0x18), 0);
+        PLACEWINDOW(BUTTON(i), I32(rec, 0xc), I32(rec, 0x10), I32(rec, 0x14), I32(rec, 0x18));
     }
     DialogControlsRefresh(0);
     { void rr_ArsenalScreen(int s); rr_ArsenalScreen(s); }   /* Schmooze offers, the bounty's outcome (race\arsenal.c) */
@@ -398,7 +429,7 @@ void __fastcall rr_ModalLayerOpen(int count, int *rec, int focusIdx)
     while (n < g_controlCount + count) {
         rec[0] = (int)WINDOWS[n];
         RECS[n] = (int)rec;
-        MoveWindow(WINDOWS[n], rec[3], rec[4], rec[5], rec[6], 0);
+        PLACEWINDOW(WINDOWS[n], rec[3], rec[4], rec[5], rec[6]);
         EnableWindow(WINDOWS[n], *(unsigned char *)(rec + 10));
         MenuItemDraw(RECS[n], g_currentPage_as_int);
         rec += 14;

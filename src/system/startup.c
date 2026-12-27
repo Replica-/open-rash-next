@@ -379,8 +379,11 @@ int __fastcall rr_WindowsCreate(HINSTANCE inst, int created, int cmdShow)
         g_mainWindow = CreateWindowExA(quiet ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT : 8, &s_RashRoot, &s_Road_Rash, 0x80000000, 0, 0, 0x280, 0x1e0, 0, 0, 0, 0);
         if (!g_mainWindow) return 0;
         if (quiet) SetLayeredWindowAttributes(g_mainWindow, 0, 0, LWA_ALPHA);   /* (invisible from the start: it flashed up in the corner until the shim hid it - user 2026-12-23 "test headless please i saw it pop up") */
+        if (GetEnvironmentVariableA("RR_EXTRACT", hl, sizeof hl) == 0)   /* (the course extractor - a second copy of the game, render\world3d_feed.c: never on the screen.  Invisible by its alpha only, Proton
+                                                                            drew it as a white box over the loading screen - user 2026-12-27, the Steam Deck) */
         ShowWindow(g_mainWindow, quiet ? SW_SHOWNOACTIVATE : cmdShow); }
     UpdateWindow(g_mainWindow);
+    {   HDC d = GetDC(g_mainWindow); if (d) { PatBlt(d, 0, 0, 0x280, 0x1e0, BLACKNESS); ReleaseDC(g_mainWindow, d); } }   /* (black until the first picture: Proton shows an unpainted window white) */
     return DirectDrawStart();
 }
 

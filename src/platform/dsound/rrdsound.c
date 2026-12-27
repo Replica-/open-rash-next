@@ -71,10 +71,14 @@ __declspec(dllexport) void __stdcall RR_Asphalt(float speed){ g_asSpd=speed<0?0:
 static volatile float g_plSpd; static volatile DWORD g_plT;
 __declspec(dllexport) void __stdcall RR_Planks(float speed){ g_plSpd=speed<0?0:(speed>1?1:speed); g_plT=GetTickCount(); }
 /* a blow turned by the player's guard (race\arsenal.c rr_ArsenalDefend - user, 2026-12-04 "should have a richochet effect with a sound"): RR_Clang(volume 0..1,
-   pan 0 left .. 1 right, kind - not used) - a dull clank (low struck-metal partials, quickly damped, a thud of noise), a parry's too: it had a clang and a ricochet of its own
-   until 2026-12-24 (user "the parry sound should be just a block sound") */
+   pan 0 left .. 1 right, kind) - 1 a block: a dull clank (low struck-metal partials, quickly damped, a thud of noise); 2 a parry: steel on steel, recorded sounds (parry_snd.h)
+   played in turn, the pitch a little different each time (user 2026-12-27 "can you make a proper parry sound please"; from 2026-12-24 a parry sounded as a block) */
+#include "parry_snd.h"
+static volatile float g_paVol, g_paPan=0.5f; static volatile LONG g_paReq;
 static volatile float g_clVol, g_clPan=0.5f; static volatile LONG g_clReq;
-__declspec(dllexport) void __stdcall RR_Clang(float vol,float pan,int kind){ g_clVol=vol<0?0:(vol>1?1:vol); g_clPan=pan<0?0:(pan>1?1:pan); (void)kind; InterlockedExchange(&g_clReq,1); }
+__declspec(dllexport) void __stdcall RR_Clang(float vol,float pan,int kind){
+    if(kind==2){ g_paVol=vol<0?0:(vol>1?1:vol); g_paPan=pan<0?0:(pan>1?1:pan); InterlockedExchange(&g_paReq,1); return; }
+    g_clVol=vol<0?0:(vol>1?1:vol); g_clPan=pan<0?0:(pan>1?1:pan); InterlockedExchange(&g_clReq,1); }
 /* the taser (race\arsenal.c - user, 2026-12-23 "i need a electricity noise"): RR_Zap(volume 0..1, pan 0 left .. 1 right, seconds) - a crackle of short sharp sparks at random
    over a harsh 100 Hz buzz, dying away in its last third */
 static volatile float g_zapVol, g_zapPan=0.5f, g_zapSec; static volatile LONG g_zapReq;
@@ -221,6 +225,10 @@ static void AmbMix(float *acc,int frames)
                 cs=cs*1664525u+1013904223u; w=((cs>>9)&0xffff)/32768.0-1; lp+=(w-lp)*0.15;   /* (the strike's noise: a thud) */
                 v+=lp*nz; nz*=1.0-60.0/OUT_RATE;
                 v*=cv*0.55*cg; acc[i*2]+=(float)(v*(1.2-cp)); acc[i*2+1]+=(float)(v*(0.2+cp)); } } }
+    {   static double pos=PARRY_LEN, st=1, pv, pn; static unsigned rs=4241; static int which=PARRY_N-1;   /* (a parry: RR_Clang kind 2) */
+        if(InterlockedExchange(&g_paReq,0)){ rs=rs*1664525u+1013904223u; pos=0; which=(which+1)%PARRY_N; st=0.96+0.08*(rs>>24)/255.0; pv=g_paVol; pn=g_paPan; }
+        if(pos<PARRY_LEN-1){ double cg=MasterGain()*pv*1.5/32768.0;
+            for(i=0;i<frames && pos<PARRY_LEN-1;i++,pos+=st){ int q=(int)pos; double f=pos-q, v=(k_parrySnd[which][q]*(1-f)+k_parrySnd[which][q+1]*f)*cg; acc[i*2]+=(float)(v*(1.2-pn)); acc[i*2+1]+=(float)(v*(0.2+pn)); } } }
     {   static double t=1, ph, m1, m2, lp, lq, pv, pp; static unsigned ps=991;   /* (the mace: RR_Punch) */
         if(InterlockedExchange(&g_puReq,0)){ t=0; ph=m1=m2=0; pv=g_puVol; pp=g_puPan; }
         if(t<0.45){ double cg=MasterGain();

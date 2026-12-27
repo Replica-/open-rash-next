@@ -120,6 +120,9 @@ static void LsDraw(void)
     ShaderNote();
     {   static char shot[64];   /* test switch RR_LOADSHOT=1 (with RR_DUMP_GPU): a picture of each stage, gpu<7000 + percent>.bmp */
         if (g_dumpGpu[0] && getenv("RR_LOADSHOT") && strcmp(shot, g_lsWhat)) { lstrcpynA(shot, g_lsWhat, sizeof shot); DumpGpu(7000 + g_lsPm / 10); } }
+    {   static DWORD mt; static char mw[64]; DWORD now = GetTickCount();   /* under Wine / Proton the window's GDI pixels too, as the menus (rrddraw.c GdiMirror): they still held the last menu, which showed
+                                                                             through the picture (user 2026-12-27, the Deck: "the background for the loading screen is all messed up").  At a new stage and every 250 ms: it reads the frame back */
+        if (GdiMirrorOn() && (now - mt > 250 || strcmp(mw, g_lsWhat) || g_lsPm >= 1000)) { mt = now; lstrcpynA(mw, g_lsWhat, sizeof mw); GdiMirror(); SDL_SetRenderLogicalPresentation(g_ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED); } }
     SDL_RenderPresent(g_ren);
     if (lm != SDL_LOGICAL_PRESENTATION_DISABLED) SDL_SetRenderLogicalPresentation(g_ren, lw, lh, lm);
     {   MSG m; PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE); }   /* (a look at the queue, nothing taken: Windows does not turn a long load into a "not responding" ghost window) */ }

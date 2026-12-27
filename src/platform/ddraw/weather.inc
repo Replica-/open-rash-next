@@ -105,25 +105,15 @@ static void LwWxAt(int *a, int *b, float *t)
         if (e > LW_SPELL) e = LW_SPELL + LW_FADE - e; e /= LW_FADE; if (e > 1) e = 1; if ((float)e > u) u = (float)e; }
     if (u > 0) { *b = 5; *t = u * u * (3 - 2 * u); } else *t = 0; }
 static int LwWeatherNow(void) { int a, b; float t; LwWxAt(&a, &b, &t); return t < 0.5f ? a : b; }
-static const char *const g_lwWxName[6] = { "Clear", "Rain", "Snow", "Heavy rain", "Heavy snow", "Torrential rain" };
-static void LwTimeText(double t, int day, char *o, size_t n)
-{   /* (user 2026-12-21 "Time of day should just say Morning, noon, dusk, night etc": the part of the day, not the clock and weekday) */
-    int m = (int)(t * 24 * 60 + 0.5) % (24 * 60), h = m / 60; const char *p; (void)day;
-    p = h < 4 ? "Night" : h < 6 ? "Dawn" : h < 11 ? "Morning" : h < 14 ? "Noon" : h < 17 ? "Afternoon" : h < 20 ? "Dusk" : "Night";
-    _snprintf(o, n, "%s", p); o[n - 1] = 0; }
-/* the track page's level panel (src\ui\menu_screen.c rr_LevelModsDraw): line 0 the weather, line 1 the time; lv = the level shown (0..4); 0 = the rule is off */
-__declspec(dllexport) int __stdcall RR_LevelWx(int lv, char *wx, char *tm, int n)
-{   LwPlan P; char t[64]; const char *e = getenv("RR_LWLEVEL");
-    if (!RuleOn(RULE_WEATHER) || !wx || !tm || n < 8) return 0;
-    P = LwMakeLv(e && *e ? LwLevel() : lv & 0xff, lv >> 8);   /* (lv: + the track shown << 8, 1..5) */
-    LwTimeText(P.t0, P.day, t, sizeof t);
-    switch (P.lv) {
-    case 0: _snprintf(wx, n, "Weather: Clear"); _snprintf(tm, n, "Time: Daylight"); break;
-    case 1: _snprintf(wx, n, "Weather: Clear"); _snprintf(tm, n, "Time: %s", t); break;
-    case 2: _snprintf(wx, n, "Weather: %s", g_lwWxName[P.w[0]]); _snprintf(tm, n, "Time: %s", t); break;
-    case 3: _snprintf(wx, n, P.nb ? "Weather: %s, a torrential spell" : "Weather: %s", g_lwWxName[P.w[0]]); _snprintf(tm, n, "Time: %s", t); break;
-    default: _snprintf(wx, n, P.nb ? "Weather: %s, torrential spells" : "Weather: %s", g_lwWxName[P.w[0]]); _snprintf(tm, n, "Time: %s, then the day cycles", t); break; }
-    wx[n - 1] = tm[n - 1] = 0; return 1; }
+/* the track page's level panel (src\ui\menu_screen.c rr_LevelModsDraw), its icons (user 2026-12-27 "make all the modifiers icons please, weather / time icons, less text"): o[0] the weather 0 clear 1 rain 2 snow 3 heavy rain 4 heavy snow 5 torrential, [1] torrential
+   spells to come (0 / 1), [2] the part of the day 0..5 = dawn morning noon afternoon dusk night, [3] the day cycles (0 / 1); 0 = the rule is off */
+__declspec(dllexport) int __stdcall RR_LevelWxIcons(int lv, int *o)
+{   LwPlan P; const char *e = getenv("RR_LWLEVEL"); int h;
+    if (!RuleOn(RULE_WEATHER) || !o) return 0;
+    P = LwMakeLv(e && *e ? LwLevel() : lv & 0xff, lv >> 8); h = (int)(P.t0 * 24 * 60 + 0.5) % (24 * 60) / 60;
+    o[0] = P.lv >= 2 ? P.w[0] : 0; o[1] = P.lv >= 3 && P.nb > 0 && P.w[0] != 5; o[3] = P.lv >= 4;
+    o[2] = P.lv == 0 ? 2 : h < 4 ? 5 : h < 6 ? 0 : h < 11 ? 1 : h < 14 ? 2 : h < 17 ? 3 : h < 20 ? 4 : 5;   /* (level 1: plain daylight) */
+    return 1; }
 static int WxTod(void) { return LwOnTime() ? 0 : WxEnv("RR_TOD", g_vid.tod, 0, 4); }
 /* the course's snow (user, 2026-11-26: "start snow at marker so then the snow gradually builds up to the max level" - the Course Editor's SNOW STARTS / FULL SNOW
    markers, RrxAssets.opt from the course file): 0 before the start, rising to 1 at the full-snow piece (the camera's piece); 0 = none on this course */

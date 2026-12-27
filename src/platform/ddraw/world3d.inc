@@ -326,7 +326,7 @@ static int W3GpuTex(int t)
         g_hdTrackHint = g_w3hdTrack; bh = HdTexOn() && !b->gen && b->bits ? HdTexFind(b->name, b->w, b->h, b->bits, b->w) : NULL; g_hdTrackHint = 0;
         if (bh && (src = (unsigned *)malloc((size_t)16 * b->w * b->h * 4)) != NULL) { W = 4 * b->w; H = 4 * b->h; for (j = 0; j < W * H; j++) { DWORD p = bh[j]; src[j] = (p & 0xFF00FF00u) | ((p >> 16) & 0xFF) | ((p & 0xFF) << 16); } }
         if (!src) src = RX_Rgba(&g_w3a, b);
-        e = src ? RX_EdgeCut(src, W, H, x->edgeDir, &w, &h) : NULL; free(src);
+        e = src ? RX_EdgeCut(src, W, H, x->edgeDir, RX_EdgeGrain(b), &w, &h) : NULL; free(src);
         x->gpu = e ? R3_Texture(&g_w3r, e, w, h) : -1; free(e);
         if (x->gpu < 0) x->gpu = -3;   /* (none: not tried again) */
         return x->gpu >= 0 ? x->gpu : -1; }
@@ -352,7 +352,7 @@ static void W3TxOne(int i, void *ctx)
 {   W3TxJob *J = (W3TxJob *)ctx + i; RxTex *x = J->x; int w = 0, h = 0; unsigned *px = NULL; J->px = NULL;
     if (x->edgeOf) { const RxTex *b = &g_w3a.tex[x->edgeOf - 1]; int W = b->w, H = b->h; unsigned *src = J->hp ? W3FromHd(J->hp, 16 * b->w * b->h) : NULL;
         if (src) { W *= 4; H *= 4; } else src = RX_Rgba(&g_w3a, b);
-        if (src) px = RX_EdgeCut(src, W, H, x->edgeDir, &w, &h); free(src); }
+        if (src) px = RX_EdgeCut(src, W, H, x->edgeDir, RX_EdgeGrain(b), &w, &h); free(src); }
     else { unsigned seed = 2166136261u; const char *c; for (c = x->name; *c; c++) seed = (seed ^ (unsigned char)*c) * 16777619u;
         if (J->hp && (px = W3FromHd(J->hp, 16 * x->w * x->h)) != NULL) { w = 4 * x->w; h = 4 * x->h; if (x->facade) W3WindowMask(px, w, h, seed); }
         else if (!J->hp && (px = RX_Rgba(&g_w3a, x)) != NULL) { w = x->w; h = x->h; if (x->facade && !x->gen) W3WindowMask(px, w, h, seed); }
