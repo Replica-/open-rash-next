@@ -2458,8 +2458,44 @@ static void C3_StayBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
             C3_Obst(c, t, u, 330); }
         for (q = 0; q < 2; q++) C3_PBox(c, t, (uL + uR) * 0.5, hd + (q ? C3_STAYTOP - 700 : 6400), 230, (uR - uL) * 0.5, q ? 600 : 420, q ? wht : whtD); }   /* the cross beams over the road */
 }
+/* the City's long bridges have no footpath: the paving between the lanes and the railing is a shoulder of the road's asphalt inside a white edge line (user 2026-12-28 "Bridges dont have foot paths btw not these
+   ones anyway in city"); RR_OLDBRIDGEWALK=1 the paving as before */
+static void C3_BridgeShoulder(C3Course *c, int k, const C3Row *r0, const C3Row *r1, const RxAssets *ra)
+{   static int off = -1; int sd, m, n0, t = ra ? ra->global[17] : -1; if (off < 0) off = getenv("RR_OLDBRIDGEWALK") != NULL;
+    if (off || g_c3GroundTrack != 1 || t < 0 || !C3_SBPiece(ra, c, k)) return;
+    for (sd = 0; sd < 2; sd++) { int a = sd ? 9 : 5, b = sd ? 10 : 4; double sg = sd ? 1 : -1, w = 512, v0 = (k & 1023) * c->L / w, v1 = v0 + c->L / w; float A[3], B[3], C[3], D[3], uv[8];
+        C3_Point(c, k, r0->u[a], r0->h[a] + 1.5, A); C3_Point(c, k, r0->u[b], r0->h[b] + 1.5, B); C3_Point(c, k + 1, r1->u[b], r1->h[b] + 1.5, C); C3_Point(c, k + 1, r1->u[a], r1->h[a] + 1.5, D);
+        uv[0] = (float)(r0->u[a] / w); uv[2] = (float)(r0->u[b] / w); uv[4] = (float)(r1->u[b] / w); uv[6] = (float)(r1->u[a] / w); uv[1] = uv[3] = (float)v0; uv[5] = uv[7] = (float)v1; n0 = c->nv;
+        if (sd) C3_QuadTint(c, A, B, C, D, 0xffffffffu, t, uv, 0xffffffffu);
+        else { float u2[8]; u2[0] = uv[2]; u2[1] = uv[3]; u2[2] = uv[0]; u2[3] = uv[1]; u2[4] = uv[6]; u2[5] = uv[7]; u2[6] = uv[4]; u2[7] = uv[5]; C3_QuadTint(c, B, A, D, C, 0xffffffffu, t, u2, 0xffffffffu); }
+        for (m = n0; m < c->nv; m++) c->v[m].rgba = (c->v[m].rgba & 0xffffffu) | 0xf8000000u;   /* (the road's surface: wet, snow as the lanes) */
+        C3_Point(c, k, r0->u[a] - sg * 8, r0->h[a] + 2.6, A); C3_Point(c, k, r0->u[a] + sg * 12, r0->h[a] + 2.6, B); C3_Point(c, k + 1, r1->u[a] + sg * 12, r1->h[a] + 2.6, C); C3_Point(c, k + 1, r1->u[a] - sg * 8, r1->h[a] + 2.6, D);
+        if (sd) C3_Quad(c, A, B, C, D, 0xffd0d4d6u); else C3_Quad(c, B, A, D, C, 0xffd0d4d6u); } }
+/* the City's red suspension bridge from Blender's parts (user 2026-12-28 "the red bridge looks abit odd the suspension bridge doesnt go all the way down to the sides of the bridge, should we also blender the
+   bridge?"): the hangers - they ended in the air, 160 outside the railing and at its height - run down to the top of a steel truss along the deck, a plate from it to the deck's edge; a round cable with
+   clamps, stepped towers on concrete piers, portal beams, anchorages.  analysis\oop3d\susp.py; RR_OLDSUSP=1 as before */
+#include "susp_mesh.h"
+#define C3_SBOUT 205.0   /* (the cable's and the truss's line: out from the deck's edge) */
+#define C3_SBPARTS(m) m, (int)(sizeof m / sizeof m[0])
+static int C3_SuspNew(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDSUSP") != NULL; return !old && g_c3GroundTrack == 1; }
+static void C3_SbM(C3Course *c, double p, double x, double y, double sa, double sd, double sy, double x1, double y1, const C3SbQ *Q, int n, const RxAssets *ra)   /* a part at piece position p, its a along the road * sa, d across * sd, y * sy; x1, y1: over 1000 of a it drifts so far */
+{   static const unsigned char K[5][3] = { { 214, 74, 50 }, { 176, 56, 40 }, { 196, 192, 182 }, { 104, 108, 98 }, { 255, 60, 40 } }; int i, j, v, e, flip = sa * sd > 0;
+    int con = ra && ra->nground > C3_GCONCRETE ? ra->ground0 + C3_GCONCRETE : -1;
+    for (i = 0; i < n; i++) { const C3SbQ *z = &Q[i]; float P[4][3], uv[8]; int m0 = c->nv, t = z->m == 2 || z->m == 3 ? con : -1; unsigned col[4]; double du = 0, dv = 0;
+        for (j = 0; j < 4; j++) { const short *s = z->p[flip ? 3 - j : j], *s0 = z->p[flip ? 3 : 0]; double q = s[0] * 0.001; unsigned o = 0xff000000u;
+            C3_Point(c, p + s[0] * sa / c->L, x + s[1] * sd + x1 * q, y + s[2] * sy + y1 * q, P[j]);
+            du = fabs((double)s[0] - s0[0]) + fabs((double)s[1] - s0[1]); dv = s[2] - s0[2]; if (z->p[0][2] == z->p[2][2]) dv = fabs((double)s[1] - s0[1]), du = fabs((double)s[0] - s0[0]);
+            uv[j * 2] = (float)(du / 700); uv[j * 2 + 1] = (float)(-dv / 700);
+            for (e = 0; e < 3; e++) { unsigned g = (unsigned)(K[z->m][e] * z->sh[flip ? 3 - j : j] / 255); o |= g << (e * 8); } col[j] = o; }
+        if (t >= 0) C3_QuadTint(c, P[0], P[1], P[2], P[3], 0xffffffffu, t, uv, 0xffffffffu); else C3_Quad(c, P[0], P[1], P[2], P[3], 0xffffffffu);
+        for (v = m0; v < c->nv; v++) for (j = 0; j < 4; j++) if (c->v[v].x == P[j][0] && c->v[v].y == P[j][1] && c->v[v].z == P[j][2]) { c->v[v].rgba = col[j]; break; } } }
+static void C3_SbCable(C3Course *c, double p0, double u0, double h0, double p1, double u1, double h1)   /* the main cable: round, lit from above */
+{   int f, v, j; for (f = 0; f < 8; f++) { double t0 = f * 0.78539816, t1 = t0 + 0.78539816, r = 66; float P[4][3]; int m0 = c->nv; double s[2];
+        C3_Point(c, p0, u0 + r * cos(t0), h0 + r * sin(t0), P[0]); C3_Point(c, p1, u1 + r * cos(t0), h1 + r * sin(t0), P[1]); C3_Point(c, p1, u1 + r * cos(t1), h1 + r * sin(t1), P[2]); C3_Point(c, p0, u0 + r * cos(t1), h0 + r * sin(t1), P[3]);
+        s[0] = 0.76 + 0.24 * sin(t0); s[1] = 0.76 + 0.24 * sin(t1); C3_Quad(c, P[3], P[2], P[1], P[0], 0xffffffffu);
+        for (v = m0; v < c->nv; v++) for (j = 0; j < 4; j++) if (c->v[v].x == P[j][0] && c->v[v].y == P[j][1] && c->v[v].z == P[j][2]) { double q = s[j >= 2]; c->v[v].rgba = 0xff000000u | (unsigned)(214 * q) | (unsigned)(74 * q) << 8 | (unsigned)(50 * q) << 16; break; } } }
 static void C3_SuspBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, const RxAssets *ra)
-{   int a = k, b = k + 1, sd, q, i; double N, t[2], cu[2][2], dh[2][2];
+{   int nw = C3_SuspNew();   int a = k, b = k + 1, sd, q, i; double N, t[2], cu[2][2], dh[2][2];
     const unsigned org = 0xff2c40c8u, orgD = 0xff1e2c8cu, pole = 0xff2a3038u, lens = 0xff8ce0ffu, under = 0xff3a4048u;   /* (ABGR: International Orange, its shade, the lamp posts, the sodium lens, the deck's underside) */
     if (!C3_SBPiece(ra, c, k)) return;
     while (a > 0 && k - a < 800 && C3_SBPiece(ra, c, a - 1)) a--;
@@ -2468,15 +2504,21 @@ static void C3_SuspBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
     if (g_c3GroundTrack == 1 && a >= C3_STAYFROM) { C3_StayBridge(c, k, r0, r1, ra, a, b); return; }
     N = b - a; t[0] = a + 0.25 * N; t[1] = a + 0.75 * N;
     for (sd = 0; sd < 2; sd++) { double sg = sd ? 1 : -1; int j = sd ? 10 : 4;
-        cu[sd][0] = r0->u[j] + sg * 160; cu[sd][1] = r1->u[j] + sg * 160; dh[sd][0] = r0->h[j]; dh[sd][1] = r1->h[j];   /* (the cable's line: just outside the railing; the deck's height) */
+        cu[sd][0] = r0->u[j] + sg * (nw ? C3_SBOUT : 160); cu[sd][1] = r1->u[j] + sg * (nw ? C3_SBOUT : 160); dh[sd][0] = r0->h[j]; dh[sd][1] = r1->h[j];   /* (the cable's line: just outside the railing; the deck's height) */
         {   float A[3], B[3], C[3], D[3];   /* the girder along the deck's edge, under it */
             C3_Point(c, k, r0->u[j] + sg * 30, r0->h[j] - 760, A); C3_Point(c, k + 1, r1->u[j] + sg * 30, r1->h[j] - 760, B); C3_Point(c, k + 1, r1->u[j] + sg * 30, r1->h[j] - 10, C); C3_Point(c, k, r0->u[j] + sg * 30, r0->h[j] - 10, D);
             C3_Quad(c, A, B, C, D, orgD); C3_Quad(c, D, C, B, A, orgD); }
         C3_SBDocks(c, k, sd, r0->u[j], r1->u[j], r0->h[j], r1->h[j]);   /* (the bay's far shore) */
         for (q = 0; q < 2; q++) { double p0 = k + q * 0.5, p1 = p0 + 0.5, u0 = cu[sd][0] + (cu[sd][1] - cu[sd][0]) * q * 0.5, u1 = cu[sd][0] + (cu[sd][1] - cu[sd][0]) * (q + 1) * 0.5,
                 h0 = dh[sd][0] + (dh[sd][1] - dh[sd][0]) * q * 0.5, h1 = dh[sd][0] + (dh[sd][1] - dh[sd][0]) * (q + 1) * 0.5;
+            if (nw) C3_SbCable(c, p0, u0, h0 + C3_SBCable(p0, a, b), p1, u1, h1 + C3_SBCable(p1, a, b)); else
             C3_SBBeam(c, p0, u0, h0 + C3_SBCable(p0, a, b), p1, u1, h1 + C3_SBCable(p1, a, b), 70, org); }   /* the main cable */
-        if (fabs(k - t[0]) > 0.6 && fabs(k - t[1]) > 0.6 && k > a && k < b - 1) C3_PBox(c, k, cu[sd][0], dh[sd][0] + C3_RAILH, 9, 9, C3_SBCable(k, a, b) - C3_RAILH, org);   /* a suspender */
+        if (nw) { double x0 = cu[sd][0], x1 = cu[sd][1] - x0, y1 = dh[sd][1] - dh[sd][0], sa = c->L / 1000, cb = C3_SBCable(k, a, b);
+            if ((k - a) & 1) C3_SbM(c, k + 1, x0 + x1, dh[sd][1], -sa, sg, 1, -x1, -y1, C3_SBPARTS(k_c3Sb_truss), ra); else C3_SbM(c, k, x0, dh[sd][0], sa, sg, 1, x1, y1, C3_SBPARTS(k_c3Sb_truss), ra);   /* (its braces a zigzag: every other panel turned) */
+            if (fabs(k - t[0]) > 0.6 && fabs(k - t[1]) > 0.6 && k > a + 1 && k < b - 1) { for (q = -1; q < 2; q += 2) C3_PBox(c, k + q * 24 / c->L, x0, dh[sd][0] + 60, 7, 7, cb - 150, orgD);   /* (a pair of ropes, clamp to truss) */
+                C3_SbM(c, k, x0, dh[sd][0] + cb, 1, sg, 1, 0, 0, C3_SBPARTS(k_c3Sb_clamp), ra); }
+            if (k == a) C3_SbM(c, k, x0, dh[sd][0], 1, sg, 1, 0, 0, C3_SBPARTS(k_c3Sb_anchor), ra); if (k == b - 1) C3_SbM(c, k + 1, x0 + x1, dh[sd][1], -1, sg, 1, 0, 0, C3_SBPARTS(k_c3Sb_anchor), ra); }
+        if (!nw && fabs(k - t[0]) > 0.6 && fabs(k - t[1]) > 0.6 && k > a && k < b - 1) C3_PBox(c, k, cu[sd][0], dh[sd][0] + C3_RAILH, 9, 9, C3_SBCable(k, a, b) - C3_RAILH, org);   /* a suspender */
         if ((k - a + sd * (C3_SBLAMP / 2)) % C3_SBLAMP == 0 && fabs(k + 0.5 - t[0]) > 1.5 && fabs(k + 0.5 - t[1]) > 1.5) {   /* a lamp post on the railing, its arm over the road */
             double u = (r0->u[j] + r1->u[j]) * 0.5 - sg * 40, h = (dh[sd][0] + dh[sd][1]) * 0.5; int lt, lax, lay; float lun;
             if (ra && C3_SpriteNamed(c, (RxAssets *)ra, "PRKGLMP", &lt, &lax, &lay, &lun)) {   /* the course's own lamp post picture, made tall (user note 2026-12-14 at 1914 "the light
@@ -2499,6 +2541,10 @@ static void C3_SuspBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
     for (i = 0; i < 2; i++) if (t[i] >= k && t[i] < k + 1) {   /* a tower */
         double f = t[i] - k, uL = cu[0][0] + (cu[0][1] - cu[0][0]) * f, uR = cu[1][0] + (cu[1][1] - cu[1][0]) * f, hd = (dh[0][0] + dh[1][0]) * 0.5 + ((dh[0][1] + dh[1][1]) - (dh[0][0] + dh[1][0])) * 0.5 * f;
         static const double bh[3] = { 6200, 9600, 13000 };
+        if (nw) { static const double bn[3] = { 3560, 7660, 11060 }; double half = (uR - uL) * 0.5;
+            for (sd = 0; sd < 2; sd++) { double u = sd ? uR : uL; C3_SbM(c, t[i], u + (sd ? 25 : -25), hd, 1, sd ? 1 : -1, 1, 0, 0, C3_SBPARTS(k_c3Sb_tower), ra); C3_Obst(c, t[i], u, 320); }
+            for (q = 0; q < 3; q++) C3_SbM(c, t[i], (uL + uR) * 0.5, hd + bn[q], 1.25 - q * 0.12, half / 1000, 1, 0, 0, C3_SBPARTS(k_c3Sb_strut), ra);
+            C3_SbM(c, t[i], (uL + uR) * 0.5, hd + 13200, 0.9, half / 1000, 1, 0, 0, C3_SBPARTS(k_c3Sb_strut), ra); continue; }
         for (sd = 0; sd < 2; sd++) { double u = sd ? uR : uL, sg = sd ? 1 : -1;
             C3_PBox(c, t[i], u, hd - 3200, 330, 300, C3_SBTOP + 3200, org);                    /* the leg, from the water up */
             C3_PBox(c, t[i], u - sg * 300, hd + 200, 250, 30, C3_SBTOP - 600, orgD);            /* its face to the road: a recess */
@@ -2787,6 +2833,7 @@ static void C3_Blend(C3Course *c, int k, const C3Row *r0, const C3Row *r1, const
         int vs = sd ? 9 : 4, ep = sd ? 8 : 6, tp = sd ? 9 : 5, ip = sd ? 10 : 4, e = -1, rr, ok = 1, dir = 0;   /* (the verge strip; the road edge, the edge's top, the verge's far point) */
         const C3Row *R[2]; float P[2][2][3], s[2]; R[0] = r0; R[1] = r1;
         if (!(sf & (4 << sd))) continue;
+        if (g_c3GroundTrack == 1 && C3_IsBridgeTex(ra, tex[vs]) && !getenv("RR_OLDBRIDGEWALK")) continue;   /* (the City's bridges: asphalt to the railing - C3_BridgeShoulder) */
         if (vs == c->darkStrip || (c->mergeMask >> vs & 1) || tex[vs] < 0 || !C3_IsGround(r0->mat[vs]) || C3_TexBaked(ra, tex[vs]) || C3_IsPitTex(ra, tex[vs])) continue;
         for (rr = 0; rr < 2 && ok; rr++) {
             double wIn = fabs(R[rr]->u[ip] - R[rr]->u[tp]), wRd = fabs(R[rr]->u[7] - R[rr]->u[ep]), per = C3_TexPer(c, ra, tex[vs]), copy = wIn / per <= 1.5 ? wIn : per, w = C3_RDEEP, in, fi, span;
@@ -5682,7 +5729,7 @@ static void C3_Water(C3Course *c, int k, const C3Row *R0, const C3Row *R1, const
             C3_MarshProps(c, k, r0, side, ra); }   /* (and the swamp trees out there) */
         else
         C3_QuadTint(c, a0, b0, b1, a1, 0xfd8a5a2au, ra ? ra->ground0 + C3_GWATER : -1, uv, 0xfdffffffu);
-        if (g_c3GroundTrack == 3 && !getenv("RR_OLDSEAFAR")) {   /* (the Peninsula: the sea on out to the horizon, darker - past C3_SEA the skirt was flat teal ground, user note
+        if ((g_c3GroundTrack == 3 || g_c3GroundTrack == 2) && !getenv("RR_OLDSEAFAR")) {   /* (the Peninsula: the sea on out to the horizon, darker - past C3_SEA the skirt was flat teal ground, user note
                                                                                  2026-12-15 at 4518 "extend the water effect please but make it darker water please") */
             for (rr = 0; rr < 2; rr++) { const C3Row *R = rr ? r1 : r0; double u = R->u[side ? 14 : 0] + (side ? C3_SEA : -C3_SEA);
                 C3_Point(c, k + rr, u, R->wl[side], P[rr][0]); C3_Point(c, k + rr, u + (side ? 2 * C3_SEA : -2 * C3_SEA), R->wl[side], P[rr][1]); }
@@ -6735,6 +6782,84 @@ static void C3_CliffRubble(C3Course *c, int k, int h, const C3Row *r0, const C3R
                 if (up) { x = e0 + f * f * 900; r = 34 + 130 * f * (0.4 + 0.6 * q); } else { x = e0 + f * 170; r = 22 + 34 * q; }
                 s = s * 1664525u + 1013904223u; y = C3_RowH(R, sd, sg * x) ; if (up && y > 420) y = 420; if (!up && y < -60) continue;
                 C3_Rock(c, pp + ((s >> 8) / 16777216.0 - 0.5) * (up ? 0.9 : 0.6), sg * x, y - r * 0.35, r, s, 0xffffffffu, ra->rockTex); } } } }
+/* the ends of the Sierra's lower lake (2469 .. 2593; user 2026-12-28 "can you find any other waterlines that did the same thing and fix them"): the piece at each end sloped the water up to the land's height (or
+   the wood down to the water) - now each keeps its own and C3_GorgeEnd stands between; g_c3LkO / I: the land's height there, outer and at the shore */
+static double g_c3LkO[2], g_c3LkI[2];
+static void C3_LakeEnds(C3Course *c, int k, int h, const C3Row *r0, C3Row *r1, const int *tex, RxAssets *ra)
+{   static int off = -1; int tn[C3_NP - 1], w0, w1; if (off < 0) off = getenv("RR_OLDGORGEEND") != NULL;
+    if (off || g_c3GroundTrack != 2 || h || !ra || k + 1 >= c->n || c->piece[k].layout == 2) return;   /* (its far end is where the fork begins: the left side there is road A's) */
+    w0 = C3_IsWaterTex(ra, tex[0]); C3_PieceTex(ra, &c->piece[k + 1].halfA, k + 1, 0, tn); w1 = C3_IsWaterTex(ra, tn[0]);
+    if (w0 && !w1) { g_c3LkO[1] = r1->h[0]; g_c3LkI[1] = r1->h[2]; r1->h[0] = r0->h[0]; r1->h[1] = r0->h[1]; r1->wl[0] = r0->wl[0]; }
+    else if (!w0 && w1) { r1->h[0] = r0->h[0]; r1->h[1] = r0->h[1]; g_c3LkO[0] = r1->h[0]; g_c3LkI[0] = r1->h[2]; } }
+/* the end wall of a gorge with water in it (the Sierra's, 895 .. 933, beside its stone bridge): it was one flat sheet of rock with a ruler's edge at its top and along the water (user 2026-12-28 "can you fix this its
+   a cliff face at the end of a water body").  Now a face of the same modelled rock as its long sides (C3_CliffRock), standing in front of the sheet: its foot out in the water, a broken rim, fallen rocks at the
+   waterline and along the edge; RR_OLDGORGEEND=1 as before */
+#define C3_GEN 74
+static void C3_GorgeEnd(C3Course *c, int k, int h, const C3Row *r0, const C3Row *r1, const int *tex, RxAssets *ra)
+{   static int off = -1; enum { NR = 12 }; int e, sd; if (off < 0) off = getenv("RR_OLDGORGEEND") != NULL;
+    if (off || g_c3GroundTrack != 2 || h || k < 1 || k + 1 >= c->n || c->piece[k].layout == 2 || ra->nground <= C3_GCLIFF || !ra->cliffTex || !ra->cliffH) return;
+    for (e = 0; e < 2; e++) { int o = e ? k + 1 : k - 1, tn[C3_NP - 1]; const C3Row *Q = e ? r1 : r0;
+        for (sd = 0; sd < 2; sd++) { int ob = sd ? C3_NP - 2 : 0, in = sd ? C3_NP - 5 : 3, a, b, v, m0 = c->nv, ct, i; double sg = sd ? 1 : -1, lv, u0, col[3]; unsigned s = (unsigned)(k * 4 + e * 2 + sd) * 2654435761u + 77;
+            static float g[C3_GEN + 1][NR + 1][3]; static double sh[C3_GEN + 1][NR + 1], vl[C3_GEN + 1][NR + 1], us[C3_GEN + 1], tp[C3_GEN + 1], dt[C3_GEN + 1], tb[C3_GEN + 1]; int lake = !sd && C3_IsWaterTex(ra, tex[ob]) && Q->h[0] < -300; if (c->piece[o].layout == 2 && !lake) continue;
+            if (!C3_IsHoleTex(ra, tex[ob]) && !lake) continue;
+            C3_PieceTex(ra, &c->piece[o].halfA, o, 0, tn); if (C3_IsHoleTex(ra, tn[ob]) || C3_IsWaterTex(ra, tn[ob])) continue;
+            while (in != ob && !C3_IsHoleTex(ra, tex[in]) && !lake) in += sd ? 1 : -1;   /* (the hole's cell nearest the road) */
+            u0 = Q->u[sd ? in : in + 1]; lv = lake ? Q->h[0] : Q->hm[sd] ? Q->hl[sd] : (e ? r0 : r1)->hl[sd]; if (lake) u0 = Q->u[2]; if (lv > -300) continue;
+            C3_CkColour(c, k, ra, ra->ground0 + C3_GCLIFF, col, &ct);
+            for (a = 0, us[0] = fabs(u0) - 40; a < C3_GEN; a++) us[a + 1] = us[a] + (a < 46 ? 125 : lake ? 125 + (a - 45) * (a - 45) * 6.0 : 125 + (a - 45) * 34);   /* (the lake's: on out as far as the land) */
+            for (a = 0; a <= C3_GEN; a++) { double x = us[a], H0 = lv - 420, far_ = (double)(C3_GEN - a) / 10, nr = (x - us[0]) / 420, pd = 0, pH = 0, z, rise; if (far_ > 1) far_ = 1; if (nr > 1) nr = 1;
+                tb[a] = 0; if (lake) { double q = (x - fabs(Q->u[2])) / (fabs(Q->u[1]) - fabs(Q->u[2]) + 1); q = q < 0 ? 0 : q > 1 ? 1 : q; tb[a] = g_c3LkI[e] + (g_c3LkO[e] - g_c3LkI[e]) * q; }   /* (the land's height behind it) */
+                z = C3_CkSample(ra->cliffH, x * 0.45 + k * 977, 1300, 0); rise = tb[a] + nr * far_ * (30 + 330 * z * (0.35 + 0.9 * C3_CkSample(ra->cliffH, x * 1.3, 2900, 0)));   /* (the broken rim) */
+                for (b = 0; b <= NR; b++) { double f = (double)b / NR, y = H0 + (rise - H0) * f, big = C3_CkSample(ra->cliffH, x * 0.31 + k * 531, y * 0.3 + 700, 0), r = C3_CkSample(ra->cliffH, x, y, 0), dl, dg, d, w = f < 0.8 ? 1 : (1 - f) / 0.2;
+                    d = 25 + far_ * ((1 - f) * 330 + (0.35 + 0.65 * w) * (r * 300 + big * 420));   /* (out over the water, most at the foot) */
+                    C3_Point(c, (e ? k + 1 : k) + (e ? -1 : 1) * d / c->L, sg * x, y, g[a][b]);
+                    vl[a][b] = b ? vl[a][b - 1] + sqrt((d - pd) * (d - pd) + (y - pH) * (y - pH)) : 0; pd = d; pH = y;
+                    dl = C3_CkSample(ra->cliffH, x + 55, y, 0) - C3_CkSample(ra->cliffH, x - 55, y, 0); dg = C3_CkSample(ra->cliffH, x, y + 55, 0) - C3_CkSample(ra->cliffH, x, y - 55, 0);
+                    z = (0.42 + 0.62 * C3_CkSample(ra->cliffH, x, y, 1)) * (1 - 1.5 * dg - 0.9 * dl) * (0.72 + 0.28 * big + 0.12 * f);
+                    if (y < lv + 130) z *= 0.62 + 0.38 * (y < lv ? 0 : (y - lv) / 130);   /* (wet at the waterline) */
+                    sh[a][b] = z > 1 ? 1 : z < 0.22 ? 0.22 : z; }
+                tp[a] = rise; dt[a] = pd; }
+            for (a = 0; a < C3_GEN; a++) for (b = 0; b <= NR; b++) { float uv[8], P[4][3], T[4][3]; double S[4]; int m = c->nv, y, fl = (e != 0) == (sd != 0);
+                for (v = 0; v < 4; v++) { int A = a + (v >= 2), B = b + (v == 1 || v == 2); double V;
+                    if (B <= NR) { memcpy(P[v], g[A][B], 12); S[v] = sh[A][B]; V = vl[A][B]; }
+                    else { double bk = 260 + 240 * C3_CkSample(ra->cliffH, us[A] * 0.7, 500, 0); C3_Point(c, (e ? k + 1 : k) + (e ? 1 : -1) * bk / c->L, sg * us[A], tb[A] - 25, P[v]); S[v] = sh[A][NR]; V = vl[A][NR] + dt[A] + bk; }   /* (the rim's back: down into the wood's floor) */
+                    uv[v * 2] = (float)(us[A] / C3_CKTILE + 64); uv[v * 2 + 1] = (float)(-V / C3_CKTILE); }
+                memcpy(T, P, sizeof T);
+                if (fl) { float u2[8]; double t = S[1]; memcpy(P[1], T[3], 12); memcpy(P[3], T[1], 12); S[1] = S[3]; S[3] = t; memcpy(u2, uv, sizeof u2); uv[2] = u2[6]; uv[3] = u2[7]; uv[6] = u2[2]; uv[7] = u2[3]; }
+                C3_QuadTint(c, P[0], P[1], P[2], P[3], 0xffffffffu, ct, uv, 0xffffffffu);
+                for (y = m; y < c->nv; y++) for (v = 0; v < 4; v++) if (c->v[y].x == P[v][0] && c->v[y].y == P[v][1] && c->v[y].z == P[v][2]) { unsigned O = 0xff000000u; int j;
+                    for (j = 0; j < 3; j++) { double q = 255 * S[v] * col[j]; O |= (unsigned)(q > 255 ? 255 : q) << (j * 8); } c->v[y].rgba = O; break; } }
+            C3_Mark(c, m0, 0xfc);
+            for (i = 0; i < 46; i++) { double f, q, x, r, d, y; int ai; s = s * 1664525u + 1013904223u; f = (s >> 8) / 16777216.0; s = s * 1664525u + 1013904223u; q = (s >> 8) / 16777216.0; s = s * 1664525u + 1013904223u;
+                if (i < 30) { x = us[0] + 160 + 6200 * f; r = 70 + 190 * q * q; d = 560 + 620 * ((s >> 8) / 16777216.0); y = lv - r * 0.25; }   /* (in the water at its foot) */
+                else { x = us[0] + 420 + 5200 * f; r = 45 + 95 * q; d = -40 - 330 * ((s >> 8) / 16777216.0); for (ai = 0; ai < C3_GEN && us[ai + 1] < x; ai++) ; y = tb[ai] + (tp[ai] - tb[ai]) * (1 + d / 400) - r * 0.2; }   /* (along the rim) */
+                C3_Rock(c, (e ? k + 1 : k) + (e ? -1 : 1) * d / c->L, sg * x, y, r, s, 0xff989ca0u, ra->rockTex); } } } }
+/* the City's sea walls at its bridges' ends (bare slabs of concrete; user 2026-12-28 "can you find any other waterlines ..."): piers, a coping, a dark tide line and broken stone at the foot; RR_OLDGORGEEND=1 none */
+typedef struct { C3Course *c; double p, dr, sg; int fl, tex; } C3EndW;
+static void C3_EndQ(const C3EndW *w, unsigned tint, double x0, double d0, double y0, double x1, double d1, double y1, double x2, double d2, double y2, double x3, double d3, double y3)   /* near bottom, near top, far top, far bottom: x out from the road, d out over the water */
+{   float P[4][3], uv[8]; double X[4], D[4], Y[4]; int v, i; X[0] = x0; X[1] = x1; X[2] = x2; X[3] = x3; D[0] = d0; D[1] = d1; D[2] = d2; D[3] = d3; Y[0] = y0; Y[1] = y1; Y[2] = y2; Y[3] = y3;
+    for (i = 0; i < 4; i++) { v = w->fl ? (4 - i) & 3 : i; C3_Point(w->c, w->p + w->dr * D[v] / w->c->L, w->sg * X[v], Y[v], P[i]); uv[i * 2] = (float)((X[v] + (x0 == x3 ? D[v] : 0)) / C3_ROCKPER); uv[i * 2 + 1] = (float)(-(Y[v] - (y0 == y1 ? D[v] : 0)) / C3_ROCKPER); }
+    C3_QuadTint(w->c, P[0], P[1], P[2], P[3], tint, w->tex, uv, tint); }
+static void C3_EndBox(const C3EndW *w, unsigned tint, unsigned top, double x0, double x1, double y0, double y1, double d)
+{   C3_EndQ(w, tint, x0, d, y0, x0, d, y1, x1, d, y1, x1, d, y0); C3_EndQ(w, top, x0, d, y1, x0, -20, y1, x1, -20, y1, x1, d, y1);
+    C3_EndQ(w, top, x0, -20, y0, x0, -20, y1, x0, d, y1, x0, d, y0); C3_EndQ(w, tint, x1, d, y0, x1, d, y1, x1, -20, y1, x1, -20, y0); }
+static void C3_SeaWallEnd(C3Course *c, int k, int h, const C3Row *r0, const C3Row *r1, const int *tex, RxAssets *ra)
+{   static int off = -1; int e, sd, i; if (off < 0) off = getenv("RR_OLDGORGEEND") != NULL;
+    if (off || g_c3GroundTrack != 1 || h || k < 1 || k + 1 >= c->n || c->piece[k].layout == 2 || ra->nground <= C3_GCONCRETE) return;
+    for (e = 0; e < 2; e++) { int o = e ? k + 1 : k - 1, tn[C3_NP - 1]; const C3Row *Q = e ? r1 : r0;
+        if (c->piece[o].layout == 2) continue;
+        for (sd = 0; sd < 2; sd++) { int ob = sd ? C3_NP - 2 : 0, in = sd ? C3_NP - 5 : 3; double lv, u0; C3EndW w; unsigned s = (unsigned)(k * 4 + e * 2 + sd) * 2654435761u + 19;
+            if (!C3_IsHoleTex(ra, tex[ob])) continue;
+            C3_PieceTex(ra, &c->piece[o].halfA, o, 0, tn); if (C3_IsHoleTex(ra, tn[ob])) continue;
+            while (in != ob && !C3_IsHoleTex(ra, tex[in])) in += sd ? 1 : -1;
+            u0 = fabs(Q->u[sd ? in : in + 1]) + 20; lv = Q->hm[sd] ? Q->hl[sd] : (e ? r0 : r1)->hl[sd]; if (lv > -300) continue;
+            w.c = c; w.p = e ? k + 1 : k; w.dr = e ? -1 : 1; w.sg = sd ? 1 : -1; w.fl = (e != 0) == (sd != 0); w.tex = ra->ground0 + C3_GCONCRETE;
+            for (i = 0; i < 16; i++) { double x = u0 + i * 900.0;
+                C3_EndBox(&w, 0xff5c6a62u, 0xff6c7a70u, x, x + 900, lv - 150, lv + 150, 24);   /* (the tide line) */
+                C3_EndBox(&w, 0xffb8bcc0u, 0xffe8ecf0u, x + 620, x + 800, lv - 150, -130, 110);   /* (a pier) */
+                C3_EndBox(&w, 0xffc8ccd0u, 0xfff4f6f8u, x, x + 900, -130, 34, 160); }   /* (the coping) */
+            for (i = 0; i < 90; i++) { double f, q, r, d; s = s * 1664525u + 1013904223u; f = (s >> 8) / 16777216.0; s = s * 1664525u + 1013904223u; q = (s >> 8) / 16777216.0; s = s * 1664525u + 1013904223u; d = (s >> 8) / 16777216.0;
+                r = 60 + 130 * q * q; C3_Rock(c, w.p + w.dr * (90 + 420 * d) / c->L, w.sg * (u0 + 140 + 11000 * f * f), lv + 90 * (1 - d) - r * 0.2, r, s, 0xff8c9094u, ra->rockTex); } } } }
 /* the Sierra's green hills: firs along the ridge of a high one, its top rolling - it was a flat, cut-off slab against the mountains (user 2026-12-28 "Fix all nine" 7); RR_NORIDGEFIRS=1 none */
 static void C3_RidgeFirs(C3Course *c, int k, int h, const C3Row *r0, const C3Row *r1, const int *tex, const RxAssets *ra)
 {   static int off = -1; int sd; if (off < 0) off = getenv("RR_NORIDGEFIRS") != NULL;
@@ -7320,7 +7445,7 @@ static void C3_NapaFields(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
                     fprintf(lf, "\n");
                     for (i = 0; i < C3_NP - 1; i++) { static unsigned char seen[8192]; if (tex[i] >= 0 && tex[i] < 8192 && !seen[tex[i]]) { seen[tex[i]] = 1; fprintf(lf, "#tex %d %s %dx%d\n", tex[i], ra->tex[tex[i]].name, ra->tex[tex[i]].w, ra->tex[tex[i]].h); } }
                     if (k > c->n - 4) fflush(lf); } }
-            C3_RoadRoll(c, k, h, s0, o0, s1, o1, &r0, &r1, tex, ra); memcpy(tex0, tex, sizeof tex0); C3_LakeBank(c, k, &r0, &r1, tex, ra);
+            C3_RoadRoll(c, k, h, s0, o0, s1, o1, &r0, &r1, tex, ra); memcpy(tex0, tex, sizeof tex0); C3_LakeBank(c, k, &r0, &r1, tex, ra); C3_LakeEnds(c, k, h, &r0, &r1, tex, ra);
             c->wcap[0] = c->wcap[1] = 0;
             if (ra && (C3_P3Wall(ra, tex[0]) || C3_P3Wall(ra, tex[C3_NP - 2]))) {   /* (a P3 wall: where the piece before / after has not the same, its end closed - C3_Strip) */
                 int tp[C3_NP - 1], tn[C3_NP - 1], hp = h && k > 0 && c->piece[k - 1].layout == 2, sd; const RoadSection *sp = k > 0 ? (hp ? &c->piece[k - 1].halfB : &c->piece[k - 1].halfA) : NULL;
@@ -7330,7 +7455,7 @@ static void C3_NapaFields(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
                     c->wcap[sd] = ((!sp || !C3_P3Wall(ra, tp[bi])) && !(sp && (c->piece[k - 1].layout == 2) != (p0->layout == 2)) ? 1 : 0) | (!C3_P3Wall(ra, tn[bi]) && (p1->layout == 2) == (p0->layout == 2) ? 2 : 0); } }   /* (no end where the road splits / joins: the side goes on, on the other half) */   /* (another wall on there - REDWOOD's hedge into FOREST:
                                                                      no end between them - two of them there fought: user, 2026-11-22 notes) */            if (!(walk && (s0->kindFlags & 0x20))) C3_Strip(c, k, &r0, &r1, s0->kind, walk, tex, walk ? 0xff000000u | (ra->pal[0xfd] & 0xffffffu) : 0, ra);
             if (ra) C3_CliffCap(c, k, h, s0, &r0, &r1, ra);   /* (a low cliff's top: C3_CliffCap) */
-            if (ra) { C3_CliffRubble(c, k, h, &r0, &r1, ra); C3_RidgeFirs(c, k, h, &r0, &r1, tex, ra); }
+            if (ra) { C3_CliffRubble(c, k, h, &r0, &r1, ra); C3_RidgeFirs(c, k, h, &r0, &r1, tex, ra); C3_GorgeEnd(c, k, h, &r0, &r1, tex, ra); C3_SeaWallEnd(c, k, h, &r0, &r1, tex, ra); }
             if (ra && !(walk && (s0->kindFlags & 0x20))) {   /* (grounds meeting: torn into each other - C3_Blend; the piece before's pictures for the seam along) */
                 int pv[C3_NP - 1], hp = h && k > 0 && c->piece[k - 1].layout == 2, sd, sf = 0; const RoadSection *sp = k > 0 ? (hp ? &c->piece[k - 1].halfB : &c->piece[k - 1].halfA) : NULL;
                 if (sp && !(sp->kind == SEC_OPEN && (sp->kindFlags & 0x20))) C3_PieceTex(ra, sp, k - 1, hp, pv);
@@ -7344,7 +7469,7 @@ static void C3_NapaFields(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
                 if (r0.wm[0] | r0.wm[1] | r1.wm[0] | r1.wm[1]) C3_Water(c, k, &r0, &r1, ra, C3_InnerSide(c, k, h));   /* (not out across the other carriageway of a split road - user note 2026-11-27 "its bleeding from the fork A") */
                 if (C3_Marsh(k)) for (sd = 0; sd < 2; sd++) if (!((r0.wm[sd] | r1.wm[sd]) & 0x0f) && sd != C3_InnerSide(c, k, h)) { C3_MarshLandTrees(c, k, &r0, sd, ra); if (k >= C3_MARSHEND && (k < C3_MARSH1 - 25 || getenv("RR_OLDMARSHEND"))) C3_MarshWall(c, k, &r0, &r1, sd, r0.h[sd ? 14 : 0], r1.h[sd ? 14 : 0], ra); }   /* (the marsh's land sides: trees; past the water the wall too) */
                 for (sd = 0; sd < 2; sd++) if (C3_SideCells(ra, s0, k, h, sd, C3_GBRIDGE) & 1) C3_Railing(c, k, &r0, &r1, sd);
-                if (h == 0 && p0->layout != 2) C3_SuspBridge(c, k, &r0, &r1, ra);   /* (a long bridge over the water: towers, cables, lamps) */
+                if (h == 0 && p0->layout != 2) { C3_BridgeShoulder(c, k, &r0, &r1, ra); C3_SuspBridge(c, k, &r0, &r1, ra); }   /* (a long bridge over the water: towers, cables, lamps) */
                 if (getenv("RR_W3LOGPOST") && k >= 60 && k <= 80) { static int m; if (m++ < 60) LOG("w3post piece %d h %d cells L %x/%x/%x R %x/%x/%x verge %x %x nground %d", k, h, C3_SideCells(ra, s0, k, h, 0, C3_GTLIGHTS), C3_SideCells(ra, s0, k, h, 0, C3_GSTOP), C3_SideCells(ra, s0, k, h, 0, C3_GSIDEST),
                     C3_SideCells(ra, s0, k, h, 1, C3_GTLIGHTS), C3_SideCells(ra, s0, k, h, 1, C3_GSTOP), C3_SideCells(ra, s0, k, h, 1, C3_GSIDEST), ra->ext && k < ra->next ? ra->ext[k].cell[h & 1][0][0] : 0, ra->ext && k < ra->next ? ra->ext[k].cell[h & 1][1][0] : 0, ra->nground); }   /* (test switch RR_W3LOGPOST=1) */
                 for (sd = 0; sd < 2; sd++) { if (C3_SideCells(ra, s0, k, h, sd, C3_GTLIGHTS) & 1) C3_JunctionPost(c, k, &r0, &r1, sd, 0, ra); if (C3_SideCells(ra, s0, k, h, sd, C3_GSTOP) & 1) C3_JunctionPost(c, k, &r0, &r1, sd, 1, ra); }
@@ -7394,7 +7519,7 @@ static void C3_NapaFields(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
                         if ((t >= 0 && C3_IsPitTex(ra, t)) || (tn >= 0 && C3_IsPitTex(ra, tn))) {   /* a hole's end wall (user, 2026-11-19: "between 53, 52 ... a better cliff face texture ...
                                                                     on both sides of the hole"): the ground beyond the hole's end (this piece or the next one), rock if that can blend */
                             if (t < 0 || C3_IsPitTex(ra, t)) t = tn >= 0 && !C3_IsPitTex(ra, tn) ? tn : C3_NotPitTex(ra, tex, sg);
-                            if (t >= 0 && !C3_IsBridgeTex(ra, t) && !C3_TexBaked(ra, t) && ra->nground > C3_GCLIFF) t = C3_HoleWallAt(ra, c, k, hw); }
+                            if ((t >= 0 || (hw >= 0 && !getenv("RR_OLDGORGEEND"))) && !C3_IsBridgeTex(ra, t) && !(t >= 0 && C3_TexBaked(ra, t)) && ra->nground > C3_GCLIFF) t = C3_HoleWallAt(ra, c, k, hw); }   /* (no ground of its own - a City street before its bridge: it was flat green) */
                         else if (t >= 0 && ra->nground > C3_GCLIFF && !C3_IsBridgeTex(ra, t) && !C3_P3Wall(ra, t)
                                  && (fabs(bh[b][brk[b] ? j - 8 : j] - r1.h[j]) > 400 || fabs(bh[b][brk[b] ? jn - 8 : jn] - r1.h[jn]) > 400)) t = ra->ground0 + C3_GCLIFF;   /* (a tall step - a painted side
                                                                     meeting the next piece's cliff: rock, not the band's sand / grass stood on end; user note 2026-12-03 Pacific Highway 368 "remove the
@@ -7405,7 +7530,7 @@ static void C3_NapaFields(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
                             ub[0] = uv[0]; ub[1] = uv[1]; ub[2] = uv[6]; ub[3] = uv[7]; ub[4] = uv[4]; ub[5] = uv[5]; ub[6] = uv[2]; ub[7] = uv[3];
                             C3_QuadTint(c, a, bb, cc, d, 0xffffffffu, t, uv, 0xffffffffu); C3_QuadTint(c, a, d, cc, bb, 0xffffffffu, t, ub, 0xffffffffu); }   /* (the back face: the same
                                                                     diagonal, the same mapping - before, mirrored and split the other way, the two fought for the depth) */
-                        else { C3_Quad(c, a, bb, cc, d, col); C3_Quad(c, d, cc, bb, a, col); } } }
+                        else { if (g_c3GroundTrack == 1) col = 0xff8c9296u;   /* (a street's kerb where a bridge begins: it was a green line) */ C3_Quad(c, a, bb, cc, d, col); C3_Quad(c, d, cc, bb, a, col); } } }
                 for (b = 0; b < nbrk; b++) {   /* beyond P2 (user, 2026-11-19: "beyond p2 using hole the cliff face should be filled here too"): the skirts' step, where the
                                                   outer cell is a hole on one side of the break - rock from the ground's skirt down to the abyss's */
                     int o = brk[b] ? C3_NP - 2 : 0, j = brk[b] ? C3_NP - 1 : 0, bi = brk[b] ? 6 : 0, tn = hasTn ? texN[o] : -1; double sg = brk[b] ? C3_SKIRT : -C3_SKIRT;

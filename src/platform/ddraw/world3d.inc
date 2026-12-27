@@ -2741,13 +2741,15 @@ static void W3GullAt(Mesh3DOut *o, W3RoadPose *pose, double x, double y, double 
     if (perched) { o->n = W3GullSprite(o->v, o->n, o->cap, w, 0, sin(yaw) < 0, 34, -2, 66 - (pitch > -0.2 ? 6 : 0)); return; }   /* (pecking: a little lower) */
     fr = flap > 0.25 ? 1 : flap < -0.2 ? 3 : 2;
     o->n = W3GullSprite(o->v, o->n, o->cap, w, fr, sin(yaw) < 0, 62, -58, 66); }
-static int W3Birds(R3Vert *v, int cap, double vp)   /* this frame's seagulls into v (W3GullTex - RR_GULL3D=1: W3SolidTex); returns the vertices */
+static int WxWeather(void);
+static int W3Birds(R3Vert *v, int cap, double vp)   /* this frame's seagulls into v (none at night, in rain or snow - user 2026-12-28 "seagulls are not out at night or when its raining"; W3GullTex - RR_GULL3D=1: W3SolidTex); returns the vertices */
 {   Mesh3DOut o; int i, j, k; double T = g_w3cam.raceTime / 30.0, L = g_w3c.L; W3RoadPose pose; const C3Course *pc = g_w3lo >= 0 && g_w3l.npc ? &g_w3l : &g_w3c;
     static int off = -1; if (off < 0) off = getenv("RR_NOGULLS") != NULL; if (off) return 0;   /* (test switch RR_NOGULLS=1: none) */
+    float dk = WxDark(); if (dk > 0.5f || WxWeather() != 0) return 0;
     if (g_w3gull3d < 0) g_w3gull3d = getenv("RR_GULL3D") != NULL;
     if (g_w3ngs < 0 || g_w3gsExt != g_w3a.ext || g_w3gsN != g_w3c.n) W3GullScan();
     o.v = v; o.n = 0; o.cap = cap; o.xf = W3RoadXf; pose.L = L; pose.c = 1; pose.s = 0; o.ctx = &pose;
-    for (i = 0; i < g_w3ngs; i++) {   /* the flocks: each gull on its own circle round the flock's middle, gliding, flapping in bursts */
+    for (i = 0; i < g_w3ngs; i++) { if (dk > 0.1f + 0.08f * (i % 5)) continue;   /* (off home at dusk, flock by flock) */   /* the flocks: each gull on its own circle round the flock's middle, gliding, flapping in bursts */
         if (g_w3gs[i].k < vp - 6 || g_w3gs[i].k > vp + 130) continue;
         for (j = 0; j < g_w3gs[i].n; j++) { unsigned h = g_w3gs[i].s ^ (unsigned)(j + 1) * 0x9e3779b9u; double r, w, ph, th, alt, x, z, yaw, beat, fl;
             h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
