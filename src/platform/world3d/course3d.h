@@ -2407,6 +2407,64 @@ static void C3_SBDocks(C3Course *c, int k, int sd, double e0, double e1, double 
         C3_PBox(c, k + 3.4, x, w0 + 600, 160, 400, 700, 0xffe0e0e0u); }
     if (!(k & 1)) C3_Lamp(c, k + 0.5, um - sg * 60, qm, qm + 650, 1);   /* the dock lights along the edge */
 }
+/* the City's red suspension bridge from Blender's parts (user 2026-12-28 "the red bridge looks abit odd the suspension bridge doesnt go all the way down to the sides of the bridge, should we also blender the
+   bridge?"): the hangers - they ended in the air, 160 outside the railing and at its height - run down to the top of a steel truss along the deck, a plate from it to the deck's edge; a round cable with
+   clamps, stepped towers on concrete piers, portal beams, anchorages.  analysis\oop3d\susp.py; RR_OLDSUSP=1 as before */
+#include "susp_mesh.h"
+#define C3_SBOUT 205.0   /* (the cable's and the truss's line: out from the deck's edge) */
+#define C3_SBPARTS(m) m, (int)(sizeof m / sizeof m[0])
+static int C3_SuspNew(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDSUSP") != NULL; return !old && g_c3GroundTrack == 1; }
+static void C3_SbM(C3Course *c, double p, double x, double y, double sa, double sd, double sy, double x1, double y1, const C3SbQ *Q, int n, const RxAssets *ra)   /* a part at piece position p, its a along the road * sa, d across * sd, y * sy; x1, y1: over 1000 of a it drifts so far */
+{   static const unsigned char K[8][3] = { { 214, 74, 50 }, { 176, 56, 40 }, { 196, 192, 182 }, { 104, 108, 98 }, { 255, 60, 40 }, { 240, 240, 236 }, { 178, 184, 190 }, { 255, 226, 160 } };   /* (5 .. 7: the white bridge's) */ int i, j, v, e, flip = sa * sd > 0;
+    int con = ra && ra->nground > C3_GCONCRETE ? ra->ground0 + C3_GCONCRETE : -1;
+    for (i = 0; i < n; i++) { const C3SbQ *z = &Q[i]; float P[4][3], uv[8]; int m0 = c->nv, t = z->m == 2 || z->m == 3 ? con : -1; unsigned col[4]; double du = 0, dv = 0;
+        for (j = 0; j < 4; j++) { const short *s = z->p[flip ? 3 - j : j], *s0 = z->p[flip ? 3 : 0]; double q = s[0] * 0.001; unsigned o = 0xff000000u;
+            C3_Point(c, p + s[0] * sa / c->L, x + s[1] * sd + x1 * q, y + s[2] * sy + y1 * q, P[j]);
+            du = fabs((double)s[0] - s0[0]) + fabs((double)s[1] - s0[1]); dv = s[2] - s0[2]; if (z->p[0][2] == z->p[2][2]) dv = fabs((double)s[1] - s0[1]), du = fabs((double)s[0] - s0[0]);
+            uv[j * 2] = (float)(du / 700); uv[j * 2 + 1] = (float)(-dv / 700);
+            for (e = 0; e < 3; e++) { unsigned g = (unsigned)(K[z->m][e] * z->sh[flip ? 3 - j : j] / 255); o |= g << (e * 8); } col[j] = o; }
+        if (t >= 0) C3_QuadTint(c, P[0], P[1], P[2], P[3], 0xffffffffu, t, uv, 0xffffffffu); else C3_Quad(c, P[0], P[1], P[2], P[3], 0xffffffffu);
+        for (v = m0; v < c->nv; v++) for (j = 0; j < 4; j++) if (c->v[v].x == P[j][0] && c->v[v].y == P[j][1] && c->v[v].z == P[j][2]) { c->v[v].rgba = col[j]; break; } } }
+static void C3_SbCable(C3Course *c, double p0, double u0, double h0, double p1, double u1, double h1)   /* the main cable: round, lit from above */
+{   int f, v, j; for (f = 0; f < 8; f++) { double t0 = f * 0.78539816, t1 = t0 + 0.78539816, r = 66; float P[4][3]; int m0 = c->nv; double s[2];
+        C3_Point(c, p0, u0 + r * cos(t0), h0 + r * sin(t0), P[0]); C3_Point(c, p1, u1 + r * cos(t0), h1 + r * sin(t0), P[1]); C3_Point(c, p1, u1 + r * cos(t1), h1 + r * sin(t1), P[2]); C3_Point(c, p0, u0 + r * cos(t1), h0 + r * sin(t1), P[3]);
+        s[0] = 0.76 + 0.24 * sin(t0); s[1] = 0.76 + 0.24 * sin(t1); C3_Quad(c, P[3], P[2], P[1], P[0], 0xffffffffu);
+        for (v = m0; v < c->nv; v++) for (j = 0; j < 4; j++) if (c->v[v].x == P[j][0] && c->v[v].y == P[j][1] && c->v[v].z == P[j][2]) { double q = s[j >= 2]; c->v[v].rgba = 0xff000000u | (unsigned)(214 * q) | (unsigned)(74 * q) << 8 | (unsigned)(50 * q) << 16; break; } } }
+/* the City's white cable-stayed bridge from Blender's parts (user 2026-12-28 "can you fix this bridge maybe use blender too"): its stays ended in the air beside the deck - now slim round ones from anchorages on a
+   streamlined white edge up to one pylon whose legs lean in over the road to a single mast.  analysis\oop3d\stay.py (-- 884: its legs' distance from the road's middle); RR_OLDSTAY=1 as before */
+#include "stay_mesh.h"
+#define C3_STLEGY 2900.0
+#define C3_STJOIN 8300.0
+#define C3_STMAST 12000.0   /* (the topmost stay) */
+static int C3_StayNew(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDSTAY") != NULL; return !old; }
+static void C3_StTube(C3Course *c, const float *A, const float *B, double r, int grey)   /* a round stay from A to B (world points) */
+{   double d[3], e[3], f[3], l; float P[6][2][3], sh[6]; int i, j, v; for (i = 0; i < 3; i++) d[i] = B[i] - A[i];
+    l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); if (l < 1) return; for (i = 0; i < 3; i++) d[i] /= l;
+    e[0] = d[2]; e[1] = 0; e[2] = -d[0]; l = sqrt(e[0] * e[0] + e[2] * e[2]); if (l < 1e-6) { e[0] = 1; l = 1; } e[0] /= l; e[2] /= l;
+    f[0] = d[1] * e[2] - d[2] * e[1]; f[1] = d[2] * e[0] - d[0] * e[2]; f[2] = d[0] * e[1] - d[1] * e[0]; if (f[1] < 0) for (i = 0; i < 3; i++) f[i] = -f[i];
+    for (i = 0; i < 6; i++) { double t = i * 1.04719755, co = cos(t) * r, si = sin(t) * r; sh[i] = (float)(0.78 + 0.22 * sin(t)); for (j = 0; j < 3; j++) { P[i][0][j] = (float)(A[j] + e[j] * co + f[j] * si); P[i][1][j] = (float)(B[j] + e[j] * co + f[j] * si); } }
+    for (i = 0; i < 6; i++) { int g = (i + 1) % 6, q; int n0 = c->nv; float *W[4] = { P[i][0], P[i][1], P[g][1], P[g][0] }; double s[4] = { sh[i], sh[i], sh[g], sh[g] }, nx[3], u1[3], u2[3], o = 0;
+        for (j = 0; j < 3; j++) { u1[j] = W[1][j] - W[0][j]; u2[j] = W[3][j] - W[0][j]; } nx[0] = u1[1] * u2[2] - u1[2] * u2[1]; nx[1] = u1[2] * u2[0] - u1[0] * u2[2]; nx[2] = u1[0] * u2[1] - u1[1] * u2[0];
+        for (j = 0; j < 3; j++) o += nx[j] * ((W[0][j] + W[3][j]) * 0.5 - A[j]);
+        if (o > 0) C3_Quad(c, W[0], W[1], W[2], W[3], 0xffffffffu); else C3_Quad(c, W[3], W[2], W[1], W[0], 0xffffffffu);
+        for (v = n0; v < c->nv; v++) for (q = 0; q < 4; q++) if (c->v[v].x == W[q][0] && c->v[v].y == W[q][1] && c->v[v].z == W[q][2]) { unsigned b = (unsigned)((grey ? 176 : 238) * s[q]); c->v[v].rgba = 0xff000000u | b | b << 8 | (b - 3) << 16; break; } } }
+static void C3_StayParts(C3Course *c, int k, double t, double half, double cu[2][2], double dh[2][2], const RxAssets *ra)   /* piece k's: the deck's sides, its two stays, the pylon */
+{   int sd, i, ti = (int)floor(t); double tf = t - ti, W0 = 0, W1 = 0, f = fabs(k + 0.5 - t) / half; static const C3Course *wc; static double wl, wr, wh;
+    if (k == ti || wc != c) { C3Row q0, q1; C3_SectionAt((RxAssets *)ra, &c->piece[ti].halfA, ti, 0, 0, &q0); C3_SectionAt((RxAssets *)ra, &c->piece[ti + 1].halfA, ti + 1, 0, 0, &q1);
+        wl = q0.u[4] + (q1.u[4] - q0.u[4]) * tf - 160; wr = q0.u[10] + (q1.u[10] - q0.u[10]) * tf + 160; wh = (q0.h[4] + (q1.h[4] - q0.h[4]) * tf + q0.h[10] + (q1.h[10] - q0.h[10]) * tf) * 0.5; wc = c; }   /* (the deck at the pylon) */
+    W0 = (wl + wr) * 0.5; W1 = (wr - wl) * 0.5; if (f > 1) f = 1;
+    for (sd = 0; sd < 2; sd++) { double sg = sd ? 1 : -1, x0 = cu[sd][0], x1 = cu[sd][1] - x0, um = (cu[sd][0] + cu[sd][1]) * 0.5, hp = (dh[sd][0] + dh[sd][1]) * 0.5;
+        C3_SbM(c, k, x0, dh[sd][0], c->L / 1000, sg, 1, x1, dh[sd][1] - dh[sd][0], C3_SBPARTS(k_c3St_edge), ra);
+        if (fabs(k + 0.5 - t) > 2.5) { double y = 6400 + (C3_STMAST - 6400) * pow(f, 0.8), d = y >= C3_STJOIN ? 150 : 150 + (W1 - 150) * (C3_STJOIN - y) / (C3_STJOIN - C3_STLEGY); float A[3], B[3], M[3];
+            C3_Point(c, k + 0.5, um, hp + 30, A); C3_Point(c, t, W0 + sg * d, wh + y, B); { double l = 0; for (i = 0; i < 3; i++) l += (double)(B[i] - A[i]) * (B[i] - A[i]); l = 330 / sqrt(l); for (i = 0; i < 3; i++) M[i] = (float)(A[i] + (B[i] - A[i]) * l); { float R[3]; C3_Point(c, k + 0.5 + (t - k - 0.5) * 0.1, um + (W0 + sg * d - um) * 0.1, 0, R); M[0] = (float)(A[0] + (R[0] - A[0]) * l * 10); M[2] = (float)(A[2] + (R[2] - A[2]) * l * 10); if (l > 0.1) { M[0] = (float)(A[0] + (B[0] - A[0]) * l); M[2] = (float)(A[2] + (B[2] - A[2]) * l); } } }
+            C3_StTube(c, A, M, 27, 1);
+            {   float L[3], N[3]; int s; double u0 = um, u1 = W0 + sg * d, p0 = k + 0.5;   /* (the bridge bends: a straight stay cut in over the road's edge, low, through the signs there - its low part keeps to the deck's bend, easing into the straight line up to the pylon) */
+                memcpy(L, A, sizeof L);
+                for (s = 1; s <= 10; s++) { double q = s / 10.0, w = (1 - q * q) * (1 - q * q); float R[3];
+                    C3_Point(c, p0 + (t - p0) * q, u0 + (u1 - u0) * q, 0, R);
+                    N[0] = (float)((A[0] + (B[0] - A[0]) * q) * (1 - w) + R[0] * w); N[1] = (float)(A[1] + (B[1] - A[1]) * q); N[2] = (float)((A[2] + (B[2] - A[2]) * q) * (1 - w) + R[2] * w);
+                    C3_StTube(c, L, N, 13, 0); memcpy(L, N, sizeof L); } } } }   /* (its sleeve at the deck, the stay) */
+    if (k == ti) { C3_SbM(c, t, W0, wh, 1, W1 / 884, 1, 0, 0, C3_SBPARTS(k_c3St_pylon), ra); C3_Lamp(c, t, W0, wh, wh + 13220, 1); for (sd = 0; sd < 2; sd++) C3_Obst(c, t, sd ? wr : wl, 280); } }
 /* the City's second bridge (user, 2026-12-02 "in L4 can you put another bridge please but make it a fancy nice city bridge"): a bridge run (as C3_SuspBridge's) past level 3's
    finish is cable-stayed - one white H pylon at mid span (two tapering legs outside the railings from the water, two cross beams, its top lit), a fan of stay cables each side
    from the deck's edge every piece up to the pylon, a white girder under each deck edge, ornate lamp posts (a dark green column, two arms, two globes - C3_Lamp) every
@@ -2416,13 +2474,14 @@ static void C3_SBDocks(C3Course *c, int k, int sd, double e0, double e1, double 
 static void C3_StayBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, const RxAssets *ra, int a, int b)
 {   int sd; double N = b - a, t = a + 0.5 * N, half = N * 0.5, cu[2][2], dh[2][2];
     const unsigned wht = 0xffeef0f2u, whtD = 0xffc4c8ccu, green = 0xff2c4a24u, globe = 0xffd8f4ffu, under = 0xff50565cu, lens = 0xff8ce0ffu;   /* (ABGR) */
+    int nw = C3_StayNew() && ra;
     for (sd = 0; sd < 2; sd++) { double sg = sd ? 1 : -1; int j = sd ? 10 : 4;
         cu[sd][0] = r0->u[j] + sg * 160; cu[sd][1] = r1->u[j] + sg * 160; dh[sd][0] = r0->h[j]; dh[sd][1] = r1->h[j];
-        {   float A[3], B[3], C[3], D[3];   /* the girder along the deck's edge, under it */
+        if (!nw) {   float A[3], B[3], C[3], D[3];   /* the girder along the deck's edge, under it */
             C3_Point(c, k, r0->u[j] + sg * 30, r0->h[j] - 620, A); C3_Point(c, k + 1, r1->u[j] + sg * 30, r1->h[j] - 620, B); C3_Point(c, k + 1, r1->u[j] + sg * 30, r1->h[j] - 10, C); C3_Point(c, k, r0->u[j] + sg * 30, r0->h[j] - 10, D);
             C3_Quad(c, A, B, C, D, whtD); C3_Quad(c, D, C, B, A, whtD); }
         C3_SBDocks(c, k, sd, r0->u[j], r1->u[j], r0->h[j], r1->h[j]);
-        if (fabs(k + 0.5 - t) > 1.5) {   /* a stay cable: the deck's edge here up to the pylon - the farther out, the higher it meets it (a fan) */
+        if (!nw && fabs(k + 0.5 - t) > 1.5) {   /* a stay cable: the deck's edge here up to the pylon - the farther out, the higher it meets it (a fan) */
             double f = fabs(k + 0.5 - t) / half, hp = (dh[sd][0] + dh[sd][1]) * 0.5; if (f > 1) f = 1;
             C3_SBBeam(c, k + 0.5, (cu[sd][0] + cu[sd][1]) * 0.5, hp + C3_RAILH, t, (cu[sd][0] + cu[sd][1]) * 0.5, hp + 4200 + (C3_STAYTOP - 4800) * f, 16, wht); }
         if ((k - a + sd * (C3_SBLAMP / 2)) % C3_SBLAMP == 0 && fabs(k + 0.5 - t) > 2.0) {   /* an ornate lamp post on the railing: a column, a crossbar, a globe each way */
@@ -2444,9 +2503,10 @@ static void C3_StayBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, 
         C3_Point(c, k, r0->u[3], r0->hl[0], A); C3_Point(c, k, r0->u[C3_NP - 4], r0->hl[1], B); C3_Point(c, k + 1, r1->u[C3_NP - 4], R1->hl[1], C); C3_Point(c, k + 1, r1->u[3], R1->hl[0], D);
         C3_QuadTint(c, A, B, C, D, 0xfd8a5a2au, ra ? ra->ground0 + C3_GWATER : -1, uv, 0xfdffffffu); }
     {   float A[3], B[3], C[3], D[3];   /* the deck's underside */
-        C3_Point(c, k, r0->u[4] - 30, r0->h[4] - 620, A); C3_Point(c, k, r0->u[10] + 30, r0->h[10] - 620, B); C3_Point(c, k + 1, r1->u[10] + 30, r1->h[10] - 620, C); C3_Point(c, k + 1, r1->u[4] - 30, r1->h[4] - 620, D);
+        C3_Point(c, k, r0->u[4] - 30, r0->h[4] - (nw ? 555 : 620), A); C3_Point(c, k, r0->u[10] + 30, r0->h[10] - (nw ? 555 : 620), B); C3_Point(c, k + 1, r1->u[10] + 30, r1->h[10] - (nw ? 555 : 620), C); C3_Point(c, k + 1, r1->u[4] - 30, r1->h[4] - (nw ? 555 : 620), D);
         C3_Quad(c, A, B, C, D, under); C3_Quad(c, D, C, B, A, under); }
-    if (t >= k && t < k + 1) {   /* the pylon */
+    if (nw) C3_StayParts(c, k, t, half, cu, dh, ra);
+    else if (t >= k && t < k + 1) {   /* the pylon */
         double f = t - k, uL = cu[0][0] + (cu[0][1] - cu[0][0]) * f, uR = cu[1][0] + (cu[1][1] - cu[1][0]) * f, hd = (dh[0][0] + dh[1][0]) * 0.5 + ((dh[0][1] + dh[1][1]) - (dh[0][0] + dh[1][0])) * 0.5 * f;
         int s2, q;
         for (sd = 0; sd < 2; sd++) { double u = sd ? uR : uL;
@@ -2471,29 +2531,6 @@ static void C3_BridgeShoulder(C3Course *c, int k, const C3Row *r0, const C3Row *
         for (m = n0; m < c->nv; m++) c->v[m].rgba = (c->v[m].rgba & 0xffffffu) | 0xf8000000u;   /* (the road's surface: wet, snow as the lanes) */
         C3_Point(c, k, r0->u[a] - sg * 8, r0->h[a] + 2.6, A); C3_Point(c, k, r0->u[a] + sg * 12, r0->h[a] + 2.6, B); C3_Point(c, k + 1, r1->u[a] + sg * 12, r1->h[a] + 2.6, C); C3_Point(c, k + 1, r1->u[a] - sg * 8, r1->h[a] + 2.6, D);
         if (sd) C3_Quad(c, A, B, C, D, 0xffd0d4d6u); else C3_Quad(c, B, A, D, C, 0xffd0d4d6u); } }
-/* the City's red suspension bridge from Blender's parts (user 2026-12-28 "the red bridge looks abit odd the suspension bridge doesnt go all the way down to the sides of the bridge, should we also blender the
-   bridge?"): the hangers - they ended in the air, 160 outside the railing and at its height - run down to the top of a steel truss along the deck, a plate from it to the deck's edge; a round cable with
-   clamps, stepped towers on concrete piers, portal beams, anchorages.  analysis\oop3d\susp.py; RR_OLDSUSP=1 as before */
-#include "susp_mesh.h"
-#define C3_SBOUT 205.0   /* (the cable's and the truss's line: out from the deck's edge) */
-#define C3_SBPARTS(m) m, (int)(sizeof m / sizeof m[0])
-static int C3_SuspNew(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDSUSP") != NULL; return !old && g_c3GroundTrack == 1; }
-static void C3_SbM(C3Course *c, double p, double x, double y, double sa, double sd, double sy, double x1, double y1, const C3SbQ *Q, int n, const RxAssets *ra)   /* a part at piece position p, its a along the road * sa, d across * sd, y * sy; x1, y1: over 1000 of a it drifts so far */
-{   static const unsigned char K[5][3] = { { 214, 74, 50 }, { 176, 56, 40 }, { 196, 192, 182 }, { 104, 108, 98 }, { 255, 60, 40 } }; int i, j, v, e, flip = sa * sd > 0;
-    int con = ra && ra->nground > C3_GCONCRETE ? ra->ground0 + C3_GCONCRETE : -1;
-    for (i = 0; i < n; i++) { const C3SbQ *z = &Q[i]; float P[4][3], uv[8]; int m0 = c->nv, t = z->m == 2 || z->m == 3 ? con : -1; unsigned col[4]; double du = 0, dv = 0;
-        for (j = 0; j < 4; j++) { const short *s = z->p[flip ? 3 - j : j], *s0 = z->p[flip ? 3 : 0]; double q = s[0] * 0.001; unsigned o = 0xff000000u;
-            C3_Point(c, p + s[0] * sa / c->L, x + s[1] * sd + x1 * q, y + s[2] * sy + y1 * q, P[j]);
-            du = fabs((double)s[0] - s0[0]) + fabs((double)s[1] - s0[1]); dv = s[2] - s0[2]; if (z->p[0][2] == z->p[2][2]) dv = fabs((double)s[1] - s0[1]), du = fabs((double)s[0] - s0[0]);
-            uv[j * 2] = (float)(du / 700); uv[j * 2 + 1] = (float)(-dv / 700);
-            for (e = 0; e < 3; e++) { unsigned g = (unsigned)(K[z->m][e] * z->sh[flip ? 3 - j : j] / 255); o |= g << (e * 8); } col[j] = o; }
-        if (t >= 0) C3_QuadTint(c, P[0], P[1], P[2], P[3], 0xffffffffu, t, uv, 0xffffffffu); else C3_Quad(c, P[0], P[1], P[2], P[3], 0xffffffffu);
-        for (v = m0; v < c->nv; v++) for (j = 0; j < 4; j++) if (c->v[v].x == P[j][0] && c->v[v].y == P[j][1] && c->v[v].z == P[j][2]) { c->v[v].rgba = col[j]; break; } } }
-static void C3_SbCable(C3Course *c, double p0, double u0, double h0, double p1, double u1, double h1)   /* the main cable: round, lit from above */
-{   int f, v, j; for (f = 0; f < 8; f++) { double t0 = f * 0.78539816, t1 = t0 + 0.78539816, r = 66; float P[4][3]; int m0 = c->nv; double s[2];
-        C3_Point(c, p0, u0 + r * cos(t0), h0 + r * sin(t0), P[0]); C3_Point(c, p1, u1 + r * cos(t0), h1 + r * sin(t0), P[1]); C3_Point(c, p1, u1 + r * cos(t1), h1 + r * sin(t1), P[2]); C3_Point(c, p0, u0 + r * cos(t1), h0 + r * sin(t1), P[3]);
-        s[0] = 0.76 + 0.24 * sin(t0); s[1] = 0.76 + 0.24 * sin(t1); C3_Quad(c, P[3], P[2], P[1], P[0], 0xffffffffu);
-        for (v = m0; v < c->nv; v++) for (j = 0; j < 4; j++) if (c->v[v].x == P[j][0] && c->v[v].y == P[j][1] && c->v[v].z == P[j][2]) { double q = s[j >= 2]; c->v[v].rgba = 0xff000000u | (unsigned)(214 * q) | (unsigned)(74 * q) << 8 | (unsigned)(50 * q) << 16; break; } } }
 static void C3_SuspBridge(C3Course *c, int k, const C3Row *r0, const C3Row *r1, const RxAssets *ra)
 {   int nw = C3_SuspNew();   int a = k, b = k + 1, sd, q, i; double N, t[2], cu[2][2], dh[2][2];
     const unsigned org = 0xff2c40c8u, orgD = 0xff1e2c8cu, pole = 0xff2a3038u, lens = 0xff8ce0ffu, under = 0xff3a4048u;   /* (ABGR: International Orange, its shade, the lamp posts, the sodium lens, the deck's underside) */
@@ -6712,6 +6749,11 @@ static void C3_ForkLights(C3Course *c, int k, const RoadSection *s0, const RxAss
             if (q == 8) break;
             C3_Point(c, kp, u, g - 6, w); c->lw[k][q][0] = w[0]; c->lw[k][q][1] = w[1]; c->lw[k][q][2] = w[2]; c->lw[k][q][3] = (float)-(C3_FKCODE * (i + 1) + (C3_FKFOOT - C3_FKLAMPY) * C3_FKUNIT); }
         if (getenv("RR_FORKLIGHTLOG")) LOG("fork light %d side %d at piece %d: u %.0f (lane edge %.0f), ground %.0f (road %.0f)", n, sd, k, u, e, g, ge); } }
+/* a sign on one of the City's long bridges: just inside the railing - 160 outside it the cables, which went through it (user 2026-12-28 "looks like some of those signs are clippped by the bridge") */
+static void C3_SignOffCables(const C3Course *c, const RxAssets *ra, const RoadSection *s0, int k, int h, int side, double *kp, double *u, double *hw)
+{   C3Row row; int a = k, b = k + 1; if (g_c3GroundTrack != 1 || h || !C3_SBPiece(ra, c, k)) return;
+    while (a > 0 && k - a < C3_SBMIN && C3_SBPiece(ra, c, a - 1)) a--; while (b < c->n && b - k < C3_SBMIN && C3_SBPiece(ra, c, b)) b++; if (b - a < C3_SBMIN) return;
+    C3_SectionAt((RxAssets *)ra, s0, k, 0, 0, &row); *u = row.u[side ? 10 : 4] + (side ? -35 : 35); if (*hw > 85) *hw = 85; *kp = k + 0.15; }   /* (.15: a lamp post stands at .5) */
 static void C3_RoadSigns(C3Course *c, int k, int h, const RoadSection *s0, const RxAssets *ra)
 {   int kind; double u, g, kp = k + 0.5; const C3Frame *F = h ? c->frameB : c->frame;
     {   static int off = -1; if (off < 0) off = getenv("RR_NOSIGNS") != NULL; if (off) return; }   /* (test switch RR_NOSIGNS=1) */
@@ -6724,7 +6766,7 @@ static void C3_RoadSigns(C3Course *c, int k, int h, const RoadSection *s0, const
         if (fabs(d) >= 1.4 * 0.01745 && fabs(sum) >= 20 * 0.01745) { side = d > 0 ? 0 : 1;   /* (turning right: the outside the left) */
             int nsg = 0; for (a = k - 6; a <= k + 6 && !nsg; a++) nsg = C3_SignShown(c, a, h) >= 0;   /* (no chevron within 6 pieces of a warning sign, either verge) */
             if (C3_InnerSide(c, k, h) != side && !nsg && !C3_SignByBld(c, ra, k, h, side) && (h || !C3_ForkLightNear(c, ra, k, side, 5))) {
-                double hw = 85; u = C3_SignU(ra, s0, k, h, side, &hw); g = C3_GroundAt(c, k, h, u);
+                double hw = 85; u = C3_SignU(ra, s0, k, h, side, &hw); C3_SignOffCables(c, ra, s0, k, h, side, &kp, &u, &hw); g = C3_GroundAt(c, k, h, u);
                 if (getenv("RR_SIGNLOG")) LOG("chevron %d at piece %d half %d (u %.0f hw %.0f)", side, k, h, u, hw);   /* (test switch RR_SIGNLOG=1) */
                 C3_SignBoard(c, kp, u, g, d > 0 ? C3_SG_CHEVR : C3_SG_CHEVL, ra, hw, 170, 400); } } }
     if ((kind = C3_SignAt(c, k, h)) < 0) { if ((kind = C3_SignEarly(c, k, h)) < 0) return; }   /* (an extreme turn: warned twice - C3_SignEarly) */
@@ -6732,7 +6774,7 @@ static void C3_RoadSigns(C3Course *c, int k, int h, const RoadSection *s0, const
     if (kind == C3_SG_FORK && ra->forkTex) return;   /* (the lit signs say it: C3_ForkLights) */
     if (!h && C3_ForkLightNear(c, ra, k, 1, 5)) return;   /* (none in front of a lit fork sign) */
     if (C3_InnerSide(c, k, h) == 1 || C3_SignByBld(c, ra, k, h, 1)) return;   /* (the right verge; not on a split's inner side, nor before buildings) */
-    {   double hw = 120; u = C3_SignU(ra, s0, k, h, 1, &hw);
+    {   double hw = 120; u = C3_SignU(ra, s0, k, h, 1, &hw); C3_SignOffCables(c, ra, s0, k, h, 1, &kp, &u, &hw);
         if (getenv("RR_SIGNLOG")) LOG("sign %d at piece %d half %d (lane edge %.0f, outer %.0f, side kind %d; u %.0f hw %.0f)", kind, k, h, (double)s0->laneEdgeR, (double)s0->outerR, C3_SideKind(ra, s0, k, h, 1), u, hw);   /* (test switch RR_SIGNLOG=1) */
         g = C3_GroundAt(c, k, h, u);
         C3_SignBoard(c, kp, u, g, kind, ra, hw, 230, 470); }

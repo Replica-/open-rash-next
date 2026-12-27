@@ -2826,11 +2826,18 @@ __declspec(dllexport) int __stdcall RR_PedSpot(int pos, int sd, int *lat)   /* (
 /* nobody here: RR_PedNone(pos, lat) = 1 in a tunnel of the Pacific Highway and just outside it (user 2026-12-26 "in pch remove the pedestrians from all tunnels"), and on a beach's sand in the
    dark or the rain (WxBeachOut): both sides of the road all along a beach, the sand before the beach houses too.  render\anim_cursor.c: the course's own pedestrians and the towns' */
 #define W3_PEDTUN 8   /* (pieces outside a tunnel's mouth) */
+#define W3_PEDBRG 4   /* (pieces outside a bridge's ends: they walk) */
+static int W3PedBridge(int k)   /* piece k is on one of the City's long bridges, or just off it (user 2026-12-28 "get the pedestrians off the bridge please": no footpath there) */
+{   int j, a, b; for (j = k - W3_PEDBRG; j <= k + W3_PEDBRG; j += W3_PEDBRG) { if (j < 0 || j >= g_w3c.n || !C3_SBPiece(&g_w3a, &g_w3c, j)) continue;
+        for (a = j; a > 0 && j - a < C3_SBMIN && C3_SBPiece(&g_w3a, &g_w3c, a - 1); a--) ; for (b = j + 1; b < g_w3c.n && b - j < C3_SBMIN && C3_SBPiece(&g_w3a, &g_w3c, b); b++) ;
+        if (b - a >= C3_SBMIN) return 1; }
+    return 0; }
 __declspec(dllexport) int __stdcall RR_PedNone(int pos, int lat)
 {   int k, j;
-    if (!g_w3On || g_w3c.n < 2 || (g_c3GroundTrack != 5 && g_c3GroundTrack != 3)) return 0;
+    if (!g_w3On || g_w3c.n < 2 || (g_c3GroundTrack != 5 && g_c3GroundTrack != 3 && g_c3GroundTrack != 1)) return 0;
     k = (int)floor(((double)pos - g_w3Piece0) / 256.0 + 0.01) + g_w3off;
     if (k < 0 || k + 1 >= g_w3c.n) return 0;
+    if (g_c3GroundTrack == 1) { if (!W3PedBridge(k)) return 0; if (getenv("RR_PEDLOG")) LOG("ped none: piece %d, a bridge", k); return 1; }
     if (g_c3GroundTrack == 5) for (j = k - W3_PEDTUN; j <= k + W3_PEDTUN; j++) if (j >= 0 && j < g_w3c.n)
         if (g_w3c.piece[j].halfA.kind == SEC_WALL_SPLIT || (g_w3c.piece[j].layout == 2 && g_w3c.piece[j].halfB.kind == SEC_WALL_SPLIT)) {
             if (getenv("RR_PEDLOG")) LOG("ped none: piece %d, a tunnel at %d", k, j); return 1; }
