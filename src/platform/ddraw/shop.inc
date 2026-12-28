@@ -85,7 +85,7 @@ static const char *ShBlurb(int g)
     case G_VEST: return g_rraVests[g_ars->s.vest].blurb;
     case G_ARMG: return "Steel-plated forearm guards.  Parry bare-handed - without them only a weapon can turn a blow.  And an assassin's katana, one cut that kills, is just another hit.  Block, and a star, spike or ball bearing does nothing at all.";
     case G_BARM: return "Steel plating bolted to the bike: fork guards, crash bars, a skid plate.  Every level: hits do 8% less to you.";
-    case G_PSCAN: return "Picks up the police and the black bikes: cops and assassins show on your course map and on the HUD with how far off they are, every race.  Yours for good.";
+    case G_PSCAN: return "Picks up the police and the black bikes: cops and assassins show on your course map and at the edge of the screen, every race.  Yours for good.";
     case G_AUTO: return "Strapped to your chest and wired to your pulse.  When you are badly hurt in a race it uses a medikit and an adrenaline shot by itself - from the ones you carry.";
     case G_MED: _snprintf(b, sizeof b, "Gauze, tape and something that might be morphine.  Press %c in a race: full health again.", g_ars->medKey ? g_ars->medKey : 'H'); b[sizeof b - 1] = 0; return b;
     case G_ADR: _snprintf(b, sizeof b, "Press %c in a race: ten seconds of hitting half as hard again and feeling half the pain.", g_ars->adrKey ? g_ars->adrKey : 'J'); b[sizeof b - 1] = 0; return b;

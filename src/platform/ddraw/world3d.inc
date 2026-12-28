@@ -421,7 +421,7 @@ static void W3SegScan(W3SegSet *t, const C3Vert *v, const int *vp, const C3Batch
 typedef struct W3PieceMesh { C3Vert *v; int n, cap, sk, ok, *rt, *rn, nr; W3Seg *rb; } W3PieceMesh;   /* (rt / rn: its triangles sorted by texture - runs of rn vertices of texture rt, as C3_Batches orders them) */
 static W3PieceMesh *g_w3pm; static int g_w3pmN;
 static int W3LiveReserve(int n)   /* room for n vertices in the live mesh (as C3_Push grows it) */
-{   while (g_w3l.cap < n) { int nc = g_w3l.cap ? g_w3l.cap * 2 : 65536; C3Vert *v = (C3Vert *)realloc(g_w3l.v, sizeof(C3Vert) * nc); int *vp;
+{   while (g_w3l.cap < n) { int nc = C3_GrowTo(g_w3l.cap); C3Vert *v = (C3Vert *)realloc(g_w3l.v, sizeof(C3Vert) * nc); int *vp;
         if (!v) return 0; g_w3l.v = v; if (!(vp = (int *)realloc(g_w3l.vpiece, sizeof(int) * nc))) return 0; g_w3l.vpiece = vp; g_w3l.cap = nc; }
     return 1; }
 static C3Course g_w3sc;   /* (a piece built on its own: the live stretch's course with vertices of its own - g_w3l's stay as drawn) */
@@ -592,6 +592,10 @@ static void W3Live(void)
         g_w3l.skirtEnd = getenv("RR_W3SHORTSKIRT") ? lo + RRW_LIVE + q : hi + 2; g_w3l.detailEnd = getenv("RR_W3ALLDETAIL") ? 0 : lo + 56 + q;
         g_w3pendNb = W3LiveBuild(lo, hi, 0, lb, 4096); g_w3pendLo = lo; g_w3pendHi = hi; g_w3livePend = 1; g_w3snb = 0;
         {   static int pr = -1; if (pr < 0) pr = getenv("RR_LIVEPROF") != NULL; if (pr) LOG("liveprof %d..%d: spread step, %d vertices", lo, hi, g_w3l.nv); }
+        if (getenv("RR_LIVETEX") && g_w3l.nv > 1500000) { static int done; if (!done++) { int *n = (int *)calloc(8200 * 2, sizeof(int)), i, j; if (n) { for (i = 0; i < g_w3l.nv; i++) { int t = (int)g_w3l.v[i].tex + 1, far_ = g_w3l.vpiece[i] >= g_w3l.detailEnd; if (t < 0 || t >= 8200) t = 8199; n[t * 2 + far_]++; }   /* (test switch RR_LIVETEX=1: what a large stretch is made of) */
+            for (j = 0; j < 26; j++) { int b = 0; for (i = 1; i < 8200; i++) if (n[i * 2] + n[i * 2 + 1] > n[b * 2] + n[b * 2 + 1]) b = i; LOG("livetex %-9.9s near %d far %d", b == 0 ? "(flat)" : b == 8199 ? "(other)" : b - 1 < g_w3a.ntex ? g_w3a.tex[b - 1].name : "(bg)", n[b * 2], n[b * 2 + 1]); n[b * 2] = n[b * 2 + 1] = 0; }
+            memset(n, 0, 8200 * 2 * sizeof(int)); for (i = 0; i < g_w3l.nv; i++) if (g_w3l.v[i].tex < 0) { unsigned q = g_w3l.v[i].rgba, k = ((q >> 5 & 7) | (q >> 13 & 7) << 3 | (q >> 21 & 7) << 6 | (q >> 28 & 15) << 9) % 8191; n[k * 2 + (g_w3l.vpiece[i] >= g_w3l.detailEnd)]++; }
+            for (j = 0; j < 14; j++) { int b = 0; for (i = 1; i < 8191; i++) if (n[i * 2] + n[i * 2 + 1] > n[b * 2] + n[b * 2 + 1]) b = i; LOG("liveflat a%x b%d g%d r%d near %d far %d", b >> 9, (b >> 6 & 7) * 32, (b >> 3 & 7) * 32, (b & 7) * 32, n[b * 2], n[b * 2 + 1]); n[b * 2] = n[b * 2 + 1] = 0; } free(n); } } }
         return; }
     if (changed || lo != g_w3lo || hiNeed > g_w3hi || g_w3lo < 0) {
         g_w3livePend = 0;
@@ -788,8 +792,17 @@ static unsigned *W3GrBlur(unsigned *px, int w, int h)
         for (dy = -2; dy <= 2; dy++) for (dx = -2; dx <= 2; dx++) { unsigned c = px[((y + dy + h) % h) * w + (x + dx + w) % w]; if (!(c >> 24)) continue; sr += c & 255; sg += (c >> 8) & 255; sb += (c >> 16) & 255; n++; }
         o[y * w + x] = n ? (sr / n) | ((sg / n) << 8) | ((sb / n) << 16) | 0xff000000u : 0; }
     free(px); return o; }
+/* which tuft (Game Options / True 3D detail > Grass; user 2026-12-28 "do more tuffs types by course. make it an option to cycle the tuffs between off, standard and the new ones"): 0 the drawn one, 2 .. 6 those
+   rendered in Blender (hd\props\TUFTA .. E.png, analysis\tufts; grey but for the blades' own differences) - meadow, lush, dry, wild, mountain; setting 1: each course its own.  RR_TUFT=<0..6> for tests */
+static int W3GrType(void)
+{   static const int by[6] = { 2, 3, 6, 2, 5, 4 }; static int e = -2; int t; if (e == -2) { const char *v = getenv("RR_TUFT"); e = v && *v ? atoi(v) : -1; } t = e >= 0 && e <= 6 ? e : g_vid.gtuft;
+    return t == 1 ? by[g_w3hdTrack >= 1 && g_w3hdTrack <= 5 ? g_w3hdTrack : 0] : t; }
 static int W3GrassTex(void)   /* a clump of blades: grey, dark at the root, light at the tips (the ground's colour comes per tuft), alpha cut-out */
-{   if (g_w3grGen != g_w3texGen) { static unsigned px[64 * 128]; int x, y, k; unsigned s = 12345u;
+{   int ty = W3GrType();
+    if (ty >= 2) { static unsigned *px[7]; static int tried[7], tx[7], gen[7], d;
+        if (!tried[ty]) { tried[ty] = 1; for (d = 0; d < g_mwNDir && !px[ty]; d++) { char p[MAX_PATH]; _snprintf(p, sizeof p - 1, "%s\\hd\\props\\TUFT%c.png", g_mwDir[d], 'A' + ty - 2); p[sizeof p - 1] = 0; px[ty] = C3G_LoadPng(p, 512, 256); } }
+        if (px[ty]) { if (gen[ty] != g_w3texGen + 1) { gen[ty] = g_w3texGen + 1; tx[ty] = R3_Texture(&g_w3r, px[ty], 512, 256); } if (tx[ty] >= 0) return tx[ty]; } }   /* (one made the first time it is asked for in a race) */
+    if (g_w3grGen != g_w3texGen) { static unsigned px[64 * 128]; int x, y, k; unsigned s = 12345u;
         memset(px, 0, sizeof px);
         for (k = 0; k < 46; k++) {   /* blades: from the bottom, leaning a random way, curving, tapering */
             float x0, lean, curve, hgt, w0; s = s * 1103515245u + 12345u; x0 = 18 + (s >> 16) % 92; s = s * 1103515245u + 12345u; lean = ((int)((s >> 16) % 200) - 100) / 100.0f * 26;
@@ -1011,6 +1024,12 @@ static int W3GrSpRoom(int set, int n)   /* room for n triangles' entries */
     for (i = g_grSpCap[set]; i < n; i++) { a[i] = NULL; c[i] = -1; }
     g_grSpCap[set] = n; return 1; }
 static float W3GrSide(float lat);   /* below */
+/* how far (x, z) of piece k lies outside the road's edges (< 0: on it) - the road's bend and its edges' change over the piece followed */
+static float W3GrOff(const C3Frame *fr, int k, int h, float x, float z)
+{   const C3Frame *A = &fr[k], *B; const RoadSection *a = h ? &g_w3c.piece[k].halfB : &g_w3c.piece[k].halfA, *b = a; float ca = (float)cos(A->heading), sa = (float)sin(A->heading), dx = x - (float)A->x, dz = z - (float)A->z, t = (dx * sa + dz * ca) / W3_L, l0 = dx * ca - dz * sa, l1 = l0, eL, eR;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    if (k + 1 < g_w3c.n && (g_w3c.piece[k].layout == 2) == (g_w3c.piece[k + 1].layout == 2)) { B = &fr[k + 1]; b = h ? &g_w3c.piece[k + 1].halfB : &g_w3c.piece[k + 1].halfA; l1 = (x - (float)B->x) * (float)cos(B->heading) - (z - (float)B->z) * (float)sin(B->heading); }
+    l0 += (l1 - l0) * t; eL = a->edgeL + (b->edgeL - a->edgeL) * t; eR = a->edgeR + (b->edgeR - a->edgeR) * t; return l0 < (eL + eR) / 2 ? eL - l0 : l0 - eR; }
 static unsigned W3GrKey(const W3GrTri *T)   /* a triangle by its corners and texture (W3GrassLive: the same ground in the live stretch built again) */
 {   const unsigned *w = (const unsigned *)T->a; unsigned h = 2166136261u; int i; for (i = 0; i < 9; i++) { h ^= w[i]; h *= 16777619u; } h ^= (unsigned)T->tex; h *= 16777619u; return h; }
 static unsigned W3Rgba(float r, float g, float b, float a);   /* below */
@@ -1075,6 +1094,8 @@ static int W3GrSpots(int set, int i, const W3GrTri *T, float lowF, float share, 
             if (n == cap) { W3GrSp *ns = (W3GrSp *)realloc(sp, sizeof(W3GrSp) * (cap = cap ? cap * 2 : 16)); if (!ns) { cap = n; continue; } sp = ns; }
             {   W3GrSp *o = &sp[n++]; o->x = p[0]; o->y = p[1]; o->z = p[2]; o->th = th; o->dens = dens;
                 o->sz = (20.0f + (h >> 7) % 16) * g_grSize; o->htf = 0.55f + ((h >> 11) % 30) / 100.0f; o->flip = h & 1;
+                if (g_w3c.frame && T->piece >= 0 && T->piece < g_w3c.n) { float rm = W3GrOff(g_w3c.frame, T->piece, 0, p[0], p[2]) - 14; if (T->fork) rm = fminf(rm, W3GrOff(g_w3c.frameB, T->piece, 1, p[0], p[2]) - 14);
+                    if (rm < 26) { n--; continue; } if (o->sz > rm) o->sz = rm; }   /* (never over the road: smaller beside it - user 2026-12-28 "make sure no tuffs are over the road please") */
                 if (T->dry == 5) { o->sz *= 0.75f; o->htf *= 1.6f; }   /* (marsh: slim reedy clumps) */
                 if (W3SierraTufts() && !T->dry && T->tex >= 0 && C3_TexMowed(&g_w3a, T->tex) && !getenv("RR_OLDLAWNTUFT")) { o->sz *= 0.72f; o->htf *= 0.62f; }   /* (the Sierra's lawns: lower,
                                                                                      slimmer tufts - user note 2026-12-15 at 543 "way too big ... slightly slimmer") */
@@ -4112,6 +4133,26 @@ static void W3FallMist(double vp)
                 d->max = d->life = thick ? 1.8f + 1.4f * GfRnd(&s) : 1.4f + 1.2f * GfRnd(&s); d->size = thick ? 50 + 40 * GfRnd(&s) : 70 + 70 * GfRnd(&s); d->water = thick ? 9 : 8;   /* (9: the thick spray - less see-through, W3FlareGeo; user 2026-12-13 "make the mist abit more less diluted") */
                 d->col[0] = 0.93f * sh; d->col[1] = 0.96f * sh; d->col[2] = 1.0f * sh; }
             if (acc[i][e] > 2) acc[i][e] = 2; } } } }
+/* ---- the spray as a wave lands on the coast's rocks (course3d.h C3_SurfBand - user 2026-12-28 "possible to do waves crashing on the rocks at the bottom?"): from 75 pieces ahead to 3 behind, at each piece whose
+   side drops to the sea, when its wave reaches the rock (C3_SurfPh, the shader's own clock): white puffs (W3Drop kind 11) thrown up and falling back, no two bursts as big ---- */
+static void W3SeaSpray(double vp)
+{   static double last = -1; static unsigned s = 0x3b71u; double now = WxSeconds(), dt = last < 0 ? 0 : now - last, was = last; int k, sd, j;
+    last = now; if (dt <= 0 || dt > 0.5 || C3_SurfOff() || !g_vid.spray || !g_w3c.n || !g_w3c.piece) return;
+    for (k = (int)vp - 3; k <= (int)vp + 75; k++) { const RoadSection *rs; double ph; float big; int walled; C3Row row; unsigned hh;
+        if (k < 0 || k + 1 >= g_w3c.n) continue;
+        rs = &g_w3c.piece[k].halfA; walled = rs->kind >= SEC_WALL1 && rs->kind <= SEC_WALL_SPLIT; if (!walled && g_c3GroundTrack != 3) continue;   /* (the Peninsula: painted sea cliffs) */
+        ph = C3_SurfPh(k + 0.5); if (floor(now / C3_SURFT + ph) == floor(was / C3_SURFT + ph)) continue;
+        hh = ((unsigned)k * 2654435761u) ^ ((unsigned)(int)floor(now / C3_SURFT + ph) * 40503u); hh ^= hh >> 15; hh *= 2246822519u; hh ^= hh >> 13; big = 0.35f + 0.65f * ((hh >> 8) % 1000) / 1000.0f;
+        if (!walled) C3_SectionAt(&g_w3a, rs, k, 0, 0, &row);
+        for (sd = 0; sd < 2; sd++) { double u[7], h[7]; float hi = 1; int m[6];
+            if (walled) { if (rs->wall[sd * 3 + 2] >= 0) continue; C3_Side(rs, sd ? 1 : -1, rs->kind, 0, u, h, m); }
+            else { int q = 0; if (!row.sm[sd]) continue; while (!(row.sm[sd] >> q & 1)) q++; u[6] = row.u[sd ? 9 + q : 5 - q]; h[6] = row.wl[sd]; u[6] += (sd ? 1 : -1) * C3_SurfOut(h[6]); hi = (float)sqrt(fabs(h[6]) / 1800); if (hi > 1) hi = 1; if (hi < 0.35f) hi = 0.35f; }   /* (a low cliff: lower bursts) */
+            for (j = 0; j < 10 + (int)(38 * big) && g_blN < BL_N - 400; j++) { W3Drop *d = &g_bl[g_blN++]; float P[3], Q[3], a = GfRnd(&s), up = GfRnd(&s), ox, oz, ol; double pp = k + GfRnd(&s);
+                C3_PointF(&g_w3c, W3Fr(), pp, u[6] + (sd ? 1 : -1) * (20 + 130 * GfRnd(&s)), h[6] + 20, P); C3_PointF(&g_w3c, W3Fr(), pp, u[6] + (sd ? 1 : -1) * 1000, h[6] + 20, Q);
+                ox = Q[0] - P[0]; oz = Q[2] - P[2]; ol = sqrtf(ox * ox + oz * oz) + 1;
+                d->p[0] = P[0]; d->p[1] = P[1]; d->p[2] = P[2]; d->v[1] = (300 + 1500 * up) * (0.45f + 0.55f * big) * hi; d->v[0] = ox / ol * (40 + 190 * a); d->v[2] = oz / ol * (40 + 190 * a);
+                /* (every third a wide, faint mist, the rest small and dense) */
+                d->max = d->life = 1.0f + 1.4f * up * big; d->size = j % 3 == 0 ? 120 + 60 * GfRnd(&s) : 28 + 58 * GfRnd(&s) * big; if (j % 3 == 0) d->v[1] *= 0.6f; d->water = 11; d->col[0] = 0.95f; d->col[1] = 0.98f; d->col[2] = 1.0f; } } } }
 static volatile int *g_posFin;   /* (rrddraw.c: the game's rr_levelFinPos) */
 #define W3_FLAREK 15    /* (pieces before the finish: at the line itself - user, 2026-12-02 "the flares and fireworks are way too far out from the finish line they should be at the finish line and much larger and higher"; it had been 160) */
 #define W3_FLARENEAR 70.0   /* (seen burning from this far: the line is seen coming) */
@@ -4211,14 +4252,14 @@ static int W3Smoke(R3Vert *v, int cap, const float *eye)   /* this frame's puffs
 static int W3FlareGeo(R3Vert *v, int cap, const float *eye, const float *fwd, int smoke)
 {   static const int o6[6] = { 0, 3, 1, 1, 3, 2 }; double F = W3_F * (g_w3cam.pxPerUnit > 0 ? g_w3cam.pxPerUnit : 1); int i, j, nv = 0;
     for (i = 0; i < g_blN; i++) { const W3Drop *d = &g_bl[i]; float z, hs, a, r, g, b, al; unsigned col;
-        if (smoke ? (d->water != 8 && d->water != 9) : (d->water != 6 && d->water != 7)) continue;
+        if (smoke ? (d->water != 8 && d->water != 9 && d->water != 11) : (d->water != 6 && d->water != 7)) continue;
         if (nv + 6 > cap) break;
         z = (d->p[0] - eye[0]) * fwd[0] + (d->p[2] - eye[2]) * fwd[2]; if (z < 40) continue;
         a = d->life / d->max; hs = d->size * (d->water == 6 ? 0.9f : d->water == 7 ? 1.4f : 1.0f);
         if (hs < z * 1.5f / (float)F) hs = z * 1.5f / (float)F;   /* (a far spark still a dot) */
         if (d->water == 6) { r = d->col[0]; g = d->col[1]; b = d->col[2]; al = 0.95f * (a < 0.4f ? a / 0.4f : 1); }
         else if (d->water == 7) { r = d->col[0]; g = d->col[1]; b = d->col[2]; al = 0.85f; }
-        else { float l = 1 - 0.5f * WxDark(); r = d->col[0] * l; g = d->col[1] * l; b = d->col[2] * l; al = (d->water == 9 ? 0.16f : 0.22f) * a * (a > 0.8f ? (1 - a) / 0.2f : 1); }
+        else { float l = 1 - (d->water == 11 ? 0.80f : 0.5f) * WxDark(); r = d->col[0] * l; g = d->col[1] * l; b = d->col[2] * l; if (d->water == 11) b *= 1 + 0.35f * WxDark(); al = (d->water == 9 ? 0.16f : d->water == 11 ? (d->size > 118 ? 0.34f : 0.62f) : 0.22f) * a * (a > 0.8f ? (1 - a) / 0.2f : 1); }
         col = W3Rgba(r, g, b, al);
         for (j = 0; j < 6; j++) { int q = o6[j]; R3Vert *o = &v[nv++];
             o->x = d->p[0]; o->y = d->p[1]; o->z = d->p[2]; o->rgba = col; o->tex = 0;
@@ -4236,12 +4277,13 @@ static void W3Blood(int fw, int fh)
     for (i = 0; i < g_blN; i++) {
         W3Drop *d = &g_bl[i]; float r[3], z, x, y, a, s; int q;
         d->life -= dt; if (d->life <= 0) { g_bl[i--] = g_bl[--g_blN]; continue; }
-        d->v[1] -= (d->water == 6 ? 1500 : d->water == 7 ? 0 : d->water == 8 ? -20 : d->water == 9 ? -4 : d->water >= 4 ? (d->water == 5 ? 40 : 260) : 2600) * dt;   /* (sparks fall slower than drops; a glow stays; smoke rises) */
+        d->v[1] -= (d->water == 6 ? 1500 : d->water == 7 ? 0 : d->water == 8 ? -20 : d->water == 9 ? -4 : d->water == 11 ? 1100 : d->water >= 4 ? (d->water == 5 ? 40 : 260) : 2600) * dt;   /* (sparks fall slower than drops; a glow stays; smoke rises) */
         if (d->water == 4 || d->water == 10 || d->water == 5 || d->water == 8 || d->water == 9) { float dg = d->water == 10 ? 1 - 0.9f * dt : 1 - 2.5f * dt; d->v[0] *= dg; d->v[2] *= dg; d->size += (d->water == 5 ? 30 : d->water == 9 ? 5 : d->water == 8 ? 26 : 18) * dt; }   /* (dust, smoke: hangs, slows, spreads) */
         if (d->water == 6) { d->v[0] *= 1 - 1.2f * dt; d->v[2] *= 1 - 1.2f * dt; }
         if (d->water == 0) { d->v[0] += d->col[0] * dt; d->v[2] += d->col[2] * dt; }   /* (blood: the wind of the ride carries it back, W3BloodSpawn) */
         d->p[0] += d->v[0] * dt; d->p[1] += d->v[1] * dt; d->p[2] += d->v[2] * dt;
-        if (d->water >= 6 && d->water <= 9) continue;   /* (the finish's flares, sparklers, fireworks: drawn in the world - W3FlareGeo) */
+        if (d->water == 11) d->size += 62 * dt;   /* (spray: spreads) */
+        if ((d->water >= 6 && d->water <= 9) || d->water == 11) continue;   /* (the finish's flares, sparklers, fireworks: drawn in the world - W3FlareGeo) */
         r[0] = d->p[0] - g_w3eye[0]; r[1] = d->p[1] - g_w3eye[1]; r[2] = d->p[2] - g_w3eye[2];
         z = r[0] * g_w3fw[0] + r[2] * g_w3fw[2]; if (z < 40) continue;
         x = cx + F * (r[0] * g_w3rt[0] + r[2] * g_w3rt[2]) / z; y = hy - F * r[1] / z; s = F * d->size / z; if (s < 0.6f) s = 0.6f; if (s > (d->water >= 4 && d->water != 6 ? 70 : 9)) s = d->water >= 4 && d->water != 6 ? 70.0f : 9.0f;
@@ -4765,7 +4807,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     W3ParrySpawn(vp);   /* sparks off a blocked / parried blow (every frame: it keeps the player's riding box) */
     W3Splash(&f, vp, w);   /* rain: water from the tyres in puddles; dirt / grass off the tarmac */
     W3Flares(vp);   /* the finish's flares and sparklers (above) */
-    W3FallMist(vp);   /* mist where the waterfalls crash down (above) */
+    W3SeaSpray(vp); W3FallMist(vp);   /* mist where the waterfalls crash down (above) */
     W3TunnelPlanes(&f, vp);   /* a tunnel's darkness, between its openings (above) */
     g_w3snowNow = f.snow;
     if (f.snow > 0) { g_tkW = w; g_tkH = h; TkUpdate(&f, vp, eye, fwd); f.tracks = g_tkSrv; f.flat = g_tbSrv; f.trackScale = 1.0f / (TK_N * TK_CELL); f.trackAmt = 0.85f; }   /* snow tracks (above) */
@@ -4781,10 +4823,11 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         if (g_cmHaveProg && g_cmProg.vrN > 0) for (i = 0; i < g_cmProg.vrN && i < RRV_MAX && g_vrN < RRV_SHOWN; i++) { float x0, y0, x1, y1;
             if (W3SprBox(g_cmProg.vrId[i], &x0, &y0, &x1, &y1) && x1 > 0 && x0 < w && y1 > 0 && y0 < h) { g_vrLab[g_vrN].x = (x0 + x1) * 0.5f; g_vrLab[g_vrN].y = y0; g_vrLab[g_vrN].sz = x1 - x0; g_vrLab[g_vrN].hp = g_cmProg.vrHp[i]; g_vrLab[g_vrN].gang = g_cmProg.vrGang[i]; g_vrN++; } } }
     {   /* the scanner's chasers: who of them is in the picture, and where the player's bike is (gpuscene.inc GpuChaserHud) */
-        int i; float x0, y0, x1, y1; g_chMeX = 0.5f;
-        if (g_cmHaveProg && g_cmProg.chN > 0) {
-            if (W3SprBox(g_cmProg.meId, &x0, &y0, &x1, &y1)) g_chMeX = (x0 + x1) * 0.5f / w;
-            for (i = 0; i < g_cmProg.chN && i < 4; i++) g_chSeen[i] = W3SprBox(g_cmProg.chId[i], &x0, &y0, &x1, &y1) && x1 > w * 0.01f && x0 < w * 0.99f && y1 > 0 && y0 < h * 0.88f; } }
+        int i; float x0, y0, x1, y1; g_chMeX = 0.5f; g_chMeY = 0.68f;
+        if (g_cmHaveProg) {
+            if (W3SprBox(g_cmProg.meId, &x0, &y0, &x1, &y1)) { g_chMeX = (x0 + x1) * 0.5f / w; g_chMeY = (y0 + y1) * 0.5f / h; }
+            for (i = 0; i < g_cmProg.chN && i < 4; i++) g_chSeen[i] = W3SprBox(g_cmProg.chId[i], &x0, &y0, &x1, &y1) && x1 > w * 0.01f && x0 < w * 0.99f && y1 > 0 && y0 < h * 0.88f; }
+        if (g_cmHaveProg) for (i = 0; i < 3; i++) g_wgSeen[i] = g_cmProg.wingHp[i] >= 0 && W3SprBox(g_cmProg.wingId[i], &x0, &y0, &x1, &y1) && x1 > w * 0.01f && x0 < w * 0.99f && y1 > 0 && y0 < h * 0.88f; }
     W3TaserFind(w, h);
     g_w3ns = 0;
     {   SDL_Texture *shown = g_w3tex; int uw = (int)(w * g_gpuOutScale + 0.5f), uh = (int)(h * g_gpuOutScale + 0.5f); static int off = -1;

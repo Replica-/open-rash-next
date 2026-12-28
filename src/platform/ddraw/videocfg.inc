@@ -156,7 +156,7 @@ static const char *const g_gdHelp[GD_ROWS][2] = {
     [GD_DIST]={ "How far ahead the 3D world is drawn: near 70, medium 105, far 150 road segments.  The biggest cost: buildings,",
       "trees and traffic out to there.  The world fades into the sky at the end either way." },
     [GD_GRASS]={ "Tufts of grass on the green ground, thickest in a strip along the road, out to the hills.",
-      "The graphics card draws it: it costs next to nothing, on a Steam Deck too." },
+      "By course: each course its own kind.  It costs next to nothing, on a Steam Deck too." },
     [GD_GDIST]={ "How far out the effects reach - all of them alike: the grass, the rooms behind the windows, the windows' depth,",
       "the walls' relief, rain on the road." },
     [GD_HALOS]={ "The soft glow round street lamps, lit windows and headlights at night and in fog.",
@@ -198,12 +198,15 @@ static void DeckTipArm(void)   /* (steps.inc RR_MenuLoop: the menus are up) */
 {   static int armed; if(armed || g_deckTip || !(getenv("RR_DECKTIP") || (g_vidPersist && VidOnDeck()))) return;
     armed=1; SetTimer(NULL,0,1500,DeckTipProc); }
 static int GdRowY(int i){ return VC_Y0+28+i*VC_DY+(i>=GD_DIST?12:0)+(i>=GD_BACK?10:0); }
+/* Grass (here and in Game Options): off, standard, by course, then each new kind */
+static const char *GrassName(void) { static const char *const n[7]={"Standard","By course","Meadow","Lush","Dry","Wild","Mountain"}; return g_vid.grass?n[g_vid.gtuft]:"Off"; }
+static void GrassStep(int dir) { int i=((g_vid.grass?1+g_vid.gtuft:0)+(dir<0?7:1))%8; g_vid.grass=i>0; if(i) g_vid.gtuft=i-1; }
 static void GdValue(int row,char *b,size_t n)
 {   static const char *const pn[3]={"High  (RTX 3080)","Steam Deck","Custom"}, *const dn[3]={"Near","Medium","Far"}, *const gn[3]={"Off","Low","High"}, *const sn[5]={"Performance  (50 %)","Quality  (67 %)","Off  (100 %)","Ultra quality  (77 %)","Balanced  (59 %)"};
     switch(row){
     case GD_PRESET: _snprintf(b,n,"%s",pn[VidGfxWhich()]); break;
     case GD_DIST: _snprintf(b,n,"%s",dn[g_vid.dist]); break;
-    case GD_GRASS: _snprintf(b,n,"%s",g_vid.grass?"On":"Off"); break;
+    case GD_GRASS: _snprintf(b,n,"%s",GrassName()); break;
     case GD_GDIST: _snprintf(b,n,"%s",dn[g_vid.gdist]); break;
     case GD_HALOS: _snprintf(b,n,"%s",g_vid.halos?"On":"Off"); break;
     case GD_WXFX: _snprintf(b,n,"%s",gn[g_vid.wxfx]); break;
@@ -220,7 +223,7 @@ static void GdAdjust(int row,int dir)
 {   switch(row){
     case GD_PRESET: { int p=VidGfxWhich(); VidGfxPreset(p==2 ? (dir>0?0:1) : !p); } break;   /* (High <-> Steam Deck; from Custom: High right, Steam Deck left) */
     case GD_DIST: g_vid.dist=(g_vid.dist+dir+3)%3; break;
-    case GD_GRASS: g_vid.grass^=1; break;
+    case GD_GRASS: GrassStep(dir); break;
     case GD_GDIST: g_vid.gdist=(g_vid.gdist+dir+3)%3; break;
     case GD_HALOS: g_vid.halos^=1; break;
     case GD_WXFX: g_vid.wxfx=(g_vid.wxfx+dir+3)%3; break;

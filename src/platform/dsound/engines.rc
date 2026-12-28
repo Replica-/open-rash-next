@@ -1,2 +1,4 @@
 /* the recorded engines (engine_synth.inc TakeLoad) */
 1001 RCDATA "engines.bin"
+/* the recorded effects (fx_samples.inc FxLoad) */
+1002 RCDATA "fx.bin"

@@ -63,6 +63,7 @@ typedef struct RxAssets {
     int cliffNTex;                             /* the same rock in neutral grey, its mean C3_CKMEAN: tinted to another cliff's own colour (course3d.h C3_CkColour) */
     int gravelTex;                             /* the gravel close by (hd\ground\GRAVELHD.png 1024 x 1024, the stones' height in alpha; tex index + 1) - modelled in Blender, analysis\gravel3d; render3d.h */
     int houseHD;                               /* 1 = the Sierra's houses in the Blender materials (hd\house\S_LOGS .. S_DOOR.png 512 x 512, analysis\house3d) with their real trim: course3d.h C3_HsOn */
+    int gr0;                                   /* the guard rail's pictures (hd\rail: ground_art.h C3_RailArt): galvanised beam, rusty beam, posts; tex index + 1; 0 none */
     int px0;                                   /* the industrial and swamp props' pictures (hd\props: ground_art.h C3_PropArt), 8 in prop_mesh.h's order; tex index + 1; 0 none */
     int tw0;                                   /* the old-time town's / bathing huts' / surfboards' pictures (hd\town, hd\house: ground_art.h C3_TownArt), 13 in town_mesh.h's order; tex index + 1; 0 none */
     int bankTex, bankOf;                       /* the Napa Valley's dry grass banks (hd\t4\ground\BANK.png) in place of the course's HILL20D; tex index + 1 each; 0 none */

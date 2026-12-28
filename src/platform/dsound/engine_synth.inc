@@ -22,7 +22,7 @@
  *             and the engine itself (user, 2026-12-28: "when i use nitro it should rev the engine", "it goes instantly a higher rpm and should sound like its going faster"): a jump to
  *             about a third more revs as it fires, climbing on while it burns, back down when it is out - full throttle all the way, no limiter (nRev, NITRO_REV)
  *   limiter   at the redline the ignition cuts in and out
- *   flags     1 = nitro (the ENGNITRO loop), 2 = in a tunnel (two echoes) */
+ *   flags     1 = nitro (the ENGNITRO loop), 2 = in a tunnel (two echoes), 4 = softened (k_takeWarm) */
 #define ENG_VOICES 3
 #define NITRO_REV 0.30f         /* the nitro: so much more revs at once ... */
 #define NITRO_CLIMB 0.14f       /* ... and so much again over the first two seconds of it */
@@ -96,8 +96,14 @@ static EngTake g_take[ENG_SOUNDS];
 /* the takes' level: as loud to the ear as each other (their deep notes carry the power, not the loudness - analysis\sfx_engine\loud.py), and well over the old loops (user, 2026-12-27:
    "its 100% max but i can barely hear it at 100%, it should be increased to be more inline with the other ones"); TAKE_TOP: the peaks are rounded off below it, so the mix is not turned down for them */
 static const float k_takeLoud[ENG_SOUNDS] = { 1.60f, 1.01f, 1.26f, 1.84f, 1.62f, 1.25f, 1.10f };
-#define TAKE_DRIVE 3.2f
-#define TAKE_TOP 0.95f
+/* how hard each is driven into its ceiling; the ceiling; how much of the deepest notes is held back.  Were 3.2 / 0.95 / 0.45: a third of the time flat against it, a harsh, distorted sound (user,
+   2026-12-28 "the vipera has distorted bike noise can you remove the distortion", then "clean them all") - now as loud with about a third of the distortion */
+#define TAKE_TOP 1.60f
+#define TAKE_DEEP 0.80f
+/* [1]: Sound Mix > Bike engines > HD softened (user, 2026-12-28 "reduce the harshness on the rat bikes please more so", "maybe put an option to use original bike, hd, or softened hd"): the top notes
+   taken down.  k_takeWarm: x the low pass */
+static const float k_takeWarm[2][ENG_SOUNDS] = { { 1, 1, 1, 1, 1, 1, 1 }, { 0.30f, 0.20f, 0.24f, 0.30f, 0.30f, 0.30f, 0.26f } };
+static const float k_takeDrive[2][ENG_SOUNDS] = { { 1.8f, 2.1f, 1.8f, 1.8f, 1.85f, 1.8f, 1.8f }, { 1.5f, 1.9f, 1.6f, 1.7f, 1.8f, 1.7f, 1.7f } };
 /* engines.bin (this DLL's resource): the number of engines, then each: samples, cycles, pos[], hz[], seg[], the sound */
 static int TakeLoad(void)
 {   HMODULE h=0; HRSRC rs; HGLOBAL g; const char *b, *end; int i, k;
@@ -154,10 +160,10 @@ typedef struct EngVoice {
     LONG seen; int on, gear0, id0; float age, level;
     double ph;                   /* the loop's phase 0..1 */
     float f0, rev01, revPrev, load, loadT, cycAmp, cycPitch;
-    float cut, blip, bark, popT, pop; /* gear change: ignition cut left (s), throttle blip left (s), bark left (s), pops time left (s); the current pop */
-    float clunk, click;          /* the gearbox's clunk */
+    float cut, blip, bark, popT; /* gear change: ignition cut left (s), throttle blip left (s), bark left (s), pops time left (s) */
+    FxHit clunk, pops[2]; int popN, popWait;   /* the gearbox's clunk; the exhaust's pops (fx_samples.inc), one at least 45 ms after the last */
     double thPh;
-    float cl[2], lp, lp2, nlp, dc;
+    float lp, lp2, nlp, dc;
     TakeVoice take; float nRev, nT; float deep; int snd0, nBlast; float nRoar, nLev, nPos;
     float echo[ENG_ECHO]; int echoPos;
     unsigned rnd;
@@ -173,10 +179,6 @@ __declspec(dllexport) int __stdcall RR_EngineVoice(int voice,int bike,int gear,i
     v->bike=bike<0?0:(bike>14?14:bike); v->gear=gear; v->revs=revs; v->dop=dop; v->volCb=volCb; v->panCb=panCb; v->flags=flags; v->id=id; InterlockedIncrement(&v->seq); return 1; }
 
 static float EngRand(EngVoice *v){ v->rnd=v->rnd*1664525u+1013904223u; return ((v->rnd>>9)&0xffff)/32768.0f-1.0f; }   /* -1 .. 1 */
-static float EngRes(float *z,float x,float hz,float q)   /* a two-pole resonator (band pass, peak gain ~1) */
-{   float w=6.2831853f*hz/OUT_RATE, r, y; if(w>2.8f) w=2.8f; r=1.0f-w/(2.0f*q); if(r<0.5f) r=0.5f;
-    y=(1.0f-r)*2.0f*sinf(w)*x+2.0f*r*cosf(w)*z[0]-r*r*z[1]; z[1]=z[0]; z[0]=y; return y; }
-
 static void EngVoiceMix(EngVoice *v,float *acc,int frames)
 {   const EngProf *p; const float *wave; int i, upd=0, src, exh, snd; float gl, gr, want, dt=1.0f/OUT_RATE, tgtF0, tunnel;
     LONG s=v->seq;
@@ -200,8 +202,8 @@ static void EngVoiceMix(EngVoice *v,float *acc,int frames)
         d=r-v->revPrev; v->revPrev=r; v->rev01=r;
         v->loadT = d<-0.0005f ? 0.15f : (r<0.04f ? 0.5f : 1.0f);
         if(v->gear!=v->gear0){
-            if(v->gear>v->gear0 && v->rev01>0.15f){ v->cut=0.07f; v->bark=0.11f; v->clunk=1.0f; v->click=1.0f; }
-            else if(v->gear<v->gear0){ v->blip=0.12f; v->clunk=0.7f; v->click=0.8f; v->popT=0.45f; }
+            if(v->gear>v->gear0 && v->rev01>0.15f){ v->cut=0.07f; v->bark=0.11f; FxHitGo(&v->clunk,FX_CLUNK,1.0f); }
+            else if(v->gear<v->gear0){ v->blip=0.12f; FxHitGo(&v->clunk,FX_CLUNK,0.75f); v->popT=0.45f; }
             v->gear0=v->gear; } }
     /* the original's pitch: playback rate revs x Doppler / 512 (engine_sound.c), one loop each len samples of it */
     {   float rv=(float)v->revs, top=0x2000+0.9f*(0xffff-0x2000);   /* near the redline the pitch climbs a third as fast, and dips a little on the limiter (user, 2026-11-30:
@@ -227,7 +229,7 @@ static void EngVoiceMix(EngVoice *v,float *acc,int frames)
         /* the loop, one cycle after another, each a little different */
         inc=(double)v->f0*(1+v->nRev)*v->cycPitch*dt; v->ph+=inc;
         if(v->ph>=1.0){ v->ph-=1.0; if(v->ph>=1.0) v->ph=0; v->cycAmp=1.0f+p->rough*EngRand(v); v->cycPitch=1.0f+p->rough*0.25f*EngRand(v);
-            if(v->cut<=0 && (v->load<0.35f || v->popT>0) && k>0.3f && EngRand(v)>(v->popT>0?0.3f:0.75f)) v->pop=1.0f; }   /* an overrun pop */
+            if(v->cut<=0 && (v->load<0.35f || v->popT>0) && k>0.3f && EngRand(v)>(v->popT>0?0.3f:0.75f)) if(v->popWait<=0){ FxHitGo(&v->pops[v->popN^=1],FX_POP,0.6f+0.2f*(1+EngRand(v))); v->popWait=OUT_RATE*45/1000; } }   /* an overrun pop */
         pos=v->ph*ENG_TAB; j=(int)pos; if(j>=ENG_TAB) j=ENG_TAB-1;
         x=wave[j]+(wave[j+1]-wave[j])*(float)(pos-j);
         if(exh) x=TakeNext(&v->take,&g_take[snd],v->f0*(1+v->nRev)*v->cycPitch,v->load,&v->rnd);
@@ -238,18 +240,16 @@ static void EngVoiceMix(EngVoice *v,float *acc,int frames)
         if(k>0.985f && v->nRev<0.05f && ((int)(v->thPh*18.0)&1)) amp*=0.55f;   /* the rev limiter (softer: was 0.25, a harsh chop) */
         v->thPh+=dt;
         x*=amp;
-        /* a breath of exhaust noise, louder on the throttle; a pop */
-        {   float n=EngRand(v); v->nlp+=(n-v->nlp)*0.2f;
-            x+=v->nlp*p->breath*(0.4f+0.6f*v->load)*(0.6f+0.4f*fabsf(x));
-            if(v->pop>0.01f){ x+=n*v->pop*0.9f; v->pop*=0.9985f; } }
+        /* a breath of exhaust noise, louder on the throttle (the old loops only: the recorded engines have their own); the pops */
+        if(!exh){ float n=EngRand(v); v->nlp+=(n-v->nlp)*0.2f; x+=v->nlp*p->breath*(0.4f+0.6f*v->load)*(0.6f+0.4f*fabsf(x)); }
+        if(v->popWait>0) v->popWait--; x+=FxHitNext(&v->pops[0])+FxHitNext(&v->pops[1]);
         /* darker off the throttle and low in the revs */
         lpHz=2500.0f+(p->bright-2500.0f)*(0.35f+0.65f*v->load)*(0.6f+0.4f*(k<1?k:1));
         if(k>0.97f && v->nRev<0.05f) lpHz*=0.6f;   /* (on the limiter: duller, not a shriek) */
+        if(exh) lpHz*=k_takeWarm[(v->flags&4)!=0][snd];
         c=1.0f-(float)exp(-6.2831853*lpHz/OUT_RATE); v->lp+=(x-v->lp)*c; v->lp2+=(v->lp-v->lp2)*c;
-        out=v->lp2; if(exh){ v->deep+=(out-v->deep)*0.0353f; out=TAKE_TOP*(float)tanh((out-v->deep*0.45f)*k_takeLoud[snd]*TAKE_DRIVE/TAKE_TOP); }   /* (the deepest notes, under ~250 Hz, held back 5 dB: they would use up the room) */
-        /* the gearbox's clunk: a low thump and a metallic click */
-        if(v->clunk>0.001f){ out+=(float)sin(v->thPh*6.2831853*68.0)*v->clunk*0.35f; v->clunk*=0.99935f; }
-        if(v->click>0.001f){ out+=EngRes(v->cl,EngRand(v),2300.0f,6.0f)*v->click*0.5f; v->click*=0.9965f; }
+        out=v->lp2; if(exh){ v->deep+=(out-v->deep)*0.0353f; out=TAKE_TOP*(float)tanh((out-v->deep*TAKE_DEEP)*k_takeLoud[snd]*k_takeDrive[(v->flags&4)!=0][snd]/TAKE_TOP); }   /* (the deepest notes, under ~250 Hz, held back 5 dB: they would use up the room) */
+        out+=FxHitNext(&v->clunk);   /* the gearbox's clunk */
         /* the nitro: its snap of gas, its light hiss (up in ~50 ms, away in ~200) */
         if(v->nLev>0 || v->nRoar>0.001f){ int q=(int)v->nPos; float a=k_nitroRoar[q], z=k_nitroRoar[q+1<NITRO_ROAR?q+1:0];
             out+=(a+(z-a)*(v->nPos-q))/32768.0f*v->nRoar*0.45f; v->nPos+=0.5f; if(v->nPos>=NITRO_ROAR) v->nPos-=NITRO_ROAR; v->nRoar+=(v->nLev-v->nRoar)*(v->nLev>0?0.0004f:0.0001f); }

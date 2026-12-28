@@ -51,7 +51,7 @@ static void stopEngine(void)
 }
 
 /* ---- HD engine ---- */
-/* Sound Mix > HD engine (the ddraw shim's RR_HdEngine: video.ini hd_engine, default on): the bikes' engines - the player's and the two nearest rivals' - are
+/* Sound Mix > HD engine (now "Bike engines": Original / HD / HD softened - the ddraw shim's RR_HdEngine: video.ini hd_engine 0 / 1 / 2, default 2): the bikes' engines - the player's and the two nearest rivals' - are
    made by the dsound shim (RR_EngineVoice, engine_synth.inc: the game's own engine loops rebuilt clean, tuned for each of the 15 bikes, with gear changes) instead of the
    game's engine loops, which are kept stopped (the shim answers 0 when it has no HD engine: the loops play as before).  The cars keep their own sound.  Sound only: nothing here changes the game */
 static int (__stdcall *s_engVoice)(int voice, int bike, int gear, int revs, int dop, int volCb, int panCb, int flags, int id);
@@ -65,7 +65,7 @@ static int hdEngine(void)
         s_engVoice = s ? (int (__stdcall *)(int, int, int, int, int, int, int, int, int))GetProcAddress(s, "RR_EngineVoice") : 0;
         looked = 1;
     }
-    return on && s_engVoice && on();
+    return on && s_engVoice ? on() : 0;
 }
 
 /* stops a looping sound if it plays (SoundStop without the COM call every frame) */
@@ -165,7 +165,7 @@ void __fastcall rr_PlayerEngineVoices(int o)
     pitch = ((I32(o, 0x2e0) * I32(o, 0xcc)) / 0xef10) * g_engineLevel;
     vol = I32(o, 200) * I32(o, 0x2dc);
     vol = (vol + ((vol >> 31) & 0x1ff)) >> 9;
-    if (hdEngine() && hdVoice(0, o, pitch, 0, (g_startJinglePlayed != 0) | (g_playerOnSurface3 != 0) * 2)) {   /* (nitro: g_startJinglePlayed, the EngNitro loop; a tunnel: surface 3, the EngTunne loop) */
+    if (hdEngine() && hdVoice(0, o, pitch, 0, (g_startJinglePlayed != 0) | (g_playerOnSurface3 != 0) * 2 | (hdEngine() == 2) * 4)) {   /* (nitro: g_startJinglePlayed, the EngNitro loop; a tunnel: surface 3, the EngTunne loop) */
         stopIfPlaying(rec_sndPlayerEngine.g_sndPlayerEngine);
         stopIfPlaying(rec_sndPlayerEngine.g_sndPlayerEngineLoopFlag);
         stopIfPlaying(rec_sndPlayerEngine.g_sndPlayerEngineSurface3);
@@ -279,7 +279,7 @@ RR_REPLACE_FAST(EngineVolumePan, rr_EngineVolumePan, 8);
 void __fastcall rr_EngineVolumePan(int obj, int idx)
 {
     int t = I32(obj, 200) * I32(obj, 0x2dc);
-    if (hdEngine() && hdVoice(idx == 3 ? 1 : 2, obj, ((I32(obj, 0xcc) * I32(obj, 0x2e0)) / 0xef10) * g_rivalEngineLevel, I32(obj, 0xd4), 0)) {   /* (idx 3 = the nearest rival: voice 1, 5 = the second: voice 2) */
+    if (hdEngine() && hdVoice(idx == 3 ? 1 : 2, obj, ((I32(obj, 0xcc) * I32(obj, 0x2e0)) / 0xef10) * g_rivalEngineLevel, I32(obj, 0xd4), (hdEngine() == 2) * 4)) {   /* (idx 3 = the nearest rival: voice 1, 5 = the second: voice 2) */
         stopIfPlaying((&rec_sndPlayerEngine.g_sndPlayerEngine)[idx]);
         return;
     }

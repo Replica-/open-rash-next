@@ -656,6 +656,24 @@ static void KlubInfoPanel(void)
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- MenuItemDraw */
+/* Olley's: the player's own bike marked in the shop (user, 2026-12-28 "in the bike shop it should show which bike you own"): 1 the bike's own item on its class's page, 2 its class on the page before */
+static int ShopOwned(const unsigned *it)
+{
+    unsigned b = (unsigned char)rec_playerRecord.g_playerBike;   /* 0 .. 4 the Rats, 5 .. 9 the Supers, 10 .. 14 the Sports */
+    if ((it[9] & 0x2000) != 0 && it[0xc] >= 0x80 && it[0xc] <= 0x8e) return KeyToControl((int)it[0xc]) == b;
+    return (it[2] == 0x3a && b < 5) || (it[2] == 0x3e && b >= 5 && b < 10) || (it[2] == 0x3c && b >= 10 && b < 15) ? 2 : 0;
+}
+static void ShopOwnedTag(HWND hwnd, HDC dc, const char *label)   /* OWNED, green as in Hurt Hardware, after the item's name (rr_MenuTextDraw's place and font) */
+{
+    RECT rc; SIZE sz; int k;
+    if (label == NULL) return;
+    GetWindowRect(hwnd, &rc); SelectObject(dc, g_fontText); SetBkMode(dc, 1);
+    if (*label == (*(char *)&rec_Controls.g_keyTextPrefix)) label++;
+    GetTextExtentPoint32A(dc, label, lstrlenA(label), &sz);
+    rc.left += 0x19 + sz.cx + 9; rc.top += 2;
+    for (k = 0; k < 2; k++) { SetTextColor(dc, k ? RGB(140, 235, 120) : 0); DrawTextExA(dc, "OWNED", -1, &rc, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP, NULL); OffsetRect(&rc, -2, -2); }
+}
+
 RR_REPLACE_FAST(MenuItemDraw, rr_MenuItemDraw, 8);
 void rr_TestTick(void);   /* src\test\test_switches.c: the menus redraw items constantly, a convenient place for the test switches (RR_CASH) */
 void __fastcall rr_MenuItemDraw(unsigned *it, unsigned *it2)
@@ -686,7 +704,8 @@ void __fastcall rr_MenuItemDraw(unsigned *it, unsigned *it2)
         else if ((it[9] & 2) != 0) MenuTextDrawId((int)it[0xc], it[0xd]);
         if ((it[9] & 0x2000) != 0) {
             char buf[32]; unsigned char b = KeyToControl((int)it[0xc]);
-            sprintf(buf, STRTAB(0x27c / 4), (&tbl_bikePrices)[b]);
+            if (ShopOwned(it) == 1) lstrcpyA(buf, "You own this bike");
+            else sprintf(buf, STRTAB(0x27c / 4), (&tbl_bikePrices)[b]);
             MenuLabelDraw(g_hoverWindow, buf, 0x4850, 0x2004);
             g_statusHotkey = 1;
         }
@@ -707,6 +726,7 @@ void __fastcall rr_MenuItemDraw(unsigned *it, unsigned *it2)
     }
     if (GETDC(g_screenSurface, &dc) == 0) {
         rr_MenuTextDraw((HWND)it[0], dc, col, *(char **)(g_configBlock + it[2] * 4));
+        if (ShopOwned(it)) ShopOwnedTag((HWND)it[0], dc, *(char **)(g_configBlock + it[2] * 4));
         RELEASEDC(g_screenSurface, dc);
     }
     step = (it[2] == 0xef) ? 8 : (it[2] == 0x177) ? 4 : 2;

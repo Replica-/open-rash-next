@@ -194,6 +194,8 @@ ssh steamdeck 'cd ~/Games/roadrashnext && ls -la --time-style=+%F_%H:%M; ls mods
 ```
 
 Compare file dates and sizes with `analysis\build` and `data\mods\courses`. SSH as `deck` has no sudo and cannot power the Deck off.
+A job left behind with `nohup` / `setsid` is killed when the SSH session ends; `systemd-run --user --unit=<name> bash -c "..."` (with
+`XDG_RUNTIME_DIR=/run/user/1000`) keeps running.
 
 ### By hand
 
@@ -259,6 +261,10 @@ shows less than 60:
 - **Grass** costs next to nothing since it is drawn by the graphics chip: Sierra uncapped is 168 fps at High and 170 without.
   The power limits above are the same with Grass at High (a whole race at 10 W + 1000 MHz: 59.9 fps, 8.6 W).
   So since 0.1.2002 Grass is On or Off (On = the old High), and On in the Steam Deck preset.
+- **All five courses, 0.1.2290** (measured 2026-12-28, Steam Deck preset, level 5). Uncapped, the same frames as the build of 27 December:
+  City 156 fps (was 175), Sierra 82 (94), Peninsula 152 (169), Napa 225 (240), Pacific 153 (159) - end to end at skip speed, so harder than riding.
+  Riding at the 60 cap through each course's slowest places: 60.0, but the City 59.2 - 59.5 (its fork, and torrential rain). At 10 W + 1000 MHz the same:
+  60.0, the City 59.2 - 59.4. The Sierra river (0.1.2295) costs ~2.6 ms of GPU time and still holds 60.0 at 10 W in heavy snow.
 - The game shows these settings (10 W, 1000 MHz, 60 fps) once in a box at the first menu on a Deck (`deck_tip` in `video.ini`), and
   under the preset row in Video Options > True 3D detail. It cannot set them itself.
 - To see where the time goes, set Launch Options to `RR_PROFILE=1 RR_LOG=rr_log.txt %command%`, play a race, then read
