@@ -39,7 +39,7 @@ static const RrWeaponDef g_rraWeapons[RRA_N] = {
     { "Taser",        2400, 0, 3,   0, 130, 75, "Stuns a rider beside you for 10 seconds.  The shock does no harm itself, but a stunned rider takes double damage.  No armour or block stops it." },   /* (class 0: the punch pose, arm out - user 2026-12-21 "make the tazer shoot animation the pose where the arm is extended ... bolts half the screen length"; reach 62 -> 130; was the Pool Cue - user 2026-12-20: "remove the pool cue ... in exotic can you put taser"; a hit staggers the rider, arsenal.c) */
     { "Shurikens",    1500, 1, 0,  60, 130,  75, "Thrown out to your left or right, from well out of a rider's reach.  Each one stings.  A whole pouch of them a race, and every throw uses one." },   /* (user 2026-12-22 "add ninja stars to the ranged weapons"; slot 6 was the wooden bat until 2026-12-20: savegame.c clears it in files before version 5) */
     { "Mace",         1800, 1, 5, 145,  82, 120, "A spiked steel head on a long steel shaft.  Hits hard enough to hear it, and it gets round quicker than the wrench." },   /* (user 2026-12-23 "remove the nunchucks and replace with a mace": who owned them owns it) */
-    { "Pepper Uzi",   1250, 1, 0,  25, 130,  60, "A little box of a gun, trimmed in warning orange.  Hold the button and it fires until the clip runs out: a hail of pepper balls, each one no more than a sting." },   /* (user 2026-12-26 "can you do a uzi with orange trimmings"; slot 8 was the sledgehammer - "not exactly a good weapon" -, then a steel shield for an hour: savegame.c clears it in files before version 11) */
+    { "Pepper Uzi",   1250, 1, 0,  20, 130,  60, "A little box of a gun, trimmed in warning orange.  Hold the button and it fires until the clip runs out: a hail of pepper balls, each one no more than a sting." },   /* (user 2026-12-26 "can you do a uzi with orange trimmings"; slot 8 was the sledgehammer - "not exactly a good weapon" -, then a steel shield for an hour: savegame.c clears it in files before version 11) */
     { "Stop Sign",    2000, 1, 6,  60, 55,  85, "Torn off its post at the county line, bullet holes and all.  It bashes like a door, but it turns any blow: a wider parry, and a block soaks up nearly everything." },
     { "Wrench",       1700, 1, 8, 175, 68, 170, "Two feet of chrome-vanadium off a tow truck.  Lands like a truck - but it is slow to swing and you can't block with it." },   /* (user, 2026-12-20: "add a wrench as a weapon please, its slow but does alot of damage and also cant block" - rr_ArsenalGuard) */
     { "Bo-Shurikens", 1550, 1, 0, 110, 115,  75, "The assassins' own throwing spikes.  They hit nearly twice as hard as a shuriken, but you carry fewer and they do not reach as far across." },   /* (user 2026-12-22) */
@@ -62,8 +62,15 @@ static const RrWeaponDef g_rraWeapons[RRA_N] = {
 #define RRA_RIFLE 15
 #define RraLongGun(w) ((w) == RRA_SHOTGUN || (w) == RRA_RIFLE)   /* worked with one hand after every shot, seen on his back, non-lethal: no blood (user 2026-12-26) */
 #define RRA_UZI_PELLETS 2     /* rounds that leave with every shot */
-#define RRA_UZI_CLIP 20       /* rounds a magazine: run out, it drops from the grip, the arm goes down, a new one goes in out of sight (user 2026-12-26 "the ammo clip can be ejected once it runs out ... then the weapon is put down to reload (which the player cant see)") */
-#define RraUziEmpty(left, age) ((left) % RRA_UZI_CLIP == 0 && (age) >= 2 && (age) < 40)   /* rounds left, race ticks since the last shot */
+#define RRA_UZI_DMG 80        /* percent of its bite (RraShotBite) that lands (user 2026-12-28 "decrease max damage by 20%"): its hits are 2 .. 4 points, so the cut is made on the hit, the rest of a point kept (arsenal.c ShotHit) */
+#define RRA_UZI_CLIP 40 /* (2 s of fire, whole clips in 320 + 80 an upgrade; 20, one second of it, until the reload took 3.5 s: 2026-12-28) */      /* rounds a magazine: run out, it drops from the grip, the arm goes down, a new one goes in out of sight (user 2026-12-26 "the ammo clip can be ejected once it runs out ... then the weapon is put down to reload (which the player cant see)") */
+#define RRA_UZI_IN 130         /* race ticks after the last shot: the new magazine is home (seen going up into the grip the RRA_UZI_UP before) */
+#define RRA_UZI_UP 45
+/* (user 2026-12-28 "the player ejects the clip arm out then brings arm back in"): the arm swings straight out to the side, the empty magazine drops at RRA_UZI_EJ, at RRA_UZI_ARMIN the arm comes in -
+   the gun low against him, the new magazine up into it */
+#define RRA_UZI_EJ 24
+#define RRA_UZI_ARMIN 58
+#define RraUziEmpty(left, reload) ((reload) >= 0 ? (reload) >= RRA_UZI_EJ && (reload) < RRA_UZI_IN : (left) <= 0)   /* the pictures without a magazine: rounds left, ticks into the reload */
 #define RraPellet(w) (RraLongGun(w) || (w) == RRA_UZI)   /* fires BBs: a smack on the leathers, no blood */
 #define RRA_MACE    7
 #define RRA_TASER   5
@@ -181,6 +188,7 @@ static __inline int RraBribePrice(int lvl) { return 1000 * ((lvl < 0 ? 0 : lvl >
 #define RRA_ARMGUARD_PRICE 1500            /* arm guards: an assassin's katana blow is an ordinary hit, not a kill (user, 2026-12-20) */
 #define RRA_BOOT_PRICE(lv) (150 * ((lv) + 1))   /* each boots upgrade */
 #define RRA_BACK_PRICE(lv) (120 * ((lv) + 1))   /* each backhand boost level */
+#define RraShotsPrice(w, lv) ((w) == RRA_UZI ? 5000 * ((lv) + 1) : RRA_BACK_PRICE(lv))   /* ... or a ranged weapon's shots; the Uzi's dear: 5000, 10000, 15000 (user 2026-12-28) */
 #define RRA_BACK_SPEED    350               /* speed (rider +0xec) a backhand hit adds per backhand level */
 
 /* the auto medikit (user 2026-12-23 "do a auto meditkit under gear which also adminsters adrenaline"): gearBits bit 7, a once-off purchase; in a race, his health at RRA_AUTOMED_PCT % or
@@ -323,7 +331,7 @@ static const RrRangedDef *RraRng(int w)
         { "Spikes",  4, 1, RRA_SCREEN * 3 / 8,  6, -1 },    /* bo-shuriken */
         { "Shells", 12, 3, RRA_SCREEN / 4,      7, 40 },    /* BB shotgun (twice the flare gun's shots, but pumped after each: user 2026-12-26 "a lot more ammo than flare gun but slow reload per shot"; 5 before): a third of the bearing gun's reach (user 2026-12-26 "its range should be alot more limited"); a block stops most of it, not all */
         { "Pellets",16, 4, RRA_SCREEN,         12, -1 },    /* BB rifle ("same with bb rifle has less damage but same reload speed"; 8 before): the longest reach there is, with the flare gun's */
-        { "Rounds",  40,20, RRA_SCREEN / 2,     24, -1 },    /* BB Uzi: the button held, it fires on (race\arsenal.c); fast enough that one shot lands before the next leaves; two magazines, one more an upgrade */
+        { "Rounds", 320, 80, RRA_SCREEN / 2,     24, -1 },    /* (400 and 100 until 2026-12-28 "reduce the max ammo for uzi by 20%": 560 at most) BB Uzi: the button held, it fires on (race\arsenal.c); fast enough that one shot lands before the next leaves; 400, 100 more an upgrade, each at a price (RraShotsPrice; user 2026-12-28 "make the uzi shots to 400 ... can be upgraded but its really expensive"; 40 and 20 before) */
         { "Flares",  6, 1, RRA_SCREEN,         10, 50 } };  /* flare gun (6 shots, 9 with every upgrade: user 2026-12-23 "give more flare charges please by default"; before 3 .. 6: user 2026-12-23 "give the flare gun more charges"; was 1 .. 4) */
     return &r[w == RRA_TASER ? 0 : w == RRA_STARS ? 1 : w == RRA_BEARING ? 2 : w == RRA_BO ? 3 : w == RRA_SHOTGUN ? 4 : w == RRA_RIFLE ? 5 : w == RRA_UZI ? 6 : 7]; }
 /* the shotgun's balls spread: percent of the bite that lands d (x 0x1000, across or as far ahead) away - all of it to half its reach to the side, 60 at the end of its reach ahead */

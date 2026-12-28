@@ -235,6 +235,11 @@ static void WxCompute1(float dt)
         float nk = 1 - w->day;
         w->fogStart *= 1.6f; w->fogEnd *= 1.6f; w->fogMax *= 0.85f;
         for (i = 0; i < 3; i++) w->tint[i] *= 1 + 0.35f * nk; }
+    if (g_c3GroundTrack == 1 && WxFog() != 1 && !getenv("RR_OLDSMOG")) {   /* the City's industrial stretch (course3d.h C3_CITYIND0 .. 1): the chimneys' smoke hangs over it, brownish grey - the far end of the street and the sky dimmed a bit (user 2026-12-28 "make the smoke dim the visibility abit while in the factory area") */
+        float s = WxS(1990, 2090, (float)g_pfPiece) * (1 - WxS(2780, 2870, (float)g_pfPiece)), L3 = WxL(0.10f, 1, w->day); static const float smog[3] = { 0.60f, 0.555f, 0.49f };
+        if (s > 0) { float was = w->fogMax; for (i = 0; i < 3; i++) { w->fog[i] = WxL(w->fog[i], smog[i] * L3, s * (was > 0.6f ? 0.4f : 0.9f)); w->skyHor[i] = WxL(w->skyHor[i], smog[i] * L3, 0.8f * s); w->skyTop[i] = WxL(w->skyTop[i], (smog[i] * 0.75f + 0.12f) * L3, 0.6f * s); w->tint[i] *= 1 - 0.07f * s; }
+            if (was < 0.72f) { w->fogStart = WxL(w->fogStart, 2.5f, s); w->fogEnd = WxL(w->fogEnd, 62, s); w->fogMax = WxL(was, 0.72f, s); }
+            if (w->skyA < 0.62f * s) w->skyA = 0.62f * s; w->sat *= 1 - 0.14f * s; w->stars *= 1 - 0.8f * s; w->cloudA *= 1 - 0.45f * s; } }
     if (w->flash > 0) for (i = 0; i < 3; i++) { float b = w->flash * (WxTorrent() ? 0.35f : 1.0f);   /* (in the torrent's fog a flash only lights it up a little) */
         w->tint[i] += b * 0.9f; w->skyTop[i] = WxL(w->skyTop[i], 0.80f, b * 0.8f); w->skyHor[i] = WxL(w->skyHor[i], 0.90f, b * 0.8f); w->fog[i] = WxL(w->fog[i], 0.85f, b * 0.6f); }
 }

@@ -563,6 +563,7 @@ __declspec(dllexport) void __stdcall RR_GpuSceneBegin(unsigned char *frame, int 
     SlScene();   /* (the course's sprite list: this palette's scenes) */
     { float sx=g_wsSx, sy=g_wsSy; g_gpuOutScale=(float)sqrt(sx*sy); if(g_gpuOutScale<0.25f) g_gpuOutScale=0.25f; } }
 static int W3Sprite(const RrGpuQuad *q, const GpuTex *tx);   /* world3d.inc: into the 3D pass (with depth) */
+static void GunMissLog(const RrGpuQuad *q, int hr);
 static int HrQuad(const RrGpuQuad *q);   /* hdrider.inc: an HD Rider tile */
 static float g_hrWhU = -1, g_hrWhV;   /* the same for every rider's on-bike picture (the spray off the tyre: world3d.inc W3Splash) -> W3Spr.whu / whv */
 static float g_hrTyU = -1, g_hrTyV;   /* where the next quad's picture has its back tyre on the road (0..1 across / down, -1 not known): HrQuad -> W3Spr.tyu / tyv */
@@ -584,7 +585,7 @@ __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
     { static int rl=-1; if(rl<0) rl=getenv("RR_RIDERLOG")!=NULL;   /* test switch RR_RIDERLOG=1: every rider tile (scene, rider, HiBob sprite, size, corners, uv) */
       if(rl && q->riderSprite>=0) LOG("riderlog %u %08x %d %d %d %d %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f", g_gpuFrame, q->objId, q->objKind, q->riderSprite, q->w, q->h,
           q->x[0],q->y[0],q->x[1],q->y[1],q->x[2],q->y[2],q->x[3],q->y[3], q->u[0],q->v[0],q->u[2],q->v[2]); }
-    if(HrQuad(q)) return;
+    if(HrQuad(q)){ GunMissLog(q,1); return; } GunMissLog(q,0);
     if(!(tx=GpuTexFor(q))) return;
     if(!W3Sprite(q,tx)) GpuEmitQuad(q,tx);
     else {
@@ -755,6 +756,9 @@ static void GpuItemHud(int w, int h)
         if (p->taser >= 0) {   /* the ranged weapon equipped: its shots left, its own key (user 2026-12-22 "put a button for it") */
             { static int warm; int a, b2; if (p->ranged != warm) { warm = p->ranged; if (RraPellet(warm)) { HudPic(warm == RRA_UZI ? "bb_uzi_a1" : warm == RRA_RIFLE ? "bb_rifle_a1" : "bb_shotgun_a1", &a, &b2); HudPic(warm == RRA_UZI ? "bb_uzi_a2" : warm == RRA_RIFLE ? "bb_rifle_a2" : "bb_shotgun_a2", &a, &b2); } } }   /* (its big picture read now, not at the first shot) */
             HudTile(x, y, T, key[p->ranged > 0 && p->ranged < RRA_N ? p->ranged : RRA_TASER], p->taser, 0, 16, p->taserNoAge >= 0 && p->taserNoAge < 12 ? (float)((p->taserNoAge & 2) ? 3 : -3) * s : 0, p->taser <= 0);
+            if (p->reload >= 0 && p->reloadTicks > 0) {   /* a new clip going in: the tile fills up (user 2026-12-28 "the clip reload takes 3-4 seconds") */
+                float f = p->reload / (float)p->reloadTicks; if (f > 1) f = 1; HudPlate(x, y + T * (1 - f), T, T * f, 2, (SDL_FColor){ 1, 0.55f, 0.1f, 0.35f }, (SDL_FColor){ 1, 0.6f, 0.1f, 0 });
+                HudText(x + T / 2, y + T * 0.26f, "RELOAD", (int)(T * 0.27f), RR_FONT_IMPACT, yel, 1); }
             if (p->ammoGain > 0) { _snprintf(b, sizeof b, "+%d", p->ammoGain); b[sizeof b - 1] = 0; HudText(x + T - T * 0.06f, y + T + 1 * s, b, (int)(T * 0.36f), RR_FONT_IMPACT, (SDL_Color){ 115, 255, 115, 255 }, 2); }   /* (an ammo charm) */
             x += T + gap * 2; }
         {   /* medikit, adrenaline: the selectable ones */

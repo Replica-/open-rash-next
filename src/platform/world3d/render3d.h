@@ -118,7 +118,7 @@ static const char r3_hlsl[] =
     "    + T.SampleGrad(S, i.t + float2(o1.x, -o1.y), dx, dy).a + T.SampleGrad(S, i.t - float2(o1.x, -o1.y), dx, dy).a) / 6; if (s < 0.2) discard;\n"                                   /* W3Shadows): the sprite's coverage, a */
     "    return float4(0, 0, 0, saturate(s * 1.4) * i.c.r * (1 - Fog(i.d, i.w))); }\n"                                                                                                 /* little soft; i.c.r = how dark */
     "  if (abs(i.c.a - 0.980) < 0.0015 && (lit.y <= 0 || lit.y * 2.4 < Nu(i.w.xz / 170 + 4.7) * 0.75 + Nu(i.w.xz / 31 + 1.1) * 0.25)) discard;\n"   /* a snow bank by the road (vertex alpha 250, course3d.h C3_SnowBank): only while it snows (as it comes on: in patches first) */
-    "  if (right.w > 0) { float2 tc = i.t * sz; float m = max(length(dx * sz), length(dy * sz));\n"   /* right.w = crisp: a magnified texel (bigger than a pixel) */
+    "  if (right.w > 0 && !(i.t.x > 255 && i.t.x < 500 && i.c.a > 0.998)) { float2 tc = i.t * sz; float m = max(length(dx * sz), length(dy * sz));\n"   /* right.w = crisp: a magnified texel (bigger than a pixel); not a boardwalk (its u + 256, course3d.h C3_BoardStrip): its gaps moired */
     "    uv = lerp(i.t, (floor(tc) + 0.5) / sz, saturate((1 - m) * 4)); dx *= 0.4; dy *= 0.4; }\n"       /* in its own colour, as the game draws (unfiltered); minified: a sharper mip (the game */
                                                                                                        /* has none: its ground's grain is the full texture's) */
     "  if (abs(i.c.a - 0.9098) < 0.0015 || abs(i.c.a - 0.9294) < 0.0015) { float m = 0.5 * max(abs(dx.y), abs(dy.y)) + 0.5 / sz.y; uv.y = clamp(uv.y, m, 1 - m); }\n"   /* a cut-out picture standing up (vertex alpha 232, course3d.h C3_CUTV): v kept a footprint off its top / bottom - the wrap took the other edge's texels in (a thin dark line over far hedges) */
@@ -262,18 +262,16 @@ static const char r3_hlsl[] =
     "    else { float nk = max(1, round(lu / 300)), fk = frac(i.t.x * nk), j = min(fk, 1 - fk) * lu / nk, v = i.t.y, jt = 1 - smoothstep(2 - fp * 0.5, 3.5 + fp * 0.5, j);\n"
     "      float3 p = float3(0.64, 0.63, 0.61) * (0.92 + 0.12 * Hu(floor(i.t.x * nk) + 31.0 * floor(i.w.xz / 900)));\n"   /* the curb face: granite kerbstones ~300 units long, */
     "      p *= v < 0.14 ? 1.14 : 1.0; p *= 1 - 0.32 * smoothstep(0.55, 1.0, v); c.rgb = (p * st + gr) * (1 - 0.45 * jt); } }\n"   /* a bright chamfer on top, road grime at the foot */
-    "  if (opt.x > 0 && gut) { float u = i.t.x, pc = floor(i.t.y), fv = frac(i.t.y), gh = Hu(float2(pc, 3.7)), run = Hu(float2(floor(pc / 6), 9.1)) < 0.25 ? 1 : 0, glo = Hu(float2(pc, 5.3)) > 0.4 ? 0.02 : 0.16;\n"   /* the gutter (u 0 at the curb .. 1 out, v = piece) */
+    "  if (opt.x > 0 && gut) { float u = i.t.x, pc = floor(i.t.y), fv = frac(i.t.y), gh = Hu(float2(pc, 3.7)), glo = Hu(float2(pc, 5.3)) > 0.4 ? 0.02 : 0.16;\n"   /* the gutter (u 0 at the curb .. 1 out, v = piece) */
     "    float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y; float3 wu = (ddx(i.w) * tv.y - ddy(i.w) * tu.y) / (abs(det) < 1e-14 ? 1 : det), du = normalize(wu + 1e-6);\n"   /* (world direction of u) */
     "    float3 p = float3(0.40, 0.40, 0.41) * (0.94 + 0.10 * Nu(i.w.xz / 9 + 1.3)) * (1 - 0.22 * smoothstep(0.35, 0.0, u));\n"   /* a pan in the asphalt's grey, grimy at the curb, */
     "    p *= (1 - 0.18 * exp(-pow((u - 0.12) / 0.05, 2))) * (1 - 0.16 * exp(-pow((u - 0.93) / 0.03, 2))); gloss = 0.35; rn = float3(0, 1, 0);\n"   /* flat with the road (user 2026-12-22: no dip): a damp line, the joint */
 
 
-    "    if (run > 0 && u > 0.14 && u < 0.86) { float gu = (u - 0.14) / 0.72, fr = gu < 0.08 || gu > 0.92 ? 1 : 0, bar = step(0.5, frac(fv * 24));\n"   /* some stretches: a slot grate along the whole */
-    "      p = fr > 0 ? float3(0.30, 0.29, 0.28) : bar > 0 ? float3(0.23, 0.21, 0.19) * (0.9 + 0.2 * Hu(floor(i.w.xz))) : float3(0.025, 0.025, 0.03); gloss = fr > 0 || bar > 0 ? 0.8 : 0; }\n"   /* gutter */
-    "    else if (gh > 0.55 && fv > 0.38 && fv < 0.62 && u > glo && u < 0.86) { float gv = (fv - 0.38) / 0.24, gu = (u - glo) / (0.86 - glo), fr = gv < 0.09 || gv > 0.91 || gu < 0.08 || gu > 0.92 ? 1 : 0;\n"   /* else a drain on about */
-    "      float bar = step(0.55, frac(gv * 10)); p = fr > 0 ? float3(0.32, 0.31, 0.30) : bar > 0 ? float3(0.24, 0.22, 0.20) * (0.9 + 0.2 * Hu(floor(i.w.xz))) : float3(0.025, 0.025, 0.03);\n"   /* half the pieces: an iron frame, */
+    "    if (gh > 0.78 && fv > 0.42 && fv < 0.58 && u > glo && u < 0.86) { float gv = (fv - 0.42) / 0.16, gu = (u - glo) / (0.86 - glo), fr = gv < 0.09 || gv > 0.91 || gu < 0.08 || gu > 0.92 ? 1 : 0;\n"   /* a small drain of its own on about one piece in five (long slot grates ran along whole stretches, like train tracks: user 2026-12-28 "7"): */
+    "      float bar = step(0.55, frac(gv * 7)); p = fr > 0 ? float3(0.32, 0.31, 0.30) : bar > 0 ? float3(0.24, 0.22, 0.20) * (0.9 + 0.2 * Hu(floor(i.w.xz))) : float3(0.025, 0.025, 0.03);\n"   /* an iron frame, */
     "      gloss = fr > 0 || bar > 0 ? 0.8 : 0; }\n"   /* bars across, the dark drop under them */
-    "    if (fad.z > 0) { float wm = smoothstep(0.62, 0.42, u) * saturate(fad.z) * (run > 0 && u > 0.14 ? 0.3 : 1), fl = Nu(float2(u * 5, i.t.y * 9 - fad.w * 2.2)) - 0.5;\n"   /* rain: water running in it */
+    "    if (fad.z > 0) { float wm = smoothstep(0.62, 0.42, u) * saturate(fad.z), fl = Nu(float2(u * 5, i.t.y * 9 - fad.w * 2.2)) - 0.5;\n"   /* rain: water running in it */
     "      float3 V = normalize(eye.xyz - i.w); float fz = 0.25 + 0.6 * pow(1 - saturate(V.y), 3);\n"   /* - dark, the sky in it, ripples flowing along */
     "      p = lerp(p, p * 0.35 + fogc.rgb * tint.rgb * fz * 0.6 + fl * 0.05, wm); gloss = lerp(gloss, 1.2, wm); rn = normalize(lerp(rn, float3(fl * 0.15, 1, fl * 0.1), wm)); }\n"
     "    c.rgb = p; }\n"
@@ -577,6 +575,14 @@ static void R3_MakeMips(const unsigned *rgba, int w, int h, R3Mips *m)   /* no r
         }
     }
     m->n = n;
+}
+/* a picture of thin dark lines close together (a boardwalk's planks, user 2026-12-28): its smaller levels fade towards their mean, else the gaps - thinner than a pixel a little way off - came and went
+   in arcs along the walk.  No cost in the frame */
+static void R3_CalmMips(R3Mips *m)
+{   static const int keep[6] = { 256, 230, 165, 85, 32, 10 }; int i, j, k;
+    for (i = 1; i < m->n; i++) { int w = m->w >> i > 1 ? m->w >> i : 1, h = m->h >> i > 1 ? m->h >> i : 1, e = w * h, f = i < 6 ? keep[i] : 0; double s[3] = { 0, 0, 0 }; unsigned *p = m->lv[i];
+        for (j = 0; j < e; j++) for (k = 0; k < 3; k++) s[k] += p[j] >> (8 * k) & 255;
+        for (j = 0; j < e; j++) { unsigned o = p[j] & 0xff000000u; for (k = 0; k < 3; k++) { int a = (int)(s[k] / e + 0.5), v = p[j] >> (8 * k) & 255; o |= (unsigned)(a + (v - a) * f / 256) << (8 * k); } p[j] = o; } }
 }
 static unsigned r3_texSum; static int r3_texSumOn;   /* (test switch RR_W3SUM=1, world3d.inc: every texture's texels, mip levels and all, in the order made) */
 static ID3D11ShaderResourceView *R3_MipsTexture(R3 *r, R3Mips *m)   /* the texture of them (the made ones freed) */

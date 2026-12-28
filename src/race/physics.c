@@ -409,12 +409,20 @@ void __fastcall rr_RiderSectionRatesBlend(int o)
 
 /* the bend's sideways push i on the player on a Course Editor fork's road B: B's raw curves jump from piece to piece (its path was fitted between A's ends), the road is drawn smooth - the bike
    was thrown about on a road that looked straight (FORKS.md 5, 39; user 2026-12-24 City "the bike was pushed around alot on path b").  The curve averaged over FORKB_AVG pieces either side, and
-   half of it.  RR_OLDFORKPUSH=1 as before */
+   half of it.  RR_OLDFORKPUSH=1 as before.
+   Now the bend as it is drawn (the shim's RR_ForkBCurve; user 2026-12-28 Pacific Highway fork 2 "see if they align to the road on path b"): the data's curves were up to 3 times the drawn ones and
+   against them in places - the bike slid from lateral 380 to 1800 at 3162 .. 3180 of a road that ends at 500.  Every rider on B, half of it as well.  RR_OLDFORKPUSH=2: the average, the player only */
 #define FORKB_AVG 8
 static int ForkBPush(int r, int i)
 {   static int old = -1; char e[4]; int sec = I32(r, 0x140), s, n, k, sum = 0, cnt = 0, cv, sx, ss; int rr_CeForkSplit(int pos, int *splitX, int *splitSlope);
-    if (old < 0) old = GetEnvironmentVariableA("RR_OLDFORKPUSH", e, sizeof e) > 0;
-    if (old || (unsigned)sec < 0x10000u || (*(unsigned char *)(sec + 0x36) & 3) != 2 || !rr_CeForkSplit(I32(r, 0x138), &sx, &ss)) return i;
+    if (old < 0) old = GetEnvironmentVariableA("RR_OLDFORKPUSH", e, sizeof e) > 0 ? *e == '2' ? 2 : 1 : 0;
+    if ((unsigned)sec >= 0x10000u && old != 1 && (*(unsigned char *)(sec + 0x36) & 3) == 2) {
+        static int (__stdcall *bc)(unsigned); static int looked; int c;
+        if (!looked) { HMODULE m = GetModuleHandleA("rrddraw.dll"); bc = m ? (int (__stdcall *)(unsigned))GetProcAddress(m, "RR_ForkBCurve") : 0; looked = 1; }
+        cv = I32(r, 0x138) - I32(r, 0x134);
+        if (!old && bc && cv >= 0 && cv <= 0x400 && (c = bc((unsigned)I32(r, 0x138))) != 0x7fffffff) return -(c * cv / 256) / 2; }
+    if (r != g_playerRider) return i;
+    if (old == 1 || (unsigned)sec < 0x10000u || (*(unsigned char *)(sec + 0x36) & 3) != 2 || !rr_CeForkSplit(I32(r, 0x138), &sx, &ss)) return i;
     for (k = 0; k < 2; k++) for (s = k ? I32(sec, 0x20) : sec, n = 0; (unsigned)s >= 0x10000u && n < FORKB_AVG; s = I32(s, k ? 0x20 : 0x10), n++) { sum += I32(s, 0xb8); cnt++; }
     cv = I32(r, 0x138) - I32(r, 0x134); if (cv < 0 || cv > 0x400 || !cnt) return i / 2;
     return -(sum * cv / cnt) / 2; }
@@ -489,7 +497,7 @@ void __fastcall rr_RiderFollowRoad(int r)
 
     v = 0;
     i = I32(r, 0x130);
-    if (i != 0 && owner == g_playerRider) i = ForkBPush(owner, i);
+    i = ForkBPush(owner == g_playerRider ? owner : r, i);
     if (i != 0) {
         if ((U8(r, 0x278) & 4) == 0 || *(char *)(r + 0x164) < '3')
             v = i * 400 / I32(r, 0x18);

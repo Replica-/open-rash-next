@@ -137,7 +137,7 @@ static int ShActions(int g, char t[SH_NA][48], char pr[SH_NA][16], int en[SH_NA]
             else _snprintf(t[n], 48, "%s %d/%d", g == 0 && i == 0 ? "Brass" : what[i], lv, i == 0 ? RraDmgMax(g) : RRA_MAXLV);
             if (lv >= (i == 0 ? RraDmgMax(g) : RRA_MAXLV)) { _snprintf(pr[n], 16, "max"); en[n++] = 0; continue; }
             if (ShUpLocked(lv)) { _snprintf(pr[n], 16, "Level %d", RraUpgradeReq(lv) + 1); en[n++] = 0; continue; }
-            ShMoney(pr[n], 16, ShD(i == 2 ? RRA_BACK_PRICE(lv) : RraUpgradeCost(g, lv))); en[n++] = RraOwns(a, g); } }
+            ShMoney(pr[n], 16, ShD(i == 2 ? RraShotsPrice(g, lv) : RraUpgradeCost(g, lv))); en[n++] = RraOwns(a, g); } }
     else if (g == G_BOOTS) {
         int lv[2] = { a->bootDmg, a->bootPush }; static const char *const what[2] = { "Steel toes", "Spring heels" };
         for (i = 0; i < 2; i++) { _snprintf(t[n], 48, "%s %d/%d", what[i], lv[i], RRA_MAXLV);
@@ -499,7 +499,7 @@ static void ShDraw(Surf *tmp, const Surf *base, const ShState *s, DWORD now)
         float blk = g == RRA_WRENCH || RraRanged(g) ? 0.0f : (6 - RraBlockRaise(g)) / 5.0f;   /* (the guard's raise time: fists the fastest - user 2026-12-21; the wrench and the ranged weapons cannot block) */
         if (RraRanged(g)) rch = 135.0f * RraRng(g)->side / RRA_SCREEN;   /* (against the flare gun's: arsenal_api.h RraRng) */
         IcText(dc, 432, y0, "Damage", RGB(190, 190, 215), TA_LEFT | TA_TOP);
-        if (RraRanged(g)) { int ar = RraRivalArm(g_ars->level), lv = a->dmgLv[g]; float pn = g == RRA_UZI ? RRA_UZI_PELLETS : 1, a0 = pn * RraShotBite(a, g, lv, ar) / 100.0f, a1 = lv < RraDmgMax(g) ? pn * RraShotBite(a, g, lv + 1, ar) / 100.0f : 0;   /* (against this level's armour: how much of a rider's health a shot takes) */
+        if (RraRanged(g)) { int ar = RraRivalArm(g_ars->level), lv = a->dmgLv[g]; float pn = g == RRA_UZI ? RRA_UZI_PELLETS * RRA_UZI_DMG / 100.0f : 1, a0 = pn * RraShotBite(a, g, lv, ar) / 100.0f, a1 = lv < RraDmgMax(g) ? pn * RraShotBite(a, g, lv + 1, ar) / 100.0f : 0;   /* (against this level's armour: how much of a rider's health a shot takes) */
             ShBar(dc, 500, y0 + 3, 118, a0 > 1 ? 1 : a0, a0 < 1 ? (a1 > 1 ? 1 : a1) : 0, RGB(235, 90, 60)); }
         else ShBar(dc, 500, y0 + 3, 118, dmg / 640.0f, a->dmgLv[g] < RRA_MAXLV ? clsBase[cls] * (RraDamage(a, g) + (g ? RRA_DMGSTEP : 25)) / 100.0f / 640.0f : 0, RGB(235, 90, 60));
         IcText(dc, 432, y0 + dy, "Reach", RGB(190, 190, 215), TA_LEFT | TA_TOP); ShBar(dc, 500, y0 + dy + 3, 118, rch / 135.0f, 0, RGB(90, 170, 255));
@@ -570,7 +570,7 @@ static int ShActivate(ShState *s, int sel)   /* 1 = leave */
                 if (!ShPay(s, g_rraWeapons[g].price)) return 0; a->owned |= (unsigned short)(1 << g); }
             if (RraRanged(g)) { RraRangedSlot(a) = (unsigned char)g; _snprintf(t, sizeof t, "%s equipped: your secondary weapon.", ShName(g)); } else { int old = RraCarry(a, g); if (old) _snprintf(t, sizeof t, "%s equipped.  The %s stays home: two at a time.", ShName(g), ShName(old)); else _snprintf(t, sizeof t, "You'll ride with the %s.", ShName(g)); }
             g_ars->unsaved = 1; }
-        else { unsigned char *lv = u == 0 ? &a->dmgLv[g] : &a->backLv[g]; if (!ShPay(s, u == 1 ? RRA_BACK_PRICE(*lv) : RraUpgradeCost(g, *lv))) return 0; (*lv)++;   /* (u: 0 damage, 1 backhand) */
+        else { unsigned char *lv = u == 0 ? &a->dmgLv[g] : &a->backLv[g]; if (!ShPay(s, u == 1 ? RraShotsPrice(g, *lv) : RraUpgradeCost(g, *lv))) return 0; (*lv)++;   /* (u: 0 damage, 1 backhand) */
             _snprintf(t, sizeof t, u == 0 ? (g ? "The %s hits harder now." : "Now: %s.") : RraRanged(g) ? "%s: more shots a race now." : "Backhands with the %s give you more speed now.", ShName(g)); } }
     else if (g == G_BOOTS) { unsigned char *lv = j == 0 ? &a->bootDmg : &a->bootPush; if (!ShPay(s, RRA_BOOT_PRICE(*lv))) return 0; (*lv)++; _snprintf(t, sizeof t, j == 0 ? "Steel toes fitted: your kicks hurt more." : "Spring heels fitted: your kicks shove harder."); }
     else if (g == G_VEST) {

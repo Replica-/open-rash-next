@@ -772,6 +772,8 @@ static int HrGuardPose(const RrGpuQuad *q)
 static volatile int g_hrReactShot;   /* (test switch RR_REACTSHOT: this frame saved - rrddraw.c) */
 /* the 3D arm's picture (HR_GUN) for the game's aim: tm = RrCourseProgress.taserMid (1 lowered, 2..4 the kick), step its aimStep (10 degrees each).  The arm eases to where the game has it, on the
    clock - up through its four heights in 0.1 s, round a picture every 14 ms -, so it moves on every frame drawn, not on the race's 30 ticks a second */
+#define UZ_AHEAD 9   /* the Uzi's arm at most this picture round (g_g3Az: 70 degrees) */
+#define UZ_ARMIN 7   /* ... and brought in to reload: this picture round, low */
 static int HrGunFrame(int tm, int step, int right)
 {   static double el, az, last; static int out, was = -1; static int held = -1; double now = G3Ms(), dt = now - last, to, d; int a, w = 0; last = now;
     while (w < 18 && g_g3Az[w] < 10 * step - 3) w++;   /* the game's own angle: somebody beside him, or not on the screen */
@@ -779,8 +781,14 @@ static int HrGunFrame(int tm, int step, int right)
     if (g_cmProg.aimId) { if (step > 2 && now - g_g3WantT < 100) { if (held < 0 && el < 2) az = g_g3Want; held = g_g3Want; } else if (step <= 2) held = w; }   /* (at the reticle - weapons.inc WpG3Aim) */
     if (g_cmProg.aimId && step > 2 && held < 0) { w = 18; az = 18; }   /* (ahead of him, not yet known where on the screen - the first picture of the arm: raised straight ahead, never out to the side first; user 2026-12-26 "we dont need it to go outwards") */
     if (held >= 0) w = held;   /* (nobody aimed at any more, the shot fired: it stays where it was) */
+    if (g_cmProg.ranged == RRA_UZI) {   /* the Uzi never out of sight behind him (user 2026-12-28 "it vanishes occasionally"): straight ahead his own back and head hid it - the arm stops short of that, the wrist turns
+                                           the barrel the rest of the way (weapons.inc); reloading, the gun is down beside him whichever way it pointed */
+        static int cap = -1; if (cap < 0) { const char *e = getenv("RR_UZCAP"); cap = e ? atoi(e) : UZ_AHEAD; }   /* (test switch) */
+        if (w > cap) w = cap; if (az > cap) az = cap; if (g_cmProg.reload >= 0 && (tm == 1 || g_cmProg.reload < RRA_UZI_ARMIN)) { static int in = -1; if (in < 0) { const char *e = getenv("RR_UZIN"); in = e ? atoi(e) : UZ_ARMIN; }   /* (test switch) */
+            w = g_cmProg.reload < RRA_UZI_ARMIN ? 0 : in; held = -1; } }
     d = w - az; az += d > dt / 14 ? dt / 14 : d < -dt / 14 ? -dt / 14 : d;
     if (tm != 1) out = 1; to = tm != 1 ? 4 : out ? 0 : 3;
+    if (g_cmProg.ranged == RRA_UZI && g_cmProg.reload >= 0) to = g_cmProg.reload < RRA_UZI_ARMIN ? 4 : 0;   /* (the reload: straight out while the old magazine drops, then in and low) */
     d = to - el; el += d > dt / 25 ? dt / 25 : d < -dt / 25 ? -dt / 25 : d;
     a = (int)(az + 0.5); if (a < 0) a = 0; if (a > 18) a = 18;
     if (tm >= 6) {   /* the long guns worked with one hand (gun3d_sg.inc).  The shotgun, 21 pictures of 42 ms: held up beside him by the pump, the arm jerked down - the pump dragged open -, and back up - the gun lags, it shuts -, up again (user 2026-12-26 "shotgun cock needs to go down and then back up again"; 0..10
@@ -801,8 +809,9 @@ static int HrGunFrame(int tm, int step, int right)
 /* how big riding picture spr is against the near ones: the game has two small ones for riders far off, 22 half the size, 23 a quarter */
 static float HrFar(int spr) { return spr == 22 ? 65.0f / 128 : spr == 23 ? 0.25f : 1; }
 /* RR_GpuQuad: a rider tile in an HD Rider race - drawn here (1), else the normal way (0) */
+static int g_gunDrawn, g_gunPs;   /* (this rider picture's gun: 1 = drawn, the arm's picture) */
 static int HrQuad(const RrGpuQuad *q)
-{   const HrPic *p; GpuTex *tx = NULL; RrGpuQuad q2; unsigned c[HR_PARTS]; int k, wpn, lw, cut, dspr, pi, ch, j, bk, gs, ps, guardW = 0, gr, blk = -1, role, rkind, rside, armMid = 0; HrRider *r; HrMid *m; HrPic gp; double rms; float psc = 1;
+{   g_gunDrawn = 0; g_gunPs = -1; const HrPic *p; GpuTex *tx = NULL; RrGpuQuad q2; unsigned c[HR_PARTS]; int k, wpn, lw, cut, dspr, pi, ch, j, bk, gs, ps, guardW = 0, gr, blk = -1, role, rkind, rside, armMid = 0; HrRider *r; HrMid *m; HrPic gp; double rms; float psc = 1;
     if (q->riderSprite < 0 || q->riderSprite >= HR_SPR || q->objDepth < 0) return 0;
     if (!g_hrMasksDone && HrOn()) HrMasksLoad();   /* (made at the race load - HrLoadPreload; here only if that did not run) */
     gs = HrGuardPose(q);   /* (the guard pose: drawn here even with HD Rider off) */
@@ -817,7 +826,7 @@ static int HrQuad(const RrGpuQuad *q)
         if (armMid && g_hrSpr[armMid].w > 0 && !g_hrSpr[armMid].bad) ps = armMid; else armMid = 0; }
     {   static int old = -1; int s = q->riderSprite, tm = g_cmProg.taserMid, n; if (old < 0) old = getenv("RR_OLDGUNPOSE") != NULL;   /* (a gun: upright) */
         if (!old && gs < 0 && q->objKind == RRO_PLAYER && g_cmHaveProg && g_cmProg.taserOut && g_cmProg.ranged != RRA_STARS && g_cmProg.ranged != RRA_BO && (s == 178 || s == 197 || s == 193)) {
-            n = HR_GUN + HrGunFrame(tm, g_cmProg.aimStep, s == 193); if (g_hrSpr[n].w > 0 && !g_hrSpr[n].bad) ps = armMid = n; } }
+            n = HR_GUN + HrGunFrame(tm, g_cmProg.aimStep, s == 193); g_gunPs = n; if (g_hrSpr[n].w > 0 && !g_hrSpr[n].bad) ps = armMid = n; } }
     { const HrPic *hp = &g_hrSpr[q->riderSprite]; if (q->w != hp->w - 2 * hp->ox || q->h != hp->h - hp->oy) return 0; }   /* (another sprite set than the pictures': LoBob) */
     if (q->objKind == RRO_PLAYER) { static int lg = -1, last = -1, m; if (lg < 0) lg = getenv("RR_WPPOSELOG") != NULL; if (lg && q->riderSprite != last && m++ < 400) { last = q->riderSprite; LOG("hrpose frame %lu spr %d", (unsigned long)g_gpuFrame, q->riderSprite); } }   /* (test switch RR_WPPOSELOG=1) */
     if (q->riderSprite >= 319 && q->riderSprite <= 322) { static int lg = -1, m; int pl = q->objKind == RRO_PLAYER || (q->objFlags & RRQ_MYBIKE);   /* (test switch RR_SHOT_BIKEALONE=1: a bike left lying -
@@ -1021,3 +1030,9 @@ static int HrQuad(const RrGpuQuad *q)
     if ((lw & 0xff00) && !(q->objFlags & RRQ_SHADOW)) WpNunOverlay(q->riderSprite, q->w, q->h);   /* (the nunchucks: drawn live over him, weapons.inc) */
     if (q->objKind == RRO_PLAYER && !(q->objFlags & RRQ_SHADOW)) { WpTaserOverlay(armMid ? armMid : q->riderSprite, pi); WpBrassOverlay(q->riderSprite, pi); }   /* (the taser in the arm-out punch frames, and its bolt - weapons.inc) */
     return 1; }
+/* test switch RR_GUNMISS=1: every picture of the player with his gun out - which pose, which arm, was the gun drawn; the ones without it saved (RR_DUMP_GPU: gpu9001.bmp ...) */
+static void GunMissLog(const RrGpuQuad *q, int hr)
+{   static int on = -1, n; if (on < 0) on = getenv("RR_GUNMISS") != NULL;
+    if (!on || q->objKind != RRO_PLAYER || (q->objFlags & RRQ_SHADOW) || q->riderSprite < 0 || !g_cmHaveProg || g_cmProg.ranged <= 0) return;
+    LOG("gunpic frame %lu hd %d spr %d arm %d gun %d out %d mid %d step %d left %d age %d reload %d at %.0f,%.0f%s", (unsigned long)g_gpuFrame, hr, q->riderSprite, g_gunPs, g_gunDrawn, g_cmProg.taserOut, g_cmProg.taserMid, g_cmProg.aimStep, g_cmProg.taser, g_cmProg.starAge, g_cmProg.reload, q->x[0], q->y[0], g_gunDrawn ? "" : " NOGUN");
+    if (!g_gunDrawn && g_cmProg.taserOut && n < 60) g_gpuReq = 9001 + n++; }

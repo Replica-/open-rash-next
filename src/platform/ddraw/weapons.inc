@@ -504,7 +504,7 @@ static int WpGun3D(int spr, int pi)
                                     aimed and the kicked arm, on the clock */
         static int la = -1; static double t0; int a = g_cmProg.starAge; double ms; if (a >= 0 && (la < 0 || a < la)) t0 = G3Ms(); la = a; ms = G3Ms() - t0; sb = g == 1 ? a >= 0 && ms < 110 && f < 49 : uz;
         { static int n = -1; if (n < 0) { char *e = getenv("RR_KICKDUMP"); n = e ? atoi(e) : 0; } if (n > 0 && a >= 0 && ms < 200) { n--; g_hrReactShot = 1; LOG("gun kick frame %lu age %d %.0f ms slide %d", (unsigned long)g_gpuFrame, a, ms, sb); } }   /* (test switch RR_KICKDUMP=<n>: the first n frames of it saved) */ }
-    if (g == 5 && !uz && RraUziEmpty(g_cmProg.taser, g_cmProg.starAge)) c += G3_N;   /* (the clip run out: the pictures without the magazine) */
+    if (g == 5 && !uz && RraUziEmpty(g_cmProg.taser, g_cmProg.reload)) c += G3_N;   /* (the clip run out: the pictures without the magazine) */
     if (g >= 3) q = g_lg[g - 3].cell[c + (rt ? g_lg[g - 3].n : 0)];
     mz = G3Muz(g, c); bk = G3Back(g, c);
     if (WpTaserPose(spr, &hu, &hv) && hu >= 0) { hx = 384 * (rt ? 1 - hu : hu); hx0 = hx; hy = 576 * hv; } else sc = 1;   /* (made smaller about the fist: the grip stays in the glove) */
@@ -527,12 +527,20 @@ static int WpGun3D(int spr, int pi)
             for (k = 0; k < 4; k++) G3_TURN(s->x[k], s->y[k]) G3_TURN(mx, my) G3_TURN(bx, by) }
 #undef G3_TURN
     }
+    if (g == 5 && g_cmProg.reload >= RRA_UZI_IN - RRA_UZI_UP && g_cmProg.reload < RRA_UZI_IN) {   /* the reload: a full magazine up into the grip (user 2026-12-28 "some way of showing the reload"), faster at the end */
+        int mw, mh; SDL_Texture *mt = HudPic("bb_uzi_mag", &mw, &mh); float dx = mx - bx, dy = my - by, l = sqrtf(dx * dx + dy * dy), px, py, L = fabsf(y1 - y0) * 0.085f, hw, gx, gy, o; W3Spr *s;
+        if (mt && mw > 1 && l > 0.01f && (s = WpQueueLike(pi))) { dx /= l; dy /= l; if (x1 > x0 ? dx < 0 : dx > 0) { px = x1 > x0 ? dy : -dy; py = x1 > x0 ? -dx : dx; } else { px = 0; py = 1; }   /* (p: along the grip, away from the barrel) */
+            o = 1 - (g_cmProg.reload - (RRA_UZI_IN - RRA_UZI_UP)) / (float)RRA_UZI_UP; o = sqrtf(o < 0 ? 0 : o); hw = L * mw / mh / 2;
+            gx = mx + (bx - mx) * 3.9f + px * L * (0.35f + 0.75f * o); gy = my + (by - my) * 3.9f + py * L * (0.35f + 0.75f * o);
+            for (k = 0; k < 4; k++) { float a = k == 1 || k == 2 ? hw : -hw, b = k >= 2 ? L : 0; s->x[k] = gx + dx * a + px * b; s->y[k] = gy + dy * a + py * b; s->u[k] = k == 1 || k == 2; s->v[k] = k >= 2; }
+            s->t = mt; s->tx = NULL; s->mk = NULL; s->id = 0; s->rgba = 0xffffffffu; } }
     dir = x1 > x0 ? -1.0f : 1.0f; g_wpTzDir = dir;   /* (x0: the outer end of the canvas on the arm's side) */
     g_wpMzFwd = G3_AZ(f) >= 60; g_wpMzUp = g_wpMzFwd ? 0 : atan2f(by - my, (mx - bx) * dir);
     WpNunQuad(&like, mx, my, mx + dir, my, 0.6f, 20, 20, 24); if (f < 49 || g_cmProg.starAge >= 0) g_wpTzSpr = g_w3ns - 1;   /* (a quick tap: the shot leaves while the arm is still drawn on its way up) */
     { static int was = -1; int e = g == 5 ? c >= G3_N && c < 2 * G3_N : g == 3 ? c == G3_N + 4 : g == 4 && c >= G3_N && (c - G3_N) % RF_RL >= 4; float bq = g == 5 ? 3.9f : g == 3 ? 2.7f : 3.4f; /* (the Uzi's: the magazine, at the grip) */ if (e && was == 0) { float ex = mx + (bx - mx) * bq, ey = my + (by - my) * bq; WpNunQuad(&like, ex, ey, ex + dir, ey, 0.6f, 120, 20, 15); g_sgEjSpr = g_w3ns - 1; g_sgEjNew = 1; g_sgEjDir = dir; } was = e; }
     /* (a speck at the muzzle: the shot starts there) */
     return 1; }
+static int g_gunDrawn;   /* (hdrider.inc) */
 static void WpTaserOverlay(int spr, int pi)   /* pi: his own picture in g_w3s (the last one may be the weapon on his back) */
 {   float fx, fy, umin, umax, vmin, vmax, hx, hy, bx, by, dir, th; W3Spr like, own; const float *U, *V; int k, out, half, thrown = g_cmProg.ranged == RRA_STARS || g_cmProg.ranged == RRA_BO;
     if (g_w3ns < 1 || !WpTaserOut()) return;
@@ -540,7 +548,7 @@ static void WpTaserOverlay(int spr, int pi)   /* pi: his own picture in g_w3s (t
         if (n == -1000) { const char *e = getenv("RR_TASERDUMP"); n = e ? atoi(e) : 0; }
         if (n < 0) { { const W3Spr *q = &g_w3s[g_w3ns - 1]; LOG("taserdump %d spr %d quad %.0f %.0f %.0f %.0f u %.3f %.3f", 800 - n, spr, q->x[0], q->y[0], q->x[2], q->y[2], q->u[0], q->u[2]); } g_gpuReq = 800 - n; n++; }
         else if (n > 0 && WpTaserPose(spr, &fx, &fy) == 1 && (unsigned long)g_gpuFrame > last + 20) { g_gpuReq = 800 + n; n--; last = (unsigned long)g_gpuFrame; } }
-    if (spr >= HR_GUN && !thrown) { WpGun3D(spr, pi); return; }
+    if (spr >= HR_GUN && !thrown) { g_gunDrawn = WpGun3D(spr, pi); return; }
     if (!(k = WpTaserPose(spr, &fx, &fy)) || fx < 0) return;
     out = k == 1; half = k >= 3 ? k - 2 : 0;
     like = own = g_w3s[pi >= 0 && pi < g_w3ns ? pi : g_w3ns - 1]; U = like.u; V = like.v;

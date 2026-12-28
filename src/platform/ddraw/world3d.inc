@@ -97,7 +97,7 @@ static int g_w3livePend, g_w3pendLo, g_w3pendHi, g_w3pendNb;   /* a step spread 
                                                                     2 = handed to the GPU, the grass still the old stretch's */
 static void W3Free(void)
 {   W3FreeSoft(); free(g_w3l.piece); free(g_w3l.v); free(g_w3l.vpiece); memset(&g_w3l, 0, sizeof g_w3l); g_w3lnb = 0; g_w3lo = g_w3hi = -1; g_w3livePend = 0;   /* (its frames / frameB are g_w3c's) */
-    free(g_w3c.piece); free(g_w3c.frame); free(g_w3c.frameB); free(g_w3c.v); free(g_w3c.vpiece); free(g_w3c.bdead); free(g_w3c.bfit); free(g_w3c.pairA); free(g_w3c.pairB); free(g_w3c.bldg); memset(&g_w3c, 0, sizeof g_w3c);
+    free(g_w3c.piece); free(g_w3c.frame); free(g_w3c.frameB); C3_VFree(&g_w3c); free(g_w3c.bdead); free(g_w3c.bfit); free(g_w3c.pairA); free(g_w3c.pairB); free(g_w3c.bldg); memset(&g_w3c, 0, sizeof g_w3c);
     free(g_w3a.file); free(g_w3a.bind); free(g_w3a.ext); memset(&g_w3a, 0, sizeof g_w3a); }
 
 /* ---- new buildings (urban tracks): generated facades in place of the course's (course3d.h C3_FacadeVary) - six kinds of wall (brick, stucco, concrete
@@ -325,6 +325,7 @@ static void W3StripShadow(unsigned *px, int w, int h, const char *nm)
         for (y = h * 4 / 5; y < h; y++) for (sd = 0; sd < 2; sd++) for (x = sd ? w - 1 : 0; sd ? x > hi : x < lo; x += sd ? -1 : 1) { unsigned c = px[y * w + x]; int s = (int)((c & 255) + ((c >> 8) & 255) + ((c >> 16) & 255));
             if ((c >> 24) < 128 || s < 190 || x < lo - m || x > hi + m) px[y * w + x] = c & 0x00ffffffu; else break; } } }
 /* the renderer texture of course texture t (made on first use; -1 = flat colour) */
+static int W3Planks(const RxTex *x) { return x->w >= 1024 && (!strcmp(x->name, "BOARDW") || !strcmp(x->name, "BRDEDGE")); }   /* (R3_CalmMips) */
 static int W3GpuTex(int t)
 {   RxTex *x;
     if (t < 0 || t >= g_w3a.ntex) return -1;
@@ -348,7 +349,8 @@ static int W3GpuTex(int t)
                         if (x->facade) W3WindowMask(rgba, 4 * x->w, 4 * x->h, seed);
                         if (W3IsCaster(x->name)) W3StripShadow(rgba, 4 * x->w, 4 * x->h, x->name);
                         x->gpu = R3_Texture(&g_w3r, rgba, 4 * x->w, 4 * x->h); free(rgba); } }
-        if (x->gpu < 0) { unsigned *rgba = RX_Rgba(&g_w3a, x); if (rgba && x->facade && !x->gen) W3WindowMask(rgba, x->w, x->h, seed); if (rgba && W3IsCaster(x->name)) W3StripShadow(rgba, x->w, x->h, x->name); x->gpu = R3_Texture(&g_w3r, rgba, x->w, x->h); free(rgba); } }
+        if (x->gpu < 0) { unsigned *rgba = RX_Rgba(&g_w3a, x); if (rgba && x->facade && !x->gen) W3WindowMask(rgba, x->w, x->h, seed); if (rgba && W3IsCaster(x->name)) W3StripShadow(rgba, x->w, x->h, x->name);
+            if (rgba && W3Planks(x)) { R3Mips m; R3_MakeMips(rgba, x->w, x->h, &m); R3_CalmMips(&m); x->gpu = R3_TextureMips(&g_w3r, &m); } else x->gpu = R3_Texture(&g_w3r, rgba, x->w, x->h); free(rgba); } }
     return x->gpu; }
 /* the textures of a race's batches made ahead, W3_TXN at a time: which picture (HdTexFind) and the renderer's textures on this thread, in the order W3GpuBatches asks for them - so with the
    same numbers -, all the pixel work (PNGs decoded, windows, torn edges, mip levels: 2.3 .. 3.3 s of Pacific Highway's load) on all cores.  The same pixels as W3GpuTex makes, which makes
@@ -365,7 +367,7 @@ static void W3TxOne(int i, void *ctx)
         if (J->hp && (px = W3FromHd(J->hp, 16 * x->w * x->h)) != NULL) { w = 4 * x->w; h = 4 * x->h; if (x->facade) W3WindowMask(px, w, h, seed); }
         else if (!J->hp && (px = RX_Rgba(&g_w3a, x)) != NULL) { w = x->w; h = x->h; if (x->facade && !x->gen) W3WindowMask(px, w, h, seed); }
         if (px && W3IsCaster(x->name)) W3StripShadow(px, w, h, x->name); }
-    if (px) { R3_MakeMips(px, w, h, &J->m); J->px = px; } }
+    if (px) { R3_MakeMips(px, w, h, &J->m); if (W3Planks(x)) R3_CalmMips(&J->m); J->px = px; } }
 static void W3TexAhead(const C3Batch *cb, int n)
 {   static W3TxJob J[W3_TXN]; unsigned char *seen; int i = 0, k, nj, p; if (getenv("RR_NOTEXAHEAD") || !(seen = (unsigned char *)calloc(g_w3a.ntex + 1, 1))) return;
     (void)R3_CoverMips();   /* (its switch read once, here) */
@@ -934,6 +936,7 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
                 if (n2 && g_w3hdTrack == 5 && (!_strnicmp(x->name, "HILL", 4) || !_strnicmp(x->name, "TOP", 3))) g_w3texGreen[t] = _strnicmp(x->name, "HILL40", 6) != 0;   /* (Pacific Highway: every hill
                                                          grass grows tufts - the grey-green HILL41A failed the green test; their tufts take the ground's own colour - user, 2026-12-07 "they should all have the
                                                          tuffs"; the HILL40 pictures are no grass: "hill400 is not, hill40a is not hill40b, hill40c is not") */
+                if (n2 && g_c3Verge && (t == g_c3Verge - 1 || t == g_c3Verge)) g_w3texGreen[t] = 1;   /* (the coast's roadside: tufts on its grass only - W3GrSpots) */
                 if (!_strnicmp(x->name, "SURF", 4)) g_w3texGreen[t] = 0;   /* (the sea's foam is no grass) */
                 if (n2 && !_stricmp(x->name, "SANDG")) g_w3texGreen[t] = 1;
                 if (n2 && g_w3hdTrack == 4 && !_strnicmp(x->name, "HILL11", 6) && !getenv("RR_OLDSTRAW")) g_w3texGreen[t] = 1;   /* (Napa's straw hillside: tufts in its own colours - user note
@@ -1056,6 +1059,8 @@ static int W3GrSpots(int set, int i, const W3GrTri *T, float lowF, float share, 
                 const RxTex *x = &g_w3a.tex[T->tex]; float uu = T->ua + (T->ub - T->ua) * b1 + (T->uc - T->ua) * b2, vv = T->va + (T->vb - T->va) * b1 + (T->vc - T->va) * b2; int tx, ty;
                 uu -= floorf(uu); vv -= floorf(vv); tx = (int)(uu * x->w); ty = (int)(vv * x->h); if (tx >= x->w) tx = x->w - 1; if (ty >= x->h) ty = x->h - 1; if (tx < 0) tx = 0; if (ty < 0) ty = 0;
                 col = g_w3grPx[T->tex][ty * x->w + tx]; if (!(col >> 24)) col = 0xff468c3cu;   /* (a see-through patch: a plain green) */
+                if (g_c3Verge && (T->tex == g_c3Verge - 1 || T->tex == g_c3Verge) && (int)((col >> 8) & 255) < (int)(col & 255) && (h >> 9) % 100 < 96) continue;   /* (the roadside's dirt and gravel: hardly a tuft) */
+                if (g_c3Verge && (T->tex == g_c3Verge - 1 || T->tex == g_c3Verge)) col = (h >> 6) % 100 < 28 ? 0xff5c9ab4u : 0xff3a7a62u;   /* (green, straw among it) */
                 r = (col & 255) / 255.0f * (T->rgba & 255) / 255.0f; g = ((col >> 8) & 255) / 255.0f * ((T->rgba >> 8) & 255) / 255.0f; b = ((col >> 16) & 255) / 255.0f * ((T->rgba >> 16) & 255) / 255.0f; }
             else { r = (T->rgba & 255) / 255.0f; g = ((T->rgba >> 8) & 255) / 255.0f; b = ((T->rgba >> 16) & 255) / 255.0f; }
             if (T->dry == 3) {   /* (the Sierra's forest floor: its own rust colour a little brighter, two in five a green one) */
@@ -1547,7 +1552,7 @@ static int W3MeshLoad(const char *path, unsigned long long key)   /* 1 = g_w3c's
         C3Vert *v = (C3Vert *)malloc(sizeof(C3Vert) * nv); int *vp = (int *)malloc(sizeof(int) * nv); C3Bldg *bl = nbl ? (C3Bldg *)malloc(sizeof(C3Bldg) * nbl) : NULL;
         if (v && vp && (!nbl || bl) && fread(g_w3cb, sizeof(C3Batch), nb, f) == (size_t)nb && fread(v, sizeof(C3Vert), nv, f) == (size_t)nv && fread(vp, sizeof(int), nv, f) == (size_t)nv
             && (!nbl || fread(bl, sizeof(C3Bldg), nbl, f) == (size_t)nbl)) {
-            free(g_w3c.v); free(g_w3c.vpiece); free(g_w3c.bldg);
+            C3_VFree(&g_w3c); free(g_w3c.bldg);
             g_w3c.v = v; g_w3c.vpiece = vp; g_w3c.nv = g_w3c.cap = nv; g_w3c.bldg = bl; g_w3c.nbldg = g_w3c.capBldg = nbl; g_w3nb = nb; ok = 1; }
         else { free(v); free(vp); free(bl); } }
     fclose(f);
@@ -1650,9 +1655,9 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
         LsStep(500, "Loading the course's 3D mesh");
         if (W3MeshLoad(path, key)) { g_w3c.L = W3_L; C3_Frames(&g_w3c); C3_FramesB(&g_w3c); g_w3c.fr = g_w3c.frame; C3_SmoothLaterals(&g_w3c, &g_w3a); g_w3compiled = 1; }   /* (what C3_Build does besides the mesh) */
         else if (getenv("RR_W3COMPILE")) {
-            g_w3c.skirts = 1; C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; g_w3c.skirts = 0;
+            g_w3c.skirts = 1; C3_progress = W3BuildProgress; C3_Arena(&g_w3c); C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; g_w3c.skirts = 0;
             g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); W3MeshSave(path, key); g_w3compiled = 1; } }
-    if (!g_w3compiled) { LsStep(500, "Building the 3D course"); C3_progress = W3BuildProgress; C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; LtMark("course mesh"); g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); LtMark("sorted"); }
+    if (!g_w3compiled) { LsStep(500, "Building the 3D course"); C3_progress = W3BuildProgress; C3_Arena(&g_w3c); C3_Build(&g_w3c, W3_L, &g_w3a); C3_progress = NULL; LtMark("course mesh"); g_w3nb = C3_Batches(&g_w3c, g_w3cb, 4096); LtMark("sorted"); }
     if (getenv("RR_W3FRAMES") && g_w3c.frame) { FILE *ff = fopen(getenv("RR_W3FRAMES"), "w"); int k; if (ff) { for (k = 0; k <= g_w3c.n; k++) fprintf(ff, "%d %.0f %.0f %.0f %.4f\n", k, g_w3c.frame[k].x, g_w3c.frame[k].y, g_w3c.frame[k].z, g_w3c.frame[k].heading); fclose(ff); } }   /* (test switch RR_W3FRAMES=<file>: the course's frames - its plan) */
     if (getenv("RR_HILLDUMP")) { int k0 = atoi(getenv("RR_HILLDUMP")), k1 = k0 + 40, k; const char *cm = strchr(getenv("RR_HILLDUMP"), ',');   /* (test switch RR_HILLDUMP=<k0>[,<k1>]: each piece's hill (height change) and height) */
         if (cm) k1 = atoi(cm + 1);
@@ -1707,7 +1712,7 @@ __declspec(dllexport) int __stdcall RR_World3DLoad(const char *path, const RrWor
     if (getenv("RR_W3SUM")) { unsigned long long h = 14695981039346656037ull; const unsigned *q = (const unsigned *)g_w3c.v; size_t j, n = sizeof(C3Vert) / 4 * (size_t)g_w3c.nv; for (j = 0; j < n; j++) h = (h ^ q[j]) * 1099511628211ull;
         for (j = 0; j < (size_t)g_w3c.nv; j++) h = (h ^ (unsigned)g_w3c.vpiece[j]) * 1099511628211ull; unsigned gs = 0; int k; for (k = 0; k < g_grCkN; k++) { int z; for (z = g_grCk[k].first; z < g_grCk[k].first + g_grCk[k].n; z++) { const unsigned *p = (const unsigned *)&g_grBk[z]; unsigned o = 2166136261u + (unsigned)k; int y; for (y = 0; y < (int)(sizeof(W3GrSp) / 4); y++) o = (o ^ p[y]) * 16777619u; gs += o; } }   /* (a piece's tufts in any order) */
         LOG("w3sum %08x%08x lamps %d grass %d tufts %d %08x textures %d %08x", (unsigned)(h >> 32), (unsigned)h, g_w3nlamp, g_w3ngr, g_grBkN, gs, g_w3r.ntex, r3_texSum); }   /* (test switch RR_W3SUM=1: the built course's checksum) */
-    if (!g_w3compiled) { free(g_w3c.v); free(g_w3c.vpiece); g_w3c.v = NULL; g_w3c.vpiece = NULL; g_w3c.nv = g_w3c.cap = 0; }   /* the whole course's mesh: only the lists just made from it are used from here on (the race draws
+    if (!g_w3compiled) C3_VFree(&g_w3c);   /* the whole course's mesh: only the lists just made from it are used from here on (the race draws
                                                                     the live stretch) - 240 .. 550 MB of a 32-bit game's 4 GB given back */
     g_w3On = 1; g_w3FadeIn = !getenv("RR_W3FADEIN");   /* (test switch RR_W3FADEIN=1: the game's own fade-in from black, as before) */
     return 1; }
@@ -2434,6 +2439,15 @@ __declspec(dllexport) int __stdcall RR_ObstacleAtB(unsigned pos, int lat, int ri
     g_w3obRoad = 1; hit = W3ObstacleAtT(pos, lat); g_w3obRoad = 0;
     if (rider) g_w3snowPuff = puff;
     return hit; }
+/* the bend of a fork's road B as it is drawn at road position pos, in the road data's own units x 256 (a piece's turn x its length); 0x7fffffff where there is no drawn B.  B's path is fitted
+   between A's two ends (course3d.h C3_FramesB) - its own curves in the data can be several times that, or the other way: race\physics.c ForkBPush */
+__declspec(dllexport) int __stdcall RR_ForkBCurve(unsigned pos)
+{   int k, j, n = 0; double sum = 0; if (!g_w3On || !g_w3c.frameB || !g_w3c.piece || g_w3c.L <= 0) return 0x7fffffff;
+    k = (int)(pos - (unsigned)g_w3Piece0 + ((unsigned)g_w3off << 8)) >> 8;
+    if (k < 1 || k >= g_w3c.n - 1 || g_w3c.piece[k].layout != 2 || (g_w3c.bdead && g_w3c.bdead[k])) return 0x7fffffff;
+    for (j = k - 1; j <= k + 1; j++) if (g_w3c.piece[j].layout == 2 && g_w3c.piece[j + 1].layout == 2 && !(g_w3c.bdead && g_w3c.bdead[j + 1])) { double d = g_w3c.frameB[j + 1].heading - g_w3c.frameB[j].heading;   /* (three pieces: no steps) */
+        d -= floor(d / (2 * C3_PI) + 0.5) * 2 * C3_PI; sum += d; n++; }
+    return n ? (int)floor(sum / n * g_w3c.L * 256 + 0.5) : 0x7fffffff; }
 static int W3Trams(R3Vert *v, int cap, double vp)   /* this frame's trams into v (W3TramTex's texture); returns the vertices */
 {   Mesh3DOut o; int r, t, tex; double pl = vp + 1.0, L = g_w3c.L, TL = W3_TRAML / L;
     if (g_w3ntr < 0 || g_w3trExt != g_w3a.ext || g_w3trN != g_w3c.n) W3TramScan();
@@ -4008,6 +4022,7 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
    to the tunnel end"): the tunnel the camera is in, or the next one within 60 pieces ahead (6 behind) - its entrance (its first piece's start) and exit (its last piece's end)
    with the road's way there; the world's shader darkens what lies between the two to a fifth, the daylight reaching 1100 in from either opening; what is seen through
    them is lit as ever.  RR_TUNNELDARK=0 none ---- */
+static float WxDark(void);
 static void W3TunnelPlanes(R3Frame *f, double vp)
 {   int kp = (int)floor(vp + W3_EYE - 1.0), k, s = -1, e, j; float a[3], b[3];
     {   const char *t = getenv("RR_TUNNELDARK"); if (t && atof(t) <= 0) return; }
@@ -4059,7 +4074,7 @@ static void W3TunnelPlanes(R3Frame *f, double vp)
        straight up, so sideways it reached as far: the cliff and the sea-side rock beside the portals fell in it - user notes 2026-12-07 pieces 612 "Shading is wrong on the outside
        here", 2012 "tunnels should not be shaded on the outside") */
     f->tunnel[1][3] = (float)C3_TUNNEL_ROOF + 150;
-    f->tunnel[0][3] = 0.8f; f->tunnel[2][3] = 1100;
+    f->tunnel[0][3] = getenv("RR_OLDTUNNEL") ? 0.8f : 0.55f + 0.25f * fminf(fmaxf(WxDark(), 0), 1); f->tunnel[2][3] = 1100;   /* (lighter by day: user 2026-12-28 "tunnel walls also very dark by day") */
     {   /* its windows (course3d.h C3_TunnelWin - user note 2026-12-13 Pacific Highway 2252 "big windows every so often that lets the outside light in"): the 8 nearest the
            camera, each the daylight's reach W3_TWINLIT round the middle of its opening at the road's right edge */
         int n = 0, best[8], q; double dist[8];

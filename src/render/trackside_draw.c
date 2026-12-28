@@ -1529,6 +1529,10 @@ void __fastcall rr_StripCellPick(int self, int arg)
         int roll0 = v[2];   /* (the game's own roll: its +0xbc below stays as it was) */
         if (pl) { int st = I32(g_playerRider, 0x288); if (I32(g_playerRider, 0xec) <= 300) st = 0;   /* (below 300 the bike does not move across: RiderFollowRoad) */
             v[2] = (int)(st * 0.05 * 4096.0); }
+        {   int rr_ArsenalTasing(void), rr_ArsenalReloading(void); static int old = -1; char e[4]; if (old < 0) old = GetEnvironmentVariableA("RR_OLDGUNPICK", e, sizeof e) > 0;   /* a ranged weapon out: he sits upright whatever he steers
+                                                                    (user 2026-12-28 "you cant lean while having the uzi out") - past a quarter of his lean the game took its leaning punch pictures (215, 219), which have no gun
+                                                                    arm: the gun was gone until he straightened up ("it vanishes occasionally") */
+                if (!old && g_playerRider && I32(g_playerRider, 0x2fc) == self && I32(g_playerRider, 0x2f4) == 0 && (rr_ArsenalTasing() || rr_ArsenalReloading())) { v[2] = 0; roll0 = 0; hCol = -1; if (rr_ArsenalTasing()) { hRow = -1; v[1] = 0; } } }   /* (v[1]: and seen from straight behind - far to one side of the road the picture was a side-on one, 215 / 219 again) */
         if (strip[8] != 0) {
         int pb = (signed char)strip[6];
         unsigned cnt = strip[8];

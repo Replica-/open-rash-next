@@ -255,7 +255,15 @@ void __fastcall rr_PlayerControlTick(int self)
         in = (*(unsigned *)&rec_featureAccum1.g_inputBits);
         if (in & 4) e = 1;
         else e = ((*(unsigned *)&rec_featureAccum1.g_inputBits) & 0x200) ? 2 : 0;
-        RRF_CameraNudge(ctl, e, a);
+        {   /* a ranged weapon out: no hard lean (user 2026-12-28) - those buttons just steer.  The Uzi's reload, one hand off the bars: they do nothing, and he steers no farther over than RELOAD_STEER
+               ("you cant do any serious maneuvers while reloading") - what is over that comes back by itself */
+            enum { RELOAD_STEER = 4700, RELOAD_BACK = 330 };   /* (of 11776) */
+            int rr_ArsenalTasing(void), rr_ArsenalReloading(void), rel = ctl == g_playerRider && rr_ArsenalReloading(), was = I32(ctl, 0x288), s;
+            if (rel) a = 0; else if (rr_ArsenalTasing()) { if (!e) e = a < 0 ? 1 : a > 0 ? 2 : 0; a = 0; }
+            RRF_CameraNudge(ctl, e, a);
+            s = I32(ctl, 0x288);
+            if (rel && s > RELOAD_STEER && s > was - RELOAD_BACK) I32(ctl, 0x288) = was - RELOAD_BACK > RELOAD_STEER ? was - RELOAD_BACK : RELOAD_STEER;
+            if (rel && s < -RELOAD_STEER && s < was + RELOAD_BACK) I32(ctl, 0x288) = was + RELOAD_BACK < -RELOAD_STEER ? was + RELOAD_BACK : -RELOAD_STEER; }
     }
     RRF_RiderCameraAnimStep(ctl);
 }

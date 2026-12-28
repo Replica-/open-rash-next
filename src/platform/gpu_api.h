@@ -118,6 +118,7 @@ typedef struct RrCourseProgress {
     int ranged;                             /* the ranged weapon equipped (arsenal_api.h RRA_TASER / RRA_STARS; 0 = none): taser / taserMax / taserOut / taserNoAge are its */
     int starAge, starFly;                   /* race ticks since a ninja star left the hand (-1 = none in the air) / ticks it flies (it is drawn a few more: the impact) */
     unsigned starId;                        /* the rider it hit (his record, RrGpuQuad.objId; 0 = nobody, so far) */
+    int reload, reloadTicks;                /* the Uzi's new clip going in: race ticks since the old one ran out (-1 = not reloading), of so many */
     int taserNoAge;                         /* race ticks since the taser key did nothing - empty, or nobody in reach (-1 = none) */
     int chN;                                /* the scanner's chasers (user 2026-12-23): the police riders and the assassins on the course, 0 without a scanner */
     unsigned chId[4], meId;                 /* their records (RrGpuQuad.objId), the player's own */

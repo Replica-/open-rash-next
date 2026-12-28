@@ -265,6 +265,9 @@ static void Supplies(int self)
 /* the taser's charges left this race (user 2026-12-21: "at most 5 charges, you can buy more max charges" - arsenal_api.h RRA_TASER_CHARGES; a shot uses one) */
 static unsigned g_aimAcq; static int g_aimObj, g_aimRec, g_aimLost, g_aimStep;   /* (the aim: below) */ static unsigned g_low;
 static int g_ammoHits, g_ammoBacks, g_ammoN; static unsigned g_ammoT;   /* the ammo charms: blows / backhands since the last shot back, the last refill: how many, race time + 1 */
+static unsigned g_uzRel;   /* g_uzRel: the Uzi's clip run out at (+ 1), a new one going in */
+#define UZ_LOAD 210                  /* ... ready again: 3.5 s (a race tick is a 60th of a second) (user 2026-12-28 "the clip reload takes 3-4 seconds"; 42 before) */
+#define UZ_IN RRA_UZI_IN
 static int g_taserCh; static unsigned g_taserShotT;   /* (g_taserShotT: race time + 1 of the last hit) */
 static unsigned g_tzT, g_tzLast, g_tzNoT; static int g_tzDone, g_tzVictim;   /* firing since (+1; 0 = not), the last press that did nothing (+1); this shot dealt with; the rider hit last (his record) */
 static int RangedW(void) { return BigGame() ? RraRangedOn(&g_arsenal.s) : 0; }
@@ -293,7 +296,7 @@ void rr_ArsenalHud(RrCourseProgress *p)
     p->scanner = BigGame() && g_scanOn;
     p->ascanner = BigGame() && g_ascanOn;
     p->vrN = BigGame() && RraCharmWorn(&g_arsenal.s, RRC_GOGGLES) ? -1 : 0;   /* (the VR goggles: -1 = on, gpu_scene.c lists the riders) */
-    p->ranged = RangedW(); p->taser = p->ranged ? g_taserCh : -1; p->starAge = g_stT && RaceT() + 1 >= g_stT && RaceT() + 1 - g_stT < 70 ? (int)(RaceT() + 1 - g_stT) : -1; p->starFly = g_stFly; p->starId = (unsigned)g_stRec; p->taserMid = RangedMid(); p->taserOut = g_tzT != 0 || p->taserMid;
+    p->ranged = RangedW(); p->taser = p->ranged ? g_taserCh : -1; p->starAge = g_stT && RaceT() + 1 >= g_stT && RaceT() + 1 - g_stT < 70 ? (int)(RaceT() + 1 - g_stT) : -1; p->starFly = g_stFly; p->starId = (unsigned)g_stRec; p->taserMid = RangedMid(); p->reload = g_uzRel && g_taserCh > 0 ? (int)(RaceT() + 1 - g_uzRel) : -1; p->reloadTicks = UZ_LOAD; p->taserOut = g_tzT != 0 || p->taserMid;
     p->aimStep = p->taserOut ? g_aimStep : 0; p->aimId = g_tzT && (!g_tzDone || p->ranged == RRA_UZI) && !g_low && !g_aimLost && g_aimObj ? (unsigned)g_aimRec : 0; p->aimAge = p->aimId ? (int)(RaceT() + 1 - g_aimAcq) : -1; p->taserHitId = (unsigned)g_tzVictim;
     {   int i; p->zapN = 0; for (i = 0; i < ZAP_N; i++) { int a = ZapAge(g_zap[i].obj); if (a >= 0) { p->zapId[p->zapN] = (unsigned)g_zap[i].rec; p->zapAge[p->zapN] = a; p->zapDir[p->zapN] = g_zap[i].dir; p->zapLeft[p->zapN++] = ZAP_TICKS - a; } } }
     CopTaserHud(p); AssThrowHud(p);
@@ -463,12 +466,10 @@ static int KickMid(int n)
 {   static const char flare[8] = { 3, 4, 4, 3, 3, 2, 2, 2 }, ball[5] = { 3, 4, 3, 2, 2 }, shot[6] = { 4, 4, 4, 3, 3, 2 }, taser[4] = { 2, 3, 3, 2 }; int k = RANGED_KICK; return n >= k && n < k + RANGED_LOAD ? 6 + n - k : n < 0 || n >= k ? 5 : k == 6 ? shot[n] : k == 8 ? flare[n] : k == 4 ? taser[n] : k == 2 ? 5 : ball[n]; }
 static unsigned g_low;
 static unsigned g_uzGo;    /* the Uzi's arm on its way out since (+ 1), its first shot to come */
-static unsigned g_uzRel;   /* g_uzRel: the Uzi's clip run out at (+ 1), a new one going in */
-#define UZ_RATE 6                    /* ticks from shot to shot: five a second, two pellets each (user 2026-12-26 "reduce the rate of fire by half from the uzi please and increase the pellets by 2"; 3 and one before) */
+#define UZ_RATE 6                    /* ticks from shot to shot: ten a second, two pellets each (user 2026-12-26 "reduce the rate of fire by half from the uzi please and increase the pellets by 2"; 3 and one before) */
 #define UZ_FLY 3                     /* its flight at most */
 static int g_shotN = 1;              /* pellets that land with this shot (ShotHit) */
 #define UZ_DOWN 9                    /* ticks after the last shot: the arm down */
-#define UZ_LOAD 42                   /* ... ready again */
 static int RangedMid(void)   /* 1 = the arm that fires is half way out or back, 2..4 = the gun kicks, 5 = out again after it */
 {   int st, left; static unsigned backT; static int backV;   /* (backT: on its way back - or kicking, the last pose of a gun - since, backV which; until the picture is another pose's: the punch's last frame shows the arm out for a tick more) */
     if (g_low && g_uzRel && g_tzT) { backT = 0; return 1; }   /* (put down to reload) */
@@ -645,7 +646,8 @@ static void ShotHit(int w, int a, int v)
     if (base < I32(rec, 0x30) / 2) base = I32(rec, 0x30) / 2;
     dmg = (*(int *)((char *)&tbl_aiThrottleByClass + 4) * base / 256) * ((me ? RraDamage(&g_arsenal.s, w) : g_rraWeapons[w].dmg) - (w == RRA_BEARING ? BB_OLD : 0)) / 100 * pct / 100; if (dmg < 1) dmg = pct ? 1 : 0;
     if (share) {   /* the player's: a share of the rider's full health, by his armour */
-        int full = I32(I32(I32(v, 0x2fc), 0x1e0), 0x34); dmg = (full / 64 * share * pct / 100 + 99) / 100; }
+        int full = I32(I32(I32(v, 0x2fc), 0x1e0), 0x34); dmg = (full / 64 * share * pct / 100 + 99) / 100;
+        if (w == RRA_UZI && dmg) { int q = dmg * RRA_UZI_DMG + g_bbRest[me]; dmg = q / 100; g_bbRest[me] = q % 100; if (dmg < 1) dmg = 1, g_bbRest[me] = 0; } }
     else if (w == RRA_BEARING && dmg) { int q = dmg * 120 + g_bbRest[me]; dmg = q / 100; g_bbRest[me] = q % 100; }
     if (v == g_playerRider && BigGame()) { int k = 100 - RraVestPct(g_arsenal.s.vest); if (dmg) { dmg = (dmg * k + 50) / 100; if (dmg < 1) dmg = 1; } }   /* (armour: arsenal_api.h) */
     if (w == RRA_TASER) dmg = 0;   /* (it only stuns - user 2026-12-26 "it doesnt hurt players") */
@@ -662,6 +664,7 @@ static void ShotHit(int w, int a, int v)
     { int vr = I32(I32(v, 0x2fc), 0x1e0); sprintf(m, "race: %s hit rider %d for %d%s%s, health %d of %d", g_rraWeapons[w].name, *(signed char *)(v + 0x328), dmg, blk ? ", blocked" : "", I32(v, 0x2f4) ? ", off his bike" : "", I32(vr, 0x3c) >> 6, I32(vr, 0x34) >> 6); } ArsLog(m); }
 /* player_control.c: the arm is out with the taser - no blow of the game's own is dealt */
 int rr_ArsenalTasing(void) { return g_tzT != 0; }
+int rr_ArsenalReloading(void) { return g_uzRel != 0 && g_taserCh > 0 && RangedW() == RRA_UZI; }   /* the Uzi's reload, its gun seen or not: no leaning (user 2026-12-28) */
 /* the secondary weapon (user 2026-12-22 "make a key or button to use a tazer"; 2026-12-24 "a hold down button to prime it and fire to release"): its button held raises the arm at whoever
    AimPick finds - the punch's animation, 22 left / 23 right, kept in its arm-out frame (a gun) or with the arm drawn back (a thrown weapon) - and the arm follows him; let go, it fires, and the
    shot goes to him.  Nobody to aim at: nothing at all, no arm and no shot.  Parry / Block lowers the arm again without a shot */
@@ -699,9 +702,17 @@ static void RangedTick(int self, int start)
     if (!w) return;
     if (g_uzRel) { unsigned a = t + 1 - g_uzRel;   /* the Uzi's reload */
         if (w != RRA_UZI || a > 1000) g_uzRel = 0;
-        else if (a == UZ_DOWN && g_tzT && !g_low) RangedLower(st, "race: the Uzi's clip is empty: put down to reload");
-        else if (a == UZ_LOAD - 16 && g_taserCh > 0) GunShot(-2, md == 23);
-        else if (a >= UZ_LOAD) { g_uzRel = 0; ArsLog("race: the Uzi reloaded"); } }
+        else if (a >= UZ_DOWN && a < UZ_LOAD && g_tzT && !g_low && (md == 22 || md == 23)) RangedLower(st, "race: the Uzi's clip is empty: put down to reload");
+        else if ((a == RRA_UZI_EJ || a == UZ_IN || a == UZ_LOAD - 14) && g_taserCh > 0) GunShot(-2, md == 23);
+        else if (a >= UZ_LOAD) { g_uzRel = 0; ArsLog("race: the Uzi reloaded");
+            if (g_low && g_tzT && down && !blk && !spent && g_taserCh > 0 && (md == 22 || md == 23)) {   /* the button still held: up again and on, from where the arm is */
+                int j; v = AimNext(w, &cls); g_aimObj = g_aimRec = 0; if (v) AimSet(v, cls); g_aimStep = v ? 0 : 9; for (j = 0; j < 9; j++) AimSwing();
+                if (v && AimRight(md == 23) != (md == 23)) AnimModeWithFallback(st, md == 23 ? 22 : 23);
+                g_tzT = g_uzGo = t + 1; g_aimT = 0; g_aimRel = g_aimLost = 0; g_tzDone = 1; g_tzRe = 0; g_low = 0; md = *(unsigned char *)(st + 0x10); *(char *)(st + 0x11) = 2; I32(st, 0x14) = (int)t + RANGED_OUT + RANGED_ARM + RANGED_KICK + RANGED_BACK; } }
+        else if (g_low && g_tzT && g_taserCh > 0 && (md == 22 || md == 23)) {   /* the gun held low beside him while the new clip goes in (user 2026-12-28 "you need a way to bring the gun in or some way of showing the reload");
+                                                                    a blow or a block: put away, the reload goes on */
+            if (blk || (*(unsigned *)&rec_featureAccum1.g_inputBits & 0xe0)) { g_tzT = 0; g_low = 0; AnimModeWithFallback(st, 2); ArsLog("race: the reload out of sight (a blow or a block)"); }
+            else { g_tzT = t + 1; *(char *)(st + 0x11) = 2; I32(st, 0x14) = (int)t + 4; } } }
     if (w == RRA_UZI && blk && g_tzT && !g_low) { spent = 1; g_uzGo = 0; g_lockObj = 0; RangedLower(st, "race: the Uzi lowered (block)"); }
     if (w == RRA_UZI && (down || g_uzGo) && !blk && !spent && g_tzT && !g_low && !g_uzRel && g_taserCh > 0 && !g_stDir && (g_uzGo ? t + 1 - g_uzGo >= RANGED_OUT + RANGED_AIM : g_stT && t + 1 - g_stT >= UZ_RATE) &&
         (md == 22 || md == 23) && *(char *)(st + 0x11) == 2 && I32(st, 0x14) != -1) {   /* automatic (user 2026-12-26 "the uzi is an automatic weapon so it fires constantly until the clip runs out"): "it should fire while you hold down
@@ -892,6 +903,9 @@ void rr_ArsenalPlayerTick(int self)
         unsigned *in = (unsigned *)&rec_featureAccum1.g_inputBits;
         if (*in & 0x20) { static int logged; *in = (*in & ~0x20u) | 0x80; if (logged < 3) { logged++; ArsLog("race: the Stop Sign's swing made a backhand"); } }
     }
+    {   /* test switch RR_STEERLOG=1: the player's steering a tick - input, lean, place across, speed, animation mode */
+        static int on = -1; char e[4], b[128]; if (on < 0) on = GetEnvironmentVariableA("RR_STEERLOG", e, sizeof e) > 0;
+        if (on) { sprintf(b, "steer %u: in %x lean %d of %d across %d speed %d mode %d", t, *(unsigned *)&rec_featureAccum1.g_inputBits & 0x60f, I32(g_playerRider, 0x288), I32(g_playerRider, 0x29c), I32(g_playerRider, 0x28), I32(g_playerRider, 0xec), *(unsigned char *)(self + 0x80)); ArsLog(b); } }
     WeaponKeys(self, start);
     RangedTick(self, start);
     CopTaserTick(start);

@@ -100,6 +100,7 @@ RR_HudRival=_RR_HudRival@24
 RR_HudText=_RR_HudText@36
 RR_LevelWxIcons=_RR_LevelWxIcons@8
 RR_ObstacleAtB=_RR_ObstacleAtB@12
+RR_ForkBCurve=_RR_ForkBCurve@4
 RR_SnowBankAt=_RR_SnowBankAt@12
 RR_TramPassLat=_RR_TramPassLat@4
 RR_TramSide=_RR_TramSide@8

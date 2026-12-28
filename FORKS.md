@@ -263,6 +263,12 @@ Each row: what it looks like / what caused it before / where to look.
     over 780..860 (data: analysis\sierra_lanes772.py, backup t2.rrc.bak_20261226_beforelanes772). Check every fork 200 pieces
     past its join: `python analysis\rrc_lanes.py <course> <from> <to>` prints the lanes where they change - offset, laneL and
     laneR must not jump, and laneL / laneR stay whole lanes except in a plain widening.
+46. **The bike slides off B though the road looks nearly straight** (rows 5, 39, 44 again). User 2026-12-28 Pacific Highway fork 2
+    ("check the laterals movements ... see if they align to the road on path b"): B's path is fitted between A's ends (C3_FramesB),
+    the push used the data's own curves - at 3130..3145 and 3162..3205 2 to 10 times the drawn bend: lateral 1800 on a road ending at
+    500. Now every rider on B is pushed by the bend as drawn, half of it (race/physics.c ForkBPush, the shim's RR_ForkBCurve;
+    RR_OLDFORKPUSH=2 the average of row 44, =1 the raw curves). AI over B 2941..3239: sideways travel 6598 -> 1454, 129 pieces
+    outside the lanes -> 0; City and Napa B 0 too. Check: RR_BIKELOG=1 + RR_BHEADLOG=1 (raw `cv` x 1.5 = the drawn turn x 1000).
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 
