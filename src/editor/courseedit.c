@@ -6829,6 +6829,27 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         { int F = g_lvFin[0] > S ? g_lvFin[0] : g_c.n - 1; SampleMountains(F + 6, g_lvFin[1], g_lvFin[2], g_lvFin[3], L5, g_optSnow0 > 0 ? g_optSnow0 - 1 : S + (L5 - S) / 2); SampleRails(F + 6, L5); SampleEdges(F + 6, L5); SampleVergeGravel(F + 6, L5); }
         SampleRamp(S, L5, 20, 3); SampleRedwoodStart(S - 30, S + (int)(0.04 * ((g_lvFin[0] > S ? g_lvFin[0] : g_c.n - 1) - S)) + 2);
         for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1; LOG("ramp: saved as %s: %d", getenv("CE_RAMP"), SaveRrcTo(getenv("CE_RAMP"))); }
+    if (getenv("CE_SMOOTHKINK") && g_open) { const int LIM = 36; int k, it, n = 0, any = 1; double *g = (double *)malloc(sizeof(double) * g_c.n), er = 0;   /* (user 2026-12-28, the sweep's 12 "abrupt dip": no joint of the road bends up or down by more than
+                                                                     LIM a piece, ~3 degrees - the change spread over its neighbours, every height past it as it was; single road only) */
+        for (k = 0; k < g_c.n; k++) g[k] = g_c.piece[k].halfA.hill;
+        for (it = 0; it < 4000 && any; it++) for (any = 0, k = 0; k + 1 < g_c.n; k++) { double d = g[k + 1] - g[k];
+            if (fabs(d) <= LIM || g_c.piece[k].layout == 2 || g_c.piece[k + 1].layout == 2) continue;
+            d = (d > 0 ? d - LIM + 1 : d + LIM - 1) * 0.5; g[k] += d; g[k + 1] -= d; any = 1; }
+        for (k = 0; k < g_c.n; k++) { RoadSection *s = &g_c.piece[k].halfA; int v; if (fabs(g[k] - s->hill) < 1e-6) { if (g_c.piece[k].layout != 2 && fabs(er) >= 1) { v = er > 0 ? 1 : -1; s->hill += v; er -= v; Derive(s, 0xbc); BlockSync(k); } continue; }
+            v = (int)floor(g[k] + er + 0.5); er += g[k] - v; LOG("smooth: piece %d hill %d -> %d", k, (int)s->hill, v); s->hill = v; Derive(s, 0xbc); BlockSync(k); n++; }
+        free(g); g_dirty = 1; LOG("smooth kinks: %d pieces, %d rounds, saved as %s: %d", n, it, getenv("CE_SMOOTHKINK"), SaveRrcTo(getenv("CE_SMOOTHKINK"))); }
+    if (getenv("CE_SMOOTHHILL") && g_open) { int k0 = 0, k1 = 0, sg = 12, k, j; char fn[260] = "";   /* (user 2026-12-29 "that peninsula stretch looks abit too bumpy maybe just smoothen the height abit": "<from> <to> <sigma> <file>": the
+                                                                     slopes averaged over about sigma pieces either way, eased in and out over 2 sigma; every height past it as it was; single road only.  File "-": only logged) */
+        if (sscanf(getenv("CE_SMOOTHHILL"), "%d %d %d %259s", &k0, &k1, &sg, fn) == 4 && k0 > 0 && k1 < g_c.n - 1 && k1 - k0 > 8 * sg && sg > 0) {
+            int m = k1 - k0 + 1, bad = 0, n = 0; double *w = (double *)calloc(m, sizeof(double)), *g = (double *)calloc(m, sizeof(double)), sum = 0, ws = 0, er = 0, ho = 0, hn = 0, dv = 0, b0 = 0, b1 = 0;
+            for (k = k0; k <= k1; k++) { double a = 0, b = 0, e; int i = k - k0; if (g_c.piece[k].layout == 2) bad = 1;
+                for (j = k - 3 * sg; j <= k + 3 * sg; j++) if (j >= 0 && j < g_c.n) { double q = exp(-0.5 * (j - k) * (j - k) / ((double)sg * sg)); a += q * g_c.piece[j].halfA.hill; b += q; }
+                e = (i < m - 1 - i ? i : m - 1 - i) / (2.0 * sg); if (e > 1) e = 1; w[i] = e * e * (3 - 2 * e); g[i] = g_c.piece[k].halfA.hill + (a / b - g_c.piece[k].halfA.hill) * w[i]; sum += g[i] - g_c.piece[k].halfA.hill; ws += w[i]; }
+            for (k = k0; k <= k1 && !bad; k++) { RoadSection *s = &g_c.piece[k].halfA; int i = k - k0, v, o = s->hill; double x = g[i] - sum * w[i] / ws; v = (int)floor(x + er + 0.5); er += x - v; ho += o; hn += v; if (fabs(hn - ho) > dv) dv = fabs(hn - ho);
+                if (k > k0) { b0 += fabs(o - (g_c.piece[k - 1].halfA.hill)); } g[i] = v; if (i) b1 += fabs(g[i] - g[i - 1]); LOG("smoothhill: %d %d %d %.0f %.0f", k, o, v, ho, hn); }
+            for (k = k0; k <= k1 && !bad; k++) { RoadSection *s = &g_c.piece[k].halfA; if (s->hill != (int)g[k - k0]) { s->hill = (int)g[k - k0]; Derive(s, 0xbc); n++; } BlockSync(k); }
+            LOG("smoothhill: %d..%d sigma %d: %d pieces changed, fork %d, end %.0f -> %.0f, most moved %.0f, bend total %.0f -> %.0f", k0, k1, sg, n, bad, ho, hn, dv, b0, b1);
+            if (!bad && strcmp(fn, "-")) { g_dirty = 1; LOG("smoothhill: saved as %s: %d", fn, SaveRrcTo(fn)); } free(w); free(g); } }
     if (getenv("CE_FINFIX") && g_open) { int ok = FinishesAtMarkers(); LOG("finishes: saved as %s: %d", getenv("CE_FINFIX"), ok ? SaveRrcTo(getenv("CE_FINFIX")) : -1); }   /* (the saved course's finishes at its markers, saved there) */
     if (getenv("CE_MTNFILL") && g_open && g_lvFin[2] > 0 && g_lvFin[3] > g_lvFin[2] && g_lvFin[4] > g_lvFin[3]) { int k; SampleMountainFill(g_lvFin[2], g_lvFin[3], g_lvFin[4]); for (k = 0; k < g_c.n; k++) BlockSync(k); g_dirty = 1;
         LOG("mountain fill: saved as %s: %d", getenv("CE_MTNFILL"), SaveRrcTo(getenv("CE_MTNFILL"))); }   /* (the saved course's mountain: cliffs joined, firs, narrow shelves - saved there; NOT idempotent: the firs' dice paint over) */

@@ -513,18 +513,18 @@ static int WxSunBlocked(const float *eye, const float *dir)
 /* the glare: a warm bloom round the sun and a few faint lens ghosts across the picture towards its middle, when the sun is in the view and not
    behind a building (eased in and out) */
 static void WxGlare(int fw, int fh)
-{   static float g; static double lastT; const WxState *w = &g_wx; float el, s = WxSunUp(&el), bear, len, X, Y, R = (float)g_hsRows, want = 0, edge, dt, dir[3];
+{   static float g; static double lastT; const WxState *w = &g_wx; float el, s = WxSunUp(&el), bear, len, X = -1e9f, Y = 0, R = (float)g_hsRows, want = 0, edge, dt, dir[3];
     int P = g_hsPeriod, k;
     dt = (float)(WxSeconds() - lastT); lastT = WxSeconds(); if (dt < 0 || dt > 0.5f) dt = 0.5f;
     if (s > 0 && R > 0 && P > 0 && g_vid.glare && !getenv("RR_NOGLARE")) {   /* (test switch RR_NOGLARE=1) */
         float tt = (w->t - 0.25f) / 0.5f, e2 = (w->e + 0.04f) * 1.6f; if (tt < 0) tt = 0; if (tt > 1) tt = 1; if (e2 > 1) e2 = 1;
         WxSunShadow(&bear, &len);
-        X = (float)g_w3cam.centreX + bear / 6.2831853f * P; Y = g_hsTop + R * 0.80f - e2 * R * 0.74f;   /* where WxSky draws it */
-        edge = 1 - WxS(0.35f, 0.6f, fabsf(X - fw * 0.5f) / fw) ; if (Y < -0.2f * fh || Y > fh) edge = 0;
+        X = getenv("RR_OLDGLARE") ? (float)g_w3cam.centreX + bear / 6.2831853f * P : WxOnce(0, P, 1, bear); Y = g_hsTop + R * 0.80f - e2 * R * 0.74f;   /* where WxSky draws it (WxOnce: by the view's own angle - by the panorama's it hung far from the sun, a second one: user 2026-12-30) */
+        edge = 1 - WxS(0.35f, 0.6f, fabsf(X - fw * 0.5f) / fw) ; if (Y < -0.2f * fh || Y > fh || X < -1e8f) edge = 0;
         if (edge > 0 && !g_w3InTunnel && WxSunDir(g_w3fw, g_w3rt, dir) > 0 && !WxSunBlocked(g_w3eye, dir)) want = s * edge; }   /* (none in a tunnel - user
                                                                                      note 2026-12-08 PCH 477 "in the tunnel remove the sun glare please"; eased out as it comes in) */
     g += (want - g) * (dt * 6 > 1 ? 1 : dt * 6); if (g_w3InTunnel) g = 0;   /* (in a tunnel: gone at once - eased out it still showed a few pieces in) */
-    if (g < 0.01f) return;
+    if (g < 0.01f || X < -1e8f) return;
     if (!g_wxGlow) WxGlowMake();
     {   float cx = fw * 0.5f, cy = fh * 0.45f, H = (float)fh; static const float gk[5] = { 0.45f, 0.75f, 1.2f, 1.55f, 1.9f }, gr[5] = { 0.035f, 0.06f, 0.025f, 0.08f, 0.045f };
         static const float gc[5][3] = { { 1.0f, 0.75f, 0.35f }, { 0.5f, 0.9f, 0.6f }, { 1.0f, 0.55f, 0.3f }, { 0.45f, 0.6f, 1.0f }, { 0.9f, 0.85f, 0.5f } };

@@ -269,6 +269,21 @@ Each row: what it looks like / what caused it before / where to look.
     500. Now every rider on B is pushed by the bend as drawn, half of it (race/physics.c ForkBPush, the shim's RR_ForkBCurve;
     RR_OLDFORKPUSH=2 the average of row 44, =1 the raw curves). AI over B 2941..3239: sideways travel 6598 -> 1454, 129 pieces
     outside the lanes -> 0; City and Napa B 0 too. Check: RR_BIKELOG=1 + RR_BHEADLOG=1 (raw `cv` x 1.5 = the drawn turn x 1000).
+47. **A wedge of dirt, a kerb or a streaky strip between the two roads where they still touch.** The 2026-12-29 sweep (Sierra 385,
+    2596): the sliver between A's and B's inner edges was drawn as verge, the filler strip before the barrels was a squeezed road
+    picture, the inner kerb a purple line. Now touching roads' sliver is road surface (mergeMask), the filler strip has its picture
+    at its true width, an inner kerb under 40 high lies flat (course3d.h). RR_OLDFKGROUND=1 the ground as before. Look at the first
+    30 pieces after every split and the last 30 before every join, from both roads.
+48. **Props standing in the gore.** Before: a wreck, a post box and a barrier in or through the rail (Sierra 760, 2860). Now none stand
+    between the roads there, and a gore under 700 wide is verge all across (C3_GoreThin). RR_OLDFKGROUND=1 as before.
+49. **City fork: rail on the road's edge, no sidewalk; bare grey shoulder** (3230 .. 3262). The gore rail stands only where the roads
+    are close (limit 1500), the island between them is paved to where road A's half is 110 wide (C3_CityPaved: one answer for both
+    roads), and B's lane facing A keeps its own edge there - stretched to the middle line it rose through the paving, a dark patch
+    by the hydrant at 3244. The City has no guard rails but the gore's.
+50. **The barrels at a fork's nose are meant to be there** (user 2026-12-29: "Safety devices" that keep riders off the rail's end).
+    Never remove them. They are water-filled ones modelled in Blender now (C3_WaterBarrel, hd\rail\BARREL.png; RR_OLDBARREL=1 before),
+    six at every fork, Napa too.
+    To photograph road A: RR_TESTDRIVE=ai + RR_TESTLANE=300 (test pictures ride B without it).
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

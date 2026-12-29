@@ -187,7 +187,8 @@ static void HsDraw(int fw, int fh)
     cr.x=g_gpuClip[0]; cr.y=y0; cr.w=g_gpuClip[2]-g_gpuClip[0]; cr.h=y1-y0; SDL_SetRenderClipRect(g_ren,&cr);
     if(hd) HsWrap(g_hsTex,P,R,y0,y1);
     if(dn) WxSky(P,R,y0,y1,hd && g_hsFore2,&cr);   /* tinted, the sky graded, stars / sun / moon - behind the clouds and the skyline */
-    if(ClOn()){ WxCloudMod(1); ClDraw(P,R,hd); WxCloudMod(0); }
+    if(ClOn()){ if(!g_clInit) ClMake();   /* (made before they are tinted: the first frame of a night race had white clouds - 2026-12-29) */
+        WxCloudMod(1); ClDraw(P,R,hd); WxCloudMod(0); }
     WxBolt(P,R,y0,y1);   /* a lightning bolt (rain) */
     { SDL_Texture *fo=dn?g_hsFore2:g_hsFore; if(hd && fo && (ClOn() || dn)){ WxForeMod(fo,1); HsWrap(fo,P,R,y0,y1); WxForeMod(fo,0);
         if(dn){ int k; for(k=0;k<2;k++){ SDL_Texture *t=k?g_hsFore2W:g_hsFore2G; if(t && WxForeLayer(t,k)) HsWrap(t,P,R,y0,y1); } } } }   /* (True 3D: the colours washed out as the world's, then the haze / fog over it) */

@@ -75,6 +75,18 @@ static void HdPlanAdd(const char *path)
     if (g_hdPlN < 64) { memset(&g_hdPl[g_hdPlN], 0, sizeof g_hdPl[0]); strcpy(g_hdPl[g_hdPlN++].path, path); } }
 static void HdPlanRun(void) { C3_ParFor(HdPlanOne, g_hdPlN, g_hdPl); }
 static void HdPlanDone(void) { int i; for (i = 0; i < g_hdPlN; i++) free(g_hdPl[i].px); g_hdPlN = 0; }
+/* the asphalt pictures' lavender (the original's palette: ~85 80 93) taken out as render3d.h does on the road itself - verges, side streets, a fork's gap and kerb faces wear the same pictures and lay
+   purple beside the grey road (user 2026-12-28, the sweep's 2, 3, 4 and 11).  Painted lines (saturated or bright) kept.  RR_PURPLEROAD=1 as before */
+static void HdGreyRoad(const char *path, DWORD *px, int n)
+{   static const char *const k[] = { "PLAIN", "WHITE", "YELLOW", "START16", "RRSCURB", "SECTCURB", "SIDCRSS", "SIDLANE", "RRSSTA" }; static int off = -1; const char *b = strrchr(path, '\\'); int i;
+    if (off < 0) off = getenv("RR_PURPLEROAD") != NULL;
+    if (off || !b) return;
+    for (i = 0; i < 9; i++) if (!_strnicmp(b + 1, k[i], strlen(k[i]))) break;
+    if (i == 9) return;
+    for (i = 0; i < n; i++) { int R = px[i] >> 16 & 255, G = px[i] >> 8 & 255, B = px[i] & 255, mx = R > G ? R : G, mn = R < G ? R : G; float w, y;
+        if (B > mx) mx = B; if (B < mn) mn = B;
+        w = (0.13f - (mx - mn) / 255.0f) / 0.08f; if (w <= 0) continue; if (w > 1) w = 1; w = w * w * (3 - 2 * w) * 0.9f; y = R * 0.30f + G * 0.59f + B * 0.11f;
+        R = (int)(R + (y * 0.96f - R) * w + 0.5f); G = (int)(G + (y - G) * w + 0.5f); B = (int)(B + (y * 1.09f - B) * w + 0.5f); px[i] = (px[i] & 0xff000000u) | (DWORD)R << 16 | (DWORD)G << 8 | (DWORD)B; } }
 static DWORD *HdLoad(const char *path, int w, int h)
 {   DWORD *px = NULL; int i, W = 0, H = 0;
     for (i = 0; i < g_hdPlN; i++) if (g_hdPl[i].px && !_stricmp(g_hdPl[i].path, path)) { px = g_hdPl[i].px; W = g_hdPl[i].W; H = g_hdPl[i].H; g_hdPl[i].px = NULL; break; }
@@ -83,7 +95,7 @@ static DWORD *HdLoad(const char *path, int w, int h)
     if (!px) px = HdDecode(path, &W, &H);
     if (!px) return NULL;
     if (W != 4 * w || H != 4 * h) { LOG("hd texture: %s is %dx%d, expected %dx%d - not used", path, W, H, 4 * w, 4 * h); free(px); return NULL; }
-    return px; }
+    HdGreyRoad(path, px, W * H); return px; }
 
 /* hashes.txt of a picture folder: "<file> <hash>" per picture, hash = FNV-1a 32 of the ORIGINAL texture's w*h palette indices.  A track can hold
    two different textures with the same name (files <NAME>@<set>...): the one whose hash matches the texture being drawn is used */
@@ -114,6 +126,16 @@ static int HdDirPick(HdDir *dd, const char *nm, DWORD hs, char *out)
     _snprintf(out, MAX_PATH - 1, "%s\\%s.png", dd->path, nm); out[MAX_PATH - 1] = 0;   /* (no hashes.txt / not listed: by name) */
     at = GetFileAttributesA(out); return at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY); }
 
+/* a picture this track's folder lacks: another track's of the very same original (name and hash) - the Pacific's bushy trees, dirt heaps and boulders stayed the original's blocks (2026-12-29); not the
+   ground's (each track's own colours).  RR_OLDHDPICK=1 as before */
+static int HdDirOther(int t, const char *nm, DWORD hs, char *out)
+{   static int old = -1; int o, i; char sub[16]; if (old < 0) old = getenv("RR_OLDHDPICK") != NULL;
+    if (old || t < 1 || t > 5 || !strncmp(nm, "HILL", 4) || !strncmp(nm, "SAND", 4) || !strncmp(nm, "CLIFF", 5)) return 0;
+    for (i = 0; i < g_hdDirs[t].n; i++) if (g_hdDirs[t].h[i].hash == hs) return 0;   /* (listed here: left out on purpose) */
+    for (o = 1; o <= 5; o++) { if (o == t) continue; if (!g_hdDirs[o].loaded) { _snprintf(sub, sizeof sub - 1, "t%d", o); sub[sizeof sub - 1] = 0; HdDirLoad(&g_hdDirs[o], sub); }
+        for (i = 0; i < g_hdDirs[o].n; i++) if (g_hdDirs[o].h[i].hash == hs && !strcmp(g_hdDirs[o].h[i].name, nm)) return HdDirPick(&g_hdDirs[o], nm, hs, out) && GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES; }
+    return 0; }
+
 /* the mod's picture folder of this track ("" = none: no mod, not in a race) - world3d.inc loads the broken hydrants' stumps from it */
 static const char *HdTrackDir(void)
 {   int t = HdTrack(); char sub[16];
@@ -139,7 +161,7 @@ static const DWORD *HdTexFind(const char *name8, int w, int h, const BYTE *bits,
         if (t == 9) return NULL;
         if (!g_hdDirs[t].loaded) { _snprintf(sub, sizeof sub - 1, "t%d", t); sub[sizeof sub - 1] = 0; HdDirLoad(&g_hdDirs[t], sub); }
         if (!g_hdDirs[6 + t].loaded) { _snprintf(sub, sizeof sub - 1, "cars\\%s", car[t]); sub[sizeof sub - 1] = 0; HdDirLoad(&g_hdDirs[6 + t], sub); }
-        if (HdDirPick(&g_hdDirs[t], nm, hs, path) || HdDirPick(&g_hdDirs[6 + t], nm, hs, path)) HdPlanAdd(path);
+        if (HdDirPick(&g_hdDirs[t], nm, hs, path) || HdDirPick(&g_hdDirs[6 + t], nm, hs, path) || HdDirOther(t, nm, hs, path)) HdPlanAdd(path);
         return NULL; }
     e->track = t; strcpy(e->name, nm); e->w = w; e->h = h; e->hash = hs; e->px = NULL; g_hdN++;
     if (t == 9) { if (!g_hdDirs[12].loaded) HdDirLoad(&g_hdDirs[12], "police");
@@ -147,7 +169,7 @@ static const DWORD *HdTexFind(const char *name8, int w, int h, const BYTE *bits,
     else {
         if (!g_hdDirs[t].loaded) { _snprintf(sub, sizeof sub - 1, "t%d", t); sub[sizeof sub - 1] = 0; HdDirLoad(&g_hdDirs[t], sub); }
         if (!g_hdDirs[6 + t].loaded) { _snprintf(sub, sizeof sub - 1, "cars\\%s", car[t]); sub[sizeof sub - 1] = 0; HdDirLoad(&g_hdDirs[6 + t], sub); }
-        if (HdDirPick(&g_hdDirs[t], nm, hs, path) || HdDirPick(&g_hdDirs[6 + t], nm, hs, path)) e->px = HdLoad(path, w, h); }
+        if (HdDirPick(&g_hdDirs[t], nm, hs, path) || HdDirPick(&g_hdDirs[6 + t], nm, hs, path) || HdDirOther(t, nm, hs, path)) e->px = HdLoad(path, w, h); }
     if (!e->px && getenv("RR_HDLOG")) LOG("hd texture: no picture for %s %dx%d hash %08x (track %d)", nm, w, h, (unsigned)hs, t);   /* RR_HDLOG=1: which textures stay original */
     return e->px; }
 

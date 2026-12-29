@@ -40,6 +40,7 @@ unsigned __fastcall RRF_RiderCameraAnimStep (int ctl);  __pragma(comment(linker,
    (they run on A's lanes only) */
 static int PlayerOnB(int ctl) { int sec = I32(ctl, 0x2c); return (unsigned)sec >= 0x10000u && (*(unsigned char *)(sec + 0x36) & 3) == 2; }
 
+#define KICK_REST 18   /* (ticks, 60 a second: 0.3 s from the end of a kick, 25 long, to the next) */
 /* the player's control tick: reads the input bits (g_inputBits) and drives the rider */
 RR_REPLACE_FAST(PlayerControlTick, rr_PlayerControlTick, 4);
 void __fastcall rr_PlayerControlTick(int self)
@@ -197,11 +198,19 @@ void __fastcall rr_PlayerControlTick(int self)
         if (tf > 0 && I32(ctl, 0xec) > 2000 && ++n >= tf) { n = 0; RiderCollide(ctl, 0x2000000, 0, 2); return; }
     }
     guard = rr_ArsenalGuarding();   /* (the block key held: no swing starts - arsenal.c) */
-    if ((char)RRF_RiderInLaneSlots(ctl) == 0) {
+    static unsigned kickEnd; static int kicking; unsigned kt = (unsigned)rec_featureAccum1.g_raceTime; int swinging = (char)RRF_RiderInLaneSlots(ctl) != 0;
+    if (kt < kickEnd) kickEnd = 0;   /* (a new race) */
+    if (swinging && I32(self, 0x1d4) == 3) { kicking = 1; kickEnd = kt; }
+    else if (kicking) { kicking = 0; kickEnd = kt; }
+    if (!swinging) {
         in = (*(unsigned *)&rec_featureAccum1.g_inputBits);
+        {   static int held = -1; char ev[4]; if (held < 0) held = GetEnvironmentVariableA("RR_KICKLOG", ev, sizeof ev) > 0 && ev[0] == '2'; if (held) in |= 0x40; }   /* (test: RR_KICKLOG=2, the kick button held) */
+        if ((in & 0x40) && kickEnd && kt - kickEnd < KICK_REST) in &= ~0x40u;   /* (no kick yet: the leg back first - user 2026-12-29 "make kicking abit slow between kicks"; a punch may come at once) */
         if ((in & 0xe0) && !guard) {
             unsigned p;
             if (in & 0x40) I32(self, 0x1d4) = 3; else I32(self, 0x1d4) = I32(self, 0x1c8);
+            if (getenv("RR_KICKLOG") && (in & 0x40)) { char m[64]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); wsprintfA(m, "player kick at tick %u, the last over at %u", kt, kickEnd);
+                dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }   /* (test switch RR_KICKLOG=1) */
             p = RRF_AiStateSlotAlloc(ctl);
             RRF_AiTargetUpdate(ctl, (int)p, ((*(unsigned *)&rec_featureAccum1.g_inputBits) & 0x80) != 0);
         }

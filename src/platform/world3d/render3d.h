@@ -59,25 +59,25 @@ static const char r3_hlsl[] =
     "static float4 lit = float4(V_L ? litC.x : 0, V_S ? litC.y : 0, litC.zw), trk = float4(trkC.xy, V_L ? trkC.z : 0, V_L ? trkC.w : 0), fad = float4(fadC.xy, V_W ? fadC.z : 0, fadC.w), rfl = V_W ? rflC : 0, tnA = float4(tnAC.xyz, V_T ? tnAC.w : 0);\n"
     "#define FXD (opt.z > 0 ? opt.z : 7000)\n"   /* the effects' reach (R3Frame.opt[2]: True 3D detail > Effects distance; 0 = not given: 7000) */
     "struct VI { float3 p : POSITION; float2 t : TEXCOORD0; float4 c : COLOR; float k : TEXCOORD1; float2 o : TEXCOORD2; };\n"
-    "struct VO { float4 p : SV_Position; float2 t : TEXCOORD0; float4 c : COLOR; float d : TEXCOORD1; float3 w : TEXCOORD2; };\n"
+    "struct VO { float4 p : SV_Position; float2 t : TEXCOORD0; float4 c : COLOR; float d : TEXCOORD1; float3 w : TEXCOORD2; float3 r : TEXCOORD3; };\n"   /* r: w from the eye - near nought, so its derivatives are exact (w is up to 600000: they jittered) */
     "Texture2D T : register(t0); Texture2D K : register(t1); Texture2D Rf : register(t2); Texture2D Sm : register(t3); Texture2D Wn : register(t4); Texture2D Mk : register(t5); Texture2D Fl : register(t6); SamplerState S : register(s0); SamplerComparisonState SC : register(s1);\n"
-    "VO vsshadow(VI i) { VO o; o.t = i.t; o.c = i.c; o.d = 0; o.w = i.p;\n"   /* the shadow map's pass (the sun's view, svp in vp): only the buildings' walls cast (vertex */
+    "VO vsshadow(VI i) { VO o; o.t = i.t; o.c = i.c; o.d = 0; o.w = i.p; o.r = 0;\n"   /* the shadow map's pass (the sun's view, svp in vp): only the buildings' walls cast (vertex */
     "  o.p = abs(i.c.a - 0.996) < 0.002 && all(i.o == 0) ? mul(float4(i.p, 1), vp) : float4(0, 0, -1, 1); return o; }\n"   /* alpha 254, not billboards: the trees / lamps have their own) */
     "float4 psshadow(VO i) : SV_Target { if (T.Sample(S, i.t).a * i.c.a < 0.5) discard; return 0; }\n"
     "VO vsmain(VI i) { VO o; float3 w = i.p + right.xyz * i.o.x + float3(0, i.o.y, 0);\n"   /* billboards: upright, facing the camera */
-    "  if (lit.w > 0) { o.p = float4(i.p, 1); o.w = float3(i.k, i.o.x, i.o.y); o.d = length(o.w - eye.xyz); o.t = i.t; o.c = i.c; return o; }\n"   /* lit.w: clip-space vertices (the sprites pass), (k, o) = their place in the world (lights, fog) */
-    "  if (eye.w > 0 && any(i.o != 0)) { float3 d = w - eye.xyz; float l = length(d), bb = abs(i.c.a - 0.9294) < 0.0015 ? 25 : eye.w; w = eye.xyz + d * (max(l - bb, l * 0.5) / l); }\n"   /* (grass tufts, vertex alpha 237 (world3d.inc W3Grass): only 25 - the rails and fences in front of them still cover them) */   /* billboards: eye.w units nearer along the view ray (same place on screen): the ground / a rail just in front of the foot cannot cover them (the game draws sprites over their surroundings) */
+    "  if (lit.w > 0) { o.p = float4(i.p, 1); o.w = float3(i.k, i.o.x, i.o.y); o.r = o.w - eye.xyz; o.d = length(o.r); o.t = i.t; o.c = i.c; return o; }\n"   /* lit.w: clip-space vertices (the sprites pass), (k, o) = their place in the world (lights, fog) */
+    "  if (eye.w > 0 && any(i.o != 0)) { float3 d = w - eye.xyz; float l = length(d), bb = abs(i.c.a - 0.9294) < 0.0015 ? 25 : i.t.x > 39.5 && i.t.x < 41.5 || i.t.x > 29.5 && i.t.x < 31.5 && i.c.a > 0.99 ? 40 : eye.w; w = eye.xyz + d * (max(l - bb, l * 0.5) / l); }\n"   /* (grass tufts, vertex alpha 237 (world3d.inc W3Grass): only 25 - the rails and fences in front of them still cover them) */   /* (people on the beach, u 40 .. 41 (course3d.h C3_BeachPerson): 40 - with the rest's 400 they came through the promenade's wall, 2026-12-29) */   /* billboards: eye.w units nearer along the view ray (same place on screen): the ground / a rail just in front of the foot cannot cover them (the game draws sprites over their surroundings) */
     "  else if (eye.w > 0 && abs(i.c.a - 0.984) < 0.002) { float3 d = w - eye.xyz; float l = length(d); w = eye.xyz + d * (max(l - 160, l * 0.7) / l); }\n"   /* a shadow on the ground (world3d.inc): a little nearer too - the hillside beside the road rises above the caster's foot */
     "  if (abs(i.c.a - 0.980) < 0.0015 && lit.y > 0) w.y -= i.t.y * 0.88 * Fl.SampleLevel(S, i.p.xz * trk.x, 0).r;\n"   /* a snow bank: ridden flat along the wheels' way (Fl: world3d.inc TbStamp; t.y = its height) */
     "  if (shp.w > 0 && (abs(i.c.a - 0.8784) < 0.0015 && i.t.x == 9.5 || any(i.o != 0) && i.t.x >= 40)) w.y -= 700 * saturate((length(w.xz - eye.xz) - shp.w) / 1500 + 1);\n"   /* what people bring to the beach (course3d.h C3_BeachMark): sunk under the sand past shp.w */
-    "  o.p = mul(float4(w, 1), vp); o.t = i.t; o.c = i.c; o.d = o.p.w; o.w = w; return o; }\n"
+    "  o.p = mul(float4(w, 1), vp); o.t = i.t; o.c = i.c; o.d = o.p.w; o.w = w; o.r = w - eye.xyz; return o; }\n"
     /* the grass tufts (user 2026-12-25 "I want to do more tuffs drawing distance to remove the popin on both steam deck and pc"): all the course's in one buffer, one instance each (R3Tuft), six
        corners made here.  gP = the reach, where it starts to thin out, the least half width per unit of distance.  Thinning: fewer and fewer towards the reach's end, a tuft growing up out of the
        ground to its size as the density climbs past its own threshold (g.x; g.y = the most there) */
     "cbuffer Gr : register(b1) { float4 gP; };\n"
     "struct GI { float3 p : POSITION; float4 c : COLOR; float4 g : TEXCOORD0; uint k : SV_VertexID; };\n"
     "VO vsgrass(GI q) { VO o; VI i; float d = length(q.p.xz - eye.xz), dn = q.g.y * saturate((gP.x - d) / (gP.x - gP.y)), sz = max(abs(q.g.z), d * gP.z), ht = sz * q.g.w;\n"
-    "  if (q.g.x >= dn) { o.p = float4(0, 0, -1, 1); o.t = 0; o.c = 0; o.d = 0; o.w = 0; return o; }\n"
+    "  if (q.g.x >= dn) { o.p = float4(0, 0, -1, 1); o.t = 0; o.c = 0; o.d = 0; o.w = 0; o.r = 0; return o; }\n"
     "  if (dn < q.g.y) { float g = smoothstep(0, 1, (dn - q.g.x) / (0.3 * q.g.y)); ht *= g; sz *= 0.5 + 0.5 * g; }\n"
     "  bool lf = q.k == 0 || q.k == 1 || q.k == 4, bt = q.k == 0 || q.k == 2 || q.k == 3; i.p = q.p - float3(0, 1, 0); i.o = float2(lf ? -sz : sz, bt ? 0.01 : ht);\n"
     "  i.t = float2(lf == (q.g.z < 0) ? 1 : 0, bt ? 1 : 0); i.c = q.c; i.k = 0; return vsmain(i); }\n"
@@ -117,7 +117,7 @@ static const char r3_hlsl[] =
     "  if (abs(i.c.a - 0.984) < 0.002) { float2 o1 = (abs(dx) + abs(dy)) * 1.5; float s = (T.SampleGrad(S, i.t, dx, dy).a * 2 + T.SampleGrad(S, i.t + o1, dx, dy).a + T.SampleGrad(S, i.t - o1, dx, dy).a\n"   /* a shadow (vertex alpha 251, world3d.inc */
     "    + T.SampleGrad(S, i.t + float2(o1.x, -o1.y), dx, dy).a + T.SampleGrad(S, i.t - float2(o1.x, -o1.y), dx, dy).a) / 6; if (s < 0.2) discard;\n"                                   /* W3Shadows): the sprite's coverage, a */
     "    return float4(0, 0, 0, saturate(s * 1.4) * i.c.r * (1 - Fog(i.d, i.w))); }\n"                                                                                                 /* little soft; i.c.r = how dark */
-    "  if (abs(i.c.a - 0.980) < 0.0015 && (lit.y <= 0 || lit.y * 2.4 < Nu(i.w.xz / 170 + 4.7) * 0.75 + Nu(i.w.xz / 31 + 1.1) * 0.25)) discard;\n"   /* a snow bank by the road (vertex alpha 250, course3d.h C3_SnowBank): only while it snows (as it comes on: in patches first) */
+    "  if (abs(i.c.a - 0.980) < 0.0015 && (lit.y <= 0 || lit.y * 1.6 - 0.35 < Nu(i.w.xz / 170 + 4.7) * 0.35 + Nu(i.w.xz / 31 + 1.1) * 0.30 + Nu(i.w.xz / 7 + 2.3) * 0.35)) discard;\n"   /* (grain by grain, and only once the snow lies: a third of the way it stood in big smooth-edged sheets like poured metal - user 2026-12-28, the sweep's 8) */   /* a snow bank by the road (vertex alpha 250, course3d.h C3_SnowBank): only while it snows (as it comes on: in patches first) */
     "  if (TUFT == 0 && right.w > 0 && !(i.t.x > 255 && i.t.x < 500 && i.c.a > 0.998)) { float2 tc = i.t * sz; float m = max(length(dx * sz), length(dy * sz));\n"   /* right.w = crisp: a magnified texel (bigger than a pixel); not a boardwalk (its u + 256, course3d.h C3_BoardStrip): its gaps moired */
     "    uv = lerp(i.t, (floor(tc) + 0.5) / sz, saturate((1 - m) * 4)); dx *= 0.4; dy *= 0.4; }\n"       /* in its own colour, as the game draws (unfiltered); minified: a sharper mip (the game */
                                                                                                        /* has none: its ground's grain is the full texture's) */
@@ -190,10 +190,12 @@ static const char r3_hlsl[] =
     "        float3 wc = rs < 0.3 ? float3(0.62, 0.68, 0.74) : rs < 0.6 ? float3(0.84, 0.74, 0.58) : rs < 0.8 ? float3(0.70, 0.76, 0.62) : float3(0.86, 0.84, 0.80), col; float sh;\n"   /* each room's walls a colour of its own */
     "        if (s == sd) { col = wc; sh = 0.95;\n"   /* the back wall: a picture, or (a shop) shelves of goods */
     "          if (wg < 2 && rs2 > 0.45 && abs(hu - 0.5) < 0.17 && abs(hv - 0.45) < 0.12) col = lerp(float3(0.20, 0.26, 0.32), float3(0.72, 0.50, 0.30), rs2);\n"
-    "          if (wg > 1) { float2 g = floor(float2(hu * 16, hv * 5)); col = frac(hv * 5) < 0.12 ? float3(0.36, 0.30, 0.25) : float3(Hu(g + rs * 9), Hu(g + 3.3), Hu(g + 7.7)) * 0.7 + 0.18; } }\n"
-    "        else if (s == su) { col = wc * 0.82; sh = 0.75; }\n"   /* a side wall */
+    "          if (wg > 1) { float2 g = floor(float2(hu * 16, hv * 5)); col = frac(hv * 5) < 0.12 ? float3(0.36, 0.30, 0.25) : lerp(wc * (0.40 + 0.5 * Hu(g + rs * 9)), float3(Hu(g + rs * 9), Hu(g + 3.3), Hu(g + 7.7)) * 0.7 + 0.14, 0.45); } }\n"
+    "        else if (s == su) { col = wc * 0.82; sh = 0.75; if (wg > 1) { float g = floor(hv * 5); col = frac(hv * 5) < 0.12 ? float3(0.36, 0.30, 0.25) : wc * (0.45 + 0.35 * Hu(float2(g + 21, rs * 9))); } }\n"   /* a side wall */
     "        else if (rv > 0) { col = wg > 1 ? float3(0.56, 0.53, 0.49) : (rs2 < 0.5 ? float3(0.44, 0.31, 0.20) : float3(0.36, 0.37, 0.42)); sh = 0.65; }\n"   /* the floor (wood / carpet) */
-    "        else { col = float3(0.90, 0.89, 0.86); sh = 0.85; if (length(float2(hu - 0.5, hz - 0.5)) < 0.09) col = float3(1.5, 1.4, 1.2); }\n"   /* the ceiling, a lamp */
+    "        else { col = float3(0.90, 0.89, 0.86); sh = 0.85; if (wg > 1) col = float3(0.36, 0.34, 0.31) * (0.7 + 0.6 * hz);\n"
+    "          else if (length(float2(hu - 0.5, hz - 0.5)) < 0.09) col = float3(1.5, 1.4, 1.2); }\n"   /* (a shop: a dark ceiling, quiet shelves - plain and bright it was a daytime sky in the windows at night, City 4729, 2026-12-29) */
+    /* the ceiling, a lamp */
     "        col *= sh * lerp(1.0, 0.55, hz);\n"   /* darker deeper in */
     "        { float rc = 7 / rz; float ra = T.SampleLevel(S, float2(U + ru * rc, v + rv * rc), 0).a; bool rev = abs(ra - c.a) > 0.03 && i.d < FXD * 0.72;\n"   /* the glass set back 7 units: at a slant the */
     "          float3 tx = c.rgb; c.rgb = rev ? T.SampleLevel(S, float2(U + ru * rc * 1.4, v + rv * rc * 1.4), 0).rgb * 0.45 : lerp(col * (wg > 1 ? 1.0 : 0.72), tx, wg > 1 ? 0.10 : 0.25);\n"   /* reveal (the wall's side, in shade); the room, the pane's own (curtains) */
@@ -236,6 +238,7 @@ static const char r3_hlsl[] =
     "  if (abs(i.c.a - 0.9059) < 0.0015) { float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y; float3 wu = (ddx(i.w) * tv.y - ddy(i.w) * tu.y) / det, wv = (ddy(i.w) * tu.x - ddx(i.w) * tv.x) / det;\n"
     "    if (abs(det) < 1e-14 || any(abs(wu) > 1e5) || any(abs(wv) > 1e5)) { wu = float3(1, 0, 0); wv = float3(0, 0, 1); }\n"
     "    float3 tx = T.SampleGrad(S, i.t, tu, tv).rgb, lo = T.SampleGrad(S, i.t, tu + float2(0.09, 0), tv + float2(0, 0.09)).rgb; float sh = smoothstep(0.60, 0.76, tx.b) * smoothstep(0.30, 0.16, (tx.r - tx.b) / max(tx.r, 0.05));\n"
+    "    { float stp = smoothstep(0.93, 0.72, abs(normalize(n).y)); if (stp > 0) { float3 fl = T.SampleGrad(S, i.t, tu + float2(0.5, 0), tv + float2(0, 0.5)).rgb; float nz = Nu(i.w.xz / 210 + i.w.y / 130) * 0.6 + Nu(float2(i.w.x + i.w.z, i.w.y * 2.5) / 46) * 0.4; float3 st = fl * (0.88 + 0.24 * nz) * lerp(1, lo / max(fl, 0.05), 0.15); tx = lerp(tx, st, stp); lo = lerp(lo, st, stp); c.rgb = lerp(c.rgb, st * i.c.rgb, stp); sh *= 1 - stp; } }\n"   /* (a steep face of it - a bank behind the beach: smooth, wind-blown; the ripples' picture repeated up it in rows, Pacific 323, 2026-12-29) */
     "    float2 e = float2(1.0 / 256, 0), gu = tu + float2(0.010, 0), gv = tv + float2(0, 0.010); float bn = saturate(1 - i.d / 3500), hx = dot(T.SampleGrad(S, i.t + e.xy * 2, gu, gv).rgb - T.SampleGrad(S, i.t - e.xy * 2, gu, gv).rgb, 0.333), hy = dot(T.SampleGrad(S, i.t + e.yx * 2, gu, gv).rgb - T.SampleGrad(S, i.t - e.yx * 2, gu, gv).rgb, 0.333);\n"
     "    float3 nn = normalize(n); if (nn.y < 0) nn = -nn; float3 du = normalize(wu - dot(wu, nn) * nn), dv = normalize(wv - dot(wv, nn) * nn), bnr = normalize(nn - (du * hx + dv * hy) * (3.5 + 5 * sh) * bn), V = normalize(eye.xyz - i.w);\n"
     "    float3 ld = sun.w > 0 ? sun.xyz : normalize(float3(0.3, 1, 0.2)), H = normalize(ld + V); float day = max(sun.w, 0.15), gn = Hu(floor(i.w.xz * 0.9)), sp = saturate(dot(bnr, H));\n"
@@ -248,8 +251,8 @@ static const char r3_hlsl[] =
     "    float hx = dot(T.SampleGrad(S, i.t + e.xy, gu, gv).rgb - T.SampleGrad(S, i.t - e.xy, gu, gv).rgb, 0.333), hy = dot(T.SampleGrad(S, i.t + e.yx, gu, gv).rgb - T.SampleGrad(S, i.t - e.yx, gu, gv).rgb, 0.333);\n"   /* the joints (dark) low */
     "    float3 nn = normalize(n); if (nn.y < 0) nn = -nn; float3 du = normalize(wu - dot(wu, nn) * nn), dv = normalize(wv - dot(wv, nn) * nn); float lum = dot(c.rgb, 0.333);\n"
     "    rn = normalize(nn - (du * hx + dv * hy) * 7 * bn); gloss = 0.55 * smoothstep(0.18, 0.42, lum) * bn; }\n"   /* -> its normal; the stones polished, the joints not */
-    "  if (opt.x > 0 && (walk || kerb)) { float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y, fp = length(ddx(i.w)) + length(ddy(i.w));\n"   /* improved street textures: */
-    "    float3 wu = (ddx(i.w) * tv.y - ddy(i.w) * tu.y) / det, wv = (ddy(i.w) * tu.x - ddx(i.w) * tv.x) / det; float lu = length(wu), lv = length(wv);\n"   /* world units per texture u / v */
+    "  if (opt.x > 0 && (walk || kerb)) { float2 tu = ddx(i.t), tv = ddy(i.t); float det = tu.x * tv.y - tv.x * tu.y, fp = length(ddx(i.r)) + length(ddy(i.r));\n"   /* improved street textures: */
+    "    float3 wu = (ddx(i.r) * tv.y - ddy(i.r) * tu.y) / det, wv = (ddy(i.r) * tu.x - ddx(i.r) * tv.x) / det; float lu = length(wu), lv = length(wv);\n"   /* world units per texture u / v */
     "    if (abs(det) < 1e-14 || lu > 1e5 || lv > 1e5) { lu = 512; lv = 512; }\n"                                                                          /* (from the screen derivatives) */
     "    float gr = (Hu(floor(i.w.xz / 3 + i.w.y / 7)) - 0.5) * 0.07 * saturate(1 - i.d / 2500), st = 0.86 + 0.14 * Nu(i.w.xz / 90 + 4.1);\n"            /* grain, stains */
     "    if (walk) { float ku = i.t.x * lu, kl = max(1, round(lv / 300)), sz = tile ? 30 : 62, ns = max(1, round(lv / sz)), nx = max(1, round(max(lu - 40, 1) / sz));\n"
@@ -258,11 +261,11 @@ static const char r3_hlsl[] =
     "      float3 ctr = i.w + wu * ((id.x + 0.5 - g.x) * max(lu - 40, 1) / nx / lu) + wv * ((id.y + 0.5 - g.y) / ns);\n"
     "      float h = Hu(floor(ctr.xz / 20)), h2 = Hu(floor(ctr.xz / 20) + 7.3), ag = Nu(i.w.xz / 1.1 + 2.7) * 0.6 + Nu(i.w.xz / 3 + 8.1) * 0.4;\n"
     "      if (tile) { float hb = Hu(floor(ctr.xz / 2500) + 1.9); float3 tb = hb < 0.34 ? float3(0.40, 0.40, 0.43) : hb < 0.67 ? float3(0.60, 0.37, 0.27) : float3(0.78, 0.74, 0.66);\n"   /* glossy tiles ~30 units: a block of */
-    "        p = tb * (0.91 + 0.14 * h) + (h2 - 0.5) * 0.03; p *= 0.95 + 0.10 * Hu(floor(i.w.xz * 0.8)) * saturate(1 - i.d / 1500); gloss = 1; }\n"   /* polished granite, terracotta or cream stone, each tile a shade, a fine speckle */
+    "        p = tb * (0.91 + 0.14 * h) + (h2 - 0.5) * 0.03; p *= lerp(1.0, 0.95 + 0.10 * Hu(floor(i.w.xz * 0.8)), saturate(1 - i.d / 1500) * saturate(1.5 - fp * 0.5)); gloss = 1; }\n"   /* polished granite, terracotta or cream stone, each tile a shade, a fine speckle */
     "      else { p = float3(0.63, 0.62, 0.59) * (0.95 + 0.08 * h) + float3(0.012, 0.006, -0.008) * h2;\n"   /* light concrete in the road's grey family, each slab a shade of its own, */
     "        p *= 0.93 + 0.13 * lerp(0.5, ag, saturate(1 - i.d / 1800)); }\n"   /* the road's fine aggregate grain */
     "      if (ku < 40) { float fk = frac(i.t.y * kl); j = min(min(fk, 1 - fk) * lv / kl, 40 - ku); p = float3(0.68, 0.67, 0.65) * (1.03 - 0.07 * smoothstep(28, 40, ku)); }\n"   /* the kerb top: granite */
-    "      jt = 1 - smoothstep(1.2 - fp * 0.5, 1.2 + fp * 0.5 + 0.8, j); c.rgb = (p * (tile ? 1 : st) + (tile ? 0 : gr)) * (1 - (tile ? 0.45 : 0.32) * jt); gloss *= 1 - jt;\n"   /* the joints, thin (the tiles' grout darker) */
+    "      jt = 1 - smoothstep(1.2 - fp * 0.5, 1.2 + fp * 0.5 + 0.8, j); c.rgb = (p * (tile ? 1 : st) + (tile ? 0 : gr)) * (1 - (tile ? 0.45 : 0.32) * jt * saturate(1.7 - fp * 0.14)); gloss *= 1 - jt;\n"   /* the joints, thin (the tiles' grout darker) */
     "      { float3 du = normalize(wu), dv = normalize(wv); float bn = saturate(1 - i.d / 2500), sl = ku >= 40 ? 1 : 0;\n"   /* the bump map (visible at a distance: a lane is ~250 units): */
     "        float ju = min(f.x, 1 - f.x) * max(lu - 40, 1) / nx, jv = min(f.y, 1 - f.y) * lv / ns;\n"
     "        float bu = (1 - smoothstep(0, 4, ju)) * (f.x < 0.5 ? -1 : 1) * sl, bv = (1 - smoothstep(0, 4, jv)) * (f.y < 0.5 ? -1 : 1);\n"   /* each slab's edges rounded off towards its joints, */
@@ -307,6 +310,7 @@ static const char r3_hlsl[] =
        (vertex alpha 250, u = across: course3d.h C3_SnowBank) lumpy, dirty where the road throws slush on them; the grass tufts frosted */
     "    if (lit.y > 0 && abs(i.c.a - 0.9294) < 0.0015) c.rgb = lerp(c.rgb, float3(0.86, 0.90, 0.97), lit.y * (0.30 + 0.45 * smoothstep(0.22, 0.5, y)) * (0.6 + 0.6 * Nu(i.w.xz / 130)));\n"
     "    else if (lit.y > 0 && abs(i.c.a - 0.976) > 0.0015) { float3 gn = normalize(n); if (gn.y < 0) gn = -gn; bool bank = abs(i.c.a - 0.980) < 0.0015; float up = bank ? 1 : saturate((gn.y - 0.55) * 4);\n"
+    "      if (road || walk || gut) { gn = float3(0, 1, 0); up = 1; }\n"   /* (close by, the slope worked out from pixel to pixel is rounding noise: 2 x 2 blocks of bare road stood out of the snow as black specks, Sierra 5014, 2026-12-29) */
     "      if (ck && i.t.x > 200) { float2 q = float2(i.w.x + i.w.z, i.w.y * 2.2); up = 0.92 * smoothstep(0.36, 0.56, 0.32 * gn.y + 0.50 * cky + 0.55 * (Nu(q / 620) * 0.6 + Nu(q / 130) * 0.4 - 0.5)); }\n"   /* (a tall cliff: lying on the rock's own ledges, broken - by its big flat pieces it was sharp triangles) */
     "      if (up > 0) { float2 p = i.w.xz; float hv = lit.y > 0.88 ? (lit.y - 0.88) * 2.4 : (lit.y - 0.88) * 0.72, hw = saturate((lit.y - 0.90) * 10), pt = 0, nr = saturate(1 - i.d / 2200), tr = Tk(p) * trk.y;\n"
     "        float n1 = Sg(p / 210 + 5.3), n2 = Sg(R1(p) / 58 + 2.1), n3 = Sg(R2(p) / 14 + 8.7), g, sl = 0;\n"
@@ -370,7 +374,7 @@ static const char r3_hlsl[] =
     "      c.rgb = lerp(c.rgb, sky / max(tint.rgb, 0.25), fz * sun.w * (facK > 1 ? 0.28 : facK > 0 ? 0.5 : 1)) + pow(saturate(dot(Rg, sun.xyz)), 250) * 2.4 * sun.w * float3(1, 0.95, 0.85) / max(tint.rgb, 0.25); } }\n"   /* more at a glancing angle (Fresnel), the sun's glint */
     /* the Sierra's river (vertex alpha 253, red over blue: course3d.h C3_River; user 2026-12-28 "flowing like a river and maybe a darker colour"): u 0 .. 1 across, v along in thousands; everything on it stretched along the
        run and carried down it, quicker in the middle; dark green-black, white at the banks and in riffles. */
-    "  bool rv = abs(i.c.a - 0.992) < 0.002 && i.c.r > i.c.b * 1.5;\n"
+    "  bool rv = abs(i.c.a - 0.992) < 0.002 && i.c.r > i.c.b * 1.5 && i.c.g < i.c.r * 1.4;\n"   /* (not the swamp, green over red: it was drawn as this river, foam streaks all over it - user 2026-12-28, the sweep's 7) */
     "  float2 rtu = ddx(i.t), rtv = ddy(i.t); float3 rwu = ddx(i.w), rwv = ddy(i.w);\n"   /* (outside: with a gradient in it the branch is no branch - every pixel of the world paid for the river, 129 -> 92 fps on the Deck) */
     "  [branch] if (rv) { float t = fad.w, sl = dot(wat.rgb, float3(0.30, 0.59, 0.11)), lt = saturate(0.30 + sl * 1.0); float3 V = normalize(eye.xyz - i.w); float2 q = float2(i.t.x * 2700, i.t.y * 1000);\n"
     "    { float ed = min(i.t.x, 1 - i.t.x), sp = 330 + 260 * saturate(ed * 4); float2 f1 = float2(q.x / 620, (q.y - t * sp) / 1500), f2 = float2(q.x / 230 + 0.3, (q.y - t * sp * 1.25) / 520), f3 = float2(q.x / 90, (q.y - t * sp * 1.5) / 190);\n"
@@ -387,7 +391,7 @@ static const char r3_hlsl[] =
     "      w1 = wa.rg + wb.rg - 1; h = (wa.b + wb.b) * 0.5; }\n"                                                                                                                         /* each scale twice, moving different ways at about the speed of */
     "    w2 = Wn.Sample(S, p / 820 + t * float2(-0.090, 0.110)).rg + Wn.Sample(S, p / 760 + float2(0.21, 0.83) + t * float2(0.120, 0.070)).rg - 1;\n"                         /* a wave that size - the sum keeps changing shape instead of */
     "    w3 = Wn.Sample(S, p / 280 + t * float2(0.300, -0.220)).rg + Wn.Sample(S, p / 310 + float2(0.55, 0.17) + t * float2(-0.250, -0.330)).rg - 1;\n"                       /* sliding: swells, a cross sea, chop (mipmapped: calm far off) */
-    "    bool sm = mh && i.c.b < i.c.g * 0.35; g = w1 * 0.26 + w2 * 0.18 + w3 * 0.11 * saturate(1.3 - i.d / 9000); if (mh) g *= sm ? 0.38 : 0.6;\n"    "    Nw = normalize(float3(-g.x, 1, -g.y)); Rv = reflect(-V, Nw); fr = 0.02 + 0.98 * pow(1 - saturate(dot(Nw, V)), 5);\n"                                                        /* -> normal; Fresnel */
+    "    bool sm = mh && i.c.b < i.c.g * 0.35; g = w1 * 0.26 + w2 * 0.18 + w3 * 0.11 * saturate(1.3 - i.d / 9000); float slo = mh ? smoothstep(0.9992, 0.9965, abs(normalize(n).y)) : 0; if (mh) g *= (sm ? 0.38 : 0.6) * saturate(1.25 - i.d / 9000) * (1 - 0.8 * slo);\n"    "    Nw = normalize(float3(-g.x, 1, -g.y)); Rv = reflect(-V, Nw); fr = 0.02 + 0.98 * pow(1 - saturate(dot(Nw, V)), 5);\n"                                                        /* -> normal; Fresnel */
     "    sk = lerp(wat.rgb * 0.6 + float3(0.02, 0.05, 0.08), float3(0.16, 0.30, 0.50) * (0.4 + 0.6 * max(max(wat.r, wat.g), wat.b)), saturate(max(Rv.y, 0.15) * 3));\n"   /* the sky it reflects: a deeper blue than the haze (some of it even at
                                                                      the grazing far edge - the horizon's own haze colour alone there laid an orange band along the far sea: note 2026-12-15 Peninsula 4225 "that haze
                                                                      should just be water") */
@@ -408,8 +412,8 @@ static const char r3_hlsl[] =
     "    L = normalize(float3(-V.x, 0.22, -V.z)); sp = min(pow(saturate(dot(Rv, L)), 500) * 0.6, 0.4);\n"                                                                           /* the sun's glints off the bumps, softer */
     "    fo = smoothstep(0.86, 0.97, h) * saturate(1 - i.d / 7000) * 0.25; if (mh) { fo = 0; sp *= 0.4; }\n"                                                                                                    /* a touch of foam on the highest crests, near */
     "    c.rgb = lerp(c.rgb, float3(0.8, 0.84, 0.86), fo) + sp * wat.w * float3(1, 0.95, 0.82) / max(tint.rgb, 0.2); c.a = 1;\n"
-    "    if (sm) { float2 px = ddx(p), py = ddy(p); float3 s1 = T.SampleGrad(S, p / 520, px / 520, py / 520).rgb; float ll = dot(s1, float3(0.30, 0.59, 0.11));\n"   /* duckweed in rafts (course3d.h C3_SwScum's picture in the world's place, noise says where), lone leaves on the open water */
-    "      float pn = Nu(p / 1500 + 2.3) * 0.5 + Nu(p / 430 + 7.9) * 0.32 + Nu(p / 120 + 3.1) * 0.18, cv = smoothstep(0.60, 0.65, pn + (ll - 0.33) * 0.22), lf = smoothstep(0.58, 0.68, s1.r) * step(0.36, pn);\n"
+    "    if (sm) { float2 px = ddx(p), py = ddy(p); float2x2 rt = float2x2(0.8, -0.6, 0.6, 0.8); float3 s1 = lerp(T.SampleGrad(S, p / 520, px / 520, py / 520).rgb, T.SampleGrad(S, mul(rt, p) / 670 + 0.37, mul(rt, px) / 670, mul(rt, py) / 670).rgb, smoothstep(0.42, 0.58, Nu(p / 310 + 11.3))); float ll = dot(s1, float3(0.30, 0.59, 0.11));\n"   /* duckweed in rafts (course3d.h C3_SwScum's picture in the world's place, noise says where), lone leaves on the open water */
+    "      float pn = Nu(p / 1500 + 2.3) * 0.5 + Nu(p / 430 + 7.9) * 0.32 + Nu(p / 120 + 3.1) * 0.18, cv = smoothstep(0.55, 0.61, pn + slo * 0.16 + (ll - 0.33) * 0.22), lf = smoothstep(0.58, 0.68, s1.r) * smoothstep(0.50, 0.57, pn);\n"
     "      float sl = saturate(0.30 + dot(wat.rgb, float3(0.30, 0.59, 0.11)) * 1.0); c.rgb = lerp(c.rgb, s1 * (0.66 + 0.34 * Nu(p / 700)) * sl, max(cv * 0.93, lf)); } }\n"
     "  if (shp.x > 0 && lit.w == 0 && rfl.y == 0 && sun.w > 0) { float3 gn = normalize(n); if (dot(gn, eye.xyz - i.w) < 0) gn = -gn;\n"   /* the buildings' shadows (the sun's shadow map): */
     "    if (dot(gn, sun.xyz) > 0.02) { float4 sp = mul(float4(i.w + gn * (3 + i.d * 0.0008), 1), svp); float2 su = float2(sp.x * 0.5 + 0.5, 0.5 - sp.y * 0.5); int ix, iy;\n"   /* on whatever faces the sun (the road, */

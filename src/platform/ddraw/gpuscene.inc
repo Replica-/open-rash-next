@@ -144,7 +144,7 @@ static DWORD GcRgb(DWORD a, float h, float s, float v)
     return (a & 0xFF000000u) | ((DWORD)(r * 255 + 0.5f) << 16) | ((DWORD)(g * 255 + 0.5f) << 8) | (DWORD)(b * 255 + 0.5f); }
 static float GcHd(float a, float b) { float d = fabsf(a - b); return d > 0.5f ? 1 - d : d; }
 static int GpuCarPaint(DWORD *dst, int dw, int dh, const DWORD *orig, int w, int h, int col)
-{   int hist[36], i, x, y, n0 = 0, best = 0, sc = w > 0 ? dw / w : 1, nb = 0; float h0, th, ts, tv, vm = 0, sm = 0, hh, ss, vv; BYTE *m; DWORD *src;
+{   int hist[36], i, x, y, n0 = 0, best = 0, sc = w > 0 ? dw / w : 1, nb = 0; float h0, th, ts, tv, lt = 0, vm = 0, sm = 0, hh, ss, vv; BYTE *m; DWORD *src;
     if (col < 1 || col > GC_NCOL || w <= 0 || h <= 0 || sc < 1) return 0;
     memset(hist, 0, sizeof hist);
     for (i = 0; i < w * h; i++) if ((orig[i] >> 24) >= 128) { n0++; GcHsv(orig[i], &hh, &ss, &vv); if (ss > 0.22f && vv > 0.18f) hist[(int)(hh * 36) % 36]++; }
@@ -174,9 +174,13 @@ static int GpuCarPaint(DWORD *dst, int dw, int dh, const DWORD *orig, int w, int
             if (nb < 8 || nb * 100 < nm * (oldMin ? 35 : 60)) { free(src); free(m); return 0; } } }   /* (little of the paint's colour where the original's paint is: a white / black variant of a
                                                                                 coloured car - its white body was taken for the paint's pale reflections, tinted in patches) */
     vm /= nb; sm /= nb;
-    { DWORD c = 0xFF000000u | ((DWORD)g_gcCol[col - 1][0] << 16) | ((DWORD)g_gcCol[col - 1][1] << 8) | g_gcCol[col - 1][2]; GcHsv(c, &th, &ts, &tv); }
-    for (y = 0; y < dh; y++) for (x = 0; x < dw; x++) { DWORD p = src[y * dw + x]; int mk = m[(y / sc) * w + x / sc]; float vr; if (!mk || (p >> 24) < 128) continue;
-        GcHsv(p, &hh, &ss, &vv); vr = vv / (vm > 0.02f ? vm : 0.02f);
+    {   int hv[64], tot = 0, q = 0; float p95; memset(hv, 0, sizeof hv);   /* (a light paint's brightest parts just white, not a flat white over half the car: Sierra's pickup in white, 2026-12-29; RR_OLDCARPAINTLIGHT=1 as before) */
+        for (y = 0; y < dh; y++) for (x = 0; x < dw; x++) { DWORD p = src[y * dw + x]; if (!m[(y / sc) * w + x / sc] || (p >> 24) < 128) continue; GcHsv(p, &hh, &ss, &vv); if (ss > 0.15f && GcHd(hh, h0) < 0.12f) { hv[(int)(vv * 63)]++; tot++; } }
+        for (i = 63; i > 0; i--) { q += hv[i]; if (q * 20 >= tot) break; } p95 = (i + 0.5f) / 63 / (vm > 0.02f ? vm : 0.02f); lt = p95 > 1 && !getenv("RR_OLDCARPAINTLIGHT") ? p95 : 0; }
+    { DWORD c = 0xFF000000u | ((DWORD)g_gcCol[col - 1][0] << 16) | ((DWORD)g_gcCol[col - 1][1] << 8) | g_gcCol[col - 1][2]; GcHsv(c, &th, &ts, &tv); if (lt * tv > 1) tv = 1 / lt; }
+    for (y = 0; y < dh; y++) for (x = 0; x < dw; x++) { DWORD p = src[y * dw + x]; int mk = m[(y / sc) * w + x / sc]; float vr; if ((p >> 24) < 128) continue;
+        GcHsv(p, &hh, &ss, &vv); if (!mk && !(sc > 1 && h0 > 0.55f && h0 < 0.75f && ss > 0.45f && GcHd(hh, h0) < 0.07f)) continue;   /* (a blue car: no lamp is blue - what is its blue in the HD picture is paint, the small original's paint there or not) */
+         vr = vv / (vm > 0.02f ? vm : 0.02f);
         if (ss > 0.15f && GcHd(hh, h0) < 0.12f) dst[y * dw + x] = GcRgb(p, th, ts < 0.1f ? ts : ts * ss / (sm > 0.02f ? sm : 0.02f), vr * tv);   /* the paint */
         else if ((mk == 2 || mk == 3) && vv > 0.6f && ss < 0.3f) dst[y * dw + x] = GcRgb(p, th, ts * 0.55f, vv * 0.55f + (vr * tv > 1 ? 1 : vr * tv) * 0.45f);   /* a pale reflection on it (lighter paint, not white) */
         else if (mk == 3 || (mk == 2 && ss < 0.15f)) dst[y * dw + x] = GcRgb(p, th, ts * 0.8f, vr * tv); }   /* a dull speck in it: the paint at its own brightness */

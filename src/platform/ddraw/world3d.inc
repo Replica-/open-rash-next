@@ -307,7 +307,7 @@ static void W3WindowMask(unsigned *px, int w, int h, unsigned seed)
 static void W3Casters(void);   /* (below) */
 static void W3HydHideLive(void); static void W3Hydrants(void);   /* (below: the fire hydrants) */
 static int W3IsCaster(const char *nm)
-{   static const char *pre[] = { "TREE", "BUSH", "BSH", "LAMPPST", "LMPPST", "PRKGLMP", "STRTLTE", "TELE", "TLIGHTTR" }; int i;
+{   static const char *pre[] = { "TREE", "TREO", "BUSH", "BSH", "LAMPPST", "LMPPST", "PRKGLMP", "STRTLTE", "TELE", "TLIGHTTR" }; int i;
     for (i = 0; i < (int)(sizeof pre / sizeof pre[0]); i++) if (!strncmp(nm, pre[i], strlen(pre[i]))) return 1;
     return 0; }
 /* the painted shadow: dark navy (the original's 8,24,40 / 14,24,30; the HD pictures' the same), in the bottom fifth -> transparent.  Only the bluish
@@ -316,6 +316,11 @@ static void W3StripShadow(unsigned *px, int w, int h, const char *nm)
 {   int x, y;
     for (y = h * 4 / 5; y < h; y++) for (x = 0; x < w; x++) { unsigned c = px[y * w + x]; int r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
         if ((c >> 24) >= 128 && r + g + b < 330 && b >= g + 6 && b >= r + 10) px[y * w + x] = c & 0x00ffffffu; }
+    if (!strncmp(nm, "TREO", 4)) nm = "TREE";   /* (the oaks) */
+    if (!strncmp(nm, "TREE", 4) && !getenv("RR_OLDTREESHADOW")) {   /* (a tree with a bare trunk: the neutral black of its painted shadow too - ragged black patches on the lawns, 2026-12-30: all that lies beside the trunk's foot) */
+        int y0 = -1, l0 = 0, h0 = w, e;
+        for (y = h * 74 / 100; y < h * 95 / 100; y++) { int lo = w, hi = -1, nn = 0; for (x = 0; x < w; x++) if ((px[y * w + x] >> 24) >= 128) { if (x < lo) lo = x; if (x > hi) hi = x; nn++; } if (nn && hi - lo < h0 - l0) { l0 = lo; h0 = hi; y0 = y; } }
+        if (y0 >= 0 && h0 - l0 <= w / 7) { e = (h0 - l0 + 1) / 2 + 2; for (y = y0; y < h; y++) for (x = 0; x < w; x++) if (x < l0 - e || x > h0 + e) px[y * w + x] &= 0x00ffffffu; } }
     if (strncmp(nm, "TREE", 4) && strncmp(nm, "BUSH", 4) && strncmp(nm, "BSH", 3) && !getenv("RR_OLDPOLESHADOW")) {   /* (a lamp, a pole, traffic lights: the rest of the painted shadow - its neutral black specks were left lying by the
                                                                      post, 2026-12-27 "Fix 2": all that lies beyond the foot, and what is dark from the outside in; RR_OLDPOLESHADOW=1 as before) */
         int lo = w, hi = -1, m, sd;

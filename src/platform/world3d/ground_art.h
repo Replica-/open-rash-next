@@ -85,6 +85,9 @@ static unsigned *C3G_Concrete(int S)   /* (no CONCRETE.png: poured pavement - pa
         else if (jy < 4 || jx < 3) g += 8;                                         /* (the slab's tooled edge, a little brighter) */
         px[y * S + x] = C3G_Px(g + 2, g + 1, g - 3); }
     return px; }
+static double C3G_FrostN(double x, double y)   /* smooth noise, 0 .. 1 */
+{   int i = (int)floor(x), j = (int)floor(y), q; double u = x - i, v = y - j, c[4]; for (q = 0; q < 4; q++) { unsigned h = (unsigned)(i + (q & 1)) * 73856093u ^ (unsigned)(j + (q >> 1)) * 19349663u; h ^= h >> 13; h *= 2654435761u; h ^= h >> 16; c[q] = (h & 1023) / 1023.0; }
+    u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (c[0] + (c[1] - c[0]) * u) * (1 - v) + (c[2] + (c[3] - c[2]) * u) * v; }
 static unsigned *C3G_Frost(const unsigned *src, int w, int h, int trunks)   /* a tree picture (on alpha) with snow on it: thick along the tops of its outline, caught on the
                                                                     upper faces of the branches (a pixel lighter than the ones under it), the rest a little paler - user note 2026-12-15
                                                                     Sierra 3053 "the trees here should start to show snow on the tops of them" */
@@ -101,6 +104,8 @@ static unsigned *C3G_Frost(const unsigned *src, int w, int h, int trunks)   /* a
         hs ^= hs >> 13; hs *= 2654435761u; hs ^= hs >> 16;
         f = top ? 0.92 - 0.25 * (top - 1) / d : (l > lb + 18 && (hs & 255) < 40 && y < h * 0.7) ? 0.45 + 0.25 * ((hs >> 8) & 255) / 255.0 : 0;   /* (the tops thick; now and then an upper branch;
                                                                     the rest as it was - all over it read as grey noise, 2026-12-15) */
+        if (trunks == 3) {   /* (the firs since 2026-12-29: smooth cones of fine needles - snow on all that is open above drew a white stripe down both sides; now in soft clumps along the boughs, more towards the tip.  RR_OLDFIRFROST=1 as before) */
+            double n = C3G_FrostN(x / 26.0, y / 15.0) * 0.6 + C3G_FrostN(x / 9.0 + 7, y / 6.0 + 3) * 0.4, k = (n - 0.50 - 0.10 * y / h) * 5; k = k < 0 ? 0 : k > 1 ? 1 : k; { double e = (l - 58) / 62; e = e < 0 ? 0 : e > 1 ? 1 : e; f = k * 0.85 * e; } if (y < h * 0.05 && f < 0.6) f = 0.6; }
         px[y * w + x] = (o & 0xff000000u) | C3G_Px((int)(r + (236 - r) * f), (int)(g + (240 - g) * f), (int)(b + (246 - b) * f)) & 0x00ffffffu; }
     if (trunks == 2 && !oldf) for (x = 0; x < w; x++) {   /* (the wall of redwoods: no holes through it below its crowns' outline - the snow behind it showed as white scraps; dark wood there) */
         int in = 0; for (y = 0; y < h; y++) { unsigned o = src[y * w + x]; if ((o >> 24) >= 128) { if (y > h * 0.12) in++; } else if (in > h / 40 || y > h * 0.5) { unsigned n = (unsigned)(x * 7 + y * 13) % 7; px[y * w + x] = 0xff000000u | (C3G_Px(22 + n, 21 + n, 13 + n / 2) & 0xffffffu); } } }
@@ -519,14 +524,21 @@ static void C3_TownArt(RxAssets *ra, const char *hdDir)   /* the pictures of tow
     for (i = 0; i < 14; i++) { char p[600]; int n = i == 9 ? 1024 : 512; if (g_c3TownPx[i]) continue; _snprintf(p, sizeof p - 1, "%s\\%s.png", hdDir, f[i]); p[sizeof p - 1] = 0; if (!(g_c3TownPx[i] = C3G_LoadPng(p, n, n))) return; }
     ra->tw0 = ra->ntex + 1;
     for (i = 0; i < 14; i++) { RxTex *x = &ra->tex[ra->ntex++]; memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name, "TOWN%d", i); x->w = x->h = i == 9 ? 1024 : 512; x->gen = g_c3TownPx[i]; x->gpu = -1; x->facade = i == 6; x->key = i == 10; } }
-static unsigned *g_c3RailPxN[5];
+static unsigned *g_c3RailPxN[6];
 static void C3_RailArt(RxAssets *ra, const char *hdDir)   /* the guard rail's pictures rendered in Blender (user 2026-12-28 "remake the side rails please a little bit more realistic looking in blender"; analysis\rail3d\rail.py); loaded once */
-{   static const char *const f[5] = { "RAILA", "RAILB", "RPOST", "RIVBEAM", "RIVPOST" }; static const int w[5] = { 2048, 2048, 512, 2048, 512 }, h[5] = { 128, 128, 512, 256, 512 };   /* (the last two: the river's timber fence, analysis\rail3d\rivfence.py) */ int i;
+{   static const char *const f[6] = { "RAILA", "RAILB", "RPOST", "RIVBEAM", "RIVPOST", "BARREL" }; static const int w[6] = { 2048, 2048, 512, 2048, 512, 1024 }, h[6] = { 128, 128, 512, 256, 512, 1024 };   /* (the last two: the river's timber fence, analysis\rail3d\rivfence.py) */ int i;
     ra->gr0 = 0;
-    if (!hdDir || !hdDir[0] || getenv("RR_OLDRAIL") || ra->ntex + 5 > 8192) return;
-    for (i = 0; i < 5; i++) { char p[600]; if (g_c3RailPxN[i]) continue; _snprintf(p, sizeof p - 1, "%s\\rail\\%s.png", hdDir, f[i]); p[sizeof p - 1] = 0; if (!(g_c3RailPxN[i] = C3G_LoadPng(p, w[i], h[i]))) return; }
+    if (!hdDir || !hdDir[0] || getenv("RR_OLDRAIL") || ra->ntex + 6 > 8192) return;
+    for (i = 0; i < 6; i++) { char p[600]; if (g_c3RailPxN[i]) continue; _snprintf(p, sizeof p - 1, "%s\\rail\\%s.png", hdDir, f[i]); p[sizeof p - 1] = 0; if (!(g_c3RailPxN[i] = C3G_LoadPng(p, w[i], h[i])) && i < 5) return; }
     ra->gr0 = ra->ntex + 1;
-    for (i = 0; i < 5; i++) { RxTex *x = &ra->tex[ra->ntex++]; memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name, "%s", f[i]); x->w = w[i]; x->h = h[i]; x->gen = g_c3RailPxN[i]; x->gpu = -1; } }
+    for (i = 0; i < 6 && g_c3RailPxN[i]; i++) { RxTex *x = &ra->tex[ra->ntex++]; memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name, "%s", f[i]); x->w = w[i]; x->h = h[i]; x->gen = g_c3RailPxN[i]; x->gpu = -1; } }
+static unsigned *g_c3ScrubPx[4];
+static void C3_ScrubArt(RxAssets *ra, const char *hdDir)   /* the Peninsula's wild coastal shrubs modelled in Blender (user 2026-12-29 "these bushes dont really fit in here can you replace it with something else"; analysis\scrub3d): coyote
+                                                              brush, sagebrush, toyon, buckwheat; course3d.h C3_Scrub.  RR_OLDSCRUB=1 the clipped hedges as before */
+{   int i; ra->sc0 = 0; if (g_c3GroundTrack != 3 || !hdDir || !hdDir[0] || getenv("RR_OLDSCRUB") || ra->ntex + 4 > 8192) return;
+    for (i = 0; i < 4; i++) { char p[600]; if (g_c3ScrubPx[i]) continue; _snprintf(p, sizeof p - 1, "%s\\scrub\\SCRUB%d.png", hdDir, i); p[sizeof p - 1] = 0; if (!(g_c3ScrubPx[i] = C3G_LoadPng(p, 512, 512))) return; }
+    ra->sc0 = ra->ntex + 1;
+    for (i = 0; i < 4; i++) { RxTex *x = &ra->tex[ra->ntex++]; memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name, "SCRUB%d", i); x->w = x->h = 512; x->gen = g_c3ScrubPx[i]; x->gpu = -1; x->key = 1; } }
 static unsigned *g_c3PropPx[21];
 static void C3_PropArt(RxAssets *ra, const char *hdDir)   /* the pictures of prop_mesh.h's models (user 2026-12-28: the City's industrial things, the Peninsula swamp's; analysis\ind3d), in its materials' order; loaded once */
 {   static const char *const f[21] = { "props\\BARK", "props\\MOSS", "props\\MUD", "props\\RUST", "house\\P_METAL", "house\\P_BOARD", "town\\CONC", "props\\LILY",
@@ -723,6 +735,9 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         for (j = 0; j < 2; j++) { free(tmPx[j]); tmPx[j] = NULL; }
         if (hdDir[0] && ra->ntex + 1 < 8192 && !getenv("RR_OLDTIMBER")) { for (j = 0; j < 2; j++) { _snprintf(p, sizeof p - 1, "%s\\ground\\%s.png", hdDir, tn[j]); p[sizeof p - 1] = 0; tmPx[j] = C3G_LoadPng(p, 1024, j ? 1024 : 512); }
             if (tmPx[0] && tmPx[1]) for (j = 0; j < 2; j++) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, j ? "TIMBERE" : "TIMBERB"); x->w = 1024; x->h = j ? 1024 : 512; x->gen = tmPx[j]; x->gpu = -1; ra->ntex++; if (j) ra->timberEndTex = ra->ntex; else ra->timberTex = ra->ntex; } } }
+    {   static unsigned *bankPx; ra->penBankTex = 0; free(bankPx); bankPx = NULL;   /* the Peninsula's earth bank (course3d.h C3_PenBank) */
+        if (hdDir[0] && ra->ntex < 8192 && g_c3GroundTrack == 3) { _snprintf(p, sizeof p - 1, "%s\\ground\\BANK.png", hdDir); p[sizeof p - 1] = 0; bankPx = C3G_LoadPng(p, 2048, 640);
+            if (bankPx) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, "BANK"); x->w = 2048; x->h = 640; x->gen = bankPx; x->gpu = -1; ra->penBankTex = ++ra->ntex; } } }
     {   static unsigned *rockPx, *rockH, *rockN; ra->cliffTex = ra->cliffNTex = 0; ra->cliffH = NULL; free(rockPx); free(rockH); rockPx = rockH = NULL;   /* the cliffs' rock (user 2026-12-27 "lets try use blender for a proper cliff face") */
         if (hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDCLIFFFACE")) { _snprintf(p, sizeof p - 1, "%s\\ground\\CLIFFROCK_H.png", hdDir); p[sizeof p - 1] = 0; rockH = C3G_LoadPng(p, 256, 256);
             _snprintf(p, sizeof p - 1, "%s\\ground\\CLIFFROCK.png", hdDir); p[sizeof p - 1] = 0; if (rockH) rockPx = C3G_LoadPng(p, 1024, 1024);
@@ -771,7 +786,7 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
             if (f->gen && (fsPx = C3G_Frost(f->gen, f->w, f->h, 0)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; *x = *f; strcpy(x->name, "FORESTSN"); x->gen = fsPx; x->gpu = -1; ra->forestSnowTex = ++ra->ntex; } }
         {   int ng; for (ng = 0; ng < C3_NGROUND && strcmp(k_c3Ground[ng], "FOREST"); ng++) ;
             if (ng < C3_NGROUND && ng < ra->nground && ra->groundTree[ng] && ra->ntex < 8191) { const RxTex *f = &ra->tex[ra->groundTree[ng] - 1];
-                if (f->gen && (tsPx = C3G_Frost(f->gen, f->w, f->h, 0)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; *x = *f; strcpy(x->name, "FIRSNOW"); x->gen = tsPx; x->gpu = -1; ra->firSnowTex = ++ra->ntex; } } } }
+                if (f->gen && (tsPx = C3G_Frost(f->gen, f->w, f->h, getenv("RR_OLDFIRFROST") ? 0 : 3)) != NULL) { RxTex *x = &ra->tex[ra->ntex]; *x = *f; strcpy(x->name, "FIRSNOW"); x->gen = tsPx; x->gpu = -1; ra->firSnowTex = ++ra->ntex; } } } }
     ra->road0 = ra->ntex; ra->nroad = 0;   /* (after GREEN SHRUB's hedge) */
     for (n = 0; n < C3_NROAD && ra->ntex < 8192; n++) { RxTex *x; unsigned *px; int W = 512, H = 512;   /* (the road surfaces: in order - their codes are their places) */
         free(g_c3RoadPx[n]); g_c3RoadPx[n] = NULL;
@@ -781,7 +796,7 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         g_c3RoadPx[n] = px; x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x);
         _snprintf(x->name, sizeof x->name, "%.8s", k_c3Road[n]); x->name[8] = 0; x->w = W; x->h = H; x->gen = px; x->gpu = -1;
         ra->nroad++; ra->ntex++; }
-    C3_TownArt(ra, hdDir); C3_PropArt(ra, hdDir); C3_RailArt(ra, hdDir);
+    C3_TownArt(ra, hdDir); C3_PropArt(ra, hdDir); C3_RailArt(ra, hdDir); C3_ScrubArt(ra, hdDir);
     {   static unsigned *bkPx; int i; ra->bankTex = ra->bankOf = 0;   /* (user 2026-12-27 "fix 11", a stretched dirt bank: RR_OLDBANK=1 as before) */
         if (g_c3GroundTrack == 4 && hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDBANK")) {
             if (!bkPx) { _snprintf(p, sizeof p - 1, "%s\\t4\\ground\\BANK.png", hdDir); p[sizeof p - 1] = 0; bkPx = C3G_LoadPng(p, 1024, 1024); }
