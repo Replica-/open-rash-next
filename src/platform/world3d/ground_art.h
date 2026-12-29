@@ -535,7 +535,7 @@ static void C3_RailArt(RxAssets *ra, const char *hdDir)   /* the guard rail's pi
 static unsigned *g_c3ScrubPx[4];
 static void C3_ScrubArt(RxAssets *ra, const char *hdDir)   /* the Peninsula's wild coastal shrubs modelled in Blender (user 2026-12-29 "these bushes dont really fit in here can you replace it with something else"; analysis\scrub3d): coyote
                                                               brush, sagebrush, toyon, buckwheat; course3d.h C3_Scrub.  RR_OLDSCRUB=1 the clipped hedges as before */
-{   int i; ra->sc0 = 0; if (g_c3GroundTrack != 3 || !hdDir || !hdDir[0] || getenv("RR_OLDSCRUB") || ra->ntex + 4 > 8192) return;
+{   int i; ra->sc0 = 0; if ((g_c3GroundTrack != 3 && g_c3GroundTrack != 5) || !hdDir || !hdDir[0] || getenv("RR_OLDSCRUB") || ra->ntex + 4 > 8192) return;
     for (i = 0; i < 4; i++) { char p[600]; if (g_c3ScrubPx[i]) continue; _snprintf(p, sizeof p - 1, "%s\\scrub\\SCRUB%d.png", hdDir, i); p[sizeof p - 1] = 0; if (!(g_c3ScrubPx[i] = C3G_LoadPng(p, 512, 512))) return; }
     ra->sc0 = ra->ntex + 1;
     for (i = 0; i < 4; i++) { RxTex *x = &ra->tex[ra->ntex++]; memset(x, 0, sizeof *x); _snprintf(x->name, sizeof x->name, "SCRUB%d", i); x->w = x->h = 512; x->gen = g_c3ScrubPx[i]; x->gpu = -1; x->key = 1; } }

@@ -1932,6 +1932,28 @@ static int C3_BeachRailSide(const RxAssets *ra, const RoadSection *s, int k, int
    - every country verge: a reflector post every second piece at its outer edge (white, a black band, an amber reflector), not solid;
    - on a path verge about every other piece, elsewhere one in four: a park bench, a litter bin, a trail marker post, a picnic table, a lamp post, a log seat, a rock cairn, a
      wooden direction sign; where the side is snow (SNOW painted on it) instead: snow poles, a snowman, a snow-covered bench, a ski rack with skis, a sled, a CHAINS sign */
+/* the Pacific's clipped ball hedges (SHRUB: its fork's road B, left, 2950 .. 3225) as a coastal grove: windswept cypresses and pines standing apart, leafy bushes along the front of them, low scrub on the bare
+   ground between that and the road (user 2026-12-29 "replace those weird ball shape hedges, i think you had a suitable replacement in sierra nevada already").  1: drawn.  RR_OLDBALLS=1 as before */
+static int C3_ScrubKind(double q);
+static void C3_ScrubCard(C3Course *c, double p, double x, double y, double w, double an, int tex, int mir, unsigned tint);
+static int C3_CoastGrove(C3Course *c, int k, double u0, double u1, double h0, double h1, double v0, double v1, double g0, double g1)
+{   static int old = -1; static const char *const tn[7] = { "TREES1", "TREES2", "TREER1", "TREEZ1", "TREEX1", "TREEW1", "TREEU2" }, *const bn[4] = { "BUSHC", "BUSHJ", "BUSHG", "BUSHE" };
+    int j, q, t, ax, ay, nt, nb, lf = fabs(u0) > fabs(u1); float un; double in0 = lf ? u1 : u0, out0 = lf ? u0 : u1, in1 = lf ? v1 : v0, out1 = lf ? v0 : v1, hi0 = lf ? h1 : h0, ho0 = lf ? h0 : h1, hi1 = lf ? g1 : g0, ho1 = lf ? g0 : g1;
+    int nr = fabs(in0) < 2000; unsigned s = (unsigned)k * 2654435761u ^ (nr ? 0x5bd1e995u : 0x1b873593u); s ^= s >> 15; s *= 2246822519u; s ^= s >> 13;
+    if (old < 0) old = getenv("RR_OLDBALLS") != NULL;
+    if (old || g_c3GroundTrack != 5 || !c->skRa) return 0;
+#define C3_CGR (s = s * 1664525u + 1013904223u, (s >> 8) / 16777216.0)
+    nt = nr ? (C3_CGR < 0.62) : 1 + (C3_CGR < 0.45); nb = nr ? 2 + (C3_CGR < 0.5) : 0;
+    for (j = 0; j < nt + nb; j++) { int bush = j >= nt; double tt = C3_CGR, z = C3_CGR, f = bush ? 0.02 + 0.20 * z : nr ? 0.24 + 0.66 * z : 0.06 + 0.60 * z, a = in0 + (in1 - in0) * tt, b = out0 + (out1 - out0) * tt, y0 = hi0 + (hi1 - hi0) * tt, y1 = ho0 + (ho1 - ho0) * tt,
+            x = a + (b - a) * f, y = y0 + (y1 - y0) * f, ht = bush ? 170 + 150 * C3_CGR : (nr ? 760 : 980) + 520 * C3_CGR; unsigned pk = (unsigned)(C3_CGR * 65536);
+        for (q = 0; q < 7; q++) if (C3_SpriteNamed(c, (RxAssets *)c->skRa, bush ? bn[(pk + q) & 3] : tn[(pk % 10 < 6 ? pk % 4 : 4 + pk % 3) + q < 7 ? (pk % 10 < 6 ? pk % 4 : 4 + pk % 3) + q : q], &t, &ax, &ay, &un)) {
+            if (!bush && (pk % 10 >= 6)) ht *= 0.72;   /* (the bushy pines: lower) */
+            un = (float)(ht / (c->skRa->tex[t].h > 0 ? c->skRa->tex[t].h : 64)); C3_Billboard(c, k + tt, x, y - 8, t, ax, ay, un, pk >> 5 & 1, c->skRa);
+            if (!bush && fabs(x) < 2600) C3_Obst(c, k + tt, x, 45); break; } }
+    if (nr && c->skRa->sc0) for (j = 0; j < 7; j++) { double tt = C3_CGR, z = C3_CGR, r = fabs(in0 + (in1 - in0) * tt), x, w; r = r - 20 - (r > 1180 ? 820 : (r > 400 ? r - 360 : 0)) * z; x = in0 < 0 ? -r : r; w = 90 + 150 * C3_CGR * (0.4 + 0.6 * (1 - z)); { int lv = 214 + (int)(38 * C3_CGR);
+        C3_ScrubCard(c, k + tt, x, C3_GroundAt(c, k, c->obH, x), w, (C3_CGR - 0.5) * 1.1, c->skRa->sc0 - 1 + C3_ScrubKind(C3_CGR), (int)(s >> 20), 0xe8000000u | (unsigned)lv * 0x10101u); } }
+#undef C3_CGR
+    return 1; }
 static void C3_GroundTrees(C3Course *c, int k, double u0, double u1, double h0, double h1, double v0, double v1, double g0, double g1, int tex, int g, double aspect);   /* (below) */
 static int C3_SnowTop(int k)   /* the Sierra past piece 3040: the trees with snow on their tops (ground_art.h C3G_Frost - user note 2026-12-15 at 3053); RR_OLDTREESNOW=1 none */
 {   static int old = -1; if (old < 0) old = getenv("RR_OLDTREESNOW") != NULL;
@@ -2332,6 +2354,7 @@ static void C3_GroundTrees(C3Course *c, int k, double u0, double u1, double h0, 
 {
     double w = fabs(u1 - u0), ht0, htv, sp; unsigned s = (unsigned)k * 2246822519u ^ (unsigned)(int)(u0 * 3.0) * 3266489917u; int i, n;
     static const float uv[8] = { 0, 1, 1, 1, 1, 0, 0, 0 };
+    if ((g == C3_GSHRUB || g == 19) && C3_CoastGrove(c, k, u0, u1, h0, h1, v0, v1, g0, g1)) return;
     C3_TreeSize(g, &ht0, &htv, &sp);
     if (w < (sp < 300 ? sp : 300)) return;
     s = (s ^ (s >> 15)) * 2654435761u;
@@ -5260,12 +5283,18 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
                                                              types of factories ... the fast food chains need proper logos or signs. the signs need to be fast foody like") */
         int fn = C3_FacNum(ra, fac); double p = pa + (pb - pa) * 0.5, xw = (x0 + x1) * 0.5, tg = (t0 + t1) * 0.5, out = -sg;
         if (fn == 41 || fn == 45 || fn == 49 || (fn >= 64 && fn <= 71)) {   /* a factory: a smokestack behind its front - brick, tapering, banded, a dark rim */
-            double u = xw + sg * C3_BLDG * 0.55, y = tg + fh * 0.6, top = tg + fh * (fn >= 64 && (fn & 3) == 1 ? 2.6 : 2.1), r = 95; int s2;
+            double y0s = tg + fh * 0.6; int nb = 1; static int oldSt = -1; if (oldSt < 0) oldSt = getenv("RR_OLDSTACK") != NULL;   /* (in the middle of its building, not over its first piece, and down to the ground: one hung in the air in front of
+                                                             the next wall, 2026-12-29 City 2375; RR_OLDSTACK=1 as before) */
+            if (!oldSt) { while (nb < 6 && k + nb < c->n && C3_BldgStart(k + nb, h, side) == k) nb++; p = k + nb * 0.5; y0s = tg - 30;
+                if (c->skRa) { int j, st = 0; for (j = -2; j < nb + 2 && !st; j++) if (k + j >= 0 && k + j < c->n) st = C3_SideCells(c->skRa, h ? &c->piece[k + j].halfB : &c->piece[k + j].halfA, k + j, h, side, C3_GSIDEST) != 0;
+                    if (getenv("RR_STACKLOG")) LOG("stack: %d side %d pieces %d street %d depth %.0f pa %.2f pb %.2f x %.0f %.0f lay %d", k, side, nb, st, g_c3BldgDepth, pa, pb, x0, x1, c->piece[k].layout); if (st || pb - pa < 0.5 || (g_c3BldgDepth > 0 && g_c3BldgDepth < C3_BLDG)) goto nostack; } }   /* (none on a corner: the side street runs where it would stand) */
+            double u = xw + sg * C3_BLDG * 0.55, y = y0s, top = tg + fh * (fn >= 64 && (fn & 3) == 1 ? 2.6 : 2.1), r = 95; int s2;
+            if (getenv("RR_STACKLOG")) { float w[3]; C3_Point(c, p, u, y, w); LOG("stack: piece %d%c side %d fn %d front %.0f u %.0f base %.0f top %.0f ground %.0f at %.0f %.0f", k, c->obH ? 'B' : 'A', side, fn, xw, u, y, top, tg, w[0], w[2]); }   /* (test switch) */
             unsigned brick = (fn & 3) == 1 && fn >= 64 ? 0xff38383au : 0xff3c4a8au, band = 0xffd8d8d8u, rim = 0xff202022u;   /* (ABGR; a foundry's: soot black) */
             for (s2 = 0; s2 < 6; s2++) { double z0 = y + (top - y) * s2 / 6.0, z1 = y + (top - y) * (s2 + 1) / 6.0, rr = r * (1 - 0.06 * s2);
                 C3_PBox(c, p, u, z0, rr, rr, z1 - z0, brick); if (s2 == 3) C3_PBox(c, p, u, z1 - 20, rr + 6, rr + 6, 40, band); }
-            C3_PBox(c, p, u, top - 10, r * 0.7 + 14, r * 0.7 + 14, 50, rim); C3_Smoke(c, p, u, top + 40); }
-        if (c->skRa && c->skRa->px0 && fn >= 40 && fn < 72 && !(fn >= 52 && fn < 64)) { static const unsigned tk[4][4] = { { 0xc8c8c4, 0x3278d2, 0, 0 }, { 0xb4a08c, 0x283cb4, 0, 0 }, { 0xa0b4a0, 0xd2d2d2, 0, 0 }, { 0xd2dce1, 0xa0643c, 0, 0 } };   /* what stands over the works: silos, a fat tank, a cooling tower */
+            C3_PBox(c, p, u, top - 10, r * 0.7 + 14, r * 0.7 + 14, 50, rim); C3_Smoke(c, p, u, top + 40);  nostack: p = pa + (pb - pa) * 0.5; }
+        if ((pb - pa >= 0.5 || getenv("RR_OLDSTACK")) && c->skRa && c->skRa->px0 && fn >= 40 && fn < 72 && !(fn >= 52 && fn < 64)) { static const unsigned tk[4][4] = { { 0xc8c8c4, 0x3278d2, 0, 0 }, { 0xb4a08c, 0x283cb4, 0, 0 }, { 0xa0b4a0, 0xd2d2d2, 0, 0 }, { 0xd2dce1, 0xa0643c, 0, 0 } };   /* what stands over the works: silos, a fat tank, a cooling tower */
             unsigned hz = (unsigned)k * 2654435761u ^ (unsigned)(side * 40503); int wt; hz ^= hz >> 15; wt = (int)((hz >> 5) % 10);
             if (!(fn == 41 || fn == 45 || fn == 49 || (fn >= 64 && fn <= 71)) || wt > 7) {
                 if (wt < 4) C3_Prop(c, C3_PRN(silo), p, xw + sg * C3_BLDG * 0.5, tg + fh - 10, side ? 0 : 3.14159265, 0.8, 0.8, 0.62, tk[(hz >> 12) & 3]);

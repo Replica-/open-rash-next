@@ -1153,6 +1153,18 @@ void __fastcall rr_RiderOffRoad(int r)
                     RiderCollide(rd, 0x2000000, dmg < 1 ? 1 : dmg, 2); } } }
     }
     if (g_obstOnly) return;
+    {   /* the Sierra's rails (the shim's RR_RailLimit): a rider run wide before one begins is eased in to the road's side of it, 8 a frame - he came back through it from behind; and
+           the AI riders are held at them as the player is (RR_CliffLimits) */
+        static int (__stdcall *rl)(unsigned, int, int *, int *); static int lk; int lim, sd, q, rd = I32(r, 0xc4) == 4 ? r : I32(r, 0xc4) == 8 ? I32(r, 0x1c4) : 0;
+        if (!lk) { HMODULE m = GetModuleHandleA("rrddraw.dll"); rl = m ? (int (__stdcall *)(unsigned, int, int *, int *))GetProcAddress(m, "RR_RailLimit") : 0; lk = 1; }
+        if (rl && rd && I32(rd, 0x2f4) == 0 && !((unsigned)sec >= 0x10000u && (U8(sec, 0x36) & 3) == 2) && (q = rl((unsigned)I32(r, 0x1c), I32(r, 0x28) >> 8, &lim, &sd)) != 0
+            && (q == 2 || !(rd == g_playerRider))) {
+            int t = sd ? (lim - 30) * 0x100 - I32(r, 0x174) : (lim + 30) * 0x100 + I32(r, 0x174), d;
+            if (q == 1) t = sd ? lim * 0x100 - I32(r, 0x174) : lim * 0x100 + I32(r, 0x174);
+            d = t - I32(r, 0x28);
+            if (sd ? d < 0 : d > 0) { if (q == 2 && d > 0x800) d = 0x800; if (q == 2 && d < -0x800) d = -0x800;
+                I32(r, 0x28) += d; if (sd ? I32(r, 0xf0) > 0 : I32(r, 0xf0) < 0) I32(r, 0xf0) = 0;
+                hi = (I32(r, 0x28) + I32(r, 0x174)) >> 8; lo = (I32(r, 0x28) - I32(r, 0x174)) >> 8; } } }
     if (g_playerRider && (r == g_playerRider || I32(g_playerRider, 0x2fc) == r)) {
         /* the True 3D ground's cliffs (user note 2026-12-03 Sierra: "the player cant clip through the cliffs. the cliffs should block them and also act like obstacles"; then
            "instead of bouncing. just make it stop the player"): the player and its bike kept off a cliff face (the shim's RR_CliffLimits: from the road out to the foot of the

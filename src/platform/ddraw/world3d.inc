@@ -320,7 +320,12 @@ static void W3StripShadow(unsigned *px, int w, int h, const char *nm)
     if (!strncmp(nm, "TREE", 4) && !getenv("RR_OLDTREESHADOW")) {   /* (a tree with a bare trunk: the neutral black of its painted shadow too - ragged black patches on the lawns, 2026-12-30: all that lies beside the trunk's foot) */
         int y0 = -1, l0 = 0, h0 = w, e;
         for (y = h * 74 / 100; y < h * 95 / 100; y++) { int lo = w, hi = -1, nn = 0; for (x = 0; x < w; x++) if ((px[y * w + x] >> 24) >= 128) { if (x < lo) lo = x; if (x > hi) hi = x; nn++; } if (nn && hi - lo < h0 - l0) { l0 = lo; h0 = hi; y0 = y; } }
-        if (y0 >= 0 && h0 - l0 <= w / 7) { e = (h0 - l0 + 1) / 2 + 2; for (y = y0; y < h; y++) for (x = 0; x < w; x++) if (x < l0 - e || x > h0 + e) px[y * w + x] &= 0x00ffffffu; } }
+        if (y0 >= 0 && h0 - l0 <= w / 7) { e = (h0 - l0 + 1) / 2 + 2; for (y = y0; y < h; y++) for (x = 0; x < w; x++) if (x < l0 - e || x > h0 + e) px[y * w + x] &= 0x00ffffffu;
+            if (!getenv("RR_OLDTREEFOOT")) {   /* (and the shadow left between those lines: a black box round the trunk's foot, 2026-12-29 Peninsula 1375 - the dark beside the trunk, and the rows under it that are all dark) */
+#define W3_DK(c) ((c) >> 24 < 128 || ((c) & 255) + ((c) >> 8 & 255) + ((c) >> 16 & 255) < 132)
+                for (y = y0; y < h; y++) { for (x = l0 - e < 0 ? 0 : l0 - e; x < l0; x++) { if (!W3_DK(px[y * w + x])) break; px[y * w + x] &= 0x00ffffffu; } for (x = h0 + e >= w ? w - 1 : h0 + e; x > h0; x--) { if (!W3_DK(px[y * w + x])) break; px[y * w + x] &= 0x00ffffffu; } }
+                for (y = h - 1; y > y0; y--) { int nl = 0, na = 0; for (x = l0; x <= h0; x++) { if (px[y * w + x] >> 24 >= 128) na++; if (!W3_DK(px[y * w + x])) nl++; } if (na && nl * 4 > h0 - l0) break; for (x = 0; x < w; x++) px[y * w + x] &= 0x00ffffffu; } } } }
+#undef W3_DK
     if (strncmp(nm, "TREE", 4) && strncmp(nm, "BUSH", 4) && strncmp(nm, "BSH", 3) && !getenv("RR_OLDPOLESHADOW")) {   /* (a lamp, a pole, traffic lights: the rest of the painted shadow - its neutral black specks were left lying by the
                                                                      post, 2026-12-27 "Fix 2": all that lies beyond the foot, and what is dark from the outside in; RR_OLDPOLESHADOW=1 as before) */
         int lo = w, hi = -1, m, sd;
@@ -329,6 +334,17 @@ static void W3StripShadow(unsigned *px, int w, int h, const char *nm)
         m = (hi - lo + 1) * 3 / 2;
         for (y = h * 4 / 5; y < h; y++) for (sd = 0; sd < 2; sd++) for (x = sd ? w - 1 : 0; sd ? x > hi : x < lo; x += sd ? -1 : 1) { unsigned c = px[y * w + x]; int s = (int)((c & 255) + ((c >> 8) & 255) + ((c >> 16) & 255));
             if ((c >> 24) < 128 || s < 190 || x < lo - m || x > hi + m) px[y * w + x] = c & 0x00ffffffu; else break; } } }
+/* a big cut-out standing up (a tree, a bush), smoothed close by (render3d.h psmain, VO.b): the see-through pixels round it take the colour of the leaves beside them, three pixels out - the picture's
+   own pale / black key colour there made a fringe */
+static void W3Bleed(unsigned *px, int w, int h, const RxTex *x)
+{   int ps, i, n = 0, m, *l; unsigned char *f; if (h < 500 || x->facade || !(x->key || W3IsCaster(x->name))) return;
+    if (!(f = (unsigned char *)malloc((size_t)w * h)) || !(l = (int *)malloc(sizeof(int) * w * h))) { free(f); return; }
+    for (i = 0; i < w * h; i++) f[i] = (px[i] >> 24) >= 128;
+    for (ps = 0; ps < 3; ps++) { for (m = 0, i = 0; i < w * h; i++) if (!f[i]) { int X = i % w, Y = i / w, dx, dy; n = 0; { int r = 0, g = 0, b = 0;
+            for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) if (X + dx >= 0 && X + dx < w && Y + dy >= 0 && Y + dy < h && f[i + dy * w + dx] == 1) { unsigned c = px[i + dy * w + dx]; r += c & 255; g += c >> 8 & 255; b += c >> 16 & 255; n++; }
+            if (n) { px[i] = (px[i] & 0xff000000u) | (unsigned)(b / n) << 16 | (unsigned)(g / n) << 8 | (unsigned)(r / n); l[m++] = i; } } }
+        for (i = 0; i < m; i++) f[l[i]] = 1; }
+    free(f); free(l); }
 /* the renderer texture of course texture t (made on first use; -1 = flat colour) */
 static int W3Planks(const RxTex *x) { return x->w >= 1024 && (!strcmp(x->name, "BOARDW") || !strcmp(x->name, "BRDEDGE")); }   /* (R3_CalmMips) */
 static int W3GpuTex(int t)
@@ -353,8 +369,9 @@ static int W3GpuTex(int t)
             if (rgba) { for (j = 0; j < 16 * x->w * x->h; j++) { DWORD p = hp[j]; rgba[j] = (p & 0xFF00FF00u) | ((p >> 16) & 0xFF) | ((p & 0xFF) << 16); }   /* ARGB -> ABGR */
                         if (x->facade) W3WindowMask(rgba, 4 * x->w, 4 * x->h, seed);
                         if (W3IsCaster(x->name)) W3StripShadow(rgba, 4 * x->w, 4 * x->h, x->name);
+                        W3Bleed(rgba, 4 * x->w, 4 * x->h, x);
                         x->gpu = R3_Texture(&g_w3r, rgba, 4 * x->w, 4 * x->h); free(rgba); } }
-        if (x->gpu < 0) { unsigned *rgba = RX_Rgba(&g_w3a, x); if (rgba && x->facade && !x->gen) W3WindowMask(rgba, x->w, x->h, seed); if (rgba && W3IsCaster(x->name)) W3StripShadow(rgba, x->w, x->h, x->name);
+        if (x->gpu < 0) { unsigned *rgba = RX_Rgba(&g_w3a, x); if (rgba && x->facade && !x->gen) W3WindowMask(rgba, x->w, x->h, seed); if (rgba && W3IsCaster(x->name)) W3StripShadow(rgba, x->w, x->h, x->name); if (rgba) W3Bleed(rgba, x->w, x->h, x);
             if (rgba && W3Planks(x)) { R3Mips m; R3_MakeMips(rgba, x->w, x->h, &m); R3_CalmMips(&m); x->gpu = R3_TextureMips(&g_w3r, &m); } else x->gpu = R3_Texture(&g_w3r, rgba, x->w, x->h); free(rgba); } }
     return x->gpu; }
 /* the textures of a race's batches made ahead, W3_TXN at a time: which picture (HdTexFind) and the renderer's textures on this thread, in the order W3GpuBatches asks for them - so with the
@@ -371,7 +388,7 @@ static void W3TxOne(int i, void *ctx)
     else { unsigned seed = 2166136261u; const char *c; for (c = x->name; *c; c++) seed = (seed ^ (unsigned char)*c) * 16777619u;
         if (J->hp && (px = W3FromHd(J->hp, 16 * x->w * x->h)) != NULL) { w = 4 * x->w; h = 4 * x->h; if (x->facade) W3WindowMask(px, w, h, seed); }
         else if (!J->hp && (px = RX_Rgba(&g_w3a, x)) != NULL) { w = x->w; h = x->h; if (x->facade && !x->gen) W3WindowMask(px, w, h, seed); }
-        if (px && W3IsCaster(x->name)) W3StripShadow(px, w, h, x->name); }
+        if (px && W3IsCaster(x->name)) W3StripShadow(px, w, h, x->name); if (px) W3Bleed(px, w, h, x); }
     if (px) { R3_MakeMips(px, w, h, &J->m); if (W3Planks(x)) R3_CalmMips(&J->m); J->px = px; } }
 static void W3TexAhead(const C3Batch *cb, int n)
 {   static W3TxJob J[W3_TXN]; unsigned char *seen; int i = 0, k, nj, p; if (getenv("RR_NOTEXAHEAD") || !(seen = (unsigned char *)calloc(g_w3a.ntex + 1, 1))) return;
@@ -935,7 +952,9 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
         if (A->ox != 0 || A->oy != 0 || B->ox != 0 || B->oy != 0 || (!dry && (((A->rgba >> 24) != 0xff && (A->rgba >> 24) != (C3_GROUNDA >> 24)) || ((B->rgba >> 24) != 0xff && (B->rgba >> 24) != (C3_GROUNDA >> 24)) || ((C->rgba >> 24) != 0xff && (C->rgba >> 24) != (C3_GROUNDA >> 24))))) continue;
         u[0] = B->x - A->x; u[1] = B->y - A->y; u[2] = B->z - A->z; v[0] = C->x - A->x; v[1] = C->y - A->y; v[2] = C->z - A->z;
         n[0] = u[1] * v[2] - u[2] * v[1]; n[1] = u[2] * v[0] - u[0] * v[2]; n[2] = u[0] * v[1] - u[1] * v[0]; l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-        if (l < 1e-3f || fabsf(n[1]) / l < 0.62f) continue;   /* (flat enough to grow on: up to ~50 degrees) */
+        if (l < 1e-3f || fabsf(n[1]) / l < 0.62f) continue;
+        if (g_c3Verge && t == g_c3Verge && fabsf(n[1]) / l < 0.88f && !getenv("RR_OLDSEATUFT")) continue;   /* (the coast's bank falling away past the rail: only the tops of its tall weeds showed over the edge, as if they
+                                                         grew out of the sea - 2026-12-29 Pacific 3375; RR_OLDSEATUFT=1 as before) */   /* (flat enough to grow on: up to ~50 degrees) */
         if (t < 0 && l * 0.5f < 400) continue;   /* (no tufts on the fallen leaves round the city's tree pits - user, 2026-11-15: course3d.h C3_Leaves, flat green
                                                      untextured diamonds of ~135 units at most; ground is never a flat-colour triangle smaller than one tuft) */
         if (t >= 0 && t < g_w3a.ntex && g_w3a.tex[t].edgeOf) continue;   /* (a torn blend edge, course3d.h C3_Blend: laid over ground that has its own tufts - its spots the same, each
@@ -955,6 +974,8 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
                                                          grass grows tufts - the grey-green HILL41A failed the green test; their tufts take the ground's own colour - user, 2026-12-07 "they should all have the
                                                          tuffs"; the HILL40 pictures are no grass: "hill400 is not, hill40a is not hill40b, hill40c is not") */
                 if (n2 && g_c3Verge && (t == g_c3Verge - 1 || t == g_c3Verge)) g_w3texGreen[t] = 1;   /* (the coast's roadside: tufts on its grass only - W3GrSpots) */
+                if (n2 && g_w3hdTrack == 4 && !_strnicmp(x->name, "HILL41", 6) && !getenv("RR_OLDNAPA41")) g_w3texGreen[t] = 1;   /* (Napa's grey-green verge just missed the green test: bare pebbles beside its
+                                                         neighbours' grass, 2026-12-29 at 4125; RR_OLDNAPA41=1 as before) */
                 if (!_strnicmp(x->name, "SURF", 4)) g_w3texGreen[t] = 0;   /* (the sea's foam is no grass) */
                 if (n2 && !_stricmp(x->name, "SANDG")) g_w3texGreen[t] = 1;
                 if (n2 && g_w3hdTrack == 4 && !_strnicmp(x->name, "HILL11", 6) && !getenv("RR_OLDSTRAW")) g_w3texGreen[t] = 1;   /* (Napa's straw hillside: tufts in its own colours - user note
@@ -975,6 +996,8 @@ static void W3GrassCollect(const C3Course *cc, W3GrTri **arr, int *nn, int *capp
         {   W3GrTri TT, *T = &TT; int pc = cc->vpiece ? cc->vpiece[i] : 0; const C3Frame *F;
             T->a[0] = A->x; T->a[1] = A->y; T->a[2] = A->z; T->b[0] = B->x; T->b[1] = B->y; T->b[2] = B->z; T->c[0] = C->x; T->c[1] = C->y; T->c[2] = C->z;
             T->ua = A->u; T->va = A->v; T->ub = B->u; T->vb = B->v; T->uc = C->u; T->vc = C->v; T->piece = pc;
+            {   static int gl = -1; if (gl < 0) gl = getenv("RR_GRTRILOG") ? atoi(getenv("RR_GRTRILOG")) : 0; if (gl && abs(pc - gl) <= 1 && g_w3c.frame) { const C3Frame *f = &g_w3c.frame[pc]; double cx = (A->x + B->x + C->x) / 3 - f->x, cz = (A->z + B->z + C->z) / 3 - f->z;   /* (test switch RR_GRTRILOG=<piece>) */
+                LOG("grtri: piece %d %.8s u %.0f h %.0f ny %.2f area %.0f rgba %08x", pc, t >= 0 && t < g_w3a.ntex ? g_w3a.tex[t].name : "-", cx * cos(f->heading) - cz * sin(f->heading), (A->y + B->y + C->y) / 3 - f->y, fabsf(n[1]) / l, l * 0.5f, A->rgba); } }
             T->area = l * 0.5f; T->tex = (t >= 0 && t < g_w3a.ntex && g_w3grPx && g_w3grPx[t]) ? t : -1; T->rgba = A->rgba; T->dry = dry ? (t >= 0 && t < g_w3a.ntex && !_stricmp(g_w3a.tex[t].name, "SANDG") ? 2 : 1) : 0; if (dry) { T->tex = -1; T->rgba = T->dry == 2 ? 0xff48a8c8u : 0xff527e9au; }   /* (2: SANDG - dying grass, yellow tufts thick on it: user 2026-12-13 "yellow but with tuff yellow grass please like the grass is dying") */
             if (mix == 2) { T->dry = 5; T->tex = -1; T->rgba = getenv("RR_OLDMARSHTUFT") ? 0xff3a7646u : ((unsigned)i * 2654435761u >> 13) % 3 == 0 ? 0xff3c5c78u : 0xff5a7a68u; mix = 0; }   /* (2026-12-15 at 3520: the swamp trees' sage green, every third patch brown - "more matching colour with the swamp trees and alternate brown tuffs") */   /* (marsh: a dull olive green, W3GrSpots varies it - note 2026-12-15 Peninsula 2724 "the grass tuff colours look
                                                                                          too bright and sti8ck out too much"; was 0xff48a85a) */
@@ -2313,6 +2336,20 @@ __declspec(dllexport) int __stdcall RR_CliffLimits(unsigned pos, int lat, int *l
         if (lat > *hi - 60 || lat < *lo + 60) { static int nh; if (lg && !(nh++ % 10)) LOG("cliffs: the player at %.2f x %d against the cliff face at %d", pos / 256.0, lat, lat > *hi - 60 ? *hi : *lo); } }
     {   static int off = -1; if (off < 0) off = getenv("RR_NOCLIFF") != NULL; if (off) { *lo = -1000000; *hi = 1000000; return 0; } }   /* (test switch RR_NOCLIFF=1: limits logged, none kept) */
     return 1; }
+/* the Sierra's slim-shoulder rails (course3d.h C3_SierraRails, c->sw) for a rider at pos / lat on carriageway A: 1 = he is at one (*lim its line, *sd 0 left / 1 right): held on the road's side;
+   2 = one begins within W3_RAILLEAD pieces ahead and he is out past its line: eased in towards *lim before it does.  He ran wide on the open ground before the rail, came back to the road and went
+   through it from behind (user 2026-12-29 Sierra 875 "how did this person clip into the safety guard?").  RR_OLDRAILLEAD=1: none */
+#define W3_RAILLEAD 14
+__declspec(dllexport) int __stdcall RR_RailLimit(unsigned pos, int lat, int *lim, int *sd)
+{   int k = (int)(pos >> 8), s, j; double f = (pos & 0xff) / 256.0; const C3Course *c = &g_w3c; static int old = -1; if (old < 0) old = getenv("RR_OLDRAILLEAD") != NULL;
+    if (old || g_c3GroundTrack != 2 || !g_w3a.ext || !c->sw || c->obN < c->n || k < 0 || k + 1 >= c->n) return 0;
+    s = lat > (c->piece[k].halfA.edgeL + c->piece[k].halfA.edgeR) / 2; *sd = s;
+    {   const float *e = c->sw[k][s]; if (e[0] != 0 || e[1] != 0) { double u = e[0] + (e[1] - e[0]) * f; *lim = (int)u; return s ? lat > u - 60 && lat < u + 40 : lat < u + 60 && lat > u - 40; } }
+    for (j = 1; j <= W3_RAILLEAD && k + j < c->n; j++) { const float *e = c->sw[k + j][s]; double u;
+        if (c->piece[k + j].layout == 2) return 0;
+        if (e[0] == 0 && e[1] == 0) continue;
+        u = e[0]; *lim = (int)u; return (s ? lat > u - 30 : lat < u + 30) && fabs(lat - u) < 500 ? 2 : 0; }
+    return 0; }
 /* solid things (user, 2026-11-24 "if i ride into obstacles defined in the redwood sprites i should get smacked off the bike as per like a normal obstacle"): REDWOOD's
    trunks, boulders and stumps, a RAIL FENCE's posts and rails (course3d.h C3_Obst, carriageway A) - RR_ObstacleAt: 1 = the bike at pos / lat is in one */
 static struct { double q, u, r; } g_w3bo[96 * 4]; static int g_w3nbo;   /* (this frame's fallen boulders, solid - W3Boulders below, RR_ObstacleAt) */
@@ -4736,7 +4773,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     f.right[0] = fwd[2]; f.right[1] = 0; f.right[2] = -fwd[0];
     if (g_vwHold) { float l = sqrtf(f.right[0] * f.right[0] + f.right[2] * f.right[2]); if (l > 0) { f.right[0] /= l; f.right[2] /= l; }   /* (the viewer's camera looks down: right kept unit length) */
         memcpy(g_vwVp, f.vp, sizeof g_vwVp); g_vwRect = *r; g_vwHaveVp = 1; }
-    f.eye[0] = eye[0]; f.eye[1] = eye[1]; f.eye[2] = eye[2]; f.bias = 400.0f; g_w3eye[0] = eye[0]; g_w3eye[1] = eye[1]; g_w3eye[2] = eye[2];   /* billboards drawn over the ground just in front of them */
+    f.eye[0] = eye[0]; f.eye[1] = eye[1]; f.eye[2] = eye[2]; f.bias = g_c3GroundTrack == 1 && !getenv("RR_OLDCITYBIAS") ? 140.0f : 400.0f;   /* (the City's ground is flat: 400 drew a bench over a taxi standing nearer, 2026-12-29 at 3625) */ g_w3eye[0] = eye[0]; g_w3eye[1] = eye[1]; g_w3eye[2] = eye[2];   /* billboards drawn over the ground just in front of them */
     if (getenv("RR_W3LOGY")) { static int ny; if ((++ny % atoi(getenv("RR_W3LOGY"))) == 0) {   /* test switch RR_W3LOGY=<k>: every k frames, the game's road centre x (its projection, lateral 0) against the 3D one at depths 3..24 -> yaw (rad); on half B the game's lateral 0 is A's centre (huge values) */
         static const double Ds[4] = { 3, 6, 12, 24 }; char t[300]; int j; double fpx = W3_F * (g_w3cam.pxPerUnit > 0 ? g_w3cam.pxPerUnit : 1) * sx; t[0] = 0;
         for (j = 0; j < 4; j++) { double gx, ry, sc; float pt[3]; double q = vp + Ds[j] - 1, cx, cw;

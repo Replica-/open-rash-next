@@ -54,7 +54,7 @@ static void PlayerHitLog(const int *a, const int *b)
    lateral x, speed x (+0x10c), kind, half bits, the block's splitX / splitSlope (+0x24 / +0x28) and the section's curve (+0xb8) */
 static void PosLog(int **list)
 {
-    static int on = -1, lo, hi, all = -1; char e[32], s[320]; void (__stdcall *dl)(const char *); int *p = (int *)g_playerRider, *o, pp;
+    static int on = -1, lo, hi, all = -1; char e[32], s[420]; void (__stdcall *dl)(const char *); int *p = (int *)g_playerRider, *o, pp;
     if (on < 0) { on = GetEnvironmentVariableA("RR_POSLOG", e, sizeof e) > 0; if (on) { char *q = e; lo = hi = 0; while (*q >= '0' && *q <= '9') lo = lo * 10 + *q++ - '0'; if (*q) q++; while (*q >= '0' && *q <= '9') hi = hi * 10 + *q++ - '0'; } }
     if (!on || !p) return;
     pp = p[0x1c / 4] >> 8; if (all < 0) all = GetEnvironmentVariableA("RR_POSLOGALL", e, sizeof e) > 0;   /* (RR_POSLOGALL=1: every object in the stretch, wherever the player is) */
@@ -63,9 +63,9 @@ static void PosLog(int **list)
     for (o = (int *)**list; *o; o = (int *)*o) {
         int sec = o[0x2c / 4], blk; if ((unsigned)sec < 0x10000u || (unsigned)(blk = *(int *)(sec + 0x28)) < 0x10000u) continue;
         if (all ? ((o[0x1c / 4] >> 8) < lo || (o[0x1c / 4] >> 8) > hi) : (o != p && iabs((o[0x1c / 4] >> 8) - pp) > 12)) continue;
-        wsprintfA(s, "pos frame %d %s: road %d.%03d x %d vx %d kind %d obj %x half %d sx %d ss %d curve %d off %d edge %d..%d lanes %d/%d lat50 %d hd %d lean %d push %d/%d bits %x ext %d..%d h %d", rec_featureAccum1.g_raceTime, o == p ? "ME" : "ob",
+        wsprintfA(s, "pos frame %d %s: road %d.%03d x %d vx %d kind %d obj %x half %d sx %d ss %d curve %d off %d edge %d..%d lanes %d/%d lat50 %d hd %d lean %d push %d/%d bits %x ext %d..%d h %d sk %d wall %d..%d hw %d sec %x k5 %d:%d:%d:%d dh %d", rec_featureAccum1.g_raceTime, o == p ? "ME" : "ob",
                   o[0x1c / 4] >> 8, (o[0x1c / 4] & 255) * 1000 / 256, o[0x28 / 4], o[0x10c / 4], o[0xc4 / 4], (int)o, *(unsigned char *)(sec + 0x36),
-                  *(int *)(blk + 0x24), *(int *)(blk + 0x28), *(int *)(sec + 0xb8), *(int *)(sec + 0xcc), *(int *)(sec + 0xe0), *(int *)(sec + 0xe4), *(int *)(sec + 0x30), *(int *)(sec + 0x2c), o[0x50 / 4], o[0x5c / 4], o[0x130 / 4], o[0x184 / 4], o[0x188 / 4], *(unsigned char *)((char *)o + 0x19c), *(int *)(sec + 0xe8), *(int *)(sec + 0xec), o[0x20 / 4]);
+                  *(int *)(blk + 0x24), *(int *)(blk + 0x28), *(int *)(sec + 0xb8), *(int *)(sec + 0xcc), *(int *)(sec + 0xe0), *(int *)(sec + 0xe4), *(int *)(sec + 0x30), *(int *)(sec + 0x2c), o[0x50 / 4], o[0x5c / 4], o[0x130 / 4], o[0x184 / 4], o[0x188 / 4], *(unsigned char *)((char *)o + 0x19c), *(int *)(sec + 0xe8), *(int *)(sec + 0xec), o[0x20 / 4], *(unsigned char *)(sec + 0x3c), *(int *)(sec + 0x14c), *(int *)(sec + 0x158), o[0x174 / 4] >> 8, sec, *(signed char *)(sec + 0x38), *(signed char *)(sec + 0x39), *(signed char *)(sec + 0x3a), *(unsigned char *)(sec + 0x3b), *(int *)(sec + 0x20));
         dl(s);
     }
 }
