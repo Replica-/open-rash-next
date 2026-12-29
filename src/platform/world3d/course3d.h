@@ -887,6 +887,14 @@ static double C3_SierraSlim(const RxAssets *ra, const RoadSection *sec, int k, i
     if (old || g_c3GroundTrack != 2 || !ra || !ra->ext || ra->nground <= C3_GGRAVEL || !(C3_SideCells(ra, sec, k, h, side, C3_GCONCRETE) & 1)) return 0;
     for (j = 1; j <= 4 && d == 4; j++) if (k - j < 0 || k + j >= ra->next || !(C3_SideCells(ra, sec, k - j, h, side, C3_GCONCRETE) & 1) || !(C3_SideCells(ra, sec, k + j, h, side, C3_GCONCRETE) & 1)) d = j - 1;
     f = d / 4.0; return C3_SWSLIM * f * f * (3 - 2 * f); }
+/* Napa's hills rolled (spot check 2026-12-29, 3936 / 4767 "flat-topped hills with hard corners"): an open side's ground ran level from P2 on out (C3_Side: h[6] = h[5]), a
+   table whose top was one straight line for as long as the pieces' heights stayed the same.  Now, where P2 stands over 300, its height swells and sinks along the
+   course (smooth noise, 11 pieces a wave) and the ground past it falls away by a third or so (6 pieces a wave) - a crown, each hill's its own.  Single roads only
+   (a split's rows meet the other road's).  RR_OLDHILLFLAT=1 as before */
+static double C3_Roll(int k, int side, int per)
+{   int a = (k >= 0 ? k : 0) / per, i; double f = ((k >= 0 ? k : 0) % per) / (double)per, v[2];
+    for (i = 0; i < 2; i++) { unsigned s = (unsigned)(a + i) * 2654435761u ^ (unsigned)(side + 1) * 0x9e3779b9u ^ (unsigned)per * 0x85ebca6bu; s ^= s >> 15; s *= 2246822519u; s ^= s >> 13; v[i] = (s & 0xffff) / 32767.5 - 1.0; }
+    f = f * f * (3 - 2 * f); return v[0] + (v[1] - v[0]) * f; }
 static void C3_SectionAt(const RxAssets *ra, const RoadSection *sec, int k, int h, double ofs, C3Row *row)   /* (piece k's: its sides' own kinds; the editor's heights -
                                                                                                          RrcExtra.lift: the curb's top, the verge's outer edge - an open-road
                                                                                                          side's flat ground beyond with it) */
@@ -897,7 +905,10 @@ static void C3_SectionAt(const RxAssets *ra, const RoadSection *sec, int k, int 
         if (sk != SEC_OPEN && sk != SEC_PROFILE) continue;
         C3_EdgeStyle(ra, k, h, side, &km, &rl, &gw, &gd);
         if (km != 1) for (i = 1; i <= (sk == SEC_OPEN ? 6 : 2); i++) row->h[side ? 8 + i : 6 - i] *= km;
-        if (rl > 0) { row->u[side ? 9 : 5] += sg * rl; if ((row->u[side ? 10 : 4] - row->u[side ? 9 : 5]) * sg < 0) row->u[side ? 10 : 4] = row->u[side ? 9 : 5]; } }
+        if (rl > 0) { row->u[side ? 9 : 5] += sg * rl; if ((row->u[side ? 10 : 4] - row->u[side ? 9 : 5]) * sg < 0) row->u[side ? 10 : 4] = row->u[side ? 9 : 5]; }
+        {   static int old = -1; int p2 = side ? 13 : 1, p3 = side ? 14 : 0; double hp = row->h[p2], f; if (old < 0) old = getenv("RR_OLDHILLFLAT") != NULL;
+            if (!old && g_c3GroundTrack == 4 && sk == SEC_OPEN && sec->half == 7 && hp > 300 && fabs(row->h[p3] - hp) < 1) { f = (hp - 300) / 300; if (f > 1) f = 1;
+                row->h[p2] = hp * (1 + 0.14 * f * C3_Roll(k, side, 11)); row->h[p3] = hp * (1 - f * (0.30 - 0.16 * C3_Roll(k + 57, side, 6))); } } }
     if (!ra || !ra->ext || k < 0 || k >= ra->next) return;
     for (side = 0; side < 2; side++) { const short *L = ra->ext[k].lift[h & 1][side]; int sk = C3_SideKind(ra, sec, k, h, side);
         if (!(L[0] | L[1]) || (sk != SEC_OPEN && sk != SEC_PROFILE)) continue;
@@ -2298,6 +2309,7 @@ static void C3_VergeProps(C3Course *c, int k, int left, double u0, double u1, do
             if (!(k & 1) && fabs(pp - (k + 0.5)) < 0.25) return;   /* (not on the reflector post) */
             for (i = 0; i < nv; i++) tw += V[i].w;
             pick = (int)((r >> 9) % (unsigned)tw); for (i = 0; i < nv - 1 && pick >= V[i].w; i++) pick -= V[i].w;
+            if (i == 10 && !getenv("RR_OLDSNOWLAMP")) i = 16;   /* (no street lamp up on the snowy pass: a snow mound - spot check 2026-12-29 Sierra 4408; the others' dice unchanged) */
             if (!V[i].nm) { if (ra && ra->ncab) C3_Billboard(c, pp, x, y, ra->cab0 + C3C_SNOWMAN, 64, 192, 1.15f, (int)((s >> 7) & 1), ra); C3_ObstSnow(c, pp, x, 50); return; }
             if (V[i].nm[0] == '^') { int j; for (j = 0; j < 4; j++) C3_Rock(c, pp + (j - 1.5) * 34 / c->L, x - sg * (40 + 14 * (j & 1)), y - 30, 52 + (r >> (6 + j)) % 30 - j * 4, r >> j, 0xfff6f4f2u, -1);
                 C3_ObstSnow(c, pp, x - sg * 40, 70); return; }   /* (a long low mound of snow) */
@@ -6223,7 +6235,8 @@ static void C3_Sprites(C3Course *c, int k, int h, const RoadSection *s, double o
    groove) 36 high, its top at 84, each face its own shade of galvanised steel (the lit upper faces bright, the under faces dark).  Solid only as the game has it (physics) */
 /* the rail in Blender's pictures (user 2026-12-28: sample "A is good, maybe B rarely only in country maps"): a rounded W beam, one picture a piece (laps, bolts, a reflector), steel posts with a block; now and then
    on the Sierra and in Napa a stretch of it rusty on timber posts.  One face each (nothing is culled): fewer than the plain one.  RR_OLDRAIL=1 the plain one, RR_RAILB=1 the rusty one everywhere */
-static int C3_RailRusty(int k) { static int all = -1; unsigned h = (unsigned)(k / 36) * 2654435761u + 0x51ed270bu; if (all < 0) all = getenv("RR_RAILB") != NULL; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; return all || ((g_c3GroundTrack == 2 || g_c3GroundTrack == 4) && h % 7 == 0); }
+static int C3_RailRusty(int k) { static int all = -1; unsigned h = (unsigned)(k / 36) * 2654435761u + 0x51ed270bu; if (all < 0) all = getenv("RR_RAILB") != NULL; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; { static int old = -1; if (old < 0) old = getenv("RR_OLDRAILRUST") != NULL; if (!old) return all; }   /* (no rusty stretches: their rust streaks read as brown squiggles on the rail - spot check 2026-12-29 Sierra 3778; RR_OLDRAILRUST=1 as before) */
+    return all || ((g_c3GroundTrack == 2 || g_c3GroundTrack == 4) && h % 7 == 0); }
 static void C3_RailQ(C3Course *c, const float *a, const float *b, const float *cc, const float *d, int tex, const float *uv, double lit)   /* a face as bright as told (its picture has the light on it) */
 {   static int flat = -1; int i, n0 = c->nv; unsigned g = (unsigned)(255 * lit); if (flat < 0) flat = getenv("RR_RAILFLAT") != NULL; C3_QuadTint(c, a, b, cc, d, 0xffffffffu, tex, uv, 0xfeffffffu); for (i = n0; i < c->nv; i++) { c->v[i].rgba = 0xfe000000u | g << 16 | g << 8 | g; if (!flat) c->v[i].v += 64; } }   /* (v + 64: metal, its relief and the sun's glint on it - render3d.h; RR_RAILFLAT=1 none) */
 static void C3_RailBox(C3Course *c, double p, double x, double sg, double wa, double d0, double d1, double y0, double y1, int tex, double uf, double us, double uw, double lit)   /* p +- wa along, d0 .. d1 back from the line, y0 .. y1: its front / back from
@@ -7399,7 +7412,8 @@ static void C3_DropFill(C3Course *c, int k, int h, const C3Row *r0, const C3Row 
 static void C3_SignBoard(C3Course *c, double kp, double u, double g, int kind, const RxAssets *ra, double hw, double y0, double y1)   /* a sign on its post at (kp, u), ground g: its face
                                                                     (C3C_SGN0 + kind) hw either side, y0 .. y1 above the ground, to the traffic coming up; its back grey; the post solid */
 {   float A[3], B[3], CC[3], D[3]; static const float uv[8] = { 0, 1, 1, 1, 1, 0, 0, 0 };
-    C3_PBox(c, kp + 6 / c->L, u, g - 20, 5, 5, y1 - 110, 0xff9a9a9au);   /* (the post: behind the face) */
+    {   static int old = -1; if (old < 0) old = getenv("RR_OLDSIGNPOST") != NULL;   /* (the post: behind the face; dark steel and stouter - the thin pale one was lost in the Sierra's snow haze, its board floating: spot check 2026-12-29 at 4798; RR_OLDSIGNPOST=1 as before) */
+        if (old) C3_PBox(c, kp + 6 / c->L, u, g - 20, 5, 5, y1 - 110, 0xff9a9a9au); else C3_PBox(c, kp + 12 / c->L, u, g - 20, 8, 8, y1 - 110, 0xff3c4044u); }
     C3_Point(c, kp, u - hw, g + y0, A); C3_Point(c, kp, u + hw, g + y0, B); C3_Point(c, kp, u + hw, g + y1, CC); C3_Point(c, kp, u - hw, g + y1, D);
     C3_QuadTint(c, A, B, CC, D, 0xffffffffu, ra->cab0 + C3C_SGN0 + kind, uv, C3_CUTV);
     C3_Point(c, kp + 3 / c->L, u - hw + 10, g + y0 + 10, A); C3_Point(c, kp + 3 / c->L, u + hw - 10, g + y0 + 10, B); C3_Point(c, kp + 3 / c->L, u + hw - 10, g + y1 - 10, CC); C3_Point(c, kp + 3 / c->L, u - hw + 10, g + y1 - 10, D);

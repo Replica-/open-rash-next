@@ -321,7 +321,7 @@ static int GpuTexDefer(const RrGpuQuad *q)
                race draws that texture (same pixels, variant, palette) GpuTexFor takes it ready-made (SlAdopt) instead of making it in the middle of the race (~5 ms on the Deck).
    A made-at-the-load texture is the same texture GpuTexFor would make (GpuTexBuild); the new pedestrians (pictures loaded later) and the player's own colours / weapon are not listed.
    File: "RRSPRL1" + NUL, int npal, int nent; npal x { DWORD sum; int scenes; PALETTEENTRY e[256] }; nent x { DWORD hs, pal; int w, h, key, rspr, cv, cc, pv, cop, snap; char name[12]; w*h bytes } */
-typedef struct GpuTexSrc { const BYTE *bits; int w, h, pitch, key, rspr, cv, cc, pv, pn, wpn, cop, snap; DWORD hs; char name[9]; } GpuTexSrc;
+typedef struct GpuTexSrc { const BYTE *bits; int w, h, pitch, key, rspr, cv, cc, pv, pn, wpn, cop, snap, tm; DWORD hs; char name[9]; } GpuTexSrc;
 static int GpuTexBuild(GpuTex *e, const GpuTexSrc *s, Pal *pal, const RrGpuQuad *q);
 typedef struct SlPal { DWORD sum; int scenes; PALETTEENTRY e[256]; } SlPal;
 typedef struct SlEnt { DWORD hs, pal; int w, h, key, rspr, cv, cc, pv, cop, snap; char name[12]; BYTE *px; } SlEnt;
@@ -393,7 +393,7 @@ static void SlLoad(int track, int build)
         if (GpuTexBuild(&g_slPre[i], &s, &pal, NULL)) { made++; if (g_slPreHash) g_slPreHash[i] = g_texBuiltHash; } else memset(&g_slPre[i], 0, sizeof g_slPre[i]); }
     LOG("sprite list: t%d - %d of %d listed textures made at the load in %lu ms (%d of passing palettes skipped)", track, made, g_slN, (unsigned long)(GetTickCount() - t0), skip); }
 static int SlAdopt(GpuTex *e, const GpuTexSrc *s, Pal *pal)   /* made at the load: taken (1) */
-{   int j; if (!g_slPreN || s->pn || s->wpn || (s->key & 2)) return 0;
+{   int j; if (!g_slPreN || s->pn || s->wpn || s->tm || (s->key & 2)) return 0;
     j = SlFind(s->hs, s->w, s->h, s->key, s->rspr, GpuPalSum(pal));
     if (j < 0 || j >= g_slPreN || !g_slPre[j].bits || g_slPre[j].hdg != g_hdGen) return 0;
     if (g_slPreHash) { static int ok, bad; GpuTex t; memset(&t, 0, sizeof t);   /* (RR_SLVERIFY) */
@@ -404,7 +404,7 @@ static int SlAdopt(GpuTex *e, const GpuTexSrc *s, Pal *pal)   /* made at the loa
     return 1; }
 static void SlRecord(const GpuTexSrc *s, Pal *pal)   /* a texture made in the race: listed (RR_SPRITELIST) */
 {   DWORD ps; SlEnt *t; int y;
-    if (!SlRecOn() || !g_slTrack || !pal || s->pn || s->wpn || (s->key & 2) || s->w <= 0 || s->h <= 0 || s->w > 1024 || s->h > 1024) return;
+    if (!SlRecOn() || !g_slTrack || !pal || s->pn || s->wpn || s->tm || (s->key & 2) || s->w <= 0 || s->h <= 0 || s->w > 1024 || s->h > 1024) return;
     ps = GpuPalSum(pal); if (SlPalOf(pal->e, ps) < 0 || SlFind(s->hs, s->w, s->h, s->key, s->rspr, ps) >= 0) return;
     if (!(t = SlAdd())) return;
     if (!(t->px = (BYTE *)malloc((size_t)s->w * s->h))) { g_slN--; return; }
@@ -415,11 +415,14 @@ static void SlScene(void)   /* a race scene: the palette on screen counted */
 {   Pal *p; int i; static unsigned n; static int saved = -1; if (!SlRecOn() || !g_slTrack || !(p = GpuCdPal())) return;
     i = SlPalOf(p->e, GpuPalSum(p)); if (i >= 0) g_slPal[i].scenes++;
     if (++n % 1800 == 0 && g_slNew != saved) { saved = g_slNew; SlWrite(); } }   /* (every 30 s of racing with new ones: kept even when the race never ends - the editor's viewer closed, a test stopped) */
+static int HrMirrored(const RrGpuQuad *q);
 static GpuTex *GpuTexFor(const RrGpuQuad *q)
 {   if (q->objKind == RRO_CAR && q->objId && q->name[0]) GpuCarLearn(*(const signed char *)((const char *)(size_t)q->objId + 0x1fc), q->name);   /* (which vehicle each traffic variant is: the Course Editor's Map settings) */   int pitch=q->pitch?q->pitch:q->w, key=((q->flags&RRG_KEY)!=0)|((q->flags&RRG_TRUECOL)?2:0), w=q->w, h=q->h, l;   /* (key bit 2: true-colour rider tile, a texture of its own) */ DWORD hs=GpuHashMemo(q->bits[0],w,h,pitch,(q->flags&RRG_SNAP)!=0);
     int wpn=(q->objKind==RRO_PLAYER && WpClubSprite(q->riderSprite))?(WpPlayerPic(q->riderSprite)>0):0; if(wpn>0) hs^=0x9e3779b9u;   /* the player swinging a weapon of his own: the game's club cut out (weapons.inc WpClubCut; the weapon drawn live, RR_GpuQuad) - a texture of its own */
     int cv=0, cc=0; if(q->objKind==RRO_CAR && q->name[0] && !(q->flags&RRG_SNAP) && HdTexOn() && _strnicmp(q->name,"TAXI",4) && _strnicmp(q->name,"POLICE",6)) GpuCarPick(q->objId,HdCarVariants(q->name),&cv,&cc);
     if(cv) hs^=0x7f4a7c15u*(unsigned)cv; if(cc) hs^=0x5bd1e995u*(unsigned)cc;
+    int tm=0; { static int old=-1; if(old<0) old=getenv("RR_OLDTAXISIGN")!=NULL;   /* (a taxi drawn mirrored: a texture of its own, its roof sign turned back - it read "IXAT", spot check 2026-12-29 City 3360; RR_OLDTAXISIGN=1 as before) */
+        if(!old && q->objKind==RRO_CAR && !_strnicmp(q->name,"TAXIG",5) && !(q->flags&RRG_SNAP) && HrMirrored(q)){ tm=1; hs^=0x3c6ef372u; } }
     int pn=GpuNewPed(q,w,h), pv=pn?0:GpuPedVar(q,w,h); if(pv) hs^=0x27d4eb2fu*(unsigned)pv; if(pn) hs^=0x2c1b3c6du*(unsigned)pn;   /* (a new pedestrian: GpuNewPed) */   /* (a pedestrian in another outfit: a texture of its own) */   /* (a traffic car in one of its family's other pictures / another paint: a texture of its own; taxis and police cars keep their livery) */
     unsigned k=((((unsigned)(size_t)q->bits[0]>>4)*2654435761u) ^ hs ^ (unsigned)(w*7+h*13+key))%GPU_TEXSLOTS, i; GpuTex *e, *freeSlot=NULL; DWORD *px;
     for(i=0;i<64;i++){ e=&g_gt2[(k+i)%GPU_TEXSLOTS];
@@ -431,7 +434,7 @@ static GpuTex *GpuTexFor(const RrGpuQuad *q)
     LONGLONG tcStart=GpuQpc();
     if(freeSlot->bits) GpuTexFree(freeSlot); else g_gtN++;
     e=freeSlot;
-    {   GpuTexSrc s; Pal *pal=GpuCdPal(); memset(&s,0,sizeof s); s.bits=q->bits[0]; s.w=w; s.h=h; s.pitch=pitch; s.key=key; s.hs=hs; s.rspr=q->riderSprite; s.cv=cv; s.cc=cc; s.pv=pv; s.pn=pn; s.wpn=wpn;
+    {   GpuTexSrc s; Pal *pal=GpuCdPal(); memset(&s,0,sizeof s); s.bits=q->bits[0]; s.w=w; s.h=h; s.pitch=pitch; s.key=key; s.hs=hs; s.rspr=q->riderSprite; s.cv=cv; s.cc=cc; s.pv=pv; s.pn=pn; s.wpn=wpn; s.tm=tm;
         s.snap=(q->flags&RRG_SNAP)!=0; s.cop=q->objKind==RRO_COP && q->riderSprite<0 && s.snap;   /* the police rider: raw tiles (not HiBob sprites, so not HD Rider's) - their 4x pictures from hd\police (hdtex.inc; user, 2026-11-24 "upscale the police sprites") */
         memcpy(s.name,q->name,8); s.name[8]=0;
         if(!SlAdopt(e,&s,pal)){ if(!GpuTexBuild(e,&s,pal,q)) return NULL; SlRecord(&s,pal); }   /* (made at the load from the course's sprite list, else now - and listed) */
@@ -441,7 +444,8 @@ static GpuTex *GpuTexFor(const RrGpuQuad *q)
 /* a texture made from its source: the bitmap through the palette, the player's colours / weapon, its 4x picture (scaled to the palette's colours), a car's other paint, a pedestrian's
    outfit, then its mip chain uploaded.  q = the quad that asked for it (its test dumps), NULL when made at the load from the course's sprite list */
 static int GpuTexBuild(GpuTex *e, const GpuTexSrc *s, Pal *pal, const RrGpuQuad *q)
-{   int w=s->w, h=s->h, pitch=s->pitch, key=s->key, cv=s->cv, cc=s->cc, pv=s->pv, pn=s->pn, wpn=s->wpn, cop=s->cop, l; DWORD hs=s->hs, *px; const BYTE *bits=s->bits; const char *nm=s->name;
+{   int w=s->w, h=s->h, pitch=s->pitch, key=s->key, cv=s->cv, cc=s->cc, pv=s->pv, pn=s->pn, wpn=s->wpn, cop=s->cop, l; DWORD hs=s->hs, *px; const BYTE *bits=s->bits; const char *nm=s->name; char nmM[9];
+    if(s->tm){ memcpy(nmM,nm,9); nmM[4]='M'; nm=nmM; }   /* (a taxi drawn mirrored: its picture with the roof sign's lettering set back to front on the plate, TAXIM* - mirrored it reads TAXI, the plate leaning as the car does; analysis\\spot7\\taxi.py.  No such picture: the usual one) */
     px=GpuExpand(bits,w,h,pitch,key&1,pal); if(!px) return 0;
     if(key&2){ const DWORD *lut=RcTrueLut(); int x, y;   /* the player's tile in true-colour mode (ridercol.inc): template index -> the player's own colours */
         if(lut) for(y=0;y<h;y++){ const BYTE *r=bits+(size_t)y*pitch; for(x=0;x<w;x++) if(px[y*w+x]&0xFF000000u) px[y*w+x]=lut[r[x]]; } }
@@ -451,7 +455,7 @@ static int GpuTexBuild(GpuTex *e, const GpuTexSrc *s, Pal *pal, const RrGpuQuad 
           if(GetFileAttributesA(fn)==INVALID_FILE_ATTRIBUTES && (f=fopen(fn,"wb"))!=NULL){ fwrite(&w,4,1,f); fwrite(&h,4,1,f); fwrite(px,4,(size_t)w*h,f); fclose(f); } } }
     if(q){ static int wl=-1; if(wl<0) wl=getenv("RR_WPLOG")!=NULL; if(wl && s->rspr>=0) LOG("rider texture: HiBob sprite %d %dx%d key %d", s->rspr, w, h, key); }   /* (test switch RR_WPLOG=1, weapons.inc) */
     e->bits=bits; e->rspr=s->rspr; e->w=w; e->h=h; e->pitch=pitch; e->key=key; e->hash=hs; e->used=g_gpuFrame; e->nl=0; e->hd=0; e->hdg=g_hdGen; e->lox=e->loy=0;
-    if(HdTexOn() && (!s->snap || cop)){ const DWORD *hp=(g_hdPolice=cop, HdTexFind(cop && !nm[0] ? "POLICE" : nm,w,h,bits,pitch)), *hv=(g_hdPolice=0, (hp && cv)?HdCarVariantPx(nm,w,h,cv):NULL); DWORD *hx;   /* (hv: the variant's picture, coloured by the original picture's scale below) */   /* "slightly upscaled": the 4x picture (never the rider tiles) */
+    if(HdTexOn() && (!s->snap || cop)){ const DWORD *hp=(g_hdPolice=cop, HdTexFind(cop && !nm[0] ? "POLICE" : nm,w,h,bits,pitch)), *hv=(g_hdPolice=0, (hp && cv)?HdCarVariantPx(nm,w,h,cv):NULL); DWORD *hx; if(!hp && s->tm) hp=HdTexFind(s->name,w,h,bits,pitch);   /* (hv: the variant's picture, coloured by the original picture's scale below) */   /* "slightly upscaled": the 4x picture (never the rider tiles) */
         if(q && getenv("RR_HDLOG")) LOG("hdtex scene %u: new '%.8s' %dx%d hash %08lx bits %p world %d -> %s", g_gpuFrame, nm, w, h, (unsigned long)hs, bits, q->world, hp?"4x":"original");   /* test switch RR_HDLOG=1 */
         if(q && cop && !hp){ static int pd=-1; static char pdd[MAX_PATH]; if(pd<0){ const char *sv=getenv("RR_POLICEDUMP"); pd=sv && *sv; if(pd){ strncpy(pdd,sv,MAX_PATH-1); CreateDirectoryA(pdd,NULL); } }   /* test switch RR_POLICEDUMP=<dir>:
                                                                     each police tile without a picture as POLICE_<w>x<h>_<hash>.raw (int w, int h, ARGB) - the hash HdTexFind looks up (analysis\police_hd) */
@@ -1042,7 +1046,7 @@ static int GpuCompose(Surf *s)
     if(g_gpuOv) SDL_SetTextureScaleMode(g_gpuOv,g_vid.filter?SDL_SCALEMODE_LINEAR:SDL_SCALEMODE_NEAREST);
     WxUpdate();                /* True 3D time of day / weather (weather.inc) */
     UpRows(0,g_tex,bg,w,h,bY0,bY1); SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect);
-    PF_ADD(PF_BASE, pfB); { PF_T0(pfH); HsDraw(w,h); PF_ADD(PF_SKY, pfH); }   /* HD sky over the panorama (hdsky.inc) */
+    PF_ADD(PF_BASE, pfB); { PF_T0(pfH); HsDraw(w,h); { static void WxSeaStrip(int fw,int fh); WxSeaStrip(w,h); } PF_ADD(PF_SKY, pfH); }   /* HD sky over the panorama (hdsky.inc) */
     { PF_T0(pfW); W3Draw(w,h,&g_fullRect); PF_ADD(PF_W3DRAW, pfW); }   /* the true-3D world (world3d.inc), between the background and the game's remaining polygons */
     if(g_vwHold){ W3Blood(w,h); ViewerOverlay(); return 1; }   /* (the drops too: the waterfalls' mist - user 2026-12-13 "show me better pictures of the waterfall ... within the editor true 3d mode") */   /* the Course Editor's viewer (viewer.inc): the world only - no riders, overlay, HUD, countdown - with the choice framed */
     PF_T0(pfP); W3Blood(w,h);   /* blood from hit riders (world3d.inc) */

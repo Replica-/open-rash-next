@@ -340,6 +340,26 @@ static double WxSeconds(void) { return g_wxTime; }
 /* anything to change in the picture (Day + Clear = nothing) */
 static int WxOn(void) { const WxState *w = &g_wx; return g_w3On && (w->skyA > 0.002f || w->fogMax > 0.002f || w->sat < 0.999f || w->tint[0] < 0.999f || w->tint[1] < 0.999f || w->tint[2] < 0.999f || w->flash > 0 || w->snow > 0); }
 
+/* the Peninsula's sea carried on to the horizon: the water fades out at the draw distance, and between there and the foot of the hills' picture the game's own flat ground
+   colour showed - a straight-edged grey band over the bay, a "mist" with hard edges (spot check 2026-12-29, Peninsula 4098).  By the sea a strip of hazy sea colour is laid
+   under the picture's foot, behind the world (eased in and out; towards the fog's colour in fog).  RR_OLDSEAGAP=1 as before */
+static void WxSeaStrip(int fw, int fh)
+{   static int old = -1; static float a; static const int ix[18] = { 0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6, 5, 7, 6 }; const WxState *w = &g_wx; SDL_Vertex v[8]; SDL_Rect cr; int k, i, c, on; float y0, H, col[3][3], fm;
+    if (old < 0) old = getenv("RR_OLDSEAGAP") != NULL;
+    if (old || !g_w3On || g_c3GroundTrack != 3 || g_hsRows <= 0 || !g_hsTex) { a = 0; return; }
+    k = (g_w3cam.viewPos - g_w3Piece0) >> 8; on = k >= 0 && k < g_w3c.n && (C3_SeaSideNear(&g_w3c, &g_w3a, k, 0) || C3_SeaSideNear(&g_w3c, &g_w3a, k, 1));
+    a += on ? 0.04f : -0.04f; if (a > 1) a = 1; if (a <= 0) { a = 0; return; }
+    fm = w->fogMax < 0 ? 0 : w->fogMax > 1 ? 1 : w->fogMax;
+    for (c = 0; c < 3; c++) { static const float hz[3] = { 0.50f, 0.60f, 0.68f }, sea[3] = { 0.20f, 0.36f, 0.53f }; float t = w->tint[c] * w->sat + (w->tint[0] + w->tint[1] + w->tint[2]) / 3 * (1 - w->sat);
+        col[0][c] = (hz[c] * t) * (1 - fm) + w->fog[c] * fm; col[1][c] = col[2][c] = (sea[c] * t) * (1 - fm) + w->fog[c] * fm; }
+    y0 = (float)g_w3cam.horizonY; H = fh * 0.075f;   /* (the picture's own lower part is that flat colour: the strip lies over it from the horizon line down, its top edge soft) */
+    { static int lg; if (!lg && getenv("RR_SEALOG")) { lg = 1; LOG("sea strip: y0 %.0f H %.0f clip %d %d %d %d frame %dx%d top %d rows %d yoff %d", y0, H, g_gpuClip[0], g_gpuClip[1], g_gpuClip[2], g_gpuClip[3], fw, fh, g_hsTop, g_hsRows, g_hsYoff); } }
+    (void)fw;
+    for (i = 0; i < 8; i++) { int q = i / 2, r = q < 2 ? 0 : q - 1; memset(&v[i], 0, sizeof v[i]); v[i].position.x = (i & 1) ? (float)g_gpuClip[2] : (float)g_gpuClip[0]; v[i].position.y = y0 + (q == 0 ? -fh * 0.012f : q == 1 ? 0 : q == 2 ? H * 0.4f : H);
+        v[i].color.r = col[r][0]; v[i].color.g = col[r][1]; v[i].color.b = col[r][2]; v[i].color.a = (q == 0 || q == 3) ? 0 : a; }
+    cr.x = g_gpuClip[0]; cr.y = g_gpuClip[1]; cr.w = g_gpuClip[2] - g_gpuClip[0]; cr.h = g_gpuClip[3] + 1 - g_gpuClip[1]; SDL_SetRenderClipRect(g_ren, &cr);
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); SDL_RenderGeometry(g_ren, NULL, v, 8, ix, 18); SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_NONE); SDL_SetRenderClipRect(g_ren, NULL); }
+
 /* ---- the 3D world (W3Draw / W3Sprites) ---- */
 static void WxWorld(R3Frame *f)
 {   const WxState *w = &g_wx;
