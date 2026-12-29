@@ -2773,9 +2773,11 @@ static void W3GullMesh(Mesh3DOut *o, double x, double y, double z, double yaw, d
     (void)s; }
 /* the gulls as sprites (user, 2026-12-03: "the seagulls should be sprites too please"): a drawn picture atlas, four 64 x 64 frames - 0 perched (side on, facing right),
    1 wings up, 2 gliding, 3 wings down (seen from the front, a little below) - camera-facing billboards; RR_GULL3D=1: the old modelled gulls (W3GullMesh) */
+static unsigned *g_w3gullPx; static int W3GullHd(void);
 static int W3GullTex(void)
 {   static int tex = -1, gen = -1; static unsigned px[256 * 64]; int f, x, y;
     if (tex >= 0 && gen == g_w3texGen) return tex;
+    if (W3GullHd()) { tex = R3_Texture(&g_w3r, g_w3gullPx, 640, 512); gen = g_w3texGen; return tex; }
     memset(px, 0, sizeof px);
     #define W3G_SET(X, Y, C) { int xx_ = (X), yy_ = (Y); if (xx_ >= 0 && xx_ < 64 && yy_ >= 0 && yy_ < 64) px[yy_ * 256 + f * 64 + xx_] = (C); }
     #define W3G_RGB(R, G, B) (0xff000000u | ((unsigned)(B) << 16) | ((unsigned)(G) << 8) | (unsigned)(R))
@@ -2802,6 +2804,12 @@ static int W3GullTex(void)
     #undef W3G_SET
     #undef W3G_RGB
     tex = R3_Texture(&g_w3r, px, 256, 64); gen = g_w3texGen; return tex; }
+/* the gulls as pictures (Blender, hd\\beach\\GULL.png: 5 x 4 of 128 - across: seen from the front, front quarter, side (facing right), back quarter, back; down: wings up, gliding, wings down, standing) - the drawn ones
+   were flat white shapes with two dots (spot check 2026-12-29 at Pacific 4046); no picture or RR_OLDGULL=1: as before */
+
+static int W3GullHd(void)
+{   static int tried; int d; if (!tried) { tried = 1; if (!getenv("RR_OLDGULL")) for (d = 0; d < g_mwNDir && !g_w3gullPx; d++) { char p[MAX_PATH]; _snprintf(p, sizeof p - 1, "%s\\hd\\beach\\GULL.png", g_mwDir[d]); p[sizeof p - 1] = 0; g_w3gullPx = C3G_LoadPng(p, 640, 512); } }
+    return g_w3gullPx != NULL; }
 static int W3GullSprite(R3Vert *o, int n, int cap, const float *w, int frame, int mirror, float hw, float y0, float y1)   /* one gull billboard at world w: offsets -hw .. hw across, y0 .. y1 up */
 {   static const int o6[6] = { 0, 3, 1, 1, 3, 2 }; int j; float u0 = frame * 0.25f + 0.002f, u1 = u0 + 0.246f;
     if (n + 6 > cap) return n;
@@ -2811,10 +2819,17 @@ static int W3GullSprite(R3Vert *o, int n, int cap, const float *w, int frame, in
         v->u = (lf != !mirror) ? u1 : u0; v->v = q < 2 ? 1.0f : 0.0f; }
     return n; }
 static int g_w3gull3d = -1;   /* (RR_GULL3D=1: the modelled gulls, W3SolidTex; else sprites, W3GullTex) */
+static const double g_w3gullEye = 0;   /* (the camera's lateral: near enough the road's middle) */
 static void W3GullAt(Mesh3DOut *o, W3RoadPose *pose, double x, double y, double z, double yaw, double flap, int perched, double pitch, unsigned s)   /* a gull: the model or its sprite */
 {   float l[3], w[3]; int fr;
     if (g_w3gull3d) { W3GullMesh(o, x, y, z, yaw, flap, perched, pitch, s); return; }
     l[0] = (float)x; l[1] = (float)y; l[2] = (float)z; W3RoadXf(pose, l, w);
+    if (W3GullHd()) {   /* (yaw 0: along the road, away from the rider: its back) */
+        double a = yaw - atan2(x + pose->u0 - g_w3gullEye, 1500), m = a - 6.283185307 * floor(a / 6.283185307 + 0.5); int mir = m < 0, col = 4 - (int)(fabs(m) / 0.785398163 + 0.5), row = perched ? 3 : flap > 0.25 ? 0 : flap < -0.2 ? 2 : 1, n = o->n, i; float hw = perched ? 40.0f : 78.0f, y0 = perched ? -14.0f : -74.0f, y1 = y0 + 2 * hw;
+        if (col < 0) col = 0; if (perched && pitch > -0.2) y1 -= 5;
+        o->n = W3GullSprite(o->v, o->n, o->cap, w, 0, 0, hw, y0, y1);
+        for (i = n; i < o->n; i++) { R3Vert *v = &o->v[i]; float uu = v->ox > 0 ? 0.992f : 0.008f; if (mir) uu = 1 - uu; v->u = (col + uu) / 5; v->v = (row + (v->v > 0.5f ? 0.992f : 0.008f)) / 4; }
+        return; }
     if (perched) { o->n = W3GullSprite(o->v, o->n, o->cap, w, 0, sin(yaw) < 0, 34, -2, 66 - (pitch > -0.2 ? 6 : 0)); return; }   /* (pecking: a little lower) */
     fr = flap > 0.25 ? 1 : flap < -0.2 ? 3 : 2;
     o->n = W3GullSprite(o->v, o->n, o->cap, w, fr, sin(yaw) < 0, 62, -58, 66); }

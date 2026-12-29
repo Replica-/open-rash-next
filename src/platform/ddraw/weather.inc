@@ -570,6 +570,7 @@ static void WxRainDraw(const R3Frame *f, const float *fwd)
     if (lastT < 0) { vs = 0; sh = g_w3InTunnel ? 1.0f : 0.0f; } lastT = g_wxTime; lastPos = g_w3cam.viewPos;
     if (dt > 0) vs += (sp / dt - vs) * (dt * 7 > 1 ? 1 : dt * 7);   /* (the road position moves in the game's steps: smoothed) */
     sh += ((g_w3InTunnel ? 1.0f : 0.0f) - sh) * (dt * 4 > 1 ? 1 : dt * 4); if (sh > 0.98f) return;   /* (none in a tunnel) */
+    {   static int old = -1; if (old < 0) old = getenv("RR_OLDRAINLEN") != NULL; if (!old && vs > 1.25f * WX_FAST) vs = 1.25f * WX_FAST; }   /* (never more than a flat-out ride's: a jump on down the road drew them right across the sky, spot check 2026-12-29; RR_OLDRAINLEN=1) */
     rush = vs / WX_FAST; if (rush > 1) rush = 1; sp = vs * (1 + 0.9f * rush);   /* (at speed they come at him faster than the road does: user 2026-12-22) */
     WxWind(dt, hd, &wx, &wz);   /* (in the view's x / z -> the world's) */
     l = (float)sqrt(fwd[0] * fwd[0] + fwd[2] * fwd[2]); if (l < 1e-4f) return;
@@ -578,7 +579,7 @@ static void WxRainDraw(const R3Frame *f, const float *fwd)
         gx -= wwx * 0.6 * dt; gz -= wwz * 0.6 * dt; if (fabs(gx) > 1e6 || fabs(gz) > 1e6) gx = gz = 0; }
     for (i = 0; i < 3; i++) { for (k = 0; k < 3; k++) { off[i][k] += v[k] * dt / size[i]; off[i][k] -= floor(off[i][k]); c[i * 4 + k] = (float)off[i][k]; } c[i * 4 + 3] = size[i]; n[i] = g_vid.wxfx == 1 ? cnt[lv][i] * 2 / 5 : cnt[lv][i]; tot += n[i]; }
     c[12] = (float)n[0]; c[13] = (float)n[1]; c[14] = (float)n[2]; c[15] = lv == 2 ? 0.9f : lv == 1 ? 0.7f : 0.35f;
-    e = 1 / 55.0f; for (k = 0; k < 3; k++) c[16 + k] = v[k] * e; c[19] = 0;   /* the shutter: 1/55 s */
+    e = getenv("RR_OLDRAINLEN") ? 1 / 55.0f : 1 / (55.0f + 75.0f * rush); for (k = 0; k < 3; k++) c[16 + k] = v[k] * e; c[19] = 0;   /* the shutter: 1/55 s, flat out 1/130 (long lines right across the sky) */
     c[20] = fwd[0]; c[21] = fwd[1]; c[22] = fwd[2]; c[23] = 0.5f * f->h * (float)sqrt(f->vp[1] * f->vp[1] + f->vp[5] * f->vp[5] + f->vp[9] * f->vp[9]);
     c[24] = 0.5f * f->w; c[25] = 0.5f * f->h; c[26] = (lv == 2 ? 0.52f : lv == 1 ? 0.78f : 0.92f) * (1 - 0.30f * rush) * (1 - sh); c[27] = 1.15f;
     WxWaterLight(c + 28, 0.17f, 0.14f); c[31] = 1.7f;   /* (the lamps and headlights catch them at night) */

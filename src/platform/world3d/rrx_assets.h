@@ -58,7 +58,7 @@ typedef struct RxAssets {
     int shrubGTex;                             /* SHRUBG's blocks: SHRUB's hedge in dark green (made at load: ground_art.h C3_GroundArt; tex index + 1; 0 none) */
     int bollardTex;                            /* a concrete bollard (hd\ground\BOLLARD.png on alpha, Fooocus; else drawn: ground_art.h C3G_Bollard; tex index + 1) - the Sierra's left verge, course3d.h C3_VergeProps */
     int hedgeSnowTex[4], treeSnowTex[4];       /* the same for grounds 0 .. 3's walls (groundHedge) and trees (groundTree): REDWOOD's giants (tex index + 1; 0 none) */
-    int forestSnowTex, firSnowTex;           /* FOREST's wall and its firs with snow on their tops (made at load from forestTex / groundTree[FOREST]: ground_art.h C3G_Frost; tex index + 1; 0 none) - the Sierra's high road */
+    int forestSnowTex, firSnowTex, firFullTex, firWallTex;           /* FOREST's wall and its firs with snow on their tops (made at load from forestTex / groundTree[FOREST]: ground_art.h C3G_Frost; tex index + 1; 0 none) - the Sierra's high road */
     int basaltTex;                             /* the sea's black rocks (hd\ground\BASALT.png, 512 x 512, Fooocus; tex index + 1; 0 none: course3d.h C3_RockFloor flat black) */
     int cliffNTex;                             /* the same rock in neutral grey, its mean C3_CKMEAN: tinted to another cliff's own colour (course3d.h C3_CkColour) */
     int gravelTex;                             /* the gravel close by (hd\ground\GRAVELHD.png 1024 x 1024, the stones' height in alpha; tex index + 1) - modelled in Blender, analysis\gravel3d; render3d.h */
