@@ -1435,7 +1435,7 @@ static int C3_ForestBoulder(C3Course *c, double p, double x, double y, double r,
 {   const RxAssets *ra = c->skRa; unsigned h = s * 2654435761u; int kd, lod, a, v, q; double an, cs, sn, hy, mx, br, tu, tv;
     if (!ra || !ra->boulderTex || r < 45) return 0;   /* (a small one: C3_Stone's) */
     h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; kd = (int)(h & 3); an = ((h >> 4) & 1023) * 6.2831853 / 1024; cs = cos(an); sn = sin(an); hy = 0.62 + 0.26 * (((h >> 14) & 63) / 63.0); mx = (h >> 20) & 1 ? -1 : 1; br = (0.84 + 0.22 * (((h >> 21) & 63) / 63.0)) * g_c3BoWet;
-    lod = !(r >= 80 && fabs(x) < 1500); tu = (kd & 1) * 0.5; tv = (kd >> 1) * 0.5; y -= r * 0.10;
+    lod = !((r >= 80 || g_c3GroundTrack != 2) && fabs(x) < 1500);   /* (the Peninsula's have the vertices to spare: a coarse one by its rail looked a flat slab, 2026-12-29 at 2934) */ tu = (kd & 1) * 0.5; tv = (kd >> 1) * 0.5; y -= r * 0.10;
     for (a = 0; a < k_c3BoulderN[kd][lod]; a++) for (v = 0; v < 3; v++) { const short *T = k_c3Boulder[kd][lod][a][mx < 0 ? 2 - v : v]; double lx = T[0] * 0.001 * r * mx, lz = T[2] * 0.001 * r; float P[3]; unsigned o = 0xff000000u; C3Vert *V; int m0 = c->nv;
         C3_Point(c, p + (lx * sn + lz * cs) / c->L, x + lx * cs - lz * sn, y + T[1] * 0.001 * r * hy, P);
         for (q = 0; q < 3; q++) o |= (unsigned)(235 * br) << (q * 8);
@@ -3662,6 +3662,11 @@ static void C3_ShoreRocks(C3Course *c, int k, int i, const C3Row *r0, const C3Ro
     for (j = 0; j < n; j++) { double t = C3_SHR, q = C3_SHR, d = C3_SHR, r, x, y, w; r = j < 2 ? 80 + 120 * q * q : 28 + 45 * q; w = fabs(r0->u[a] - r0->u[b]) * 0.8;
         x = r0->u[a] + (r1->u[a] - r0->u[a]) * t + sg * (j < 2 ? 50 - r * 0.9 * d : 60 - w * d * d); y = r0->h[a] + (r1->h[a] - r0->h[a]) * t + (j < 2 ? 0 : 25 * d);
         C3_Rock(c, k + t, x, y - r * 0.30, r, s, (s >> 4) & 1 ? 0xff8c9094u : 0xff7a7e84u, ra->rockTex); if (r > 60) C3_Obst(c, k + t, x, r * 0.8); }
+    {   static int oldf = -1; int f = left ? a - 1 : a + 1; double wl0 = r0->wl[!left], wl1 = r1->wl[!left]; if (oldf < 0) oldf = getenv("RR_OLDSEAFOOT") != NULL;   /* fallen rock along the face's foot, half in the sea: it met the water
+                                                                     in a ruler's line (spot check 2026-12-29 at 5152); RR_OLDSEAFOOT=1 none */
+        if (!oldf && f >= 0 && f < C3_NP && (r0->wm[!left] & 16) && (r1->wm[!left] & 16) && r0->h[a] - wl0 > 150) for (j = 0; j < 7; j++) { double ht0 = r0->h[a], t = C3_SHR, q = C3_SHR, d = C3_SHR, big = (ht0 - wl0) / 1000, r = (j < 2 ? 260 + 260 * q * q : 110 + 150 * q) * (big > 1 ? 1 : big < 0.35 ? 0.35 : big), ub = r0->u[f] + (r1->u[f] - r0->u[f]) * t, ut = r0->u[a] + (r1->u[a] - r0->u[a]) * t,
+                hb = r0->h[f] + (r1->h[f] - r0->h[f]) * t, ht = r0->h[a] + (r1->h[a] - r0->h[a]) * t, w = wl0 + (wl1 - wl0) * t, z = ht - hb > 1 ? (w - hb) / (ht - hb) : 0, x = ub + (ut - ub) * z + sg * (430 + (j < 2 ? 200 : 420) * d) * (big > 1 ? 1 : big);   /* (out past the rock face's own bulges) */
+            C3_Rock(c, k + t, x, w - r * (0.02 + 0.22 * d), r, s, (s >> 5) & 3 ? 0xff7a8086u : 0xff5a7090u, ra->rockTex); } }
     if (ra->nground > C3_GSHRUB && ra->groundTree[C3_GSHRUB]) for (j = 0; j < 2; j++) { double t = C3_SHR, q = C3_SHR, d = C3_SHR, ht = 70 + 90 * q; int tt = ra->groundTree[C3_GSHRUB] - 1; const RxTex *tx = &ra->tex[tt];
         if (d < 0.35) continue;
         if (ra->sc0) { C3_ScrubCard(c, k + t, r0->u[a] + (r1->u[a] - r0->u[a]) * t - sg * 200 * d, r0->h[a] + (r1->h[a] - r0->h[a]) * t + 20, 190 + 170 * q, (q - 0.5) * 1.1, ra->sc0 - 1 + (q < 0.4 ? 3 : q < 0.7 ? 1 : 0), (int)(s >> 20), C3_CUTV); continue; }
@@ -5727,7 +5732,11 @@ static void C3_BillboardEx(C3Course *c, double p, double x, double ground, int t
         static int om = -1; if (om < 0) om = getenv("RR_OLDMIRSIGN") != NULL; if (!om) { mirror = 0; ax = tx->w - ax; } }
     if (!strncmp(tx->name, "ROCK", 4) && c->skRa && c->skRa->boulderTex) {   /* (a rocks sprite - a small, fuzzy picture: boulders modelled in Blender instead, as wide - user 2026-12-27 "fix 8 with blender") */
         double w = tx->w * unit, m = x + (mirror ? -1 : 1) * (tx->w * 0.5 - ax) * unit, r = w * 0.27 < 46 ? 46 : w * 0.27 > 200 ? 200 : w * 0.27; unsigned s = (unsigned)(int)(p * 16) * 2654435761u ^ (unsigned)(int)x * 668265263u;
-        if (C3_ForestBoulder(c, p, m + r * 0.35, ground, r, s)) { C3_ForestBoulder(c, p - 14 / c->L, m - r * 0.95, ground, r * 0.72 < 46 ? 46 : r * 0.72, s ^ 0x5bd1e995u); C3_ForestBoulder(c, p - r * 0.8 / c->L, m + r * 1.15, ground, 46, s ^ 0x2545f491u); return; } }
+        if (C3_ForestBoulder(c, p, m + r * 0.35, ground, r, s)) { C3_ForestBoulder(c, p - 14 / c->L, m - r * 0.95, ground, r * 0.72 < 46 ? 46 : r * 0.72, s ^ 0x5bd1e995u); C3_ForestBoulder(c, p - r * 0.8 / c->L, m + r * 1.15, ground, 46, s ^ 0x2545f491u);
+            if (g_c3GroundTrack != 2 && c->skRa->rockTex) { int j; for (j = 0; j < 13; j++) { double an, q, rr, d; s = s * 1664525u + 1013904223u; q = (s >> 8) / 16777216.0; s = s * 1664525u + 1013904223u; an = (j + (s >> 8) / 16777216.0) * 6.2831853 / 13; rr = r * (0.16 + 0.34 * q * q); d = r * (1.02 + 0.25 * (1 - q));   /* (broken stones banked round
+                                                                     its foot: beside the Peninsula's rail it stood on the gravel like a cut slab - spot check 2026-12-29 at 2934) */
+                C3_Rock(c, p + (sin(an) * d * 0.95) / c->L, m + cos(an) * d * 1.25, ground - rr * 0.22, rr, s, (s >> 5) & 1 ? 0xff5e7690u : 0xff6e7c8cu, c->skRa->rockTex); } }
+            return; } }
     {   static int k0 = -2, k1; if (k0 == -2) { const char *e = getenv("RR_BBLOG"); k0 = e ? atoi(e) : -1; k1 = e && strchr(e, ',') ? atoi(strchr(e, ',') + 1) : k0 + 10; }   /* (test switch RR_BBLOG=k0,k1: the sprites on those pieces) */
         if (k0 >= 0 && p >= k0 && p < k1 + 1) LOG("billboard %.2f x %.0f ground %.0f %.8s h %.0f", p, x, ground, tx->name, tx->h * unit); }
     static const int o6[6] = { 0, 3, 1, 1, 3, 2 };
@@ -7196,12 +7205,16 @@ static void C3_Tunnel(C3Course *c, int k, int h, const RoadSection *s0, double o
             C3_QuadTint(c, pa, pb, pc, pd, 0xffffffffu, lin, uv, C3_TLINT); continue; }
         C3_QuadT(c, pa, pb, pc, pd, t >= 0 ? 0xffffffffu : C3_Colour(M_WALL, s0->kind, k), t, uv);
     }
-    if (win) C3_TwFrame(c, k, (const double (*)[2])&lu, lh, u0[5], u1[5], h0[5], h1[5], !C3_TunnelWin(c, k + 1), ra);
+    double lf[2]; int upr = win && rnd && !getenv("RR_OLDTWLEAN"); lf[0] = upr ? u0[5] : lu[0]; lf[1] = upr ? u1[5] : lu[1];   /* (the frame stands upright over the sill, a rock soffit from the arch out to its top: it lay
+                                                                     back along the round bore's curve - spot check 2026-12-29 at 2344; RR_OLDTWLEAN=1 as before) */
+    if (win) C3_TwFrame(c, k, (const double (*)[2])&lf, lh, u0[5], u1[5], h0[5], h1[5], !C3_TunnelWin(c, k + 1), ra);
     if (win) {   /* a window's frame: the soffit (the ceiling's edge out to the cover), the sill (its top out to the cover's foot, and that face down to the ground), and a jamb
                     where the window starts / ends (the tube's outline against the cover's - the hollow between them closed) - the cover's rock, both faces */
         float pa[3], pb[3], pc[3], pd[3], uv[8]; int e;
         double x0 = a0[5], x1 = a1[5], q;
-        C3_Point(c, k, lu[0], lh[0], pa); C3_Point(c, k, a0[4], b0[4], pb); C3_Point(c, k + 1, a1[4], b1[4], pc); C3_Point(c, k + 1, lu[1], lh[1], pd);
+        if (upr) { C3_Point(c, k, lu[0], lh[0], pa); C3_Point(c, k, lf[0], lh[0], pb); C3_Point(c, k + 1, lf[1], lh[1], pc); C3_Point(c, k + 1, lu[1], lh[1], pd);
+            q = fabs(lf[0] - lu[0]) / C3_TOP; uv[0] = 0; uv[1] = 0; uv[2] = (float)q; uv[3] = 0; uv[4] = (float)q; uv[5] = 1; uv[6] = 0; uv[7] = 1; C3_RockQuad2(c, pa, pb, pc, pd, 0xffffffffu, wt, uv); }
+        C3_Point(c, k, lf[0], lh[0], pa); C3_Point(c, k, a0[4], b0[4], pb); C3_Point(c, k + 1, a1[4], b1[4], pc); C3_Point(c, k + 1, lf[1], lh[1], pd);
         q = sqrt((a0[4] - lu[0]) * (a0[4] - lu[0]) + (b0[4] - lh[0]) * (b0[4] - lh[0])) / C3_TOP;
         uv[0] = 0; uv[1] = 0; uv[2] = (float)q; uv[3] = 0; uv[4] = (float)q; uv[5] = 1; uv[6] = 0; uv[7] = 1;
         C3_RockQuad2(c, pa, pb, pc, pd, 0xffffffffu, wt, uv);

@@ -2609,6 +2609,7 @@ static void W3BoulderScan(void)
     for (k = k2 + 12; k + 12 < g_w3c.n && g_w3nbs < W3_BMAX; k++) for (sd = 0; sd < 2; sd++) {
         const RoadSection *s = &g_w3c.piece[k].halfA; int m; unsigned h = (unsigned)k * 2654435761u ^ (unsigned)sd * 40503u ^ 0x1b873593u; C3Row row; int c, ip;
         if (k - last < W3_BGAP || g_w3c.piece[k].layout == 2 || g_w3c.piece[k + 1].layout == 2) continue;
+        if (!getenv("RR_OLDFINOBST") && C3_NearFinish(&g_w3c, k, 110)) continue;   /* (none on the final sprint, as the logs: spot check 2026-12-29 at 4917) */
         if (!((m = C3_SideCells(&g_w3a, s, k, 0, sd, C3_GCLIFF)) & 0x1c)) continue;
         h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; if (h % 100 >= 12) continue;
         for (c = 1; c <= 4 && !(m & (1 << c)); c++) ;
