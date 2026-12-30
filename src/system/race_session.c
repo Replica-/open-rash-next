@@ -290,7 +290,7 @@ int __cdecl rr_PromptKey(int escCancels, char *fmt, ...)
                      pmf = m ? (int (__stdcall *)(const MSG *))GetProcAddress(m, "RR_PauseMouse") : 0; }
         pause = escCancels && pkf ? pkf : 0;
         pauseMouse = pause ? pmf : 0;
-        if (pause) pause(-1);
+        if (pause) { pause(-1); (*(char *)&rec_sndPlayerEngine.g_logBuf) = 0; }   /* (the panel has its own Close / Exit Race: the original's "If you quit now ..." lines showed through behind it - user 2026-12-30 "remove the message please") */
     }
     memset(s_keyDown, 1, sizeof s_keyDown);
     do {

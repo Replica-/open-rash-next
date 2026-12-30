@@ -49,7 +49,9 @@ static void ArsLog(const char *t)
     static char path[MAX_PATH];
     if (on < 0) { on = GetEnvironmentVariableA("RR_ARSLOG", path, sizeof path) > 0; if (on && !strcmp(path, "1")) strcpy(path, "arsenal.log"); }
     if (on) { HANDLE h = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL); DWORD n;
-        if (h != INVALID_HANDLE_VALUE) { WriteFile(h, t, (DWORD)strlen(t), &n, NULL); WriteFile(h, "\r\n", 2, &n, NULL); CloseHandle(h); } }
+        if (h != INVALID_HANDLE_VALUE) { static int (__stdcall *fn)(void); static int got; char b[16]; if (!got) { HMODULE m = GetModuleHandleA("rrddraw.dll"); got = 1; fn = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_FrameNo") : 0; }
+            if (fn) { wsprintfA(b, "[%d] ", fn()); WriteFile(h, b, (DWORD)strlen(b), &n, NULL); }   /* (the picture it falls on) */
+            WriteFile(h, t, (DWORD)strlen(t), &n, NULL); WriteFile(h, "\r\n", 2, &n, NULL); CloseHandle(h); } }
 }
 
 /* race\rules.c: the gameplay rules */
@@ -653,8 +655,9 @@ static void ShotHit(int w, int a, int v)
     if (w == RRA_TASER) dmg = 0;   /* (it only stuns - user 2026-12-26 "it doesnt hurt players") */
     if (me) { rr_RulesHit(a, v); if (g_bountyOwn && I32(v, 0x2fc) == g_bountyOwn) g_bountyHitT = RaceT() + 1; }   /* (his doing: the bounty, the gangs) */
     if (w == RRA_BEARING || RraPellet(w)) Leather(1, v, blk ? 0.45f : 0.95f);
+    if (w == RRA_STARS || w == RRA_BO) Leather(0, v, blk ? 0.45f : w == RRA_BO ? 1.0f : 0.85f);   /* (a shuriken or a bo-shuriken: a blade into leather, not the club's thud - user 2026-12-30 "replace the shuriken and boshuriken impact noise") */
     rr_noBlood = RraPellet(w);
-    if (dmg) { if (!blk && w != RRA_BEARING && w != RRA_RIFLE && w != RRA_UZI) SfxEventQueue(9, v + 0x1c, v + 0xec); RiderCollide(v, dmg, 0, 4); }
+    if (dmg) { if (!blk && w != RRA_BEARING && w != RRA_RIFLE && w != RRA_UZI && w != RRA_STARS && w != RRA_BO) SfxEventQueue(9, v + 0x1c, v + 0xec); RiderCollide(v, dmg, 0, 4); }
     if (w == RRA_TASER && !blk) { if (I32(v, 0x2f4) == 0) ZapStart(v); }
     else if (heavy && !blk && (!share || share >= 100) && I32(v, 0x2f4) == 0) RiderCollide(v, 0x2000000, 0, 2);
     rr_noBlood = 0;
@@ -1286,7 +1289,7 @@ int rr_ArsenalAiDefend(int a, int b, int kick)
     if (slot < 0) { for (i = 0; i < 32 && g_aib[i].obj; i++) {} slot = i < 32 ? i : (int)(t % 32); memset(&g_aib[slot], 0, sizeof g_aib[slot]); g_aib[slot].obj = b; }
     pct = test >= 0 ? test : AIB_PCT(lv);
     if ((g_aib[slot].lockT && t < g_aib[slot].lockT) || AibRnd(100) >= pct) {   /* (his last block's reaction still playing: it lands) */
-        if (AibRnd(100) < 15 + 10 * lv) rr_RulesRetaliate(b, 0);   /* (a blow that lands: now and then he hits back) */
+        rr_RulesRetaliate(b, 0);   /* (a blow that lands: he may hit back - rules.c has the chance; it was 15 + 10 a level here first, 1.5 % in all at level 1: user 2026-12-30) */
         return 0; }
     g_aib[slot].lockT = t + RRA_BLOCK_LOCK;
     g_guardCut = 1; g_aiCutObj = b;

@@ -98,7 +98,7 @@ __declspec(dllexport) int __stdcall RR_PlayVideo(const char *name, int count)
             SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren, tex, NULL, &r);
             ShaderNote();
             if (g_vpTest && g_dumpGpu[0] && (frames == 60 || frames == 120)) DumpGpu(900000 + frames);
-            SDL_RenderPresent(g_ren);
+            HdrPresent();
             if (g_vpTest && frames >= 150) done = 1;
             if (lm != SDL_LOGICAL_PRESENTATION_DISABLED) SDL_SetRenderLogicalPresentation(g_ren, lw, lh, lm); }
         shown = 1; frames++;

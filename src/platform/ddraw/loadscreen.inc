@@ -83,7 +83,7 @@ static void LsBlit(int slot, float cx, float y, float r, float g, float b)   /* 
 static void LsDraw(void)
 {   static const char *const track[6] = { "", "The City", "Sierra Nevada", "The Peninsula", "Napa Valley", "Pacific Coast Highway" };
     SDL_FRect r; SDL_RendererLogicalPresentation lm = SDL_LOGICAL_PRESENTATION_DISABLED; int lw = 0, lh = 0, ow = 0, oh = 0, k, t = g_lsTrack; char tl[64]; float bw, bh, bx, by, f = g_lsPm / 1000.0f; char pc[16];
-    SDL_SetRenderTarget(g_ren, NULL);
+    SDL_SetRenderTarget(g_ren, HdrBack());
     SDL_GetRenderLogicalPresentation(g_ren, &lw, &lh, &lm);
     if (lm != SDL_LOGICAL_PRESENTATION_DISABLED) SDL_SetRenderLogicalPresentation(g_ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
     SDL_SetRenderScale(g_ren, 1.0f, 1.0f); SDL_SetRenderViewport(g_ren, NULL); SDL_SetRenderClipRect(g_ren, NULL);
@@ -123,7 +123,7 @@ static void LsDraw(void)
     {   static DWORD mt; static char mw[64]; DWORD now = GetTickCount();   /* under Wine / Proton the window's GDI pixels too, as the menus (rrddraw.c GdiMirror): they still held the last menu, which showed
                                                                              through the picture (user 2026-12-27, the Deck: "the background for the loading screen is all messed up").  At a new stage and every 250 ms: it reads the frame back */
         if (GdiMirrorOn() && (now - mt > 250 || strcmp(mw, g_lsWhat) || g_lsPm >= 1000)) { mt = now; lstrcpynA(mw, g_lsWhat, sizeof mw); GdiMirror(); SDL_SetRenderLogicalPresentation(g_ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED); } }
-    SDL_RenderPresent(g_ren);
+    HdrPresent();
     if (lm != SDL_LOGICAL_PRESENTATION_DISABLED) SDL_SetRenderLogicalPresentation(g_ren, lw, lh, lm);
     {   MSG m; PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE); }   /* (a look at the queue, nothing taken: Windows does not turn a long load into a "not responding" ghost window) */ }
 /* a stage of the race set-up: how far (permille) and what (NULL = the same as before); drawn at most every 30 ms, and at once for a new stage */

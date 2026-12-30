@@ -3599,29 +3599,58 @@ static int W3CasterShadows(const R3Frame *f, R3Vert *v, int start, int cap, doub
    shadow's length, on the ground at its foot - the footprint, the footprint moved, and each of its four edges swept (their union; the stencil darkens
    every pixel once).  Only with a real sun, as the trees' */
 #define W3_BLDGSH 256   /* (buildings at most per frame) */
+#define W3_BSCOL 6      /* (a building shadow: columns across at most, cells along; its longest; the tip's share of the wall's darkness) */
+#define W3_BSL 6
+#define W3_BSMAX 3200.0f
+#define W3_BSTIP 0.12f
+#define W3_BLDGVX (W3_BLDGSH * 6 * W3_BSCOL * W3_BSL)
 static int g_w3solid = -1, g_w3solidGen = -1;
 static int W3SolidTex(void)   /* plain white, opaque (made again after the race start drops the renderer's textures) */
 {   if (g_w3solidGen != g_w3texGen) { unsigned px[16]; int i; for (i = 0; i < 16; i++) px[i] = 0xffffffffu; g_w3solid = R3_Texture(&g_w3r, px, 4, 4); g_w3solidGen = g_w3texGen; }
     return g_w3solid; }
 static int W3BldgShadows(const R3Frame *f, R3Vert *v, int start, int cap, double p, R3Batch *cb, int *nb, int nbcap)   /* vertices v[start .. cap); returns how many */
-{   float bear, len, op = WxSunShadow(&bear, &len), fw[3], sd[3], a; int kc = (int)floor(p), lo = 0, hi = g_w3c.nbldg, i, k, e, n = 0, nv = start, gt; unsigned rgba;
-    if (op < 0.01f || g_w3NoShadow || !WxEnv("RR_BLDGSHADOW", g_vid.bldgShadow, 0, 1) || !g_w3c.nbldg || *nb >= nbcap || (gt = W3SolidTex()) < 0) return 0;   /* (the Esc row BUILDING SHADOWS, off by default; test switch RR_BLDGSHADOW=0 / 1) */
+{   /* (user 2026-12-30 "apply shadows to all buildings and structures ... the shadows should subtle fade too please the further away from the source"): every recorded building, cabin and house
+       (C3Bldg) - its footprint's far side swept away from the sun by height x the shadow's length (W3_BSMAX at most), in columns across the sun's way (a corner each, split to W3_BSCOL at most),
+       W3_BSL cells long, every corner draped on the ground as the trees' (W3GroundY), full at the wall and fading to W3_BSTIP of it at the tip.  True 3D detail > Building shadows
+       (g_vid.bldgShadow; test switch RR_BLDGSHADOW=0 / 1); only with a real sun */
+    static unsigned stamp; float bear, len, op = WxSunShadow(&bear, &len), fw[3], sd[3], ax[3], a; int kc = (int)floor(p), lo = 0, hi = g_w3c.nbldg, i, k, n = 0, nv = start, gt;
+    if (op < 0.01f || g_w3NoShadow || !WxEnv("RR_BLDGSHADOW", g_vid.oshadow, 0, 1) || !g_w3c.nbldg || *nb >= nbcap || (gt = W3SolidTex()) < 0) return 0;
     { float d3[3], fw3[3]; fw3[0] = -f->right[2]; fw3[1] = 0; fw3[2] = f->right[0]; if (WxSunDir(fw3, f->right, d3) <= 0) return 0; }   /* (no sun, no shadows) */
     fw[0] = -f->right[2]; fw[2] = f->right[0];
     sd[0] = -(fw[0] * cosf(bear) + f->right[0] * sinf(bear)); sd[2] = -(fw[2] * cosf(bear) + f->right[2] * sinf(bear));   /* away from the sun (as W3CasterShadows) */
-    a = getenv("RR_W3SHTEST") ? 1.0f : (op * 1.8f > 0.5f ? 0.5f : op * 1.8f); rgba = W3Rgba(a, 0, 0, 251.5f / 255.0f);   /* (test switch RR_W3SHTEST=1: black) */
+    ax[0] = sd[2]; ax[2] = -sd[0];
+    a = getenv("RR_W3SHTEST") ? 1.0f : (op * 1.5f > 0.42f ? 0.42f : op * 1.5f);   /* (a little lighter than the trees': big flat areas) */
     while (lo < hi) { int m = (lo + hi) / 2; if (g_w3c.bldg[m].piece < kc - 8) lo = m + 1; else hi = m; }   /* (a few behind too: long shadows reach forward) */
-    cb[*nb].first = nv; cb[*nb].count = 0; cb[*nb].tex = gt; cb[*nb].alpha = 4;
-    for (i = lo; i < g_w3c.nbldg && g_w3c.bldg[i].piece <= kc + 40 && n < W3_BLDGSH && nv + 36 <= cap; i++, n++) {
-        const C3Bldg *B = &g_w3c.bldg[i]; float g[4][3], m[4][3], (*q[6][4])[3];   /* g: the foot (a little above the ground), m: moved away from the sun */
-        for (k = 0; k < 4; k++) { g[k][0] = B->f[k][0]; g[k][1] = B->f[k][1] + 6.0f; g[k][2] = B->f[k][2];
-            m[k][0] = g[k][0] + sd[0] * B->h * len; m[k][1] = g[k][1]; m[k][2] = g[k][2] + sd[2] * B->h * len; }
-        for (k = 0; k < 4; k++) { q[0][k] = &g[k]; q[1][k] = &m[k]; }
-        for (e = 0; e < 4; e++) { q[2 + e][0] = &g[e]; q[2 + e][1] = &g[(e + 1) & 3]; q[2 + e][2] = &m[(e + 1) & 3]; q[2 + e][3] = &m[e]; }
-        for (k = 0; k < 6; k++) { static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; int j;
-            for (j = 0; j < 6; j++) { R3Vert *o = &v[nv++]; const float *c = *q[k][o6[j]];
-                o->x = c[0]; o->y = c[1]; o->z = c[2]; o->u = 0.5f; o->v = 0.5f; o->ox = 0; o->oy = 0; o->tex = 0; o->rgba = rgba; } } }
-    if (getenv("RR_W3LOGL")) { static int nl; if (++nl % atoi(getenv("RR_W3LOGL")) == 0) LOG("w3bldgsh %d near (piece %d .. %d), op %.2f len %.2f; first h %.0f foot %.0f,%.0f,%.0f", n, kc - 8, kc + 40, op, len, n ? g_w3c.bldg[lo].h : 0, n ? g_w3c.bldg[lo].f[0][0] : 0, n ? g_w3c.bldg[lo].f[0][1] : 0, n ? g_w3c.bldg[lo].f[0][2] : 0); }
+    cb[*nb].first = nv; cb[*nb].count = 0; cb[*nb].tex = gt; cb[*nb].alpha = 4; stamp++;
+    for (i = lo; i < g_w3c.nbldg && g_w3c.bldg[i].piece <= kc + 40 && n < W3_BLDGSH && nv + 6 * W3_BSCOL * W3_BSL <= cap; i++) {
+        const C3Bldg *B = &g_w3c.bldg[i]; float cs[4], ct[4], ss[W3_BSCOL + 1], L = B->h * len, cx = 0, cz = 0, g[W3_BSCOL + 1][W3_BSL + 1][3]; int ns = 0, c, b, o4[4] = { 0, 1, 2, 3 };
+        if (B->h <= 0) continue; if (L > W3_BSMAX) L = W3_BSMAX;
+        for (k = 0; k < 4; k++) { cs[k] = B->f[k][0] * ax[0] + B->f[k][2] * ax[2]; ct[k] = B->f[k][0] * sd[0] + B->f[k][2] * sd[2]; cx += B->f[k][0] * 0.25f; cz += B->f[k][2] * 0.25f; }
+        if (!W3InView(cx + sd[0] * L * 0.5f, B->f[0][1], cz + sd[2] * L * 0.5f, L * 0.5f + 1500)) continue;
+        for (k = 1; k < 4; k++) { int q = k; while (q > 0 && cs[o4[q]] < cs[o4[q - 1]]) { int t = o4[q]; o4[q] = o4[q - 1]; o4[q - 1] = t; q--; } }   /* (the corners across the sun's way) */
+        {   float w = cs[o4[3]] - cs[o4[0]]; int per; if (w < 20) continue;
+            for (k = 0; k < 3; k++) { float s0 = cs[o4[k]], s1 = cs[o4[k + 1]]; int q; if (s1 - s0 < 12) continue;
+                per = (int)((s1 - s0) / w * (W3_BSCOL - 2) + 0.999f); if (per < 1) per = 1; if (ns + per > W3_BSCOL) per = W3_BSCOL - ns; if (per < 1) break;
+                for (q = 0; q < per; q++) ss[ns++] = s0 + (s1 - s0) * q / per; ss[ns] = s1; } }
+        if (ns < 1) continue;
+        for (c = 0; c <= ns; c++) { float sv = ss[c], tout = -1e30f; int e;   /* (the footprint's far side at this column) */
+            for (e = 0; e < 4; e++) { int e1 = (e + 1) & 3; float sa = cs[e], sb = cs[e1], t; if ((sv < sa - 0.5f && sv < sb - 0.5f) || (sv > sa + 0.5f && sv > sb + 0.5f)) continue;
+                t = fabsf(sb - sa) < 0.01f ? (ct[e] > ct[e1] ? ct[e] : ct[e1]) : ct[e] + (ct[e1] - ct[e]) * ((sv - sa) / (sb - sa)); if (t > tout) tout = t; }
+            if (tout < -1e29f) tout = ct[o4[0]];
+            for (b = 0; b <= W3_BSL; b++) { float *q = g[c][b], t = tout - 20 + (L + 20) * b / W3_BSL, gy;
+                q[0] = ax[0] * sv + sd[0] * t; q[2] = ax[2] * sv + sd[2] * t;
+                {   float fy = B->f[0][1] - 0.6f * (L + 20) * b / W3_BSL;   /* (a building stands on its own levelled yard, above the hillside the ground rows know: at the wall the yard's height, falling away from it - the shadow lay buried under the yard) */
+                    q[1] = (W3GroundY(q[0], q[2], B->piece, stamp, &gy) && gy > fy ? gy : fy) + 6.0f; } } }
+        for (c = 0; c < ns; c++) for (b = 0; b < W3_BSL; b++) { static const int o6[6] = { 0, 1, 2, 0, 2, 3 };
+            {   float y0 = g[c][b][1], y1 = g[c + 1][b][1], y2 = g[c + 1][b + 1][1], y3 = g[c][b + 1][1], lo2 = y0, hi2 = y0;   /* (none down a cliff face: as the trees') */
+                if (y1 < lo2) lo2 = y1; if (y1 > hi2) hi2 = y1; if (y2 < lo2) lo2 = y2; if (y2 > hi2) hi2 = y2; if (y3 < lo2) lo2 = y3; if (y3 > hi2) hi2 = y3;
+                if (hi2 - lo2 > 0.8f * L / W3_BSL + 20) continue; }
+            for (k = 0; k < 6; k++) { R3Vert *o = &v[nv++]; int q = o6[k], ic = c + (q == 1 || q == 2), ib = b + (q >= 2); float u = (float)ib / W3_BSL;
+                o->x = g[ic][ib][0]; o->y = g[ic][ib][1]; o->z = g[ic][ib][2]; o->u = 0.5f; o->v = 0.5f; o->ox = 0; o->oy = 0; o->tex = 0;
+                o->rgba = W3Rgba(a * (1 - (1 - W3_BSTIP) * u), 0, 0, 251.5f / 255.0f); } }
+        if (!n && getenv("RR_W3LOGL")) { static int dl; if (dl++ % 40 == 0) LOG("w3bldgsh first: piece %d f0 %.0f %.0f %.0f f1 %.0f %.0f %.0f f2 %.0f %.0f %.0f f3 %.0f %.0f %.0f L %.0f ns %d g00 %.0f %.0f %.0f gNL %.0f %.0f %.0f sd %.2f %.2f", B->piece, B->f[0][0], B->f[0][1], B->f[0][2], B->f[1][0], B->f[1][1], B->f[1][2], B->f[2][0], B->f[2][1], B->f[2][2], B->f[3][0], B->f[3][1], B->f[3][2], L, ns, g[0][0][0], g[0][0][1], g[0][0][2], g[ns][W3_BSL][0], g[ns][W3_BSL][1], g[ns][W3_BSL][2], sd[0], sd[2]); }
+        n++; }
+    if (getenv("RR_W3LOGL")) { static int nl2; if (++nl2 % atoi(getenv("RR_W3LOGL")) == 0) LOG("w3bldgsh %d near (piece %d .. %d), %d vertices, op %.2f len %.2f; v0 %.0f %.0f %.0f v5 %.0f %.0f %.0f rgba %08x foot %.0f %.0f %.0f h %.0f eye %.0f %.0f %.0f", n, kc - 8, kc + 40, nv - start, op, len, v[start].x, v[start].y, v[start].z, v[start+5].x, v[start+5].y, v[start+5].z, v[start].rgba, g_w3c.bldg[lo].f[0][0], g_w3c.bldg[lo].f[0][1], g_w3c.bldg[lo].f[0][2], g_w3c.bldg[lo].h, f->eye[0], f->eye[1], f->eye[2]); }
     if (nv == start) return 0;
     cb[*nb].count = nv - start; (*nb)++;
     return nv - start; }
@@ -4830,7 +4859,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
         static R3Vert *cv; static int ccap; static R3Batch cb[68 + 256]; int i, nb = 0, nv = 0, need, nh;
         static int grRoom = 24000; int grN = g_w3ngr && g_vid.grass && !W3GrassGpu(&f, eye) ? grRoom : 0;   /* (room for the grass, doubled when a frame fills it - the furthest tufts wait for the next: it was W3_GRMAX always, 130 MB in one block - on Pacific Highway,
                                                                     whose course nearly fills a 32-bit game's memory, sometimes not to be had: no gulls, shadows, halos that race; 2026-12-25) */
-        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 12 * 24 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGSH * 36 + grN * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000 + (W3ObstShowOn() ? W3_OBSTVX : 0);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke; the hitboxes) */
+        need = W3_TRAMVX + W3_BVX + W3_BDV + W3_GVX + 12 * 128 + 18 * 400 + 12 * 24 + 512 * 6 * W3_SHL * W3_SHW + W3_BLDGVX + grN * 6 + 6 * (16 + 210 * 12) + 6 * W3_PUFFN + 6 * 4000 + (W3ObstShowOn() ? W3_OBSTVX : 0);   /* (trams, halos, the casters' and the buildings' shadows, grass, broken hydrants, chimney smoke; the hitboxes) */
         W3HydCheck(p);   /* (a rider on a fire hydrant breaks it) */
         if (ccap < need) { free(cv); ccap = need; cv = (R3Vert *)malloc(sizeof(R3Vert) * ccap); if (!cv) { static int said; ccap = 0; if (!said++) LOG("world3d: no memory for the frame's extras (%d vertices)", need); } }
         if (cv) {
@@ -4846,6 +4875,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
             if (g_blN && W3PuffTex() >= 0) { int nk = W3FlareGeo(cv + nv, 6 * 1000, eye, fwd, 1); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3PuffTex(); cb[nb].alpha = 6; nb++; nv += nk; } }   /* (the finish's flare smoke) */
             if (g_blN && W3GlowTex() >= 0) { int nk = W3FlareGeo(cv + nv, 6 * 3000, eye, fwd, 0); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3GlowTex(); cb[nb].alpha = 3; nb++; nv += nk; } }   /* (its sparks, glows, fireworks: added) */
             if (W3PuffTex() >= 0) { int nk = W3Smoke(cv + nv, 6 * W3_PUFFN, eye); if (nk > 0) { cb[nb].first = nv; cb[nb].count = nk; cb[nb].tex = W3PuffTex(); cb[nb].alpha = 6; nb++; nv += nk; } }   /* (the factories' chimney smoke: render3d.h batch alpha 6 - blended over, depth tested, no colour key) */
+            nv += W3BldgShadows(&f, cv, nv, nv + W3_BLDGVX < ccap - 18 * 400 ? nv + W3_BLDGVX : ccap - 18 * 400, p, cb, &nb, 64 + 200);   /* (the buildings' first: the stencil darkens a pixel once, the trees' fall into them) */
             nv += W3CasterShadows(&f, cv, nv, ccap - 18 * 400, p, cb, &nb, 64 + 200);   /* trees, lamps, poles: shadows on the ground (before the halos) */
             if (W3ObstShowOn() && W3SolidTex() >= 0 && nb < 64 + 250) { int no = W3ObstShow(cv + nv, ccap - nv - 18 * 400 > W3_OBSTVX ? W3_OBSTVX : ccap - nv - 18 * 400, vp); if (no > 0) { cb[nb].first = nv; cb[nb].count = no; cb[nb].tex = W3SolidTex(); cb[nb].alpha = 6; nb++; nv += no; } }   /* (the hitboxes: RR_SHOWOBST, W3ObstShow) */
 

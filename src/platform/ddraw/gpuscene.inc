@@ -939,7 +939,7 @@ static void GpuDrawExtras(int w,int h)
                     if(d<6*s) d=6*s; if(d>26*s) d=26*s; d*=g_cmRamp[j]*sg;
                     if(l>1e-4f){ bx=x1-dy/l*d; by=y1+dx/l*d; if(have0) ExQuad(bx0,by0,bx,by,wd*0.85f,c); else ExQuad(x0,y0,bx,by,wd*0.85f,c); bx0=bx; by0=by; have0=1; } }
                 else if(have0){ ExQuad(bx0,by0,x1,y1,wd*0.85f,c); have0=0; } } } ExFlush();
-            if(tex){ SDL_SetRenderTarget(g_ren,NULL); ox=sox; oy=soy; memcpy(okey,key,sizeof key); have=1;
+            if(tex){ SDL_SetRenderTarget(g_ren,HdrBack()); ox=sox; oy=soy; memcpy(okey,key,sizeof key); have=1;
 cmShow:         SDL_RenderTexture(g_ren,g_cmTx,NULL,&td); } }
         {   /* the start line: green across the road; the finish: a chequered bar */
             int f=last>0?last:1, k; float dx=g_cmX[1]-g_cmX[0], dy=g_cmY[1]-g_cmY[0], l=(float)sqrt(dx*dx+dy*dy), L=6*s;
@@ -1057,6 +1057,7 @@ static int GpuCompose(Surf *s)
     WxLeaves(w,h);             /* leaves falling in a redwood forest (weather.inc) */
     WxGlare(w,h);              /* the sun's glare (weather.inc) */
     if(g_gpuOv){ UpRows(1,g_gpuOv,ov,w,h,oY0,oY1); SDL_RenderTexture(g_ren,g_gpuOv,NULL,&g_fullRect); }
+    HdrSnap();                 /* (HDR: the picture under the HUD - hdrout.inc) */
     PF_ADD(PF_POLYS, pfP); { PF_T0(pfU); HhDraw(s,lut); PF_ADD(PF_HUD, pfU); }   /* the HD dashboard + the HUD over it (hdhud.inc) */
     PF_T0(pfX); CdDraw(w,h);   /* the start countdown, fancy (weather.inc) */
     WxPanel(w,h);             /* the Esc pause's settings */

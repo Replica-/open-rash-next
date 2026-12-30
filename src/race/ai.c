@@ -293,6 +293,8 @@ void __fastcall rr_AiSpeedControl(int r)
     rr_HuntSpeed(r, ai);   /* (rules.c: at the player's speed once alongside) */
     if (AiDriveRider(r)) { int l, top = 0, top2 = 0; for (l = 0; l < 5; l++) { if (I32(ai, 0x1bc + l * 4) > top) top = I32(ai, 0x1bc + l * 4); if (I32(ai, 0x1a8 + l * 4) > top2) top2 = I32(ai, 0x1a8 + l * 4); }
         I32(ai, 0x1a4) = top + top / 4; I32(ai, 0x1a0) = top2; }   /* (the AI drive: flat out) */
+    if (AiDriveRider(r)) { static int sg = -1, n; if (sg < 0) { char e[4]; sg = GetEnvironmentVariableA("RR_TD_SURGE", e, sizeof e) > 0 && e[0] == '1'; }   /* test switch RR_TD_SURGE=1 (the update videos, user 2026-12-30 "dont have the bike sitting on the same RPM should rev up or rev down"): the AI drive eases off to 60 % of its speed every other speed check, then flat out again */
+        if (sg && (n++ & 1)) I32(ai, 0x1a4) = I32(ai, 0x1a4) * 60 / 125; }
 }
 
 /* ---- AI behaviour chooser ---- */
@@ -763,6 +765,22 @@ void rr_WingAttack(int k, int b, int foe)
     if (dz < -0x3c || dz > 0x3c || dx < -reach || dx > reach || t < last[k] + 24 || rr_ArsenalStaggered(b) || AkRnd(4)) return;
     last[k] = t; I32(own, 0x1d4) = AkRnd(5) == 0 && dx > -76 && dx < 76 ? 3 : I32(own, 0x1c8);
     RRF_AiTargetUpdate(b, 0, 0); }
+/* a rider hitting back at the player (rules.c: a retaliation, the two locked in combat - user 2026-12-30 "they are locked in a duel the ai opponent should attack back", level 1 "should be around 40%"
+   of the player's blows answered; measured 11 % before, 26 % with the hunt alone: a low-level rider's own attack state came too seldom).  Beside the player and in reach he swings (one time in five a
+   kick) every 120 .. 200 ticks, on every level - the floor; his own attacks as before on top of it.  As rr_WingAttack */
+void rr_RetalAttack(int b)
+{   static struct { int p; unsigned next; } w[16]; unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime); int own = I32(b, 0x2fc), pl, fo, dz, dx, reach, i;
+    int rr_ArsenalStaggered(int o);
+    if (!g_playerRider || !own || !(fo = I32(g_playerRider, 0x2fc)) || !(pl = I32(own, 0x1d8)) || I32(pl, 0x160) == 3 || I32(pl, 0x168) != g_playerRider) return;
+    if ((char)RRF_RiderInLaneSlots(b)) return;   /* (a blow of his under way) */
+    for (i = 0; i < 15 && w[i].p && w[i].p != b; i++) ; if (w[i].p != b || w[i].next > t + 400) { w[i].p = b; w[i].next = t + 30 + AkRnd(50); }   /* (new to it, or another race) */
+    reach = I32(own, 0x1c8) == 0 ? 78 : 108;
+    dz = I32(g_playerRider, 0x1c) - I32(b, 0x1c); dx = (I32(g_playerRider, 0x28) - I32(b, 0x28)) >> 8;
+    if (dz < -0x3c || dz > 0x3c || dx < -reach || dx > reach || t < w[i].next || rr_ArsenalStaggered(b)) return;
+    w[i].next = t + 120 + AkRnd(80); I32(own, 0x1d4) = AkRnd(5) == 0 && dx > -76 && dx < 76 ? 3 : I32(own, 0x1c8);
+    { static int lg = -1; if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_AIKICKLOG", e, sizeof e) > 0; } if (lg) { char m[96]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll");
+        wsprintfA(m, "aikick: rider %08x hits back (%s)", b, I32(own, 0x1d4) == 3 ? "kicks" : "swings"); dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); } }
+    RRF_AiTargetUpdate(b, 0, 0); }
 RR_REPLACE_FAST(AiAttackTick, rr_AiAttackTick, 4);
 void __fastcall rr_AiAttackTick(int self)
 {
@@ -1205,6 +1223,16 @@ void __fastcall rr_RiderSteerToRoad(int self)
     int fast = (signed char)*(char *)(self + 0x164) > 0x28;
     int a, e, ecx, ebp, tgt, goal, slim;
     int cond;
+    {   /* test switch RR_EDGETRACE=1: each computer rider as he leaves a single road (40 past its edge) - where, the line he steered for, his speed, his AI state, and his lateral 8, 16 and 32 calls back */
+        static int on = -1; static struct { int p, out, n, h[32], g[32]; } w[48]; char ev[4]; int sec = s[0x2c / 4], x = s[0x28 / 4] >> 8, i;
+        if (on < 0) on = GetEnvironmentVariableA("RR_EDGETRACE", ev, sizeof ev) > 0;
+        if (on && self != g_playerRider && (unsigned)sec >= 0x10000u && (*(unsigned char *)(sec + 0x36) & 3) == 3) { int o = x > I32(sec, 0xe4) + 40 || x < I32(sec, 0xe0) - 40;
+            for (i = 0; i < 47 && w[i].p && w[i].p != self; i++) ; w[i].p = self;
+            if (o && !w[i].out && s[0x2f4 / 4] == 0) { char m[256]; void (__stdcall *dl)(const char *); HMODULE sh = GetModuleHandleA("rrddraw.dll"); int n = w[i].n;
+                wsprintfA(m, "edgetrace: rider %x piece %d lat %d (road %d..%d) goal %d speed %d state %d mode %d fast %d rival %d; lat -8 %d -16 %d -32 %d; goal -8 %d -32 %d", self, s[0x1c / 4] >> 8, x, I32(sec, 0xe0), I32(sec, 0xe4), road[0x194 / 4] >> 8, s[0xec / 4], road[0x160 / 4], mode, fast, road[0x168 / 4] == g_playerRider ? 1 : road[0x168 / 4] ? 2 : 0,
+                    w[i].h[(n + 24) & 31], w[i].h[(n + 16) & 31], w[i].h[n & 31], w[i].g[(n + 24) & 31], w[i].g[n & 31]);
+                dl = sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; if (dl) dl(m); }
+            w[i].out = o; w[i].h[w[i].n & 31] = x; w[i].g[w[i].n & 31] = road[0x194 / 4] >> 8; w[i].n++; } }
     if (mode == -1) return;
     { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(self)) return; }   /* (parried: no steering for a moment - arsenal.c) */
     cond = (mode == 1) || (RrCopBike(self));
@@ -1220,7 +1248,19 @@ void __fastcall rr_RiderSteerToRoad(int self)
            player's bike (an AI drive) too; RR_OLDAIOFFROAD=1 as before */
         static int old = -1; char ev[4]; int sec = s[0x2c / 4], x = s[0x28 / 4] >> 8;
         if (old < 0) old = GetEnvironmentVariableA("RR_OLDAIOFFROAD", ev, sizeof ev) > 0;
-        if (!old && (unsigned)sec >= 0x10000u && (*(unsigned char *)(sec + 0x36) & 3) == 0 && (x > I32(sec, 0xe4) + 20 || x < I32(sec, 0xe0) - 20)) ecx /= 3; }
+        {   static int oe = -1; if (oe < 0) oe = GetEnvironmentVariableA("RR_OLDAIEDGE", ev, sizeof ev) > 0;   /* (a single road's half byte is 7 - & 3 = 3 - never 0 (road_types.h; physics.c found the same of its
+                                                                     obstacle rule 2026-12-19): this never fired off a fork; RR_OLDAIEDGE=1 as before) */
+            if (!old && (unsigned)sec >= 0x10000u && ((*(unsigned char *)(sec + 0x36) & 3) == 0 || (!oe && (*(unsigned char *)(sec + 0x36) & 3) == 3)) && (x > I32(sec, 0xe4) + 20 || x < I32(sec, 0xe0) - 20)) ecx /= 3;
+            /* a rider run wide in a turn - within 40 of a single road's edge or past it: he steers back sharply and comes off the throttle, 1/48 of his speed a tick down to 4500, the harder the
+               higher the level (levels 3 - 5; half as much below).  The line kept inside the edges (below) alone changed nothing: 110 came off against 98, at 11000 .. 15000 well past the edge in
+               the turns at 576 - 614 and 2203 - 2212 - carried out by their speed */
+            if (!oe && self != g_playerRider && (unsigned)sec >= 0x10000u && (*(unsigned char *)(sec + 0x36) & 3) == 3 && (x > I32(sec, 0xe4) - 40 || x < I32(sec, 0xe0) + 40)) {
+                int lv = (unsigned char)rec_playerRecord.g_playerLevel, v = s[0xec / 4]; if (x <= I32(sec, 0xe4) + 20 && x >= I32(sec, 0xe0) - 20) ecx /= 3;
+                if (v > 4500) { v -= v / (lv >= 2 ? 48 : 96); if (v < 4500) v = 4500; s[0xec / 4] = v; }
+                /* shoved past the edge by another rider (the trace, RR_EDGETRACE=1, 2026-12-30: his line 30 .. 260 inside the road all the while, and he 100 units further out in 8 calls - bumped and
+                   kicked off a road 500 wide by a field of 22 .. 36): he holds on - carried back towards the edge 9 units a call on levels 3 - 5, 4 below, so that only a hard shove takes him the
+                   40 further to the things beside the road */
+                {   int pull = (lv >= 2 ? 9 : 4) << 8; if (x > I32(sec, 0xe4)) s[0x28 / 4] -= pull; else if (x < I32(sec, 0xe0)) s[0x28 / 4] += pull; } } } }
     a = s[0x18 / 4];
     ebp = -1 - ((a + (a < 0 ? 7 : 0)) >> 3);
     ebp = ebp * (fast ? 4 : 1);
@@ -1231,6 +1271,14 @@ void __fastcall rr_RiderSteerToRoad(int self)
         if (tf > 0 && self != g_playerRider && s[0x2f4 / 4] == 0 && s[0xec / 4] > 2000) { for (i = 0; i < 23 && w[i].p && w[i].p != self; i++) ; w[i].p = self;
             if (++w[i].n >= tf + i * 7) { w[i].n = 0; RiderCollide(self, 0x2000000, 0, 2); return; } } }
     goal = road[0x194 / 4]; slim = road[0x19c / 4]; FootSteer(self, &goal, &slim);   /* (round the player on foot) */
+    {   /* the line a rider steers for kept inside a single road's edges (user 2026-12-30 "improve opponent ai when handling obstacles and turns ... all the ai crash in the same spots", "on the higher
+           levels i definitely want them crashing maybe 20% less"): measured on the Pacific Highway (levels 3 - 5, 8 minutes each) 98 riders came off on things beside the road, every one 65 .. 400
+           past the edge of a road 250 wide each way - their line, the original's for its wider roads, ran out there (pieces 313 - 328: 13 of them).  The margin grows with the level: 30 + 15 a level.
+           RR_OLDAIEDGE=1 as before */
+        static int oe = -1; char ev[4]; int sec = s[0x2c / 4], lv = (unsigned char)rec_playerRecord.g_playerLevel, m; if (oe < 0) oe = GetEnvironmentVariableA("RR_OLDAIEDGE", ev, sizeof ev) > 0;
+        if (lv > 4) lv = 4; m = 30 + 15 * lv;
+        if (!oe && self != g_playerRider && (unsigned)sec >= 0x10000u && (*(unsigned char *)(sec + 0x36) & 3) == 3 && I32(sec, 0xe4) - I32(sec, 0xe0) > 2 * m + 60) {
+            int lo = (I32(sec, 0xe0) + m) << 8, hi = (I32(sec, 0xe4) - m) << 8; if (goal < lo) goal = lo; if (goal > hi) goal = hi; } }
     ebp = ebp - s[0x28 / 4] + goal;
     e = (ebp + (ebp < 0 ? 0xff : 0)) >> 8;
     tgt = (int)((unsigned)(VectorAngle(ecx, e) & 0xff) << 16);

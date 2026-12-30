@@ -283,7 +283,18 @@ Each row: what it looks like / what caused it before / where to look.
 50. **The barrels at a fork's nose are meant to be there** (user 2026-12-29: "Safety devices" that keep riders off the rail's end).
     Never remove them. They are water-filled ones modelled in Blender now (C3_WaterBarrel, hd\rail\BARREL.png; RR_OLDBARREL=1 before),
     six at every fork, Napa too.
+51. **A hole to the sky beside road B where the City's paved island meets the first footpath** (City 2994 .. 2996, seen from B;
+    fork check 2026-12-30). The island's paving (C3_CityPaved) on a side that is already a street section was drawn by neither
+    C3_Strip (it leaves footpath cells to C3_Roadside) nor C3_Roadside (it skips merge pieces). Now those cells carry
+    `paveMask` and C3_Strip draws them. RR_OLDPAVEHOLE=1 as before. Look at the pieces where the gore rail ends, on both
+    ends of the fork, from B.
     To photograph road A: RR_TESTDRIVE=ai + RR_TESTLANE=300 (test pictures ride B without it).
+52. **Road B's gore rail standing inside B's lane** (City join 3236 .. 3250, the rider rode along the rail; user 2026-12-30
+    "the path is not aligned to the road"). C3_ForkGore placed both rails across A's frame, B's edge worked out from the
+    distance between the two middles (C3_GoreEdges): right only where the roads run parallel, up to ~90 units inside B's lane
+    where they run at an angle. Now B's rail is drawn in B's own frame along B's own inner edge (C3_GOREIN off it); the pieces
+    where the two rails meet at the nose are as before. RR_OLDGORERAILB=1 as before. Check: ride B through every split and
+    join - the rail must stand off the tarmac, on the verge / paving, never crossing the edge line.
 19. **Pedestrians, trams, water / holes, cobbles applied to the wrong road.** Before: tram only on
     A, painted hazards checked on the player's own road; inner-side pedestrians left out.
 

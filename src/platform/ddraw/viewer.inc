@@ -164,7 +164,7 @@ static void ViewerIdle(void)
             if (pr.right != wr.right || pr.bottom != wr.bottom) SetWindowPos(g_hwnd, HWND_TOP, 0, 0, pr.right, pr.bottom, SWP_NOACTIVATE); } }
     ViewerEdits();
     AcquireSRWLockShared(&g_surfLk);
-    if (g_lastShown && g_ren) { WinFit(); if (GpuCompose(g_lastShown)) { ViewerPick(); SDL_RenderPresent(g_ren); } }
+    if (g_lastShown && g_ren) { WinFit(); if (GpuCompose(g_lastShown)) { ViewerPick(); HdrPresent(); } }
     ReleaseSRWLockShared(&g_surfLk); }
 /* RR_GameSpeed in viewer mode: the race runs until its 3D world has been drawn for a second, then it is held (0) for good */
 static int ViewerSpeed(void)

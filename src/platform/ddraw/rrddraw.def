@@ -36,6 +36,7 @@ RR_TextMemo=_RR_TextMemo@16
 RR_DrawDistance=_RR_DrawDistance@0
 RR_World3DWanted=_RR_World3DWanted@0
 RR_PauseKey=_RR_PauseKey@4
+RR_FrameNo=_RR_FrameNo@0
 RR_PauseMouse=_RR_PauseMouse@4
 RR_RaceCountdown=_RR_RaceCountdown@8
 RR_HitFx=_RR_HitFx@4

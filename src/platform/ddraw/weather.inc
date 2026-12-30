@@ -799,6 +799,7 @@ static void WxCursor(int on)   /* the mouse pointer while the panel is up (the r
 /* the game's Esc prompt (race_session.c rr_PromptKey): -1 = it opens, -2 = it closes, else a released key.  Returns 0 = not taken (the game's answer),
    1 = taken here (the prompt stays), 2 = close the prompt and ride on, 3 = exit the race, 4 + r = open row r's screen (4 Sound Mix, 5 Video Options,
    6 Configure Input; the prompt stays) */
+__declspec(dllexport) int __stdcall RR_FrameNo(void) { return (int)g_frame; }   /* (arsenal.c ArsLog: the picture number a weapon event falls on - cutting the update videos) */
 __declspec(dllexport) int __stdcall RR_PauseKey(int code)
 {   if (code == -1) { g_wxPause = 1; g_wxSel = WX_NROW; g_wxBtn = 0; g_wxHot = -1; if (g_w3On) WxCursor(1); return g_w3On; }   /* (the cursor starts on Close) */
     if (code == -2) { g_wxPause = 0; WxCursor(0); if (g_wxDirty) { VidSave(); g_wxDirty = 0; } return 0; }

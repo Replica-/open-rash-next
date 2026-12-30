@@ -21,17 +21,17 @@
  * RR_TEST_VIDEOCFG=<n> is selected, the screen saved as <RR_DUMP_DIR>\videocfg.bmp and closed (a picture of the screen for layout checks); with RR_DUMP_GPU
  * also the window as shown (gpu902.bmp: the readme picture).  RR_TEST_VIDEOCFG_LIST=1 with a size row (1 / 2): its list open in the picture.
  */
-#define VC_ROWS 11
-#define VC_NVAL 9                                        /* rows with a value; then Reset to defaults, Done */
+#define VC_ROWS 12
+#define VC_NVAL 10                                       /* rows with a value; then Reset to defaults, Done */
 #define VC_Y0 58
 #define VC_DY 18
 #define VC_HD 21                                                   /* room for a group heading */
 #define VC_VX 236                                                  /* value column */
-enum { VC_MODE, VC_WINSIZE, VC_FSRES, VC_SMOOTH, VC_VSYNC, VC_VIDEOS, VC_DETAIL, VC_FPS, VC_SEG, VC_RESET, VC_DONE };   /* in groups: Display, Menus, Races */
+enum { VC_MODE, VC_WINSIZE, VC_FSRES, VC_SMOOTH, VC_VSYNC, VC_HDR, VC_VIDEOS, VC_DETAIL, VC_FPS, VC_SEG, VC_RESET, VC_DONE };   /* in groups: Display, Menus, Races */
 typedef struct VcState { int sel; DWORD msgT; char msg[96]; int list, lsel, ltop; } VcState;   /* list = the row whose size list is open (VC_WINSIZE / VC_FSRES; 0 = none), lsel / ltop = its selected / first shown entry */
 typedef struct VcMode { int w, h, hz; } VcMode;
 static VcMode g_vcFs[130]; static int g_vcNFs; static int g_vcWin[40][2], g_vcNWin;
-static const char *const g_vcLabel[VC_ROWS] = { "Display mode","Window size","Fullscreen resolution","Smoothing","V-Sync","Videos","True 3D detail","FPS counter","Segment tracker","Reset to defaults","Done" };
+static const char *const g_vcLabel[VC_ROWS] = { "Display mode","Window size","Fullscreen resolution","Smoothing","V-Sync","HDR","Videos","True 3D detail","FPS counter","Segment tracker","Reset to defaults","Done" };
 /* the group headings: the first row of each group and its title */
 static const struct { int row; const char *title; } g_vcGroup[3] = { { VC_MODE, "Display" }, { VC_VIDEOS, "Menus" }, { VC_DETAIL, "Races" } };
 static int VcRowY(int i){ return VC_Y0+i*VC_DY+VC_HD+(i>=VC_VIDEOS?VC_HD:0)+(i>=VC_DETAIL?VC_HD:0)+(i>=VC_RESET?8:0); }
@@ -78,6 +78,7 @@ static void VcValue(int row,char *b,size_t n)
     case VC_SEG: _snprintf(b,n,"%s",g_vid.segpos?"On  (top left: track, segment, lane)":"Off"); break;
     case VC_SMOOTH: _snprintf(b,n,"%s",g_vid.filter?"Smooth":"Sharp pixels"); break;
     case VC_VSYNC: _snprintf(b,n,"%s",g_vid.vsync?"On":"Off"); break;
+    case VC_HDR: _snprintf(b,n,"%s",g_vid.hdr?(g_hdrOn?"On":"On  (when the display has HDR on)"):(g_hdrOn?"Off  (next start)":"Off")); break;
     case VC_VIDEOS: _snprintf(b,n,"%s",g_vid.videos?"On  (intro, race and Jukebox videos)":"Off"); break;
     default: b[0]=0; }
     b[n-1]=0; }
@@ -149,7 +150,7 @@ static int VcListKey(VcState *s,int vk)
    options like all distance rendering options ... a preset for '3080 GPU' vs 'Steam deck'"): one page of the True 3D detail settings (winscale.inc
    VidGfxPreset - the values, what they change: world3d.inc / render3d.h), a preset row on top, Back.  Left / Right change a row, Enter opens / leaves */
 enum { GD_PRESET, GD_DIST, GD_GRASS, GD_GDIST, GD_OSHADOW, GD_REFL, GD_INTERIOR, GD_GROUND, GD_HALOS, GD_WXFX, GD_GLARE, GD_SPRAY, GD_SCALE, GD_RATE, GD_BACK, GD_ROWS };
-static const char *const g_gdLabel[GD_ROWS] = { "Preset","Draw distance","Grass","Effects distance","Object shadows","Puddle reflections","Window interiors","Ground detail","Light halos","Weather particles","Sun glare","Spray and splashes","AMD FSR upscaling","Race frame rate","Back" };
+static const char *const g_gdLabel[GD_ROWS] = { "Preset","Draw distance","Grass","Effects distance","Shadows","Puddle reflections","Window interiors","Ground detail","Light halos","Weather particles","Sun glare","Spray and splashes","AMD FSR upscaling","Race frame rate","Back" };
 static const char *const g_gdHelp[GD_ROWS][2] = {
     [GD_PRESET]={ "High (RTX 3080): everything on, the far view.  Steam Deck: the near view, grass on, the other effects off",
       "- turn on what the Deck can afford.  Changing any row below makes it Custom." },
@@ -167,7 +168,7 @@ static const char *const g_gdHelp[GD_ROWS][2] = {
       "" },
     [GD_SPRAY]={ "The spray off the tyres on wet roads, dirt and grass thrown up off the road, the water of broken fire hydrants.",
       "" },
-    [GD_OSHADOW]={ "Shadows of trees, lamp posts and poles on the ground in the sun.",
+    [GD_OSHADOW]={ "Shadows of buildings, houses, trees, lamp posts and poles on the ground in the sun, fading with distance.",
       "" },
     [GD_REFL]={ "In the rain the puddles mirror the buildings and the sky: the world drawn twice.  Off: they show the sky only.",
       "" },
@@ -294,10 +295,11 @@ static void VcAdjust(VcState *s,int row,int dir)
     case VC_SEG: g_vid.segpos=!g_vid.segpos; break;
     case VC_SMOOTH: g_vid.filter=!g_vid.filter; break;
     case VC_VSYNC: g_vid.vsync=!g_vid.vsync; break;
+    case VC_HDR: g_vid.hdr=!g_vid.hdr; VcMsg(s,g_vid.hdr?"HDR on  (from the next start of the game)":"HDR off  (from the next start of the game)"); break;
     case VC_VIDEOS: g_vid.videos=!g_vid.videos; break; }
     VidSave(); }
 static void VcReset(VcState *s)
-{   g_vid.mode=VidOnDeck()?VM_BORDERLESS:VM_WINDOW; g_vid.winW=g_vid.winH=0; g_vid.fsW=g_vid.fsH=g_vid.fsHz=0; g_vid.fps=1; g_vid.segpos=0; g_vid.videos=0; g_vid.filter=0; g_vid.vsync=0; g_vid.fsPref=VM_BORDERLESS; if(VidOnDeck()) VidDeckDisplay(); VidGfxPreset(VidOnDeck()); VidApply(); VidSave(); VcMsg(s,"Defaults restored"); }
+{   g_vid.mode=VidOnDeck()?VM_BORDERLESS:VM_WINDOW; g_vid.winW=g_vid.winH=0; g_vid.fsW=g_vid.fsH=g_vid.fsHz=0; g_vid.fps=1; g_vid.segpos=0; g_vid.videos=0; g_vid.filter=0; g_vid.vsync=0; g_vid.hdr=1; g_vid.fsPref=VM_BORDERLESS; if(VidOnDeck()) VidDeckDisplay(); VidGfxPreset(VidOnDeck()); VidApply(); VidSave(); VcMsg(s,"Defaults restored"); }
 
 /* ---- drawing ---- */
 static const char *const g_vcHelp[VC_ROWS][2] = {
@@ -317,6 +319,8 @@ static const char *const g_vcHelp[VC_ROWS][2] = {
       "it) and the lateral position.  For testing and reporting places on the road; off for normal play." },
     [VC_VSYNC]={ "Waits for the monitor's refresh before showing each frame: avoids tearing.  Turn it off if the",
       "game feels sluggish." },
+    [VC_HDR]={ "High dynamic range: lamps, sun glints and snow in the races shine brighter than white on an HDR display.",
+      "Needs HDR switched on for the display in Windows (or the Steam Deck OLED).  Takes effect the next time the game starts." },
     [VC_VIDEOS]={ "The game's full-motion videos: the intro, the win / lose / busted clips and the Jukebox rock videos (VIDEO_UP).",
       "Off skips them all.  Esc, Enter, Space or a click skips one while it plays." },
     [VC_RESET]={ "Puts all the video options back to their defaults.", "" },

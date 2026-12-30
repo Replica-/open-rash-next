@@ -542,6 +542,7 @@ int AssPace(int b)
     if (!g_playerRider || I32(b, 0x2f4) != 0) return -1;
     if (!p) p = g_playerRider;   /* (else the wingman who has him) */
     d = I32(p, 0x1c) - I32(b, 0x1c); pv = I32(p, 0xec);
+    { static int ah = -1; if (ah < 0) { ah = EnvDigit("RR_DUEL_AHEAD") * 100; if (ah < 0) ah = 0; } if (ah && rr_Duel()) d += ah; }   /* (test switch RR_DUEL_AHEAD=<1..9, hundreds of units, 256 a road piece>: the duel's rival holds that far ahead of the player - the update videos' ranged weapons) */
     if (d > 0x200) return -1;
     want = d > 0 ? d * 5 : d * 6; if (want > 1500) want = 1500; if (want < -1500) want = -1500;
     want += pv;
@@ -584,9 +585,13 @@ void rr_RulesTick(void)
         static int bt = -1; int rr_ArsenalAiDefend(int a, int b, int kick); int rr_RulesRetaliating(int bike);   /* (test switch RR_AIBLOCKTEST=1: from 10 s, a blow of the player's every second on the nearest
                                                                                  rider - through the opponents' block, arsenal.c rr_ArsenalAiDefend - logged, with any retaliation) */
         if (bt < 0) { char e[4]; bt = GetEnvironmentVariableA("RR_AIBLOCKTEST", e, sizeof e) > 0 && e[0] == '1'; }
-        if (bt && t >= 300 && t % 30 == 0) { int best = 0, bg = 1 << 30; char m[96];
-            for (i = 1; i < RrFieldN(); i++) { int b = RrRiderAt(i), g; if (!b || b == g_playerRider || RrCopBike(b) || RrAssassinBike(b)) continue; g = Gap(b) < 0 ? -Gap(b) : Gap(b); if (g < bg) { bg = g; best = b; } }
-            if (best) { int r = rr_ArsenalAiDefend(g_playerRider, best, 0); sprintf(m, "RR_AIBLOCKTEST: blow on rider %08x (gap %d): %s%s", best, bg, r ? "blocked" : "lands", rr_RulesRetaliating(best) ? ", he is after the player" : ""); Log(m); } }
+        {   static unsigned lb; if (t / 100 == lb) bt &= 1; else { lb = t / 100; bt |= 2; } }   /* (once in each 100 ticks: the race time steps by more than 1, t % 30 == 0 never came) */
+        if (bt && t >= 300) { int best = 0, bg = 1 << 30, v; int AssPace(int b);   /* (and the nearest rider held level with the player, as the duel's - the AI drive outruns the field, nobody stayed beside it to be hit; no hunt given: that is what is measured) */
+            for (i = 1; i < RrFieldN(); i++) { int b = RrRiderAt(i), g; if (!b || b == g_playerRider || RrCopBike(b) || RrAssassinBike(b) || RrWingBike(b) || I32(b, 0x2f4) != 0) continue; g = I32(b, 0x1c) - I32(g_playerRider, 0x1c); if (g < 0) g = -g; if (g < bg) { bg = g; best = b; } }
+            if (best && bg < 0x200 && (v = AssPace(best)) >= 0) I32(best, 0xec) = v; }
+        if (bt == 3 && t >= 300 && (bt = 1)) { int best = 0, bg = 1 << 30; char m[96];
+            for (i = 1; i < RrFieldN(); i++) { int b = RrRiderAt(i), g; if (!b || b == g_playerRider || RrCopBike(b) || RrAssassinBike(b)) continue; g = I32(b, 0x1c) - I32(g_playerRider, 0x1c); if (g < 0) g = -g; if (abs((I32(b, 0x28) - I32(g_playerRider, 0x28)) >> 8) >= 320 || I32(b, 0x2f4) != 0) continue; if (g < bg) { bg = g; best = b; } }
+            if (best && bg < 0x100) {   /* (only a rider beside the player, within a piece and 320 across: a blow he could really land) */ int r = rr_ArsenalAiDefend(g_playerRider, best, 0); sprintf(m, "RR_AIBLOCKTEST: blow on rider %08x (gap %d): %s%s", best, bg, r ? "blocked" : "lands", rr_RulesRetaliating(best) ? ", he is after the player" : ""); Log(m); } }
     }
     {   static int kt = -1; static int g1; void rr_RulesDown(int r);
         if (kt < 0) { char e[4]; kt = GetEnvironmentVariableA("RR_KOTEST", e, sizeof e) > 0 && e[0] == '1'; }
@@ -647,6 +652,13 @@ void rr_RulesTick(void)
         if (WingTest() == 3) { int q = rr_wingBike[0], d = q ? I32(q, 0x1c) - I32(g_playerRider, 0x1c) : 0; if (t > 400 && t % 300 < 150 && q && d > 0x40 && d < 0x400) { I32(g_playerRider, 0xec) += 250; I32(g_playerRider, 0x28) += (I32(q, 0x28) - I32(g_playerRider, 0x28)) / 4; } }   /* (RR_WINGPUSH=3: into the back of the one in front) */
         else if (WingTest() && t > 400) { int bb = 0, bd = 0x7fffffff, q; for (i = 0; i < 3; i++) if ((q = rr_wingBike[i]) != 0 && I32(q, 0x2f4) == 0) { int d = I32(q, 0x1c) - I32(g_playerRider, 0x1c); if (d < 0) d = -d; d += abs(I32(q, 0x28) - I32(g_playerRider, 0x28)) >> 8; if (d < bd) { bd = d; bb = q; } }
             if (bb && bd < 0x300 && t % 300 < 150) I32(g_playerRider, 0x28) += I32(bb, 0x28) > I32(g_playerRider, 0x28) ? 0x500 : -0x500; } }
+    {   /* a rider hitting back (a retaliation or a grudge: hunt kind 2) gets level with the player as an assassin does, every tick - rr_HuntSpeed's "the player's speed once alongside" left him up to a
+           piece behind, out of reach: measured 2026-12-30 at level 1, hunted 69 of 83 seconds, not one swing.  RR_OLDRETAL=1 as before */
+        static int orp = -1; if (orp < 0) { char e[4]; orp = GetEnvironmentVariableA("RR_OLDRETAL", e, sizeof e) > 0; }
+        if (!orp && PlayerUp()) for (i = 0; i < HUNT_N; i++) { int b = g_hunt[i].bike, v;
+            if (!b || g_hunt[i].kind != 2 || b == g_dOpp || RrWingBike(b) || I32(b, 0x2f4) != 0 || I32(g_playerRider, 0x1c) - I32(b, 0x1c) < -0x100 || I32(g_playerRider, 0x1c) - I32(b, 0x1c) > 0x100) continue;   /* (only within a piece of him: locked in combat, no chase) */
+            if ((v = AssPace(b)) >= 0) I32(b, 0xec) = v;
+            { void rr_RetalAttack(int b); rr_RetalAttack(b); } } }   /* (ai.c: and he swings - the floor) */
     if (PlayerUp()) for (i = 0; i < 2; i++) { int b = rr_assBike[i], want = b ? AssPace(b) : -1;   /* the assassins' pace, every tick: rr_HuntSpeed runs only with the AI's speed control
                                                                      (every ~2 s) and the throttle took them straight past the player - found 2026-12-20, they rode off ahead at 9000 against 7000 */
         if (b) { int c = AssChase(b); if (c < 0) c = AssWait(b); if (c >= 0) want = c; }
@@ -672,7 +684,11 @@ void rr_RulesRetaliate(int bike, int strong)
 {   int lv = Level(), h; unsigned t = RaceT();
     if (!bike || bike == g_playerRider || RrCopBike(bike) || RrAssassinBike(bike) || RrWingBike(bike) || !PlayerUp()) return;
     if ((h = Hunt(bike)) >= 0) { if (g_hunt[h].kind == 2 && g_hunt[h].until && g_hunt[h].until < t + 120 + 30 * lv) g_hunt[h].until = t + 120 + 30 * lv; return; }   /* (already after him: a little longer) */
-    if (RetRnd(100) >= (strong ? 35 + 15 * lv : 10 + 8 * lv)) return;
+    {   static int old = -1; if (old < 0) { char e[4]; old = GetEnvironmentVariableA("RR_OLDRETAL", e, sizeof e) > 0; }   /* (test switch RR_OLDRETAL=1: the chances before 2026-12-30) */
+        if (old) { if (RetRnd(100) >= (strong ? 35 + 15 * lv : 10 + 8 * lv) || (!strong && RetRnd(100) >= 15 + 10 * lv)) return; }
+        else {   /* (the floor only for a rider locked in combat with the player - beside him, within a piece and a swing's reach: user 2026-12-30 "this is not what i meant i meant only when locked in combat"; any other blow - a shot from afar - as before) */
+            int dz = I32(bike, 0x1c) - I32(g_playerRider, 0x1c), dx = (I32(bike, 0x28) - I32(g_playerRider, 0x28)) >> 8, lock = dz > -0x100 && dz < 0x100 && dx > -320 && dx < 320;
+            if (lock ? RetRnd(100) >= (strong ? 60 + 10 * lv : 50 + 10 * lv) : (RetRnd(100) >= (strong ? 35 + 15 * lv : 10 + 8 * lv) || (!strong && RetRnd(100) >= 15 + 10 * lv))) return; } }   /* (a floor on every level: user 2026-12-30 "even on level 1 and onwards there should be a minimum level of aggression where the player attacks another bike and they are locked in a duel the ai opponent should attack back" - 35 + 15 / 10 + 8 a level before; test switch RR_OLDRETAL=1) */
     HuntAdd(bike, 2, t + 120 + 30 * lv, strong ? "retaliation for a blocked blow" : "retaliation for a hit");
 }
 int rr_RulesRetaliating(int bike) { int h = Hunt(bike); return h >= 0 && g_hunt[h].kind == 2; }   /* (a grudge or a retaliation: ai.c - his weapon, not his boot) */

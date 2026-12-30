@@ -70,7 +70,7 @@ static void StepStack(const char *name)
 typedef struct { POINT p; HWND hit; } StepHit;
 static BOOL CALLBACK StepHitEnum(HWND h, LPARAM lp)
 {   StepHit *s = (StepHit *)lp; RECT r; POINT q = s->p;
-    if (GetParent(h) != g_hwnd || !(GetWindowLongA(h, GWL_STYLE) & WS_VISIBLE) || !IsWindowEnabled(h)) return TRUE;
+    if (GetParent(h) != g_hwnd || h == g_hdrWnd || !(GetWindowLongA(h, GWL_STYLE) & WS_VISIBLE) || !IsWindowEnabled(h)) return TRUE;
     GetWindowRect(h, &r); ClientToScreen(g_hwnd, &q); if (PtInRect(&r, q)) { s->hit = h; return FALSE; } return TRUE; }
 static HWND StepChildAt(POINT p) { StepHit s; s.p = p; s.hit = NULL; EnumChildWindows(g_hwnd, StepHitEnum, (LPARAM)&s); return s.hit ? s.hit : g_hwnd; }
 static DWORD WINAPI StepThread(LPVOID p)

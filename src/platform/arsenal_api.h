@@ -217,12 +217,12 @@ static __inline int RraRivalPct(int arm) { static const unsigned char k[6] = { 0
 /* a secondary weapon's bite by the armour it meets, percent of the rider's full health, + 10 % of it a damage upgrade (user 2026-12-26 "the bb gun on level 1 should take maybe 3 shots at most and
    scale that up depending on the armour level ... only be good until maybe level 3 at most", "rebalance the secondary weapons to follow suite with the BB gun.  The flare gun is a 1-shot weapon ...
    available at the end of the game roughly but maybe at level 5 it takes two shots per rider.  Tazer - armour doesnt help with this but it doesnt hurt players").  Shots against armour 1..5:
-   ball bearings 3 5 8 17 25, shurikens 2 3 4 4 5 (more when he blocks some), bo-shurikens 1 2 2 3 4, a flare 1 1 1 1 2 (100 = off his bike at once), the taser stuns and does no harm; the BB shotgun 1 1 2 2 3 close up (RraShotFall: less farther off), the BB rifle 2 3 4 5 6 (undamaged riders, no block) at any distance */
+   ball bearings 3 5 8 17 25, shurikens 2 3 4 4 5 (more when he blocks some), bo-shurikens 1 2 2 3 4, a flare 1 1 1 1 1 (100 = off his bike at once; user 2026-12-30 "the flare gun is meant to be a one shot hit": the fifth armour took two before), the taser stuns and does no harm; the BB shotgun 1 1 2 2 3 close up (RraShotFall: less farther off), the BB rifle 2 3 4 5 6 (undamaged riders, no block) at any distance */
 /* the damage upgrades a weapon takes: the bearing gun one only, and it is worth one level of armour (user 2026-12-26 "it can have its damage upgraded but only for 1 level worth"); the taser none; the Uzi four (user
    2026-12-26 "the uzi can be upgraded to level 4 damage wise"): the fourth opens at the last race level (RraUpgradeReq) */
 static __inline int RraDmgMax(int w) { return w == 2 ? 1 : w == 5 ? 0 : w == 8 ? 4 : RRA_MAXLV; }
 static int RraShotPct(int w, int arm)
-{   static const unsigned char k[7][6] = { { 40, 34, 21, 13, 6, 4 }, { 70, 55, 35, 30, 26, 22 }, { 100, 100, 60, 52, 35, 26 }, { 100, 100, 100, 100, 100, 55 }, { 100, 100, 100, 70, 52, 36 }, { 62, 50, 42, 34, 28, 22 }, { 24, 20, 14, 10, 7, 5 } };
+{   static const unsigned char k[7][6] = { { 40, 34, 21, 13, 6, 4 }, { 70, 55, 35, 30, 26, 22 }, { 100, 100, 60, 52, 35, 26 }, { 100, 100, 100, 100, 100, 100 }, { 100, 100, 100, 70, 52, 36 }, { 62, 50, 42, 34, 28, 22 }, { 24, 20, 14, 10, 7, 5 } };
     int i = w == RRA_BEARING ? 0 : w == RRA_STARS ? 1 : w == RRA_BO ? 2 : w == RRA_FLARE ? 3 : w == RRA_SHOTGUN ? 4 : w == RRA_RIFLE ? 5 : w == RRA_UZI ? 6 : -1; return i < 0 ? 0 : k[i][arm < 0 ? 0 : arm > 5 ? 5 : arm]; }
 #define RRA_WINGUP_MAX    3
 /* bike armour (user 2026-12-20): 0..3 plating levels, kept in pad2[2] (0 in older files): -8 % damage taken a level, and a taser holds the rider a third shorter a level */
@@ -338,14 +338,14 @@ static const RrRangedDef *RraRng(int w)
 static __inline int RraShotFall(int w, int d) { int n = RraRng(w)->side / 2, f = RraRng(w)->side * 3 / 2; return w != RRA_SHOTGUN || d <= n ? 100 : d >= f ? 60 : 100 - 40 * (d - n) / (f - n); }
 #define RRA_RANGED_NONE 255
 #define RraRangedSlot(s) ((s)->reachLv[RRA_STARS])
-#define RraShotsAt(w, lv) (RraRng(w)->n + RraRng(w)->step * (lv))
+#define RraShotsAt(w, lv) ((RraRng(w)->n + RraRng(w)->step * (lv)) * ((w) == RRA_SHOTGUN && (lv) >= RRA_MAXLV ? 2 : 1))   /* (the shotgun with every shells upgrade: twice as many - user 2026-12-30 "double the ammo on the shotgun on max upgrades") */
 #define RraRangedShots(s, w) RraShotsAt(w, (s)->backLv[w])   /* the shots a race */
 static __inline int RraRanged(int w) { return w > 0 && w < RRA_N && (RRA_RANGED_BITS >> w & 1); }
 static __inline int RraRangedOn(const RrArsenalSave *s)   /* the ranged weapon equipped (0 = none owned) */
 {   int w = RraRangedSlot(s); if (w == RRA_RANGED_NONE) return 0; if (RraRanged(w) && RraOwns(s, w)) return w;
     for (w = 1; w < RRA_N; w++) if (RraRanged(w) && RraOwns(s, w)) return w; return 0; }
 /* what one of the player's shots takes with his upgrades, percent of the full health of a rider in armour arm */
-static int RraShotBite(const RrArsenalSave *s, int w, int lv, int arm) { (void)s; return w == RRA_BEARING ? RraShotPct(w, arm > lv ? arm - lv : 0) : RraShotPct(w, arm) * (100 + RRA_DMGSTEP * lv) / 100; }
+static int RraShotBite(const RrArsenalSave *s, int w, int lv, int arm) { (void)s; return w == RRA_BEARING ? RraShotPct(w, arm > lv ? arm - lv : 0) : RraShotPct(w, arm) * (100 + (w == RRA_UZI ? RRA_DMGSTEP / 2 : RRA_DMGSTEP) * lv) / 100 * (w == RRA_SHOTGUN && lv >= RraDmgMax(w) ? 2 : 1); }   /* (the shotgun with every damage upgrade: twice the bite - user 2026-12-30 "double the damage of the shotgun on max level"; the Uzi: 5 % a damage level, not 10 - 120 % with all four, was 140: user 2026-12-30 "reduce the damage of the max level uzi") */
 /* two primary weapons at hand (user 2026-12-23 "the player should be able to equip two primary weapons and switch between them and the fists"): `equipped` is the one in his hand - 0 the
    fists - and always one of the two.  Kept where the secondary weapons' reach upgrades were (never used; savegame.c clears them in files before version 7) */
 #define RraSlot(s, i) ((s)->reachLv[(i) ? RRA_BEARING : RRA_TASER])

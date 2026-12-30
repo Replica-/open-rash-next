@@ -48,6 +48,8 @@ static HWND g_hwnd; static int g_w=640,g_h=480,g_bpp=8; static Surf *g_primary;
    foreground window need not be the main one (user: "on steam deck i couldnt use the native controls"); every focus-gated input checks this */
 static int RrOurFocus(void){ HWND fg=GetForegroundWindow(); DWORD pid=0; if(!g_hwnd) return 0; if(!fg || fg==g_hwnd) return 1; GetWindowThreadProcessId(fg,&pid); return pid==GetCurrentProcessId(); }   /* (no foreground window at all: under Gamescope / Proton that is the normal state - only ever a moment on Windows) */
 #include <emmintrin.h>
+static int g_hdrOn; static float g_hdrPeak = 3.0f; static HWND g_hdrWnd;   /* (g_hdrWnd: the HDR output's child window - not one of the game's menu windows: winscale.inc, steps.inc) */   /* HDR output (Video Options > HDR, video.ini hdr=1): set once when the renderer is made - on only if the display has HDR switched on; g_hdrPeak = how far above SDR white the 3D picture's highlights may go (hdrout.inc) */
+static SDL_Texture *HdrBack(void); static void HdrSnap(void); static void HdrPresent(void); static void HdrMake(void); static int HdrInit(void);   /* (hdrout.inc) */
 static SDL_Window *g_win; static SDL_Renderer *g_ren; static SDL_Texture *g_tex; static int g_upNew[3] = { 1, 1, 1 }; static unsigned g_cpRows[4]; static double g_cullN[4];   /* (W3Cull: corners in the stretch, sent; draws; frames) */   /* (UpRows, gpuscene.inc) */ static int g_headless; static int g_quiet; static char g_dumpGpu[MAX_PATH];   /* g_quiet = RR_HEADLESS=2: off-screen, never takes the focus, but renders through the real SDL (GPU) renderer; RR_DUMP_GPU=<dir> then dumps what the renderer drew */
 static WNDPROC g_origProc, g_sdlProc; static SDL_FRect g_fullRect={0,0,640,480};   /* the whole frame in logical coordinates: with the stretch scaling mode a NULL destination would not be the whole picture */
 static FILE *g_log; static volatile int g_trAll;   /* RR_LOG_PRESENTS: log every surface call for a few race frames */
@@ -182,6 +184,7 @@ static int ViewerOn(void); static double ViewerPiece(void); static void ViewerCa
 #include "whip.inc"   /* the chain poses' whip paths (generated: analysis\shop\whip_find.py) - weapons.inc WpWhipCut / WpWhipLive */
 #include "riderlamps.inc"   /* the riders' tail lamps, hardcoded per HiBob sprite (generated: analysis\tools\rider_lamps.ps1 -EmitC) */
 #include "world3d.inc"   /* true-3D world of GPU races (after gpuscene.inc: uses its state) */
+#include "hdrout.inc"    /* HDR output: the frame drawn as in SDR, turned into linear light when presented */
 #include "menuwide.inc"   /* widescreen side strips of the menu pictures */
 #include "hdsky.inc"      /* GPU races: HD sky picture instead of the panorama */
 #include "hdhud.inc"      /* GPU races: HD dashboard picture */
@@ -359,6 +362,24 @@ static void ShaderNote(void)
     if (lm != SDL_LOGICAL_PRESENTATION_DISABLED) SDL_SetRenderLogicalPresentation(g_ren, lw, lh, lm); }
 static volatile LONG g_vpPlaying;   /* a video is on screen (videoplay.inc): nothing else presents (the game's WM_PAINT repaints drew the menu over it) */
 static void HrMenuPaint(void);   /* (hdrider.inc) */
+/* The menus drawn all the time, changed or not (user 2026-12-30: "render it despite no changes").  The game draws a menu only from WM_PAINT - when something changed - and that
+   went wrong more than once: one push behind on the Steam Deck when composited, and no picture at all once another window covered the client area (the HDR output's child
+   window: the game window has WS_CLIPCHILDREN, so nothing of it was ever invalid).  A thread asks for a paint whenever the game has presented nothing for 100 ms (the rate the test clock has always used) while no race or video is on screen -
+   RDW_INTERNALPAINT: a WM_PAINT whatever the update region.  Not in scripted test runs (they paint by their own clocks) unless RR_MENUTICK=1; RR_MENUTICK=0 never */
+static DWORD WINAPI MenuTickThread(LPVOID p)
+{   int ms = (int)(INT_PTR)p;
+    for (;;) { Sleep(ms);
+        if (!g_hwnd || g_detOn || g_vpPlaying || IsIconic(g_hwnd)) continue;
+        if (g_lastSceneTick && (int)(GetTickCount() - g_lastSceneTick) < 400) continue;   /* (a race: it presents every frame itself) */
+        if ((int)(GetTickCount() - g_lastPresentTick) < ms) continue;   /* (only when the game itself has drawn nothing for that long: a paint asked for every 16 ms came before
+                                                                             every WM_TIMER - the game's own clocks stood still, the menu frozen on its first picture, keys dead; 2026-12-30) */
+        RedrawWindow(g_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_INTERNALPAINT | RDW_NOCHILDREN | RDW_NOERASE); }
+    return 0; }
+static void StartMenuTick(void)
+{   const char *e = getenv("RR_MENUTICK"); static int on;
+    if (on || (e ? *e != '1' : (getenv("RR_HEADLESS") || getenv("RR_STEPS") || getenv("RR_CLOCK") || getenv("RR_DETERMINISTIC")))) return;
+    on = 1; CreateThread(NULL, 0, MenuTickThread, (LPVOID)(INT_PTR)100, 0, NULL); LOG("menu tick started"); }
+
 static void Present(Surf *s)
 {
     if (g_vpPlaying) return;
@@ -429,7 +450,7 @@ static void Present(Surf *s)
         if(mark){ FILETIME ft; unsigned long long ms; GetSystemTimePreciseAsFileTime(&ft); ms=((((unsigned long long)ft.dwHighDateTime<<32)|ft.dwLowDateTime)/10000ULL)%2000ULL;
             if(ms<100){ SDL_SetRenderDrawColor(g_ren,255,255,255,255); SDL_RenderFillRect(g_ren,NULL); } } }
     if (plain && !hold && !g_sceneThis && !g_inRace && GdiMirrorOn()) GdiMirror();   /* (a menu under Wine: its GDI pixels the same picture - no white flash) */
-    { PF_T0(pfF); if(!hold) SDL_RenderPresent(g_ren); PF_ADD(PF_FLIP, pfF); } PF_ADD(PF_PRESENT, pfT); PfEnd();
+    { PF_T0(pfF); if(!hold) HdrPresent(); PF_ADD(PF_FLIP, pfF); } PF_ADD(PF_PRESENT, pfT); PfEnd();
     /* a menu frame presented a second time (user 2026-12-16, the Steam Deck: "when not in exclusive fullscreen, the menu options doesnt render properly or seems to always be behind
        by one button push"): the game's menus present only when something changes, and composited (borderless / window under Proton) the last present can stay unshown until the
        next one - one push behind.  The same picture drawn and presented again pushes it out.  Not in races (they present every frame).  RR_ONEPRESENT=1 once only */
@@ -438,7 +459,7 @@ static void Present(Surf *s)
             if (q) { Surf *v=TxClean(s); ToRGB32(v?v:s,q); SDL_UpdateTexture(g_tex,NULL,q,s->w*4); g_upNew[0]=1;
                 SDL_SetRenderDrawColor(g_ren,0,0,0,255); SDL_RenderClear(g_ren); SDL_RenderTexture(g_ren,g_tex,NULL,&g_fullRect); if(!ShBackDraw(s,q)) MwDraw(q); SpDraw(q); MpDraw(q); free(q); TxDraw(s); ScDraw(); SgDraw(); ShowRoadPos(); ShaderNote();   /* (MpDraw too: the sharp gang symbols were on the first present only - user 2026-12-21 "the symbols are still flickering") */
                 { static int d2 = -1; if (d2 < 0) { const char *e = getenv("RR_DUMP2"); d2 = e ? atoi(e) : 0; } if (d2 > 0 && g_dumpGpu[0]) { DumpGpu(7000 + d2); d2--; } }   /* (test switch RR_DUMP2=<n> + RR_DUMP_GPU: the second present's picture of the next n menu frames, gpu007xxx.bmp) */
-                SDL_RenderPresent(g_ren); } } }
+                HdrPresent(); } } }
     /* no SDL_PollEvent here: SDL's pump steals the game's WM_KEYDOWN messages (it polls them with PeekMessage) */
 }
 static void InstallTrace(void);
@@ -448,7 +469,7 @@ static void InitVideo(void)
     char *e; g_headless = (e=getenv("RR_HEADLESS")) && *e=='1'; g_quiet = (e && *e=='2'); if(g_quiet) g_headless=1; if((e=getenv("RR_DUMP_GPU"))){ strncpy(g_dumpGpu,e,MAX_PATH-1); CreateDirectoryA(g_dumpGpu,NULL); }
     if ((e=getenv("RR_DUMP_DIR"))) { strncpy(g_dumpDir,e,MAX_PATH-1); CreateDirectoryA(g_dumpDir,NULL); g_dumpEvery = (e=getenv("RR_DUMP_EVERY")) ? atoi(e) : 1; }
     if ((e=getenv("RR_DUMP_ON_FILE"))) strncpy(g_dumpOnFile,e,MAX_PATH-1);
-    InstallTrace(); StartClock(); StartProfiler(); StartJukebox(); StartSongs();
+    InstallTrace(); StartClock(); StartProfiler(); StartJukebox(); StartSongs(); StartMenuTick();
     if (g_headless && g_hwnd) {   /* headless: window far off-screen, tool window (no taskbar), and made the thread-active/focus window so the game sees focus (GetFocus) without stealing the real focus */
         const int shown=getenv("RR_EXTRACT")==NULL;   /* (the course extractor stays hidden: startup.c) */
         SetWindowLongA(g_hwnd,GWL_STYLE,shown?WS_POPUP|WS_VISIBLE:WS_POPUP);
@@ -485,6 +506,11 @@ static void InitVideo(void)
     if (g_origProc) SetWindowLongPtrA(g_hwnd,GWLP_WNDPROC,(g_quiet && !getenv("RR_QUIET_WINPROC"))?(LONG_PTR)g_origProc:(LONG_PTR)WinProc);   /* (test switch RR_QUIET_WINPROC=1: a quiet run with the real window's procedure) */
     /* Direct3D 11 only: every race is True 3D (world3d.inc, render3d.h on the renderer's own device) */
     g_ren = SDL_CreateRenderer(g_win,"direct3d11");
+    if (g_ren) {   /* HDR (Video Options > HDR; test switch RR_HDR=1 / 0; hdrout.inc): only when the display has HDR on - never in a quiet test run unless RR_HDR=1 asks.  Before the logical
+                      presentation below: it belongs to the frame picture then */
+        const char *eh = getenv("RR_HDR"); int want = eh && *eh ? *eh == '1' : (g_vid.hdr && !g_quiet), has = SDL_GetBooleanProperty(SDL_GetDisplayProperties(SDL_GetDisplayForWindow(g_win)), SDL_PROP_DISPLAY_HDR_ENABLED_BOOLEAN, false);
+        if (want && has) { if (HdrInit()) { g_hdrOn = 1; HdrMake(); LOG("hdr: %s", g_hdrOn ? "on" : "off"); } }
+        else if (want) LOG("hdr: asked for, but the display has HDR switched off - SDR"); }
     if (!g_ren) { LOG("no Direct3D 11 SDL renderer: %s",SDL_GetError()); if (!g_quiet) MessageBoxA(NULL,"Open Rash needs a graphics card with Direct3D 11 (no Direct3D 11 renderer could be created).","Open Rash",MB_OK|MB_ICONERROR); ExitProcess(1); }
     if (g_ren){ SDL_SetRenderLogicalPresentation(g_ren,g_w,g_h,SDL_LOGICAL_PRESENTATION_LETTERBOX); g_tex = SDL_CreateTexture(g_ren,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,g_w,g_h); }
     r3_warmTell = ShaderTell; R3_Warm();   /* (the True 3D shaders: kept, or compiled now behind the menus - render3d.h) */
