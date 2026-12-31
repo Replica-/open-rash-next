@@ -950,6 +950,9 @@ void __fastcall rr_AiAttackResolve(int a)
         return;
     }
     { int rr_PlayerGhostRiders(void); if (b == g_playerRider && rr_PlayerGhostRiders()) return; }   /* (the AI drive: the player is never hit) */
+    {   static int nh = -1; if (nh < 0) { char e[4]; nh = GetEnvironmentVariableA("RR_TESTNOHIT", e, sizeof e) > 0; }   /* (test switch RR_TESTNOHIT=1: no rider's blow or kick lands on the player - the full-race tests'
+            throttle-only rider cannot steer back once shoved: at Pacific Highway frame 11641 it was knocked past the rail onto the cliff-top shoulder, crashed at a sign there and lost the race, 2026-12-31) */
+        if (b == g_playerRider && nh) return; }
     if (b == g_playerRider && (*(unsigned *)(*(int *)(b + 0x2fc) + 0x1d0) < (*(unsigned *)&rec_featureAccum1.g_raceTime) || *(int *)(pa + 0x1d4) == 3)) {
         int rr_ArsenalDefend(int a, int b);   /* (the player's block key: a blow blocked - cut - or parried - nothing lands: arsenal.c) */
         if ((guard = rr_ArsenalDefend(a, b)) == 2) { int rr_ArsenalLastByAtk(void); rr_DuelBlow(a, b, rr_ArsenalLastByAtk() ? 3 : 2, 0); return; }

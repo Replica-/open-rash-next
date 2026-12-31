@@ -694,7 +694,7 @@ __declspec(dllexport) int __stdcall RR_WeaponShop(void)
             if (MSG_LDOWN(m)) { int x, y, r; MsgFramePos(&m, &x, &y); r = ShRowAt(&s, x, y);
                 if (r <= -10) ShTab(&s, -10 - r, 0); else if (r >= 0 && r < SH_A && r != s.sel) ShPick(&s, r); else if (r >= 0 && ShActivate(&s, r)) done = 1;
                 dirty = 1; continue; }
-            if (m.message == WM_MOUSEMOVE) { int x, y, r; MsgFramePos(&m, &x, &y); if (m.wParam == 0 && (r = ShRowAt(&s, x, y)) >= 0 && r != s.sel) { ShPick(&s, r); dirty = 1; } continue; }
+            if (m.message == WM_MOUSEMOVE) continue;   /* (the mouse only chooses by a click - user 2026-12-31 "stop it from allowing mouse hover to change the menu item selection": on its way to an upgrade button it crossed other tiles, and the panel changed to theirs under it) */
             if (m.message == WM_KEYUP || m.message == WM_SYSKEYUP || m.message == WM_CHAR || m.message == WM_LBUTTONUP || m.message == WM_RBUTTONUP || MSG_RDOWN(m)) continue;
             DispatchMessageA(&m); }
         if (GetTickCount() - lastDraw > 250) dirty = 1;
