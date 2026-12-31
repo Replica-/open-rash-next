@@ -155,6 +155,7 @@ static void HsWrap(SDL_Texture *t,int P,int R,int y0,int y1)
         s+=len; } }
 /* the clouds: panorama column u is frame column left + u + x (mod P); 2.25 : 1 panorama, so a cloud w columns wide is w * 0.4 rows high in panorama units */
 static int WxCloudMul(void);   /* weather.inc */
+static float g_clPinX=-1e9f, g_clPinY;   /* (test switch RR_SUNCLOUDPIN=1: a cloud held over the sun - weather.inc WxSky sets where) */
 static void ClDraw(int P,int R,int hd)
 {   int i, k, nc=CL_N*WxCloudMul(); float t=g_w3On?(float)WxSeconds():(float)g_raceN/30.0f;   /* seconds of race time (True 3D: its own clock, weather.inc); WxCloudMul: more of them in rain / snow (weather.inc) */
     if(!g_clInit) ClMake();
@@ -163,7 +164,20 @@ static void ClDraw(int P,int R,int hd)
         v=(hd?0.03f:0.02f)+ClHash(i,4,99)*(hd?0.30f:0.20f);
         u=fmodf(u0+t*sp,(float)P);
         for(k=-1;k<=2;k++){ d.x=g_hsLeft+u+g_hsX+(float)k*P; d.w=w; d.y=g_hsTop+v*R; d.h=w*0.40f*R/((float)P/2.25f);
-            if(d.x+d.w<g_gpuClip[0] || d.x>g_gpuClip[2]) continue; SDL_RenderTexture(g_ren,tx,NULL,&d); } } }
+            if(d.x+d.w<g_gpuClip[0] || d.x>g_gpuClip[2]) continue; SDL_RenderTexture(g_ren,tx,NULL,&d); } }
+    if(g_clPinX>-1e8f && g_clTex[0]){ SDL_FRect d; d.w=P*0.16f; d.h=d.w*0.40f*R/((float)P/2.25f); d.x=g_clPinX-d.w*0.5f; d.y=g_clPinY-d.h*0.5f; SDL_RenderTexture(g_ren,g_clTex[0],NULL,&d); } }
+/* how much of frame point (X, Y) a moving cloud covers, 0 .. 1 (the clouds as ClDraw places them, each a soft ellipse in its box): the sun's glare behind one
+   (weather.inc WxGlare; user 2026-12-31 "make sure it doesnt render in front of clouds ... it should light up the cloud instead") */
+static float ClCover(float X,float Y)
+{   int P=g_hsPeriod, R=g_hsRows, hd=g_hsTex!=NULL, i, k, nc=CL_N*WxCloudMul(); float t=g_w3On?(float)WxSeconds():(float)g_raceN/30.0f, best=0;
+    if(!ClOn() || P<=0 || R<=0) return 0;
+    for(i=0;i<nc;i++){ float u0=ClHash(i,1,99)*P, sp=(1.5f+ClHash(i,2,99)*3.0f)*1.2f, w=P*(0.10f+0.12f*ClHash(i,3,99))*(i>=CL_N?1.5f:1.0f), v, u, hh;
+        if(!g_clTex[i%CL_NTEX]) continue;
+        v=(hd?0.03f:0.02f)+ClHash(i,4,99)*(hd?0.30f:0.20f); u=fmodf(u0+t*sp,(float)P); hh=w*0.40f*R/((float)P/2.25f);
+        for(k=-1;k<=2;k++){ float nx=(X-(g_hsLeft+u+g_hsX+(float)k*P+w*0.5f))/(w*0.5f), ny=(Y-(g_hsTop+v*R+hh*0.5f))/(hh*0.5f), r=sqrtf(nx*nx+ny*ny), c;
+            if(r>=1.15f) continue; c=r<0.6f?1:1-(r-0.6f)/0.55f; if(c>best) best=c; } }
+    if(g_clPinX>-1e8f){ float w=P*0.16f, hh=w*0.40f*R/((float)P/2.25f), nx=(X-g_clPinX)/(w*0.5f), ny=(Y-g_clPinY)/(hh*0.5f), r=sqrtf(nx*nx+ny*ny); if(r<1.15f){ float c=r<0.6f?1:1-(r-0.6f)/0.55f; if(c>best) best=c; } }
+    return best; }
 /* True 3D time of day / weather (weather.inc, included after this file) */
 static void WxBolt(int P,int R,int y0,int y1); static int WxSkyOn(void); static void WxSky(int P,int R,int y0,int y1,int fore,const SDL_Rect *cr); static void WxCloudMod(int on); static void WxForeMod(SDL_Texture *t,int on); static int WxForeLayer(SDL_Texture *t,int haze); static int WxNightLayer(SDL_Texture *t,int beacon);
 /* after the background layer of a GPU race (frame coordinates = logical coordinates): the HD sky over the panorama's area, inside the viewport, and the moving clouds */

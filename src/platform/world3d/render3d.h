@@ -62,8 +62,8 @@ static const char r3_hlsl[] =
     "struct VO { float4 p : SV_Position; float2 t : TEXCOORD0; float4 c : COLOR; float d : TEXCOORD1; float3 w : TEXCOORD2; float3 r : TEXCOORD3; float b : TEXCOORD4; };\n"   /* r: w from the eye - near nought, so its derivatives are exact (w is up to 600000: they jittered) */
     "Texture2D T : register(t0); Texture2D K : register(t1); Texture2D Rf : register(t2); Texture2D Sm : register(t3); Texture2D Wn : register(t4); Texture2D Mk : register(t5); Texture2D Fl : register(t6); SamplerState S : register(s0); SamplerComparisonState SC : register(s1);\n"
     "VO vsshadow(VI i) { VO o; o.b = 0; o.t = i.t; o.c = i.c; o.d = 0; o.w = i.p; o.r = 0;\n"   /* the shadow map's pass (the sun's view, svp in vp): only the buildings' walls cast (vertex */
-    "  o.p = abs(i.c.a - 0.996) < 0.002 && all(i.o == 0) ? mul(float4(i.p, 1), vp) : float4(0, 0, -1, 1); return o; }\n"   /* alpha 254, not billboards: the trees / lamps have their own) */
-    "float4 psshadow(VO i) : SV_Target { if (T.Sample(S, i.t).a * i.c.a < 0.5) discard; return 0; }\n"
+    "  o.p = all(i.o == 0) ? mul(float4(i.p, 1), vp) : float4(0, 0, -1, 1); return o; }\n"   /* alpha 254, not billboards: the trees / lamps have their own) */
+    "float4 psshadow(VO i) : SV_Target { float3 n = cross(ddx(i.w), ddy(i.w)); if (T.Sample(S, i.t).a * i.c.a < 0.08 || abs(n.y) > 0.8 * length(n)) discard; return 0; }\n"   /* (what lies flat casts nothing: the ground, the road over its verge - all of the verges were dark) */
     "VO vsmain(VI i) { VO o; o.b = any(i.o != 0) ? 1 : 0; float3 w = i.p + right.xyz * i.o.x + float3(0, i.o.y, 0);\n"   /* billboards: upright, facing the camera */
     "  if (lit.w > 0) { o.p = float4(i.p, 1); o.w = float3(i.k, i.o.x, i.o.y); o.r = o.w - eye.xyz; o.d = length(o.r); o.t = i.t; o.c = i.c; return o; }\n"   /* lit.w: clip-space vertices (the sprites pass), (k, o) = their place in the world (lights, fog) */
     "  if (eye.w > 0 && any(i.o != 0)) { float3 d = w - eye.xyz; float l = length(d), bb = abs(i.c.a - 0.9294) < 0.0015 ? 25 : i.t.x > 39.5 && i.t.x < 41.5 || i.t.x > 29.5 && i.t.x < 31.5 && i.c.a > 0.99 ? 40 : eye.w; w = eye.xyz + d * (max(l - bb, l * 0.5) / l); }\n"   /* (grass tufts, vertex alpha 237 (world3d.inc W3Grass): only 25 - the rails and fences in front of them still cover them) */   /* (people on the beach, u 40 .. 41 (course3d.h C3_BeachPerson): 40 - with the rest's 400 they came through the promenade's wall, 2026-12-29) */   /* billboards: eye.w units nearer along the view ray (same place on screen): the ground / a rail just in front of the foot cannot cover them (the game draws sprites over their surroundings) */
@@ -107,8 +107,8 @@ static const char r3_hlsl[] =
     "float4 Gv(float2 p, float2 gx, float2 gy, float tn) { p /= 384; gx /= 384; gy /= 384; if (tn > 0) { p = float2(-p.y, p.x) + float2(0.37, 0.61); gx = float2(-gx.y, gx.x); gy = float2(-gy.y, gy.x); } float4 g = T.SampleGrad(S, p, gx, gy); g.a = saturate((g.a - 0.6) * 2.5); return g; }\n"
     /* loose stones thrown over p, fewer as w goes 0 .. 1: three sizes, each one round-ish, lit, with its shadow (a 1 = a stone or its shadow here, 0 = none); px = a pixel's size there */
     "float4 Ls(float2 p, float w, float3 ld, float px) { float k = saturate(1 - w); k *= sqrt(k); float3 hit = 0, hv = 0; float sh = 0; float2 so = ld.xz / max(ld.y, 0.45) * 0.55;\n"
-    "  [loop] for (int q = 0; q < 3; q++) { float cs = q == 0 ? 9 : q == 1 ? 16 : 27; float2 sp = p + q * float2(37.3, 61.7), ce = floor(sp / cs); float h0 = Hu(ce + q * 101), h1 = frac(h0 * 57.31), h2 = frac(h0 * 211.7), h3 = frac(h0 * 977.3), r = cs * (0.17 + 0.17 * h1);\n"
-    "    if (h0 < (q == 0 ? 0.80 : q == 1 ? 0.50 : 0.22) * k && px < cs * 0.4) { float2 d = (sp - (ce + 0.5) * cs - (float2(h2, h3) - 0.5) * (cs - 2.9 * r)) / r, m = float2(1.0 + 0.5 * h2, 1.0 + 0.5 * h3), e = d + so;\n"
+    "  [loop] for (int q = 0; q < 3; q++) { float cs = q == 0 ? 9 : q == 1 ? 16 : 27; float2 sp = p + q * float2(37.3, 61.7), ce = floor(sp / cs); float h0 = Hu(ce + q * 101), h1 = frac(h0 * 57.31), h2 = frac(h0 * 211.7), h3 = frac(h0 * 977.3), r = cs * (0.17 + 0.17 * h1) * saturate((cs * 0.8 - px) / (cs * 0.4) + 0.02);\n"
+    "    if (h0 < (q == 0 ? 0.80 : q == 1 ? 0.50 : 0.22) * k && px < cs * 0.8) { float2 d = (sp - (ce + 0.5) * cs - (float2(h2, h3) - 0.5) * (cs - 2.9 * r)) / r, m = float2(1.0 + 0.5 * h2, 1.0 + 0.5 * h3), e = d + so;\n"
     "      float l = length((d + 0.09 * sin(d.yx * 3.1 + h1 * 9)) * m); if (l < 1) { hit = float3(d, l); hv = float3(1, h2, h3); } sh = max(sh, length((e + 0.09 * sin(e.yx * 3.1 + h1 * 9)) * m) < 1 ? 1 : 0); } }\n"
     "  float3 n = normalize(float3(hit.x, 0.35 + sqrt(saturate(1 - hit.z * hit.z)) * 0.9, hit.y)), bc = lerp(float3(0.38, 0.365, 0.345), float3(0.64, 0.61, 0.56), hv.y) * (hv.z > 0.97 ? float3(1.04, 0.90, 0.78) : 1);\n"
     "  return hv.x > 0 ? float4(bc * (0.60 + 0.55 * saturate(dot(n, ld)) / max(ld.y, 0.45)) * (0.88 + 0.24 * Nu(p * 0.8)), 1) : float4(0.085, 0.085, 0.09, sh); }\n"
@@ -128,7 +128,7 @@ static const char r3_hlsl[] =
                                                                                                                                              pose's mask (t5) says it is in front - the fist over the handle, the helmet / bike over the weapon on his back (hdrider.inc HrOccluder) */
     "  bool gvl = abs(i.c.a - 0.9373) < 0.0015 && i.t.x > 512; float gvs = 1;\n"
     "  if (gvl) { float2 p = i.w.xz, gx = ddx(p) * 0.7, gy = ddy(p) * 0.7; float tn = Nu(p / 210 + 3.7) * 0.7 + Nu(p / 37 + 8.1) * 0.3 > 0.5 ? 1 : 0, near = saturate(1.25 - i.d / 1600);\n"
-    "    [branch] if (i.t.x > 2560) { float so = i.t.x - 3072; if (so > 1.0 || (so > 0.30 && max(length(gx), length(gy)) > 7.5)) { discard; return 0; } if (so > 0.80) near = 0; }\n"   /* (the spill: nothing there to see - left before the work) */
+    "    [branch] if (i.t.x > 2560) { float so = i.t.x - 3072, fp = max(length(gx), length(gy)); if (so > 1.0) { discard; return 0; } fp = fp; if (so > 0.80) near = 0; }\n"   /* (the spill: nothing there to see - left before the work) */
     "    float3 V = normalize(eye.xyz - i.w), ld = sun.w > 0 ? sun.xyz : normalize(float3(0.3, 1, 0.2));\n"
     "    float4 g = Gv(p, gx, gy, tn); [branch] if (near > 0) { float2 st = -V.xz / max(V.y, 0.25) * 6.0 * near / 8; float lv = 1, hp = g.a, lp = 1; for (int q = 0; q < 8 && g.a < lv; q++) { hp = g.a; lp = lv; lv -= 1.0 / 8; p += st; g = Gv(p, gx, gy, tn); }\n"
     "      { float b = lp - hp, a1 = g.a - lv; p -= st * saturate(a1 / max(a1 + b, 1e-3)) * (lv < 1 ? 1 : 0); g = Gv(p, gx, gy, tn); }\n"   /* seen in depth: the stones hide the gaps behind them, */
@@ -140,7 +140,7 @@ static const char r3_hlsl[] =
     "      float px = max(length(gx), length(gy)) / 0.7, w = s * 0.95 + (Nu(p / 70 + 3) - 0.5) * 0.6; bool rd = i.t.x > 2560;\n"   /* loose stones on beyond it; rd: */
     "      if (rd) { s = i.t.x - 3072; w = s + (Nu(p / 230 + 1.7) - 0.5) * 0.55 + (Nu(p / 52 + 6.1) - 0.5) * 0.35; c.a = s < 1.1 && g.a > 0.16 + (w - 0.06) * 2.0 ? 1 : 0; }\n"   /* spilt on the road (C3_GravelSpill): thick at the very edge, over the line here and there, then loose stones, fewer and fewer, */
     "      [branch] if (c.a < 0.5 && s < (rd ? 1.1 : 0.97)) { float4 l = Ls(p, w, ld, px); if (l.a > 0.5) { c.rgb = l.rgb * i.c.rgb; c.a = 1; }\n"
-    "        else if (rd) { float cz = max(0.9, px * 0.85); if (Hu(floor(p / cz)) < 0.40 - 0.55 * saturate(w)) { c.rgb = lerp(float3(0.36, 0.34, 0.31), float3(0.52, 0.49, 0.44), Hu(floor(p / cz) + 7)) * i.c.rgb; c.a = 1; } } } } }\n"   /* grit between them */
+    "        else if (rd) { float cz = 0.9 * exp2(ceil(log2(max(1.0, px * 0.85 / 0.9)))); float kf = saturate(1 - w); if (Hu(floor(p / cz)) < 0.40 - 0.55 * saturate(w) + 0.14 * kf * sqrt(kf) * saturate((px - 3.0) / 12.0)) { c.rgb = lerp(float3(0.36, 0.34, 0.31), float3(0.52, 0.49, 0.44), Hu(floor(p / cz) + 7)) * i.c.rgb; c.a = 1; } } } } }\n"   /* grit between them */
     "  if (i.t.x > 2560 && i.t.x < 3080 && i.c.b < i.c.r * 0.66 && i.c.g < i.c.r * 0.92 && i.c.g > i.c.r * 0.78) c.rgb = float3(0.90, 0.76, 0.54) * (0.72 + 0.42 * saturate(dot(c.rgb, 0.6) / max(i.c.r, 0.05))) * i.c.r / 0.886;\n"   /* (the Pacific's sand blown over the road's edge - course3d.h SAND OVER THE ROAD: the spill's grains in the sand's colour, told by their tint) */
     "  float3 c0 = c.rgb;\n"   /* (the texel as painted, before the light: a neon tube's own colour - below) */
     "  float wA = 1, wpx = max(length(ddx(i.w.xz)), length(ddy(i.w.xz))); [branch] if (abs(i.c.a - 0.9137) < 0.0015) { float2 q = i.t; float t = fad.w;\n"   /* water of a waterfall, see-through (user 2026-12-27 "Improve them"): u from 8 the pool at its foot, from 2 the thin strands in front, else the fall */
@@ -970,6 +970,10 @@ static int R3_EnsureRefl(R3 *r, int w, int h)
 
 /* the sun's shadow map: a depth texture R3_SHMAP square, drawn from the sun (R3Frame.shadowVP) and compared in the main pass (t3 / s1) */
 #define R3_SHMAP 2048
+/* the shadow map is drawn again only every R3_SHEVERY-th frame (test switch RR_SHEVERY=<n>): what casts stands still and the map's box moves in whole texels, so in between the
+   last one is read with the matrix it was drawn with (g_r3ShVP) - on the Steam Deck the pass cost the Sierra 7 ms a frame, 65 fps against 124 (2026-12-31) */
+#define R3_SHEVERY 8
+static float g_r3ShVP[16], g_r3ShC[3], g_r3ShCNow[3]; static int g_r3ShHave, g_r3ShN;   /* (g_r3ShCNow: the box's middle now, set by the caller; g_r3ShC: as the map was drawn - moved 1500 or more, it is drawn at once) */
 static int R3_EnsureShadow(R3 *r)
 {
     D3D11_TEXTURE2D_DESC td; D3D11_DEPTH_STENCIL_VIEW_DESC dv; D3D11_SHADER_RESOURCE_VIEW_DESC sv;
@@ -1016,7 +1020,7 @@ static void R3_Consts(R3 *r, const R3Frame *f, const float *vpm, const float *rf
         c[240] = f->trackScale; c[241] = f->tracks ? f->trackAmt : 0.0f; c[242] = (float)(f->nSpots < 6 ? f->nSpots : 6); c[243] = f->night;
         c[244] = f->fadeStart; c[245] = f->fadeEnd > f->fadeStart ? 1.0f / (f->fadeEnd - f->fadeStart) : 0.0f; c[246] = f->puddles; c[247] = f->time; memcpy(c + 248, f->water, 16);
         memcpy(c + 252, rfl, 16); memcpy(c + 256, f->sun, 16); memcpy(c + 260, f->opt, 16);
-        memcpy(c + 264, f->shadowVP, 64); c[280] = r->shSrv ? f->shadow : 0.0f; c[281] = 1.0f / R3_SHMAP; c[282] = 0.0004f; c[283] = f->beach;
+        memcpy(c + 264, g_r3ShHave ? g_r3ShVP : f->shadowVP, 64); c[280] = r->shSrv ? f->shadow : 0.0f; c[281] = 1.0f / R3_SHMAP; c[282] = 0.0004f; c[283] = f->beach;
         memcpy(c + 284, f->tunnel, 64); memcpy(c + 300, f->tunnelPath, 128); memcpy(c + 332, f->tunnelWin, 128);
         ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)r->cb, 0);
     }
@@ -1093,8 +1097,13 @@ static int R3_Render(R3 *r, const R3Frame *f)
     }
     ID3D11DeviceContext_PSSetShaderResources(r->ctx, 3, 1, &none);
     if (!f->clipSpace) R3_GpuMark(r, 0);   /* (RR_PROFILE: GPU time per pass) */
+    if (!(f->shadow > 0) && !f->clipSpace) g_r3ShHave = 0;
     if (f->shadow > 0 && !f->clipSpace && R3_EnsureShadow(r)) {   /* the buildings' walls' depth from the sun (vsshadow / psshadow), no colour */
+      static int ev = -1; if (ev < 0) { const char *e = getenv("RR_SHEVERY"); ev = e && atoi(e) > 0 ? atoi(e) : R3_SHEVERY; }
+      if (g_r3ShHave && (++g_r3ShN % ev) != 0 && (g_r3ShCNow[0] - g_r3ShC[0]) * (g_r3ShCNow[0] - g_r3ShC[0]) + (g_r3ShCNow[2] - g_r3ShC[2]) * (g_r3ShCNow[2] - g_r3ShC[2]) < 1500.0f * 1500.0f) { ID3D11DeviceContext_PSSetShaderResources(r->ctx, 3, 1, &r->shSrv); ID3D11DeviceContext_PSSetSamplers(r->ctx, 1, 1, &r->smpCmp); }
+      else {
         D3D11_VIEWPORT sv; float z4[4] = { 0, 0, 0, 0 };
+        memcpy(g_r3ShVP, f->shadowVP, sizeof g_r3ShVP); memcpy(g_r3ShC, g_r3ShCNow, sizeof g_r3ShC); g_r3ShHave = 1; g_r3ShN = 0;
         R3_Consts(r, f, f->shadowVP, z4);
         ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 0, NULL, r->shDsv);
         ID3D11DeviceContext_ClearDepthStencilView(r->ctx, r->shDsv, D3D11_CLEAR_DEPTH, 0.0f, 0);   /* (reversed: 0 = far, nothing) */
@@ -1107,6 +1116,7 @@ static int R3_Render(R3 *r, const R3Frame *f)
         ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 0, NULL, NULL);
         ID3D11DeviceContext_VSSetShader(r->ctx, r->vs, NULL, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psNow, NULL, 0);
         ID3D11DeviceContext_PSSetShaderResources(r->ctx, 3, 1, &r->shSrv); ID3D11DeviceContext_PSSetSamplers(r->ctx, 1, 1, &r->smpCmp);
+      }
     }
     if (!f->clipSpace) R3_GpuMark(r, 1);
     if (mirror) {   /* the world mirrored in the plane y = reflectY (p' = p * M * vp, M: y -> 2 reflectY - y), what is above it only, at half size */

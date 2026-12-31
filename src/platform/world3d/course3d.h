@@ -20,7 +20,7 @@ typedef struct C3Vert { float x, y, z; float u, v; unsigned rgba; float tex; flo
 
 typedef struct C3Frame { double x, y, z, heading; } C3Frame;   /* centre line of carriageway A at the start of a piece */
 
-typedef struct C3Bldg { float f[4][3]; float h; int piece; } C3Bldg;   /* a building (C3_Building): its foot corners - front / back at pa, back / front at pb - and height (world3d.inc W3BldgShadows) */
+typedef struct C3Bldg { float f[4][3]; float h; int piece; float gp[3][3]; int hasGp; } C3Bldg;   /* a building (C3_Building): its foot corners - front / back at pa, back / front at pb - and height (world3d.inc W3BldgShadows) */
 
 #define C3_NOB 96   /* (was 48: the Sierra's firs solid too filled it, the props after them lost - user note 2026-12-15 at 3221 "all props here are obstacles") */
 #define C3_NPERCH 4
@@ -3353,7 +3353,7 @@ static void C3_CliffRock(C3Course *c, int k, const C3Row *r0, const C3Row *r1, i
     C3_Mark(c, m0, 0xfc); if (rocks) C3_CkRocks(c, k, r0, r1, ft, tp, ra, col, tex); }
 static void C3_RockFloor(C3Course *c, int k, double u0, double u1, double h0, double h1, double v0, double v1, double g0, double g1, int sea, int tex);
 static void C3_RockLedge(C3Course *c, int k, double u0, double u1, double h0, double h1, double v0, double v1, double g0, double g1, const RxAssets *ra);
-#define C3_SPILLW 133.0   /* (190; user 2026-12-28 "not go so far out from the edge please keep it 30% more tidy") */
+#define C3_SPILLW 106.0   /* (133; user 2026-12-31 "bit of popin for the gravel on the road. you can bring it in by another 20%") (190; user 2026-12-28 "not go so far out from the edge please keep it 30% more tidy") */
 static int C3_IsVerge(const RxAssets *ra, int t)   /* the Pacific coast's plain brown roadside pictures: drawn as VERGE / VERGEF (C3_VergeArt) */
 {   const char *n; if (!g_c3Verge || !ra || t < 0 || t >= ra->ntex) return 0; n = ra->tex[t].name; return !_strnicmp(n, "DARK1L", 6) || !_strnicmp(n, "DARK2L", 6) || !_strnicmp(n, "DRKLITEL", 8) || !_strnicmp(n, "SANDL", 5) || (!_stricmp(n, "SAND") && !getenv("RR_OLDSANDVERGE")); }   /* (SAND: the original's small picture, a purple band of old asphalt down its side - 2026-12-30) */
 #define C3_VERGEW 505.0
@@ -3422,7 +3422,7 @@ static void C3_GravelSpill(C3Course *c, int k, const C3Row *r0, const C3Row *r1,
 #define C3_SPG(t) ((t) == g || (!tun && C3_IsVerge(ra, t)))   /* (gravel, or the coast's roadside: its gravel begins at the road) */
     for (sd = 0; sd < 2; sd++) { int st = sd ? 9 : 4, e = sd ? 9 : 5, m0 = c->nv; double in = sd ? -C3_SPILLW : C3_SPILLW, s0 = pv && C3_SPG(pv[st]) ? 0 : 1, s1 = nx && C3_SPG(nx[st]) ? 0 : 1; float a[3], b[3], cc[3], d[3], uv[8];
         if (!C3_SPG(tex[st]) || (c->mergeMask >> st & 1) || r0->mat[st] == M_ROAD || fabs(r0->u[9] - r0->u[5]) < 400 || fabs(r1->u[9] - r1->u[5]) < 400 || fabs(r0->h[e]) > 20 || fabs(r1->h[e]) > 20) { static int lg = -1; if (lg < 0) lg = getenv("RR_SPILLLOG") != NULL; if (lg && k % 10 == 0) LOG("nospill k %d sd %d tex %d g %d mm %x mat %d %d w %.0f h %.0f", k, sd, tex[st], g, c->mergeMask, r0->mat[st], r0->mat[sd ? 8 : 5], r0->u[9] - r0->u[5], r0->h[e]); continue; }
-        {   static const double w[4] = { 0, 40, 105, C3_SPILLW }, z[4] = { 1, 0.32, 0, 0 }; int q; double sg = sd ? -1 : 1; (void)in;   /* (k_c3RollW's curve) */
+        {   static const double w[4] = { 0, 32, 84, C3_SPILLW }, z[4] = { 1, 0.32, 0, 0 }; int q; double sg = sd ? -1 : 1; (void)in;   /* (k_c3RollW's curve) */
             for (q = 0; q < 3; q++) { double q0 = w[q] / C3_SPILLW, q1 = w[q + 1] / C3_SPILLW;
                 C3_Point(c, k, r0->u[e] + sg * w[q], -c->roll[sd][0] * z[q] + C3_BLIFT, a); C3_Point(c, k, r0->u[e] + sg * w[q + 1], -c->roll[sd][0] * z[q + 1] + C3_BLIFT, b);
                 C3_Point(c, k + 1, r1->u[e] + sg * w[q + 1], -c->roll[sd][1] * z[q + 1] + C3_BLIFT, cc); C3_Point(c, k + 1, r1->u[e] + sg * w[q], -c->roll[sd][1] * z[q] + C3_BLIFT, d);
@@ -4673,7 +4673,7 @@ static void C3_Town(C3Course *c, RxAssets *ra, int k, int h, int side, double o0
     dep = 1000;
     if (c->recBldg) {   /* (its footprint: its shadow) */
         if (c->nbldg == c->capBldg) { int nc = c->capBldg ? c->capBldg * 2 : 1024; C3Bldg *nb = (C3Bldg *)realloc(c->bldg, sizeof(C3Bldg) * nc); if (nb) { c->bldg = nb; c->capBldg = nc; } }
-        if (c->nbldg < c->capBldg) { C3Bldg *Bd = &c->bldg[c->nbldg++]; C3_CabPt(&B, 0, 0, 0, Bd->f[0]); C3_CabPt(&B, 0, dep, 0, Bd->f[1]); C3_CabPt(&B, W, dep, 0, Bd->f[2]); C3_CabPt(&B, W, 0, 0, Bd->f[3]); Bd->h = (float)M[kd].top; Bd->piece = k; } }
+        if (c->nbldg < c->capBldg) { C3Bldg *Bd = &c->bldg[c->nbldg++]; Bd->hasGp = 0; C3_CabPt(&B, 0, 0, 0, Bd->f[0]); C3_CabPt(&B, 0, dep, 0, Bd->f[1]); C3_CabPt(&B, W, dep, 0, Bd->f[2]); C3_CabPt(&B, W, 0, 0, Bd->f[3]); Bd->h = (float)M[kd].top; Bd->piece = k; } }
     g_c3CabRoad = 0; }
 static void C3_BathBoxNew(C3Course *c, double pp, double x, double y, unsigned wall, unsigned door, unsigned trim, int pat, double fs)
 {   C3Cab b; float o[3]; unsigned tn[4], bd[6]; int i;
@@ -4986,9 +4986,11 @@ static void C3_Cabin(C3Course *c, RxAssets *ra, const C3CabPlan *P, int h, int s
             C3_CabLog(&B, wa + 130, wa + 130, D * 0.3 - 120, D * 0.3 - 60, yg + 30, 30, 0xff34485eu, 0); } }   /* (a chopping block, on its end) */
     if (c->recBldg) {   /* (its footprint: its shadow - world3d.inc W3BldgShadows) */
         if (c->nbldg == c->capBldg) { int nc = c->capBldg ? c->capBldg * 2 : 1024; C3Bldg *nb = (C3Bldg *)realloc(c->bldg, sizeof(C3Bldg) * nc); if (nb) { c->bldg = nb; c->capBldg = nc; } }
-        if (c->nbldg < c->capBldg) { C3Bldg *Bd = &c->bldg[c->nbldg++];
-            C3_CabPt(&B, 0, 0, fl, Bd->f[0]); C3_CabPt(&B, 0, D, fl, Bd->f[1]); C3_CabPt(&B, W, D, fl, Bd->f[2]); C3_CabPt(&B, W, 0, fl, Bd->f[3]);
-            Bd->h = (float)(P->kind == C3_CAB_AFRAME ? (R - fl) * 0.6 : P->kind == C3_CAB_SHED ? P->eave : P->kind == C3_CAB_LOGPILE ? 200 : E - fl + P->rise * 0.5); Bd->piece = P->start; } }
+        if (c->nbldg < c->capBldg) { C3Bldg *Bd = &c->bldg[c->nbldg++]; double yg = C3_CabGY(&B, W * 0.5, -40); if (yg > fl) yg = fl;
+            C3_CabPt(&B, 0, 0, yg, Bd->f[0]); C3_CabPt(&B, 0, D, yg, Bd->f[1]); C3_CabPt(&B, W, D, yg, Bd->f[2]); C3_CabPt(&B, W, 0, yg, Bd->f[3]);   /* (at the yard's level, not the floor's: a lodge's floor stands on a stone base and its shadow floated that high, seen edge on - 2026-12-30) */
+            Bd->h = (float)(P->kind == C3_CAB_AFRAME ? (R - fl) * 0.6 : P->kind == C3_CAB_SHED ? P->eave : P->kind == C3_CAB_LOGPILE ? 200 : E - fl + P->rise * 0.5) + (float)(fl - yg); Bd->piece = P->start;
+            /* (the lot's ground as a plane through three points round the house - the ground rows W3GroundY reads end before a lodge's lot, and its shadow dived under the hillside) */
+            C3_CabPt(&B, W * 0.5, -200, C3_CabGY(&B, W * 0.5, -200), Bd->gp[0]); C3_CabPt(&B, W * 0.5 + 900, D * 0.5, C3_CabGY(&B, W * 0.5 + 900, D * 0.5), Bd->gp[1]); C3_CabPt(&B, W * 0.5 - 900, D * 0.5, C3_CabGY(&B, W * 0.5 - 900, D * 0.5), Bd->gp[2]); Bd->hasGp = 1; } }
 }
 static void C3_CabObst(C3Course *c, const C3CabPlan *P, int k, int side, double uf)   /* the building's solid footprint on piece k (each piece its own: C3_BuildRange clears a piece's as it builds it) */
 {   double sg = side ? 1 : -1, p0 = P->start + P->a0 / c->L, r = (P->W < P->D ? P->W : P->D) * 0.5, n, t;
@@ -5206,6 +5208,7 @@ static void C3_FacTrim(C3Course *c, RxAssets *ra, int k, int h, int side, const 
         else for (q = 0; q < 3; q++) { C3_PBox(c, p + (q * 110 - 110) * dp, u, y, 30, 26, 130 + 20 * (q & 1), 0xff3c4a8au); C3_PBox(c, p + (q * 110 - 110) * dp, u, y + 130 + 20 * (q & 1), 16, 14, 34, 0xff4a6ab0u); } }   /* chimneys */
 #undef C3_FRX
 }
+static int C3_LevelOf(const C3Course *c, int k);   /* (below) */
 static void C3_Building(C3Course *c, int k, int h, int side, double pa, double pb, double x0, double x1, double t0, double t1, double fh, int fac,
                         RxAssets *ra, const int *corner)
 {
@@ -5289,7 +5292,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
     }
     if (trS <= 0) { trS = fh; trY = fh * (1 - tx->shopV); }
     {   C3Fr fr; fr.c = c; fr.pa = pa; fr.pb = pb; fr.x0 = x0; fr.x1 = x1; fr.t0 = t0; fr.t1 = t1; fr.out = -sg; C3_FacTrim(c, ra, k, h, side, &fr, fh, bd, fac, trY, trS, n, tw, ft); }
-    if (!g_c3BackRow && ra->nsign > 0 && tx->shopV > 0 && !C3_FacIndustrial(ra, fac) && !C3_FacTower(ra, fac) && pb - pa > 0.4 && C3_Hu(k * 3 + 1, side * 11 + h * 5 + 2) < 0.30) {
+    if (!g_c3BackRow && ra->nsign > 0 && tx->shopV > 0 && !C3_FacIndustrial(ra, fac) && !C3_FacTower(ra, fac) && pb - pa > 0.4 && C3_Hu(k * 3 + 1, side * 11 + h * 5 + 2) < (getenv("RR_OLDSIGNS") ? 0.30 : C3_LevelOf(c, k) == 1 ? 0.045 : 0.18)) {   /* (0.30 at first: 40% fewer, on level 1's stretch 85% fewer ("cut level 1 to 85%") - user 2026-12-31 "reduce the sign density by 20% in city overall and also reduce them by 70% for L1", then "across the course can you reduce the signs by 40% for city") */
         /* a projecting (blade) sign on about every third piece of a City-set building (CITY_SCENERY.md): upright, square to the facade, from 14 to
            134 units out over the footpath, its foot 30 over the shop line; a dark bracket to the wall at its top.  Both faces (the back one mirrored so the
            lettering reads from either way); vertex alpha 254 like the walls (the shader: its neon tubes / lettering glow at night) */
@@ -5380,7 +5383,7 @@ static void C3_Building(C3Course *c, int k, int h, int side, double pa, double p
                 C3_PBox(c, p, u, y, al * 0.8, bd * 0.2, 220, plant); C3_PBox(c, p, u + sg * bd * 0.22, y, al * 0.35, bd * 0.1, 150, plant); } } }
     if (c->recBldg) {   /* (its footprint: its shadow) */
         if (c->nbldg == c->capBldg) { int nc = c->capBldg ? c->capBldg * 2 : 1024; C3Bldg *nb = (C3Bldg *)realloc(c->bldg, sizeof(C3Bldg) * nc); if (nb) { c->bldg = nb; c->capBldg = nc; } }
-        if (c->nbldg < c->capBldg) { C3Bldg *B = &c->bldg[c->nbldg++];
+        if (c->nbldg < c->capBldg) { C3Bldg *B = &c->bldg[c->nbldg++]; B->hasGp = 0;
             C3_Point(c, pa, x0, t0, B->f[0]); C3_Point(c, pa, b0, t0, B->f[1]); C3_Point(c, pb, b1, t1, B->f[2]); C3_Point(c, pb, x1, t1, B->f[3]); B->h = (float)fh; B->piece = k; } }
     for (end = 0; end < 2; end++) {   /* end walls at pa (before) / pb (after) */
         int nb = end ? k + 1 : k - 1; double p = end ? pb : pa, xa = end ? x1 : x0, xb = end ? b1 : b0, t = end ? t1 : t0;

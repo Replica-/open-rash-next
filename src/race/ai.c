@@ -981,7 +981,9 @@ void __fastcall rr_AiAttackResolve(int a)
         { int rr_ArsenalBlockShove(int v), sv = (bHit == 0 ? 0xffffe890 : 0) + 3000; *(int *)(b + 0x288) += guard ? rr_ArsenalBlockShove(sv) : sv; }   /* (blocked: the shove cut too) */
         *(int *)(a + 0x288) += (bHit == 0 ? 0x7d0 : 0) - 0x3e8;
     }
-    if (*(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 3) { int rr_ArsenalKickPush(int a, int v), rr_ArsenalBlockKick(int v), sv; sv = rr_ArsenalKickPush(a, (bHit == 0 ? 0xffffc180 : 0) + 8000); *(int *)(b + 0x288) += guard ? rr_ArsenalBlockKick(sv) : sv; }   /* (a kick's shove; the boots: arsenal.c; blocked: cut harder than a blow's) */
+    if (*(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 3) { int rr_ArsenalKickPush(int a, int v), rr_ArsenalBlockKick(int v), sv; sv = rr_ArsenalKickPush(a, (bHit == 0 ? 0xffffc180 : 0) + 8000);
+        if (a != g_playerRider) { int lv = (unsigned char)rec_playerRecord.g_playerLevel; char e[4]; if (lv > 4) lv = 4; if (GetEnvironmentVariableA("RR_OLDKICK", e, sizeof e) <= 0) sv = sv / 8 * (4 + lv); }   /* (an opponent's kick: half the shove on level 1, 5/8, 3/4, 7/8, all of it on level 5 - user 2026-12-31 "on level 1 can you change the kick strength and scale it to level 5"; RR_OLDKICK=1: full on every level) */
+        *(int *)(b + 0x288) += guard ? rr_ArsenalBlockKick(sv) : sv; }   /* (a kick's shove; the boots: arsenal.c; blocked: cut harder than a blow's) */
     { int lim = *(int *)(a + 0x29c); if (*(int *)(a + 0x288) > lim) *(int *)(a + 0x288) = lim; if (*(int *)(a + 0x288) < -lim) *(int *)(a + 0x288) = -lim; }
     { int lim = *(int *)(b + 0x29c); if (*(int *)(b + 0x288) > lim) *(int *)(b + 0x288) = lim; if (*(int *)(b + 0x288) < -lim) *(int *)(b + 0x288) = -lim; }
 }

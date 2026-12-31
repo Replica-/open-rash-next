@@ -99,7 +99,7 @@ void rr_ArsenalSet(const RrArsenalSave *s)
         if (g_arsenal.s.dmgLv[w] > RraDmgMax(w)) g_arsenal.s.dmgLv[w] = (unsigned char)RraDmgMax(w);
         if (!RraRanged(w) && g_arsenal.s.reachLv[w] > RRA_MAXLV) g_arsenal.s.reachLv[w] = RRA_MAXLV;
         if (g_arsenal.s.backLv[w] > RRA_MAXLV) g_arsenal.s.backLv[w] = RRA_MAXLV;
-        g_arsenal.s.wear[w] = 0;   /* (weapons do not wear any more; files from before 2026-12-26 had it) */
+        if (g_arsenal.s.wear[2] != RRA_SHK_MARK || w > 2) g_arsenal.s.wear[w] = 0;   /* (weapons do not wear any more; files from before 2026-12-26 had it - wear[0..2] are the shields now, arsenal_api.h) */
     }
     if (g_arsenal.s.bootDmg > RRA_MAXLV) g_arsenal.s.bootDmg = RRA_MAXLV;
     if (g_arsenal.s.bootPush > RRA_MAXLV) g_arsenal.s.bootPush = RRA_MAXLV;
@@ -108,7 +108,7 @@ void rr_ArsenalSet(const RrArsenalSave *s)
     if (g_arsenal.s.scanners > RRA_SCAN_MAX) g_arsenal.s.scanners = RRA_SCAN_MAX;
     g_arsenal.s.ammoCharms &= (1 << (RRC_N - RRC_BULLET)) - 1;
     if (g_arsenal.s.gearBits & 4) g_arsenal.s.scanners = 1;   /* (an assassin scanner bought before the two became one: the scanner) */
-    g_arsenal.s.gearBits &= 0xfc;   /* (bits 0-1 were the insurance plan: gone, user 2026-12-20) */
+    /* (gearBits bits 0-1 were the insurance plan, cleared here from 2026-12-20 to 2026-12-31: the boots' quick laces now - RraBootFast) */
     if (g_arsenal.s.scanners) g_arsenal.s.scanners = 1;   /* (the police scanner is a once-off purchase now) */
     if (g_arsenal.s.pad2[2] > RRA_BARM_MAX) g_arsenal.s.pad2[2] = RRA_BARM_MAX;
     if (g_arsenal.s.vest > RRA_VEST_MAX) g_arsenal.s.vest = RRA_VEST_MAX;
@@ -118,6 +118,11 @@ void rr_ArsenalSet(const RrArsenalSave *s)
     for (w = 0; w < 2; w++) if (RraRanged(RraSlot(&g_arsenal.s, w)) || RraSlot(&g_arsenal.s, w) >= RRA_N || !RraOwns(&g_arsenal.s, RraSlot(&g_arsenal.s, w))) RraSlot(&g_arsenal.s, w) = 0;
     if (RraSlot(&g_arsenal.s, 0) == RraSlot(&g_arsenal.s, 1)) RraSlot(&g_arsenal.s, 1) = 0;
     if (g_arsenal.s.equipped) RraCarry(&g_arsenal.s, g_arsenal.s.equipped);   /* (the one in his hand is one of the two) */
+    g_arsenal.s.wear[2] = RRA_SHK_MARK;   /* the shields: a file from before them owns the Stop Sign if it owns the shield */
+    RraShieldBits(&g_arsenal.s) &= (1 << RRA_SHK_N) - 1;
+    if (RraOwns(&g_arsenal.s, RRA_SHIELD) && !RraShieldBits(&g_arsenal.s)) RraShieldBits(&g_arsenal.s) = 1 << RRA_SHK_SIGN;
+    if (!RraOwns(&g_arsenal.s, RRA_SHIELD)) RraShieldBits(&g_arsenal.s) = 0;
+    if (g_arsenal.s.wear[1] >= RRA_SHK_N || !(RraShieldBits(&g_arsenal.s) >> g_arsenal.s.wear[1] & 1)) { int k; g_arsenal.s.wear[1] = 0; for (k = RRA_SHK_N - 1; k >= 0; k--) if (RraShieldBits(&g_arsenal.s) >> k & 1) g_arsenal.s.wear[1] = (unsigned char)k; }
     g_arsenal.s.armGuards = g_arsenal.s.armGuards ? 1 : 0;
     g_arsenal.s.charms &= (1 << RRC_BULLET) - 1 | 0xc0;   /* (bits 6-7: the Pickpocket's Glove's upgrades - RraThief) */
     if (!(g_arsenal.s.charms >> RRC_THIEF & 1) || (g_arsenal.s.charms >> 6 & 3) > RRA_THIEF_MAX - 1) g_arsenal.s.charms &= ~0xc0;
@@ -369,6 +374,7 @@ static void RaceBegin(void)
     g_wpnEvT = 0; g_wpnEv = 0; g_wpnStolen = 0; g_itemNoT = 0;
     g_itemSel = g_arsenal.s.medikits ? 0 : g_arsenal.s.adrenaline ? 1 : g_arsenal.s.repairKits ? 2 : 0;
     GuardReset();
+    { char e[4]; if (BigGame() && GetEnvironmentVariableA("RR_ARS_SHIELD", e, sizeof e) > 0 && e[0] >= '0' && e[0] < '0' + RRA_SHK_N) { RraShieldBits(&g_arsenal.s) |= (unsigned char)(1 << (e[0] - '0')); g_arsenal.s.wear[1] = (unsigned char)(e[0] - '0'); g_arsenal.s.wear[2] = RRA_SHK_MARK; } }   /* (test switch RR_ARS_SHIELD=<0..2>: that kind of shield in use - with RR_ARS_WEAPON=..9) */
     {   /* test switch RR_ARS_WEAPON=<w>: the player owns and carries weapon w from this race on */
         char e[8];
         if (BigGame() && GetEnvironmentVariableA("RR_ARS_WEAPON", e, sizeof e) > 0) { int w = 0, i; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) w = w * 10 + e[i] - '0'; if (w >= 0 && w < RRA_N) { g_arsenal.s.owned |= (unsigned short)(1 << w); if (!RraRanged(w)) RraCarry(&g_arsenal.s, w); }
@@ -434,12 +440,21 @@ int rr_AssassinBackhand(void)
     same = b == back ? same + 1 : 1; back = b; ArsLog(b ? "race: an assassin attacks: a backhand" : "race: an assassin attacks: a swing"); return b; }
 /* Previous / Next weapon (user 2026-12-22 "change 1,3 on the keypad to cycle weapons"): through the two weapons at hand that still work and the fists, on the press; not in
    the middle of a swing.  rr_ArsenalPlayerTick gives him the new one's class on the next frame */
+/* the Stop Sign is carried to block and parry only: what he fights with meanwhile - the weapon he last had in his hand that is not the sign (g_signHand; the other one at hand to
+   begin with), else his fists */
+static int g_signHand = -1;
+static int SignCarried(void) { return BigGame() && RraCarried(&g_arsenal.s, RRA_SHIELD); }
+static int SignHand(void)
+{   int o = RraSlot(&g_arsenal.s, 0) == RRA_SHIELD ? RraSlot(&g_arsenal.s, 1) : RraSlot(&g_arsenal.s, 0);
+    if (g_signHand < 0 || (g_signHand > 0 && g_signHand != o)) g_signHand = o;
+    return g_signHand; }
 static void WeaponKeys(int self, int start)
 {   static int was[2]; BYTE keys[256]; int d[2] = { 0, 0 }, k, md = *(unsigned char *)(self + 0x80);
     if (GetKeyboardState(keys)) { d[0] = OwnKeyDown(keys, g_arsenal.prevWpnKey); d[1] = OwnKeyDown(keys, g_arsenal.nextWpnKey); }
     for (k = 0; k < 2; k++) {
         if (d[k] && !was[k] && !start && BigGame() && !(md >= 10 && md <= 27)) {
             int w = RraNextWeapon(&g_arsenal.s, k ? 1 : -1); char m[80];
+            if (w == RRA_SHIELD) { RrArsenalSave tmp = g_arsenal.s; tmp.equipped = (unsigned char)w; w = RraNextWeapon(&tmp, k ? 1 : -1); }   /* (the Stop Sign is never chosen: it comes up with the block key) */
             if (w != g_arsenal.s.equipped) { g_arsenal.s.equipped = (unsigned char)w; g_unsavedChanges = 1; sprintf(m, "race: weapon key: %s", RraName(&g_arsenal.s, w)); ArsLog(m); } }
         was[k] = d[k]; } }
 /* the rider ranged weapon w reaches: the nearest one to the left or right of the player (RRA_BESIDE, RrRangedDef.side) on his bike, on the same road, not a wingman of his; 0 none */
@@ -900,11 +915,12 @@ void rr_ArsenalPlayerTick(int self)
         g_wheelie = upT != 0;
     }
     AttackMix(self, start);
-    if (BigGame() && g_arsenal.s.equipped == RRA_SHIELD && I32(self, 0x1c8) == 1) {
-        /* the Stop Sign is swung only backhanded (user, 2026-12-05: "with the shield ... they both should do the backhand attack"): the swing key
-           (input bit 0x20) is a backhand (0x80) - the attack and its pose, the backhand boost */
+    if (BigGame() && g_arsenal.s.equipped == RRA_SHIELD) {
+        /* the Stop Sign does not attack (user 2026-12-31 "can you make it so stop sign doesnt attack its just used for blocking and parrying. if you have anotehr weapon fixed it
+           should use that to attack by default, or fallback to fists"; it was swung backhanded before): a swing or backhand key with it in his hand is dropped this tick and the
+           other weapon at hand - else his fists - comes to hand (SignHand), so the blow starts with that one on the next */
         unsigned *in = (unsigned *)&rec_featureAccum1.g_inputBits;
-        if (*in & 0x20) { static int logged; *in = (*in & ~0x20u) | 0x80; if (logged < 3) { logged++; ArsLog("race: the Stop Sign's swing made a backhand"); } }
+        if (*in & 0xa0) { static int logged; *in &= ~0xa0u; g_arsenal.s.equipped = (unsigned char)SignHand(); if (logged < 3) { logged++; ArsLog("race: the Stop Sign put away for the blow"); } }
     }
     {   /* test switch RR_STEERLOG=1: the player's steering a tick - input, lean, place across, speed, animation mode */
         static int on = -1; char e[4], b[128]; if (on < 0) on = GetEnvironmentVariableA("RR_STEERLOG", e, sizeof e) > 0;
@@ -982,6 +998,10 @@ int rr_ArsenalSwingHold(int s, int hold)
         int fr = *(char *)(s + 0x11);
         {   static int lg; if (lg < 8) { char b[80]; lg++; sprintf(b, "race: arm step %d (mode %d), %d ticks as a punch, tick %u", fr, mode, hold, RaceT()); ArsLog(b); } }
         return fr == 2 ? RANGED_ARM + RANGED_KICK + RANGED_BACK : 3; }
+    if ((mode == 26 || mode == 27) && RraBootFast(&g_arsenal.s) < RRA_MAXLV) {   /* a kick: each step that much longer for every level of quick laces he has not got - with all of them, as it always was (arsenal_api.h) */
+        static int lg; int h0 = hold; hold = (hold * (100 + RRA_BOOT_FAST_PCT * (RRA_MAXLV - RraBootFast(&g_arsenal.s))) + 50) / 100; if (hold <= h0) hold = h0 + 1;
+        if (lg < 6) { char b[96]; lg++; sprintf(b, "race: kick step (mode %d) %d -> %d ticks (quick laces %d)", mode, h0, hold, RraBootFast(&g_arsenal.s)); ArsLog(b); }
+        return hold; }
     if (mode < 10 || mode > 25) return hold;   /* (26, 27: kicks - the boots, not the weapon) */
     cls = I32(own, 0x1d4); w = Carried(cls);
     if (w < 0 || (pct = RraSwing(w)) == 100) return hold;
@@ -1006,11 +1026,13 @@ static struct { int obj; unsigned until; } g_stag[STAG_N];
 static struct { int obj, rec, dir; unsigned from, until; } g_push[4];   /* the riders parried just now, driven off sideways (PushTick) */
 static int Pushed(int o) { int i; for (i = 0; i < 4; i++) if (g_push[i].obj == o) return 1; return 0; }
 static void PushTick(void);
-static void GuardReset(void) { g_guardHeld = 0; g_guardDownT = 0; g_guardFxT = 0; g_guardFxKind = 0; g_guardCut = 0; memset(g_stag, 0, sizeof g_stag); memset(g_push, 0, sizeof g_push);
+static int g_shieldZaps;
+static void GuardReset(void) { g_shieldZaps = 0; g_guardHeld = 0; g_guardDownT = 0; g_guardFxT = 0; g_guardFxKind = 0; g_guardCut = 0; memset(g_stag, 0, sizeof g_stag); memset(g_push, 0, sizeof g_push);
     g_guardBrokenT = 0; g_guardLockBy = 0; g_guardSide = -1; g_atkDownT = g_atkLastT = 0; g_atkPrev = 0; g_ripObj = 0; g_ripEndT = 0; g_bbRest[0] = g_bbRest[1] = 0; }
 /* a parry can be had: not with the wrench (arsenal_api.h), and bare-handed (weapon class 0) only in arm guards (user 2026-12-21) */
 static int CanParry(void)
 {   int own = g_playerRider ? I32(g_playerRider, 0x2fc) : 0;
+    if (BigGame() && g_arsenal.s.equipped == RRA_SHIELD) return 1;   /* (the sign just raised: the game still has the class of what he held) */
     if (BigGame() && g_arsenal.s.equipped == RRA_WRENCH) return 0;
     return (own && I32(own, 0x1c8) != 0) || g_arsenal.s.armGuards; }
 int rr_ArsenalSignSwing(void) { return BigGame() && g_arsenal.s.equipped == RRA_SHIELD; }
@@ -1065,6 +1087,11 @@ static void GuardTick(void)
                                                                     20 ticks after each parry - does he go off sideways) */
         if (lg && g_parryT && g_playerRider && t + 1 - g_parryT <= 90) { char m[200]; int o = g_parryObj; sprintf(m, "parry+%u: player lat %d, sideways %d, steer %d | parried lat %d, sideways %d, steer %d, staggered %d (on the %s)", t + 1 - g_parryT,
             I32(g_playerRider, 0x28) >> 8, I32(g_playerRider, 0x288), I32(g_playerRider, 0x240), o ? I32(o, 0x28) >> 8 : 0, o ? I32(o, 0x288) : 0, o ? I32(o, 0x240) : 0, o ? rr_ArsenalStaggered(o) : 0, g_parrySide < 0 ? "left" : "right"); ArsLog(m); } }
+    if (SignCarried() && g_playerRider && I32(g_playerRider, 0x2fc)) {   /* the Stop Sign: up with the block key (and while a block's reaction plays), away otherwise - never in the middle of a blow */
+        int md = *(unsigned char *)(I32(g_playerRider, 0x2fc) + 0x80), atk = (*(unsigned *)&rec_featureAccum1.g_inputBits & 0xa0) != 0, want;
+        if (g_arsenal.s.equipped != RRA_SHIELD) g_signHand = g_arsenal.s.equipped;
+        want = !atk && (down || GuardBroken()) ? RRA_SHIELD : SignHand();
+        if (!(md >= 10 && md <= 27) && g_arsenal.s.equipped != want) { static int logged; g_arsenal.s.equipped = (unsigned char)want; if (logged < 6) { char m[80]; logged++; sprintf(m, "race: the %s %s (in hand %d)", RraShield(&g_arsenal.s)->name, want == RRA_SHIELD ? "raised" : "put away", want); ArsLog(m); } } }
     if (BigGame() && g_arsenal.s.equipped == RRA_WRENCH) down = 0;   /* (the wrench: no block, no parry - arsenal_api.h) */
     {   static int old = -1; if (old < 0) { char e[4]; old = GetEnvironmentVariableA("RR_OLDGUARDMIDATK", e, sizeof e) > 0; }   /* no guard while his own swing or kick plays (animation modes 10..27):
                                                                     the guard came up mid-kick, its picture over the kick, and the kick landed after (user 2026-12-21 "Was the kick animation interrupted by
@@ -1196,6 +1223,7 @@ static void GuardFx(int a, int b, int kind)
 static int g_lastByAtk;
 static int BlockRaise(void)
 {   int own = g_playerRider ? I32(g_playerRider, 0x2fc) : 0, cls = own ? I32(own, 0x1c8) : 0;
+    if (BigGame() && g_arsenal.s.equipped == RRA_SHIELD) return RraShield(&g_arsenal.s)->raise;
     if (BigGame()) return RraBlockRaise(g_arsenal.s.equipped);
     return cls == 0 ? 1 : cls == 2 ? 2 : 3; }
 /* the attack-parry's timing (user 2026-12-21: "the weapon parry can only happen if the weapon is extended frame. the parry window for the weapon parry is tiny and can only
@@ -1232,7 +1260,7 @@ int rr_ArsenalDefend(int a, int b)
     else if (GuardBroken() && !(a == g_guardLockBy && t + 1 - g_guardFxT <= 2)) return 0;   /* (the block's reaction still playing: no block, no parry - the blow lands whole; a kick
                                                                                             blocked goes on being blocked, its shove comes every tick) */
     else {
-        kind = g_guardDownT && t + 1 - g_guardDownT < (unsigned)(BlockRaise() + (shield ? RRA_PARRY_SHIELD : RRA_PARRY_TICKS)) ? 2 : 1;   /* (the parry: the first ticks the guard is up) */
+        kind = g_guardDownT && t + 1 - g_guardDownT < (unsigned)(BlockRaise() + (shield ? RraShield(&g_arsenal.s)->parry : RRA_PARRY_TICKS)) ? 2 : 1;   /* (the parry: the first ticks the guard is up) */
         if (kind == 2 && !CanParry()) { kind = 1; ArsLog("race: no parry bare-handed without arm guards - blocked"); }
     }
     if (kind == 2) {
@@ -1257,6 +1285,8 @@ int rr_ArsenalDefend(int a, int b)
         if (kind == 1) { g_guardBrokenT = t + RRA_BLOCK_LOCK; g_guardLockBy = a; }   /* (while the block's reaction plays, no block again: user 2026-12-21 "while the block animation is
                                                                                           going you cant block again. forget the guard break idea") */
     }
+    if (shield && !byAtk && RraShield(&g_arsenal.s)->zaps && g_shieldZaps < RraShield(&g_arsenal.s)->zaps && I32(a, 0x2f4) == 0 && ZapAge(a) < 0) {   /* the Taser Shield: who hits it is stunned, so many riders a race */
+        ZapStart(a); g_shieldZaps++; sprintf(m, "race: the Taser Shield stuns rider %d (%d of %d)", *(signed char *)(a + 0x328), g_shieldZaps, RraShield(&g_arsenal.s)->zaps); ArsLog(m); }
     g_guardFxT = t + 1; g_guardFxKind = kind; g_lastByAtk = byAtk; if (kind == 2) { g_parryT = t + 1; g_parryObj = a; g_parrySide = I32(a, 0x28) < I32(b, 0x28) ? -1 : 1; }
     return kind;
 }
@@ -1299,10 +1329,10 @@ int rr_ArsenalAiDefend(int a, int b, int kick)
     kRes = 1;
     return 1;
 }
-static int GuardCutPct(void) { return GuardShield() ? RRA_BLOCK_SHIELD : RRA_BLOCK_PCT; }
+static int GuardCutPct(void) { return GuardShield() ? RraShield(&g_arsenal.s)->through : RRA_BLOCK_PCT; }
 int rr_ArsenalBlockShove(int v) { return g_guardCut ? Pct(v, g_aiCutObj ? RRA_BLOCK_PCT : GuardCutPct()) : v; }
 /* ai.c rr_AiAttackResolve: a kick's shove at the player through a block (cut harder than a blow's: RRA_BLOCK_KICK_PCT) */
-int rr_ArsenalBlockKick(int v) { return g_guardCut ? Pct(v, g_aiCutObj ? RRA_BLOCK_KICK_PCT : GuardShield() ? RRA_BLOCK_KICK_SHIELD : RRA_BLOCK_KICK_PCT) : v; }
+int rr_ArsenalBlockKick(int v) { return g_guardCut ? Pct(v, g_aiCutObj ? RRA_BLOCK_KICK_PCT : GuardShield() ? RraShield(&g_arsenal.s)->kick : RRA_BLOCK_KICK_PCT) : v; }
 
 /* ai.c rr_AiAttackResolve, any blow that lands (rider object a on b, every rider): blood out of b's far side (the shim, world3d.inc RR_HitBlow - drawing only) */
 void rr_ArsenalBlood(int a, int b)

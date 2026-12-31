@@ -356,6 +356,12 @@ void __stdcall rr_LoadPlayerFile(void)
             for (i = 0; i < f.arsenal.reachLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RraUpgradeCost(RRA_HOCKEY, i) * RRA_HOCKEY_PRICE / g_rraWeapons[RRA_KATANA].price;
             for (i = 0; i < f.arsenal.backLv[RRA_HOCKEY] && i < RRA_MAXLV; i++) back += RRA_BACK_PRICE(i);
             f.arsenal.dmgLv[RRA_HOCKEY] = f.arsenal.reachLv[RRA_HOCKEY] = f.arsenal.backLv[RRA_HOCKEY] = f.arsenal.wear[RRA_HOCKEY] = 0; }
+        if (RraOwns(&f.arsenal, RRA_TIREIRON)) {   /* (the tire iron is gone, user 2026-12-31: its price and its upgrades' back - nobody can come by one any more, so no version asked) */
+            back += 1600; f.arsenal.owned &= (unsigned short)~(1 << RRA_TIREIRON); if (f.arsenal.equipped == RRA_TIREIRON) f.arsenal.equipped = 0;
+            for (i = 0; i < 2; i++) if (RraSlot(&f.arsenal, i) == RRA_TIREIRON) RraSlot(&f.arsenal, i) = 0;
+            for (i = 0; i < f.arsenal.dmgLv[RRA_TIREIRON] && i < RRA_MAXLV; i++) back += RraUpgradeCost(RRA_TIREIRON, i);
+            for (i = 0; i < f.arsenal.backLv[RRA_TIREIRON] && i < RRA_MAXLV; i++) back += RRA_BACK_PRICE(i);
+            f.arsenal.dmgLv[RRA_TIREIRON] = f.arsenal.backLv[RRA_TIREIRON] = 0; }
         if (raw.v2.version < 7) for (i = 0; i < RRA_N; i++) if (i != RRA_STARS) f.arsenal.reachLv[i] = 0;
         if (raw.v2.version < 12) for (i = 1; i < RRA_N; i++) if (!RraRanged(i)) { int l;   /* (durability is gone, user 2026-12-26: its upgrades' price back; the ranged weapons' places hold other things) */
             for (l = 0; l < f.arsenal.reachLv[i] && l < RRA_MAXLV; l++) back += RraUpgradeCost(i, l); f.arsenal.reachLv[i] = 0; }

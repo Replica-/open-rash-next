@@ -29,26 +29,29 @@ typedef struct RrWeaponDef {
 /* the secondary weapons (user 2026-12-24 "price it according to damage and ammo capacity - increase based on damage ... distribute them evenly per the levels"): one a level by damage
    (RraWeaponReq: bearing gun, shurikens, bo-shurikens, taser, flare gun), dollars = 10 x damage + damage x shots a race, to the nearest 50 - the taser counted as 200 %: its stun
    doubles every hit for 10 s */
+/* prices rise with the level a weapon is sold from (user 2026-12-31 "price it by level too"): were Wrench 1700, Bo-Shurikens 1550, Flare Gun 4000, Pepper Uzi 1250, Taser 2400; "and adjust the stats by level": damage up where a later level's weapon hit softer than an earlier one's - Bike Chain 110 -> 130, Pepper Uzi 20 -> 26, Pepper Shotgun 170 -> 210 */
 static const RrWeaponDef g_rraWeapons[RRA_N] = {
     { "Knuckles",        0, 0, 0, 100, 50, 100, "What your mother gave you.  Free, and you can't lose them." },
     { "Metal Bat",     300, 1, 4, 110, 72, 105, "Aluminium and grip tape.  Heavier than a club, and it rings off a helmet." },   /* (was the Billy Club; user 2026-12-20: "make the billy club just a metal baseball bat") */
     { "Pepper Gun",    750, 1, 0,  42, 130,  60, "An orange air pistol that fires pepper balls.  Quick, long-legged and plenty of shots, but each one only stings - and the better armour of riders from level 4 on all but stops them." },   /* (user 2026-12-22 "ball bearing gun"; damage 35 before: user 2026-12-25 "maybe 20%" more, the price kept; slot 2 was the
                                                                     claw hammer - "remove the claw hammer as a weapon outright": savegame.c clears it in files before version 6) */
     { "Tire Iron",    1600, 1, 2, 125, 80, 100, "Cast steel and a long handle: more reach, more hurt." },
-    { "Bike Chain",   2600, 2, 0, 110, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
-    { "Taser",        2400, 0, 3,   0, 130, 75, "Stuns a rider beside you for 10 seconds.  The shock does no harm itself, but a stunned rider takes double damage.  No armour or block stops it." },   /* (class 0: the punch pose, arm out - user 2026-12-21 "make the tazer shoot animation the pose where the arm is extended ... bolts half the screen length"; reach 62 -> 130; was the Pool Cue - user 2026-12-20: "remove the pool cue ... in exotic can you put taser"; a hit staggers the rider, arsenal.c) */
+    { "Bike Chain",   1800, 2, 0, 130, 90, 100, "Whips out further than anything in the shop.  Mind your knuckles." },
+    { "Taser",        3300, 0, 3,   0, 130, 75, "Stuns a rider beside you for 10 seconds.  The shock does no harm itself, but a stunned rider takes double damage.  No armour or block stops it." },   /* (class 0: the punch pose, arm out - user 2026-12-21 "make the tazer shoot animation the pose where the arm is extended ... bolts half the screen length"; reach 62 -> 130; was the Pool Cue - user 2026-12-20: "remove the pool cue ... in exotic can you put taser"; a hit staggers the rider, arsenal.c) */
     { "Shurikens",    1500, 1, 0,  60, 130,  75, "Thrown out to your left or right, from well out of a rider's reach.  Each one stings.  A whole pouch of them a race, and every throw uses one." },   /* (user 2026-12-22 "add ninja stars to the ranged weapons"; slot 6 was the wooden bat until 2026-12-20: savegame.c clears it in files before version 5) */
-    { "Mace",         1800, 1, 5, 145,  82, 120, "A spiked steel head on a long steel shaft.  Hits hard enough to hear it, and it gets round quicker than the wrench." },   /* (user 2026-12-23 "remove the nunchucks and replace with a mace": who owned them owns it) */
-    { "Pepper Uzi",   1250, 1, 0,  20, 130,  60, "A little box of a gun, trimmed in warning orange.  Hold the button and it fires until the clip runs out: a hail of pepper balls, each one no more than a sting." },   /* (user 2026-12-26 "can you do a uzi with orange trimmings"; slot 8 was the sledgehammer - "not exactly a good weapon" -, then a steel shield for an hour: savegame.c clears it in files before version 11) */
-    { "Stop Sign",    2000, 1, 6,  60, 55,  85, "Torn off its post at the county line, bullet holes and all.  It bashes like a door, but it turns any blow: a wider parry, and a block soaks up nearly everything." },
-    { "Wrench",       1700, 1, 8, 175, 68, 170, "Two feet of chrome-vanadium off a tow truck.  Lands like a truck - but it is slow to swing and you can't block with it." },   /* (user, 2026-12-20: "add a wrench as a weapon please, its slow but does alot of damage and also cant block" - rr_ArsenalGuard) */
-    { "Bo-Shurikens", 1550, 1, 0, 110, 115,  75, "The assassins' own throwing spikes.  They hit nearly twice as hard as a shuriken, but you carry fewer and they do not reach as far across." },   /* (user 2026-12-22) */
+    { "Mace",         2600, 1, 5, 145,  82, 120, "A spiked steel head on a long steel shaft.  Hits hard enough to hear it, and it gets round quicker than the wrench." },   /* (user 2026-12-23 "remove the nunchucks and replace with a mace": who owned them owns it) */
+    { "Pepper Uzi",   3000, 1, 0,  26, 130,  60, "A little box of a gun, trimmed in warning orange.  Hold the button and it fires until the clip runs out: a hail of pepper balls, each one no more than a sting." },   /* (user 2026-12-26 "can you do a uzi with orange trimmings"; slot 8 was the sledgehammer - "not exactly a good weapon" -, then a steel shield for an hour: savegame.c clears it in files before version 11) */
+    { "Stop Sign",    2000, 1, 6,  60, 55,  85, "Torn off its post at the county line, bullet holes and all.  You do not swing it: it comes up when you block, with a wider parry and a block that soaks up nearly everything.  You hit with your other weapon, or your fists." },
+    { "Wrench",       1900, 1, 8, 175, 68, 170, "Two feet of chrome-vanadium off a tow truck.  Lands like a truck - but it is slow to swing and you can't block with it." },   /* (user, 2026-12-20: "add a wrench as a weapon please, its slow but does alot of damage and also cant block" - rr_ArsenalGuard) */
+    { "Bo-Shurikens", 2200, 1, 0, 110, 115,  75, "The assassins' own throwing spikes.  They hit nearly twice as hard as a shuriken, but you carry fewer and they do not reach as far across." },   /* (user 2026-12-22) */
     { "Flare Gun",    4000, 1, 0, 250, 135, 110, "A burning flare to your left or right, all the way across the road.  One hit and they are off their bike - two for the heaviest armour, on level 5.  Nobody blocks a burning flare." },   /* (user 2026-12-22 "flare gun goes across the full screen, and is the most powerful") */
     { "Katana",       3000, 1, 9, 155,  88,  95, "The assassins' own blade.  Long, quick and razor sharp: the best thing you can swing, and priced like it." },   /* (user 2026-12-26 "can you put in the katana please"; the assassins' picture, WpList 9; slot 13 was the
                                                                     hockey stick until then: savegame.c pays it back in files before version 12) */
-    { "Pepper Shotgun", 3750, 1, 0, 170,  45, 120, "A pump action in warning orange, loaded with pepper balls.  Brutal at arm's length, no use across the road.  Plenty of shells, but every one has to be pumped." },   /* (user 2026-12-26 "a bb shotgun ... its range should be alot more limited", "pump action", "non lethal pellet gun ... short range but strong") */
+    { "Pepper Shotgun", 3750, 1, 0, 210,  45, 120, "A pump action in warning orange, loaded with pepper balls.  Brutal at arm's length, no use across the road.  Plenty of shells, but every one has to be pumped." },   /* (user 2026-12-26 "a bb shotgun ... its range should be alot more limited", "pump action", "non lethal pellet gun ... short range but strong") */
     { "Pepper Rifle", 1950, 1, 0,  75, 135, 110, "A repeater in warning orange.  Reaches right across the road and far ahead, but each pepper ball only bruises.  Plenty of them, and you spin it round your hand to cock it after every shot." },   /* (user 2026-12-26 "make this weapon long range but lower damage ... flip-cocking (lever-action)") */
 };
+#define RRA_TIREIRON 3   /* gone (user 2026-12-31 "remove the tire iron please"): not for sale, a file that owns it gets its price and upgrades back (savegame.c); the place stays.
+        The same day "also swap the mace with the bike chain": the chain is the level 2 weapon at $1,800 now, the mace the level 3 one at $2,600 */
 #define RRA_WRENCH 10   /* (9 was the Katana until 2026-12-04 - user: "get rid of the sword please. ... add shield to the list of weapons please a small one"; a save that owned it owns the shield.
         The shield was a scrap of roadworks barrier, then a stop sign - user, 2026-12-04 "can you change the shield to a stop sign please": data\mod\shop\shield.png from
         analysis\shop\stopsign.py) */
@@ -105,7 +108,7 @@ static int RraBlockRaise(int w) { static const unsigned char r[RRA_N] = { 1, 3, 
 #define RRA_PARRY_SHIELD    5
 #define RRA_BLOCK_PCT       40              /* percent of a hit's strength that still lands through a block */
 #define RRA_BLOCK_SHIELD    15
-#define RRA_BLOCK_KICK_PCT  25              /* percent of a kick's shove that still lands through a block */
+#define RRA_BLOCK_KICK_PCT  50              /* percent of a kick's shove that still lands through a block (25 at first; user 2026-12-31 "when blocking a kick the shove should be halved outright") */
 #define RRA_BLOCK_KICK_SHIELD 10
 /* (the guard break - so many blows blocked and the guard gave way - is gone, user 2026-12-21 "while the block animation is going you cant block again. forget the guard
    break idea"): after a block, for RRA_BLOCK_LOCK ticks - the block's reaction, hdrider.inc HrBlockFrame (320 ms) - no block or guard parry, the next blow lands whole
@@ -196,6 +199,11 @@ static __inline int RraBribePrice(int lvl) { return 1000 * ((lvl < 0 ? 0 : lvl >
 #define RRA_AUTOMED_PRICE 2000
 #define RRA_AUTOMED_PCT   35
 static __inline int RraAutoMed(const RrArsenalSave *s) { return s->gearBits >> 7 & 1; }
+/* the boots' third upgrade, quick laces (user 2026-12-31 "add faster boot kick as an upgrade"): gearBits bits 0-1 = its level 0..RRA_MAXLV; a kick's animation RRA_BOOT_FAST_PCT percent
+   LONGER for every level not bought, so that he kicks less often, and as it always was with all three (user: "reduce how often the player kick by default and full upgrade will restore
+   it back to the original delay"; arsenal.c rr_ArsenalSwingHold).  (The bits were the insurance plan's until 2026-12-20 and zero since.) */
+#define RRA_BOOT_FAST_PCT 15
+static __inline int RraBootFast(const RrArsenalSave *s) { return s->gearBits & 3; }
 /* the assassin scanner and the wingmen's upgrades live in gearBits (user 2026-12-20) */
 /* body armour (user 2026-12-26 "make 5 armour upgrade levels ... each armour upgrade should be locked behind the level"; leather and the armoured vest only before): one after the other, armour n
    from level n.  pct = percent less from every hit.  From RRA_VEST_BLADE on a blade is just a hit.  The rivals wear the armour of the race's level: RraRivalArm */
@@ -226,12 +234,12 @@ static int RraShotPct(int w, int arm)
     int i = w == RRA_BEARING ? 0 : w == RRA_STARS ? 1 : w == RRA_BO ? 2 : w == RRA_FLARE ? 3 : w == RRA_SHOTGUN ? 4 : w == RRA_RIFLE ? 5 : w == RRA_UZI ? 6 : -1; return i < 0 ? 0 : k[i][arm < 0 ? 0 : arm > 5 ? 5 : arm]; }
 #define RRA_WINGUP_MAX    3
 /* bike armour (user 2026-12-20): 0..3 plating levels, kept in pad2[2] (0 in older files): -8 % damage taken a level, and a taser holds the rider a third shorter a level */
-#define RRA_BARM_MAX      3
+#define RRA_BARM_MAX      5   /* (3 at first; user 2026-12-31 "bike armour should be levels 1-5 too please and locked per level": plating n from race level n, still 8 % a level - 40 % with all five) */
 #define RraBikeArm(s)     ((s)->pad2[2])
 static __inline int RraBikeArmPrice(int lv) { return 700 * (lv + 1); }
 /* the store releases its stock by level (user 2026-12-20: "upgrades are locked behind levels ... the store will release items per level, weapons too"): the player's level
    (0..4, shown as 1..5) a weapon is for sale from, and the level an upgrade of tier lv (0..2: the tier it makes is lv + 1) needs */
-static __inline int RraWeaponReq(int w) { static const unsigned char r[RRA_N] = { 0, 0, 0, 1, 2, 3, 1, 1, 1, 2, 2, 2, 3, 3, 2, 1 }; return w >= 0 && w < RRA_N ? r[w] : 0; }
+static __inline int RraWeaponReq(int w) { static const unsigned char r[RRA_N] = { 0, 0, 0, 1, 1, 3, 0, 2, 3, 2, 2, 2, 3, 3, 3, 1 }; return w >= 0 && w < RRA_N ? r[w] : 0; }   /* (ranged, user 2026-12-31: "pepper gun and shurikens available on level 1, pepper rifle on level 2, flare gun level 3, level 4 uzi and shotgun" - were shurikens 2, uzi 2, flare gun 4, shotgun 3) */
 static __inline int RraUpgradeReq(int lv) { return lv + 1; }
 static __inline int RraWingWpn(const RrArsenalSave *s) { return s->gearBits >> 3 & 3; }
 static __inline int RraWingArm(const RrArsenalSave *s) { return s->gearBits >> 5 & 3; }
@@ -332,7 +340,7 @@ static const RrRangedDef *RraRng(int w)
         { "Shells", 12, 3, RRA_SCREEN / 4,      7, 40 },    /* BB shotgun (twice the flare gun's shots, but pumped after each: user 2026-12-26 "a lot more ammo than flare gun but slow reload per shot"; 5 before): a third of the bearing gun's reach (user 2026-12-26 "its range should be alot more limited"); a block stops most of it, not all */
         { "Pellets",16, 4, RRA_SCREEN,         12, -1 },    /* BB rifle ("same with bb rifle has less damage but same reload speed"; 8 before): the longest reach there is, with the flare gun's */
         { "Rounds", 320, 80, RRA_SCREEN / 2,     24, -1 },    /* (400 and 100 until 2026-12-28 "reduce the max ammo for uzi by 20%": 560 at most) BB Uzi: the button held, it fires on (race\arsenal.c); fast enough that one shot lands before the next leaves; 400, 100 more an upgrade, each at a price (RraShotsPrice; user 2026-12-28 "make the uzi shots to 400 ... can be upgraded but its really expensive"; 40 and 20 before) */
-        { "Flares",  6, 1, RRA_SCREEN,         10, 50 } };  /* flare gun (6 shots, 9 with every upgrade: user 2026-12-23 "give more flare charges please by default"; before 3 .. 6: user 2026-12-23 "give the flare gun more charges"; was 1 .. 4) */
+        { "Flares",  4, 1, RRA_SCREEN,         10, 50 } };  /* flare gun (4 shots, 7 with every upgrade, and for sale from level 4 at $4,000 again: user 2026-12-31 "make it level 4 but it has alot less ammo than regular guns" - they carry 12 and more; before that 6 shots, 9 with every upgrade: user 2026-12-23 "give more flare charges please by default"; before 3 .. 6: user 2026-12-23 "give the flare gun more charges"; was 1 .. 4) */
     return &r[w == RRA_TASER ? 0 : w == RRA_STARS ? 1 : w == RRA_BEARING ? 2 : w == RRA_BO ? 3 : w == RRA_SHOTGUN ? 4 : w == RRA_RIFLE ? 5 : w == RRA_UZI ? 6 : 7]; }
 /* the shotgun's balls spread: percent of the bite that lands d (x 0x1000, across or as far ahead) away - all of it to half its reach to the side, 60 at the end of its reach ahead */
 static __inline int RraShotFall(int w, int d) { int n = RraRng(w)->side / 2, f = RraRng(w)->side * 3 / 2; return w != RRA_SHOTGUN || d <= n ? 100 : d >= f ? 60 : 100 - 40 * (d - n) / (f - n); }
@@ -377,6 +385,26 @@ static __inline void RraFormSet(RrArsenalSave *s, int a, int b, int c) { RraForm
    fire weapon"): never `equipped`; its own key fires it (race\arsenal.c RangedTick).  whom it reaches: RraRng */
 static int RraSwing(int w) { return w >= 0 && w < RRA_N ? g_rraWeapons[w].swing : 100; }
 /* bare knuckles with damage upgrades are brass knuckles */
-static const char *RraName(const RrArsenalSave *s, int w) { static const char *const brass[4] = { "Knuckles", "Brass Knuckles", "Studded Brass", "Spiked Brass" }; return w == 0 ? brass[s->dmgLv[0] < 4 ? s->dmgLv[0] : 3] : g_rraWeapons[w].name; }
+/* the shields (user 2026-12-31 "add 2 more shields, one of them a light weight tazer shield"): the shield weapon (RRA_SHIELD, carried to block and parry only) is one of three
+   kinds - each bought on its own, one in use.  All 16 weapon places of the save are taken, so they live in its unused wear bytes: wear[0] bit k = kind k owned, wear[1] = the
+   kind in use, wear[2] = RRA_SHK_MARK (a file without it has old wear there: arsenal.c clears it).
+   through / kick: percent of a blocked blow / kick that still lands; parry: ticks of the parry window; raise: ticks until it is up; stag: ticks a parried rider staggers;
+   zaps: blocked or parried riders it stuns a race (as the taser: 10 s, double damage) */
+#define RRA_SHK_N 3
+#define RRA_SHK_SIGN 0
+#define RRA_SHK_TASER 1
+#define RRA_SHK_ARM 2     /* the Cross Shield (user 2026-12-31 "make the forearm shield a shield the shape of a cross", an X of two bars with a circle in the middle: their picture), with the old Steel Shield's values; before it a steel forearm shield; the Steel Shield - a buckler - and a Riot Shield were there for a day: "get rid of teh riot shield and steel shield") */
+#define RRA_SHK_MARK 0xA5
+#define RraShieldBits(s) ((s)->wear[0])
+#define RraShieldKind(s) ((s)->wear[1] < RRA_SHK_N ? (s)->wear[1] : 0)
+/* size: percent of the Stop Sign's size in his hand - small ones (user 2026-12-31 "need to make a shield suitable for a bike. a large mass would be bad for a bike because of wind
+   resistance"): the Taser Shield an open mesh disc, the Forearm Shield a narrow plate */
+typedef struct RrShieldDef { const char *name, *key; int price, level, through, kick, parry, raise, stag, zaps, size; const char *blurb; } RrShieldDef;
+static const RrShieldDef g_rraShields[RRA_SHK_N] = {
+    { "Stop Sign",    "shield",       2000, 2, 15, 10, 5, 3, 0, 0, 100, "Torn off its post, bullet holes and all.  You do not swing it: it comes up when you block, with a wide parry and a block that soaks up most of a blow." },
+    { "Taser Shield", "taser_shield", 3200, 3, 30, 25, 4, 1, 0, 4,  70, "A small wired mesh disc the wind goes straight through.  Up in an instant, stops less than steel - and the first four riders a race who hit it are stunned for ten seconds." },
+    { "Cross Shield", "cross_shield", 4200, 4,  5,  5, 3, 5, 0, 0,  80, "Two thick steel bars crossed, a round boss where they meet.  Slow to raise, with a short parry - but once it is up almost nothing gets through." } };
+static __inline const RrShieldDef *RraShield(const RrArsenalSave *s) { return &g_rraShields[RraShieldKind(s)]; }
+static const char *RraName(const RrArsenalSave *s, int w) { static const char *const brass[4] = { "Knuckles", "Brass Knuckles", "Studded Brass", "Spiked Brass" }; return w == 0 ? brass[s->dmgLv[0] < 4 ? s->dmgLv[0] : 3] : w == RRA_SHIELD && RraShieldBits(s) ? RraShield(s)->name : g_rraWeapons[w].name; }
 
 #endif

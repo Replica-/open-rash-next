@@ -184,8 +184,9 @@ void rr_LevelModsDraw(void)
     if (lv >= 3) rr_DrawMenuIcon(dc, "taser", x, y + 2, LM_IC - 4);
     y += LM_ROW;
     if (hasWx) { x = LM_RIGHT - w2;
-        rr_DrawMenuIcon(dc, wxIcon[wx[0]], x, y, LM_IC); LmText(dc, x + LM_IC + 6, y + 6, wt, RGB(190, 215, 255)); y += LM_ROW; x = LM_RIGHT - w3;
-        rr_DrawMenuIcon(dc, wx[3] ? "cycle" : todIcon[wx[2]], x, y, LM_IC); LmText(dc, x + LM_IC + 6, y + 6, tt, RGB(255, 225, 150));
+        /* (the icon after its text, at the panel's right edge: the two icons one under the other - user 2026-12-31 "put the icon on the right please so then the icons are aligned right") */
+        LmText(dc, x, y + 6, wt, RGB(190, 215, 255)); rr_DrawMenuIcon(dc, wxIcon[wx[0]], LM_RIGHT - LM_IC, y, LM_IC); y += LM_ROW; x = LM_RIGHT - w3;
+        LmText(dc, x, y + 6, tt, RGB(255, 225, 150)); rr_DrawMenuIcon(dc, wx[3] ? "cycle" : todIcon[wx[2]], LM_RIGHT - LM_IC, y, LM_IC);
         y += LM_ROW; }
     if (n) {
         for (k = 0; k < rows; k++, y += LM_GROW) { x = LM_RIGHT - rw[k];

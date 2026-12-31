@@ -1017,6 +1017,7 @@ static int HrQuad(const RrGpuQuad *q)
         {   int gb = WpGunBackOf(q, armMid != 0 || q->riderSprite == 178 || q->riderSprite == 197 || q->riderSprite == 193);   /* (between two shots, his hand on the bars: on his back) */ const HrPic *bp = p;   /* (a swing, the weapon guard: the back's place and mask are their own) */
             if (gb) { int s = gs >= 0 && p->w == g_hrSpr[ps].w ? ps : dspr; if (p->bka[2] <= 0 && s >= 0 && s < HR_SPR && g_hrBkp[s].w == p->w && g_hrBkp[s].h == p->h) bp = &g_hrBkp[s]; WpBackGun(pi, p->w, p->h, gb, q->riderSprite, HrMirrored(q), bp->bka, bp->mkt); } }
         if (bk) WpBackLive(pi, p->w, p->h, (bk >> 16) & 0xff, armMid != 0 || gs >= 0 || (q->riderSprite >= 140 && q->riderSprite <= 232), p->bka, p->mkt);
+        if (WpBackShield(q)) WpBackLive(pi, p->w, p->h, RRA_SHIELD, armMid != 0 || gs >= 0 || (q->riderSprite >= 140 && q->riderSprite <= 232), p->bka, p->mkt);   /* (the shield put away: weapons.inc) */
         if (dspr >= 0 && WpChainPose(dspr)) WpWhipLive(pi, (unsigned)(size_t)q->objId ^ 0x5a17u, dspr); }   /* (the chain's whip, live: weapons.inc) */
     if (guardW && p && !(q->objFlags & RRQ_SHADOW)) {   /* (the weapon in the guard's fist - the weapon guard's: where each picture has the fist, the weapon's angle in it) */
         static const float fist[HR_BLK_N][4] = {   /* fist x, y (sprite pixels, the left-hand picture), the weapon's angle, the body's lean (analysis\rider_hd\block: the pictures' gloves; the angles

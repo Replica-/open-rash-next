@@ -1494,6 +1494,20 @@ static int W3TexToScreen(const float *u, const float *v, const float *px, const 
 /* a rider's brake light: on while he slows down (his road position from frame to frame, smoothed), off a moment after */
 typedef struct W3Rv { unsigned id; double q, v, a, t; float brake; } W3Rv;
 static W3Rv g_w3rv[64];
+/* A car changing lanes shows its amber indicator on the side it moves to (user, 2026-12-31 "can you make them use yellow indicator lights while they are
+   changing lanes"): -1 left / +1 right across the road while its lateral place moves, kept 0.45 s after it stops; 0 = none. Once a frame for each car. */
+static int W3CarBlink(unsigned id, float lat, double now)
+{   static struct { unsigned id; float lat; double t, tm; int dir; } cb[64]; int i, sl = -1; static int tst = -1;
+    if (tst < 0) { const char *e = getenv("RR_BLINKTEST"); tst = e ? atoi(e) : 0; }   /* (test switch: 1 = every car indicates right, 2 = left) */
+    if (tst) return tst == 2 ? -1 : 1;
+    for (i = 0; i < 64; i++) if (cb[i].id == id) { sl = i; break; }
+    if (sl < 0) { sl = id % 64; for (i = 0; i < 64; i++) if (now - cb[i].t > 2.0 || cb[i].t > now) { sl = i; break; } cb[sl].id = id; cb[sl].lat = lat; cb[sl].t = now; cb[sl].tm = -9; cb[sl].dir = 0; return 0; }
+    {   double dt = now - cb[sl].t; float dl = lat - cb[sl].lat;
+        if (dt <= 0) return now - cb[sl].tm < 0.45 ? cb[sl].dir : 0;   /* (the same frame again) */
+        if (dt < 0.5 && fabsf(dl) < 80 && fabsf(dl) > 12.0 * dt) { cb[sl].dir = dl > 0 ? 1 : -1; cb[sl].tm = now; }   /* (over 12 a second across: no lane keeping does that) */
+        cb[sl].lat = lat; cb[sl].t = now; }
+    return now - cb[sl].tm < 0.45 ? cb[sl].dir : 0;
+}
 static float W3Brake(unsigned id, double q, double now)
 {   W3Rv *e = NULL; int i, old = 0; double dt, v;
     for (i = 0; i < 64; i++) { if (g_w3rv[i].id == id) { e = &g_w3rv[i]; break; } if (g_w3rv[i].t < g_w3rv[old].t) old = i; }
@@ -1531,7 +1545,7 @@ static int W3CopFlash(double sec) { return (int)(sec * 6.0) & 1; }   /* police l
    calculating on the fly ... if the race course compiled files are there it should use those").  Nothing else writes it; tests never load one
    (rrtest.ps1: RR_W3MESH=0 - user: "during your testing you need to disregard the compiled files"), and a rebuilt shim never matches an old file.
    The key: this build of the shim, the course file (size, time), its textures (names, sizes, facade data), the settings the mesh depends on ---- */
-#define W3_MESHMAGIC 0x534d3352u   /* "R3MS" */
+#define W3_MESHMAGIC 0x544d3352u   /* "R3MT" (2026-12-30: C3Bldg grew - older files are made again) */
 static unsigned long long W3MeshKey(const char *path)
 {   unsigned long long h = 1469598103934665603ull; WIN32_FILE_ATTRIBUTE_DATA fa; int i; const char *v = __DATE__ " " __TIME__;
 #define W3K(p, n) { const unsigned char *b_ = (const unsigned char *)(p); size_t i_; for (i_ = 0; i_ < (size_t)(n); i_++) { h ^= b_[i_]; h *= 1099511628211ull; } }
@@ -2121,6 +2135,12 @@ static int W3MapObj(const W3Spr *s, int w, int h, const float *m, double vp, flo
     if (s->kind == RRO_PLAYER) { g_w3plQ = q; g_w3plU = s->lat; g_w3plFr = g_frame; }
     if (logb) { double mx = (s->x[0] + s->x[1] + s->x[2] + s->x[3]) / 4, fu2 = (U[0] + U[1] + U[2] + U[3]) / 4; lastVp = vp;
         LOG("w3bike walk %.1f vp %.3f D %.3f U %.1f lat %.1f diff %.1f mx %.1f cx %.1f sc %.4f camX %d sx %.1f H %.1f %.1f %.1f %.1f lift %.1f fl %x '%.8s'", W3WalkLift(s, vp), vp, s->objDepth, fu2, s->lat, fu2 - s->lat, mx, cx, sc, g_w3cam.camX, (ox[0] + ox[1] + ox[2] + ox[3]) / 4, H[0], H[1], H[2], H[3], lift, s->oflags, s->name); } }   /* (H: the corners' heights over the road, in the game's units) */
+    if (s->kind == RRO_CAR && s->id && getenv("RR_CARLANELOG")) {   /* (test switch RR_CARLANELOG=1: where each car is drawn across its road's lanes - analysis\carlanes.py) */
+        int kq = (int)floor(q); if (kq >= 0 && kq < g_w3c.n) { const RoadPiece *pc = &g_w3c.piece[kq]; int hb = (of & RRQ_SPLIT) && pc->layout == 2; const RoadSection *sc2 = hb ? &pc->halfB : &pc->halfA;
+            float lx[3] = { 0, 0, 0 }; { double l0 = -250.0 * sc2->lanesL + sc2->laneEdgeL + sc2->laneL * (250.0 / 256), jl = floor((s->lat - l0) / 250), e[3]; int z; e[0] = l0 + jl * 250; e[1] = e[0] + 250; e[2] = l0 + 250.0 * sc2->lanesL;   /* (its lane's two edges and the centre line, on the screen at its place) */
+                for (z = 0; z < 3; z++) { float pt[3]; double X, W; C3_PointF(&g_w3c, W3Fr(), q, e[z], 0, pt); X = pt[0] * m[0] + pt[1] * m[4] + pt[2] * m[8] + m[12]; W = pt[0] * m[3] + pt[1] * m[7] + pt[2] * m[11] + m[15]; lx[z] = W > 1 ? (float)((X / W + 1.0) * 0.5 * w) : -9999; } }
+            LOG("carlane k %d id %08x half %d layout %d kind %d U %.1f lat %.1f yaw %.3f lanesL %d lanesR %d laneEdgeL %d laneEdgeR %d laneL %d edge %d %d dist %.0f other %d scr %.0f %.0f %.0f %.0f of %d %d lane %.0f %.0f mid %.0f", kq, s->id, hb, pc->layout, sc2->kind, (U[0] + U[1] + U[2] + U[3]) / 4, s->lat, s->yaw,
+                (int)sc2->lanesL, (int)sc2->lanesR, (int)sc2->laneEdgeL, (int)sc2->laneEdgeR, (int)sc2->laneL, (int)sc2->edgeL, (int)sc2->edgeR, dmin, g_w3mapOther, (ox[0] < ox[1] ? ox[0] : ox[1]) < (ox[2] < ox[3] ? ox[2] : ox[3]) ? (ox[0] < ox[1] ? ox[0] : ox[1]) : (ox[2] < ox[3] ? ox[2] : ox[3]), (oy[0] < oy[1] ? oy[0] : oy[1]) < (oy[2] < oy[3] ? oy[2] : oy[3]) ? (oy[0] < oy[1] ? oy[0] : oy[1]) : (oy[2] < oy[3] ? oy[2] : oy[3]), (ox[0] > ox[1] ? ox[0] : ox[1]) > (ox[2] > ox[3] ? ox[2] : ox[3]) ? (ox[0] > ox[1] ? ox[0] : ox[1]) : (ox[2] > ox[3] ? ox[2] : ox[3]), (oy[0] > oy[1] ? oy[0] : oy[1]) > (oy[2] > oy[3] ? oy[2] : oy[3]) ? (oy[0] > oy[1] ? oy[0] : oy[1]) : (oy[2] > oy[3] ? oy[2] : oy[3]), w, h, lx[0], lx[1], lx[2]); } }
     *dist = dmin;
     return 1; }
 
@@ -3097,6 +3117,7 @@ static void W3Place(int w, int h, const float *m, double vp)
         for (j = 0; j < g_w3ns; j++) if (g_w3s[j].objDepth == g_w3s[i].objDepth && D[j] < dm) dm = D[j];
         g_w3s[i].dObj = dm; }
     if (kat >= 0) for (i = 0; i < g_w3ns; i++) if (g_w3s[i].kat && g_w3s[i].dObj > g_w3s[kat].dObj) g_w3s[i].dObj = g_w3s[kat].dObj; }
+static float W3BldgShade(float x, float z);   /* (below) */
 static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, const float *m, double vp, const R3Frame *wf)
 {   static R3Vert *v; static R3Batch *b; static int *bm, bmCap; static int cap; float *P = g_w3P; double *D = g_w3D; R3Frame f; int i, k, nb = 0, nv = 0, last = -2, lastMk = -1;
     const double zn = W3_ZN, zf = W3Far();
@@ -3129,6 +3150,8 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
         for (i = 0; i < g_w3ns && op > 0.01f; i++) {
             const W3Spr *s = &g_w3s[i]; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; int tex, j; double d; float foot = 1e30f, wp[4][3], fx = 0, fz = 0;
             if (!(s->kind == RRO_RIDER || s->kind == RRO_PLAYER || s->kind == RRO_COP) || !s->t || !s->tx || W3IsGameShadow(s)) continue;   /* (!tx: weapons.inc's stop sign over him - no picture of the game's, id 0) */
+            {   int kt = (int)floor(vp + s->objDepth - 1.0);   /* (in a tunnel: no sun, no shadow - user 2026-12-31 "there should be no shadows in any tunnel") */
+                if (kt >= 0 && kt < g_w3c.n && !getenv("RR_TUNNELSHADOW")) { const RoadPiece *pc = &g_w3c.piece[kt]; if (pc->halfA.kind == SEC_WALL_SPLIT || (pc->layout == 2 && pc->halfB.kind == SEC_WALL_SPLIT)) continue; } }
             d = s->dObj > 30 ? s->dObj : 30;
             int air = 0, pass, npass;
             for (j = 0; j < g_w3ns; j++) if (g_w3s[j].id == s->id && !W3IsGameShadow(&g_w3s[j])) for (k = 0; k < 4; k++) {   /* the foot: the object's lowest point */
@@ -3177,7 +3200,7 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
         if (getenv("RR_W3LOGL")) { static int nl; if (++nl % atoi(getenv("RR_W3LOGL")) == 0) { int c2 = 0, j2; for (j2 = 0; j2 < nb; j2++) c2 += b[j2].alpha == 4; LOG("w3shadow op %.2f bear %.2f len %.2f batches %d (sprites %d)", op, bear, len, c2, g_w3ns); } }
         last = -2; }
     for (i = 0; i < g_w3ns; i++) {
-        const W3Spr *s = &g_w3s[i]; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; int tex = -1;
+        const W3Spr *s = &g_w3s[i]; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; int tex = -1; unsigned shd;
         double d = s->objDepth >= 0 ? s->dObj : D[i], z; const float *px = P + 8 * i, *py = px + 4;
         if (!g_w3NoShadow && W3IsGameShadow(s) && (s->kind == RRO_RIDER || s->kind == RRO_PLAYER || s->kind == RRO_COP)) continue;   /* (the game's own shadow: replaced above) */
         if (d < 30) d = 30;
@@ -3187,9 +3210,14 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
         {   int mk = s->mk ? R3_External(&g_w3r, (ID3D11Texture2D *)SDL_GetPointerProperty(SDL_GetTextureProperties(s->mk), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, NULL)) : -1;
             if (s->mk && mk < 0) continue;   /* (a masked overlay without its mask: not drawn - it would cover the weapon everywhere) */
             if (tex != last || mk != lastMk || !nb) { b[nb].first = nv; b[nb].count = 0; b[nb].tex = tex; b[nb].alpha = 0; if (bm && nb < bmCap) bm[nb] = mk; nb++; last = tex; lastMk = mk; } }
+        shd = s->rgba;
+        if (s->kind >= RRO_CAR && s->kind <= RRO_PLAYER && !W3IsGameShadow(s) && !getenv("RR_NOSHADEDIM")) {   /* (in a building's shadow: dimmed as the ground there, a little less - W3BldgShade) */
+            float wc[3], sa; W3Unproj(wf, (px[0] + px[1] + px[2] + px[3]) * 0.25f, (py[0] + py[1] + py[2] + py[3]) * 0.25f, d, wc); sa = W3BldgShade(wc[0], wc[2]) * 0.8f;
+            if (sa > 0.005f && getenv("RR_SHADEDIMLOG")) { static int nl; if (nl++ % 10 == 0) LOG("shadedim frame %lu kind %d id %08x at %.0f %.0f dim %.2f", (unsigned long)g_frame, s->kind, s->id, wc[0], wc[2], sa); }   /* (test switch) */
+            if (sa > 0.005f) { unsigned r = (unsigned)((shd & 0xff) * (1 - sa)), gq = (unsigned)(((shd >> 8) & 0xff) * (1 - sa)), bq = (unsigned)(((shd >> 16) & 0xff) * (1 - sa)); shd = (shd & 0xff000000u) | bq << 16 | gq << 8 | r; } }
         for (k = 0; k < 6; k++) { R3Vert *o = &v[nv++]; int c = o6[k];
             o->x = (float)(px[c] / w * 2.0 - 1.0); o->y = (float)(1.0 - py[c] / h * 2.0); o->z = (float)z;
-            o->u = s->u[c]; o->v = s->v[c]; o->rgba = s->rgba;
+            o->u = s->u[c]; o->v = s->v[c]; o->rgba = shd;
             {   float wp[3]; W3Unproj(wf, px[c], py[c], d, wp); o->tex = wp[0]; o->ox = wp[1]; o->oy = wp[2]; } }   /* (its point in the world: lit per pixel, fogged) */
         b[nb - 1].count += 6;
     }
@@ -3200,7 +3228,7 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
         float dark = WxDark(); double now = WxSeconds(); int flash = W3CopFlash(now), first = nv, gt = W3GlowTex();
         for (i = 0; i < g_w3ns && gt >= 0 && nv + 24 <= 6 * cap + W3_HALOV; i++) {   /* (an object adds up to 4 halos) */
             const W3Spr *s = &g_w3s[i]; float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, bw, bh; double d; int j;
-            if (s->kind != RRO_COP && s->kind != RRO_RIDER && s->kind != RRO_PLAYER && (s->kind != RRO_CAR || dark < 0.05f)) continue;
+            if (s->kind != RRO_COP && s->kind != RRO_RIDER && s->kind != RRO_PLAYER && s->kind != RRO_CAR) continue;
             for (j = 0; j < i; j++) if (g_w3s[j].kind == s->kind && g_w3s[j].id == s->id) break;
             if (j < i) continue;   /* (this object's lights are made already) */
             for (j = i; j < g_w3ns; j++) if (g_w3s[j].kind == s->kind && g_w3s[j].id == s->id && g_w3s[j].tx) { const float *px = P + 8 * j, *py = px + 4;
@@ -3232,7 +3260,15 @@ static void W3Sprites(ID3D11Texture2D *target, int w, int h, int tw, int th, con
                 if (nl && br > 0.05f && dark > 0.05f && nv + 18 <= 6 * cap + W3_HALOV) {   /* braking after dark: a strong red glow round it */
                     nv = (int)(W3ClipHalo(v + nv, lx, ly, bw * 1.15f, w, h, d, W3Rgba(1.0f, 0.06f, 0.03f, 1.0f * br * dark), wf) - v);
                     nv = (int)(W3ClipHalo(v + nv, lx, ly, bw * 0.45f, w, h, d, W3Rgba(1.0f, 0.12f, 0.06f, br), wf) - v); } }
-            else { double c = cos(s->yaw * 2 * 3.14159265358979);
+            else { double c = cos(s->yaw * 2 * 3.14159265358979); int bl = W3CarBlink(s->id, s->lat, now);
+                if (bl && fabs(c) > 0.5) {   /* changing lanes: its amber indicator on that side, by day too (on 0.38 s of every 0.7) */
+                    float bx = bl > 0 ? x1 - bw * 0.15f : x0 + bw * 0.15f, by = y1 - bh * (c > 0 ? 0.40f : 0.32f); static int lg = -1; if (lg < 0) lg = getenv("RR_CARLANELOG") != NULL;
+                    if (lg) LOG("carblink id %08x dir %d lat %.1f yaw %.3f on %d at %.0f %.0f wide %.0f dist %.0f", s->id, bl, s->lat, s->yaw, fmod(now, 0.7) < 0.38, bx, by, bw, d);
+                    if (fmod(now, 0.7) < 0.38 || getenv("RR_BLINKTEST")) {
+                        if (dark > 0.05f && nv + 18 <= 6 * cap + W3_HALOV) nv = (int)(W3ClipHalo(v + nv, bx, by, bw * 0.85f, w, h, d, W3Rgba(1.0f, 0.50f, 0.03f, 0.9f * dark), wf) - v);   /* after dark: a wide amber glow round it, as a brake light's (user, 2026-12-31) */
+                        nv = (int)(W3ClipHalo(v + nv, bx, by, bw * 0.30f, w, h, d, W3Rgba(1.0f, 0.62f, 0.05f, 0.85f), wf) - v);
+                        nv = (int)(W3ClipHalo(v + nv, bx, by, bw * 0.13f, w, h, d, W3Rgba(1.0f, 0.80f, 0.30f, 1.0f), wf) - v); } }
+                if (dark < 0.05f) continue;
                 if (c > 0.5) {   /* seen from behind: red tail lights */
                     nv = (int)(W3ClipHalo(v + nv, x0 + bw * 0.2f, y1 - bh * 0.38f, bw * 0.18f, w, h, d, W3Rgba(1.0f, 0.10f, 0.05f, dark), wf) - v);
                     nv = (int)(W3ClipHalo(v + nv, x1 - bw * 0.2f, y1 - bh * 0.38f, bw * 0.18f, w, h, d, W3Rgba(1.0f, 0.10f, 0.05f, dark), wf) - v); }
@@ -3603,28 +3639,46 @@ static int W3CasterShadows(const R3Frame *f, R3Vert *v, int start, int cap, doub
 #define W3_BSL 6
 #define W3_BSMAX 3200.0f
 #define W3_BSTIP 0.12f
+#define W3_BSLONG 2.6f   /* (a building's shadow that much longer than the sun's height gives: at midday it was 215 units from a 500 high wall and lay behind the building, out of sight - user 2026-12-30 "show me the building shadows working") */
 #define W3_BLDGVX (W3_BLDGSH * 6 * W3_BSCOL * W3_BSL)
 static int g_w3solid = -1, g_w3solidGen = -1;
 static int W3SolidTex(void)   /* plain white, opaque (made again after the race start drops the renderer's textures) */
 {   if (g_w3solidGen != g_w3texGen) { unsigned px[16]; int i; for (i = 0; i < 16; i++) px[i] = 0xffffffffu; g_w3solid = R3_Texture(&g_w3r, px, 4, 4); g_w3solidGen = g_w3texGen; }
     return g_w3solid; }
+/* the buildings' shadow cells of this frame, on the map (x / z of the four corners, the darkness at the wall's end and the tip's): a rider, police rider or car standing in one is
+   dimmed as the ground under it is (W3BldgShade; user 2026-12-31 "the rider isnt affected by any shadow?") */
+static int g_w3ShMapOn;   /* (the last frame had the sun's shadow map: W3Draw) */
+typedef struct W3BsCell { float x[4], z[4], a0, a1; } W3BsCell;
+static W3BsCell g_bsCell[W3_BLDGSH * W3_BSCOL * W3_BSL]; static int g_bsCellN;
+static float W3BldgShade(float x, float z)   /* 0 = in the sun .. the shadow's darkness there */
+{   int i, k; float best = 0;
+    for (i = 0; i < g_bsCellN; i++) { const W3BsCell *c = &g_bsCell[i]; int pos = 0, neg = 0; float u0, u1, a;
+        for (k = 0; k < 4; k++) { int k1 = (k + 1) & 3; float cr = (c->x[k1] - c->x[k]) * (z - c->z[k]) - (c->z[k1] - c->z[k]) * (x - c->x[k]); if (cr > 0) pos++; else if (cr < 0) neg++; }
+        if (pos && neg) continue;
+        u0 = (float)hypot(x - (c->x[0] + c->x[1]) * 0.5f, z - (c->z[0] + c->z[1]) * 0.5f); u1 = (float)hypot(x - (c->x[2] + c->x[3]) * 0.5f, z - (c->z[2] + c->z[3]) * 0.5f);   /* (along the cell, wall's end to tip's) */
+        a = u0 + u1 > 0.01f ? c->a0 + (c->a1 - c->a0) * u0 / (u0 + u1) : c->a0; if (a > best) best = a; }
+    return best; }
 static int W3BldgShadows(const R3Frame *f, R3Vert *v, int start, int cap, double p, R3Batch *cb, int *nb, int nbcap)   /* vertices v[start .. cap); returns how many */
 {   /* (user 2026-12-30 "apply shadows to all buildings and structures ... the shadows should subtle fade too please the further away from the source"): every recorded building, cabin and house
        (C3Bldg) - its footprint's far side swept away from the sun by height x the shadow's length (W3_BSMAX at most), in columns across the sun's way (a corner each, split to W3_BSCOL at most),
        W3_BSL cells long, every corner draped on the ground as the trees' (W3GroundY), full at the wall and fading to W3_BSTIP of it at the tip.  True 3D detail > Building shadows
        (g_vid.bldgShadow; test switch RR_BLDGSHADOW=0 / 1); only with a real sun */
     static unsigned stamp; float bear, len, op = WxSunShadow(&bear, &len), fw[3], sd[3], ax[3], a; int kc = (int)floor(p), lo = 0, hi = g_w3c.nbldg, i, k, n = 0, nv = start, gt;
+    g_bsCellN = 0;
     if (op < 0.01f || g_w3NoShadow || !WxEnv("RR_BLDGSHADOW", g_vid.oshadow, 0, 1) || !g_w3c.nbldg || *nb >= nbcap || (gt = W3SolidTex()) < 0) return 0;
     { float d3[3], fw3[3]; fw3[0] = -f->right[2]; fw3[1] = 0; fw3[2] = f->right[0]; if (WxSunDir(fw3, f->right, d3) <= 0) return 0; }   /* (no sun, no shadows) */
     fw[0] = -f->right[2]; fw[2] = f->right[0];
     sd[0] = -(fw[0] * cosf(bear) + f->right[0] * sinf(bear)); sd[2] = -(fw[2] * cosf(bear) + f->right[2] * sinf(bear));   /* away from the sun (as W3CasterShadows) */
     ax[0] = sd[2]; ax[2] = -sd[0];
-    a = getenv("RR_W3SHTEST") ? 1.0f : (op * 1.5f > 0.42f ? 0.42f : op * 1.5f);   /* (a little lighter than the trees': big flat areas) */
+    a = getenv("RR_W3SHTEST") ? 1.0f : (op * 2.0f > 0.52f ? 0.52f : op * 2.0f);   /* (a little lighter than the trees': big flat areas) */
     while (lo < hi) { int m = (lo + hi) / 2; if (g_w3c.bldg[m].piece < kc - 8) lo = m + 1; else hi = m; }   /* (a few behind too: long shadows reach forward) */
     cb[*nb].first = nv; cb[*nb].count = 0; cb[*nb].tex = gt; cb[*nb].alpha = 4; stamp++;
     for (i = lo; i < g_w3c.nbldg && g_w3c.bldg[i].piece <= kc + 40 && n < W3_BLDGSH && nv + 6 * W3_BSCOL * W3_BSL <= cap; i++) {
-        const C3Bldg *B = &g_w3c.bldg[i]; float cs[4], ct[4], ss[W3_BSCOL + 1], L = B->h * len, cx = 0, cz = 0, g[W3_BSCOL + 1][W3_BSL + 1][3]; int ns = 0, c, b, o4[4] = { 0, 1, 2, 3 };
+        const C3Bldg *B = &g_w3c.bldg[i]; float cs[4], ct[4], ss[W3_BSCOL + 1], L = B->h * len * W3_BSLONG, cx = 0, cz = 0, g[W3_BSCOL + 1][W3_BSL + 1][3], pn[4]; unsigned char gk[W3_BSCOL + 1][W3_BSL + 1]; int ns = 0, c, b, pl = 0, o4[4] = { 0, 1, 2, 3 };
         if (B->h <= 0) continue; if (L > W3_BSMAX) L = W3_BSMAX;
+        {   /* (the lot's ground plane: y = pn[3] - pn[0] x - pn[2] z) */ float e1[3], e2[3], nx, ny, nz; pl = 0; if (B->hasGp) { for (k = 0; k < 3; k++) { e1[k] = B->gp[1][k] - B->gp[0][k]; e2[k] = B->gp[2][k] - B->gp[0][k]; }
+            nx = e1[1] * e2[2] - e1[2] * e2[1]; ny = e1[2] * e2[0] - e1[0] * e2[2]; nz = e1[0] * e2[1] - e1[1] * e2[0];
+            if (fabsf(ny) > 1e-3f) { pn[0] = nx / ny; pn[2] = nz / ny; pn[3] = B->gp[0][1] + pn[0] * B->gp[0][0] + pn[2] * B->gp[0][2]; pl = fabsf(pn[0]) < 0.6f && fabsf(pn[2]) < 0.6f; } } }
         for (k = 0; k < 4; k++) { cs[k] = B->f[k][0] * ax[0] + B->f[k][2] * ax[2]; ct[k] = B->f[k][0] * sd[0] + B->f[k][2] * sd[2]; cx += B->f[k][0] * 0.25f; cz += B->f[k][2] * 0.25f; }
         if (!W3InView(cx + sd[0] * L * 0.5f, B->f[0][1], cz + sd[2] * L * 0.5f, L * 0.5f + 1500)) continue;
         for (k = 1; k < 4; k++) { int q = k; while (q > 0 && cs[o4[q]] < cs[o4[q - 1]]) { int t = o4[q]; o4[q] = o4[q - 1]; o4[q - 1] = t; q--; } }   /* (the corners across the sun's way) */
@@ -3639,12 +3693,18 @@ static int W3BldgShadows(const R3Frame *f, R3Vert *v, int start, int cap, double
             if (tout < -1e29f) tout = ct[o4[0]];
             for (b = 0; b <= W3_BSL; b++) { float *q = g[c][b], t = tout - 20 + (L + 20) * b / W3_BSL, gy;
                 q[0] = ax[0] * sv + sd[0] * t; q[2] = ax[2] * sv + sd[2] * t;
-                {   float fy = B->f[0][1] - 0.6f * (L + 20) * b / W3_BSL;   /* (a building stands on its own levelled yard, above the hillside the ground rows know: at the wall the yard's height, falling away from it - the shadow lay buried under the yard) */
-                    q[1] = (W3GroundY(q[0], q[2], B->piece, stamp, &gy) && gy > fy ? gy : fy) + 6.0f; } } }
+                {   float fy = B->f[0][1] - 0.22f * (L + 20) * b / W3_BSL;   /* (a building stands on its own levelled yard, above the hillside the ground rows know: at the wall the yard's height, falling away from it - the shadow lay buried under the yard) */
+                    {   /* (a street's building - no lot plane: on the ground the rows know and nowhere else.  At its own foot's height it rose over a sloping pavement and cut up the next wall in wedges - user 2026-12-31 "spikey shadows?") */
+                        int kn = W3GroundY(q[0], q[2], B->piece, stamp, &gy); gk[c][b] = pl || kn;
+                        q[1] = (pl ? (kn ? (gy > fy ? gy : fy) : pn[3] - (pn[0] * q[0] + pn[2] * q[2])) : kn ? gy : fy) + 6.0f; }
+                    if (0) q[1] = 0   /* (no ground known there - beyond the ground rows, the lodges of Sierra: the yard's own level, the shadow dived under it) */; } } }
         for (c = 0; c < ns; c++) for (b = 0; b < W3_BSL; b++) { static const int o6[6] = { 0, 1, 2, 0, 2, 3 };
             {   float y0 = g[c][b][1], y1 = g[c + 1][b][1], y2 = g[c + 1][b + 1][1], y3 = g[c][b + 1][1], lo2 = y0, hi2 = y0;   /* (none down a cliff face: as the trees') */
                 if (y1 < lo2) lo2 = y1; if (y1 > hi2) hi2 = y1; if (y2 < lo2) lo2 = y2; if (y2 > hi2) hi2 = y2; if (y3 < lo2) lo2 = y3; if (y3 > hi2) hi2 = y3;
-                if (hi2 - lo2 > 0.8f * L / W3_BSL + 20) continue; }
+                if (hi2 - lo2 > 0.8f * L / W3_BSL + 20 || !gk[c][b] || !gk[c + 1][b] || !gk[c + 1][b + 1] || !gk[c][b + 1]) continue; }
+            if (g_bsCellN < (int)(sizeof g_bsCell / sizeof g_bsCell[0])) { W3BsCell *C = &g_bsCell[g_bsCellN++]; const float *q0 = g[c][b], *q1 = g[c + 1][b], *q2 = g[c + 1][b + 1], *q3 = g[c][b + 1];
+                C->x[0] = q0[0]; C->z[0] = q0[2]; C->x[1] = q1[0]; C->z[1] = q1[2]; C->x[2] = q2[0]; C->z[2] = q2[2]; C->x[3] = q3[0]; C->z[3] = q3[2];
+                C->a0 = a * (1 - (1 - W3_BSTIP) * (float)b / W3_BSL); C->a1 = a * (1 - (1 - W3_BSTIP) * (float)(b + 1) / W3_BSL); }
             for (k = 0; k < 6; k++) { R3Vert *o = &v[nv++]; int q = o6[k], ic = c + (q == 1 || q == 2), ib = b + (q >= 2); float u = (float)ib / W3_BSL;
                 o->x = g[ic][ib][0]; o->y = g[ic][ib][1]; o->z = g[ic][ib][2]; o->u = 0.5f; o->v = 0.5f; o->ox = 0; o->oy = 0; o->tex = 0;
                 o->rgba = W3Rgba(a * (1 - (1 - W3_BSTIP) * u), 0, 0, 251.5f / 255.0f); } }
@@ -3652,6 +3712,7 @@ static int W3BldgShadows(const R3Frame *f, R3Vert *v, int start, int cap, double
         n++; }
     if (getenv("RR_W3LOGL")) { static int nl2; if (++nl2 % atoi(getenv("RR_W3LOGL")) == 0) LOG("w3bldgsh %d near (piece %d .. %d), %d vertices, op %.2f len %.2f; v0 %.0f %.0f %.0f v5 %.0f %.0f %.0f rgba %08x foot %.0f %.0f %.0f h %.0f eye %.0f %.0f %.0f", n, kc - 8, kc + 40, nv - start, op, len, v[start].x, v[start].y, v[start].z, v[start+5].x, v[start+5].y, v[start+5].z, v[start].rgba, g_w3c.bldg[lo].f[0][0], g_w3c.bldg[lo].f[0][1], g_w3c.bldg[lo].f[0][2], g_w3c.bldg[lo].h, f->eye[0], f->eye[1], f->eye[2]); }
     if (nv == start) return 0;
+    if (g_w3ShMapOn && !getenv("RR_BSFLAT")) return 0;   /* (the sun's shadow map draws them now - W3SunShadowMap: these flat ones only tell where a rider is in the shade, W3BldgShade; test switch RR_BSFLAT=1: drawn too) */
     cb[*nb].count = nv - start; (*nb)++;
     return nv - start; }
 /* the buildings' shadows, reworked (user, 2026-11-14: "the shadows from the buildings are dreadful. the shadows should apply to the road and footpath"):
@@ -3660,15 +3721,19 @@ static int W3BldgShadows(const R3Frame *f, R3Vert *v, int start, int cap, double
    kerbs, the other buildings, the ground - is darkened where a wall stands between it and the sun (render3d.h).  The Esc row BUILDING SHADOWS /
    test switch RR_BLDGSHADOW=0 / 1 as before; only with a real sun */
 #define W3_SHR 5200.0f
+#define W3_SHLONG 2.6f
 #define W3_SHAHEAD 3000.0f
 static void W3SunShadowMap(R3Frame *f, const float *eye, const float *fwd)
 {   float bear, len, op = WxSunShadow(&bear, &len), d[3], c[3], L[3], dn[3], up[3] = { 0, 1, 0 }, view[16], proj[16], l, ts, cx, cy; const float Z = 40000.0f;
     f->shadow = 0;
     if (getenv("RR_W3LOGSH")) { static int m; if (m++ % 300 == 0) LOG("w3sunshadow in: op %.2f sun.w %.2f noshadow %d option %d", op, f->sun[3], g_w3NoShadow, WxEnv("RR_BLDGSHADOW", g_vid.bldgShadow, 0, 1)); }
-    if (op < 0.01f || f->sun[3] <= 0 || g_w3NoShadow || !WxEnv("RR_BLDGSHADOW", g_vid.bldgShadow, 0, 1)) return;
+    if (op < 0.01f || f->sun[3] <= 0 || g_w3NoShadow || !WxEnv("RR_BLDGSHADOW", g_vid.oshadow, 0, 1)) return;
     d[0] = f->sun[0]; d[1] = f->sun[1]; d[2] = f->sun[2]; l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); if (l < 1e-4f || d[1] <= 0.03f * l) return;
     d[0] /= l; d[1] /= l; d[2] /= l;
+    {   float k = getenv("RR_SHLONG") ? (float)atof(getenv("RR_SHLONG")) : W3_SHLONG; d[0] *= k; d[2] *= k; l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); d[0] /= l; d[1] /= l; d[2] /= l; }   /* (the shadows that much longer than the sun's height
+                                 gives, as the flat ones were - W3_BSLONG: at midday they lay behind their buildings, out of sight) */
     { float fl = sqrtf(fwd[0] * fwd[0] + fwd[2] * fwd[2]); if (fl < 1e-4f) fl = 1; c[0] = eye[0] + fwd[0] / fl * W3_SHAHEAD; c[1] = eye[1]; c[2] = eye[2] + fwd[2] / fl * W3_SHAHEAD; }
+    g_r3ShCNow[0] = c[0]; g_r3ShCNow[1] = c[1]; g_r3ShCNow[2] = c[2];
     L[0] = c[0] + d[0] * Z * 0.5f; L[1] = c[1] + d[1] * Z * 0.5f; L[2] = c[2] + d[2] * Z * 0.5f; dn[0] = -d[0]; dn[1] = -d[1]; dn[2] = -d[2];
     if (d[1] > 0.995f) { up[0] = 1; up[1] = 0; }
     R3_LookTo(view, L, dn, up);
@@ -4091,6 +4156,13 @@ if (getenv("RR_W3LOGL") && sp->kind == RRO_PLAYER) { static int nl; if (++nl % a
         if (snowy && f->snow > 0.3f) continue;   /* (the ground under the snow: no dirt or grass off it) */
         if (pd < 0.3f && v >= 1.5 && g_vid.spray && g_blN < BL_N - 8 && sp->dObj < 6000) {   /* off the tarmac: dirt / grass thrown up from the rear tyre */
             float col[3]; int gk = W3GroundAt(foot[0], foot[2], col);
+            if (gk && !getenv("RR_OLDROADDUST")) {   /* on the road itself nothing is thrown up: the shoulder's gravel and the beach's sand lie a way over the asphalt's edge (their
+                                                        ground reaches under it), and riding there was a rooster tail of dirt - user 2026-12-31 "not make it kick up dust/dirt on the road";
+                                                        20 inside either edge counts as the road */
+                int kq = (int)floor(vp + sp->objDepth - 1.0);
+                if (kq >= 0 && kq < g_w3c.n) { const RoadPiece *pc = &g_w3c.piece[kq]; const RoadSection *sc = &pc->halfA, *sb = &pc->halfB;   /* (a split road: either carriageway's) */
+                    if ((sp->lat > sc->edgeL + 20 && sp->lat < sc->edgeR - 20) || (pc->layout == 2 && sp->lat > sb->edgeL + 20 && sp->lat < sb->edgeR - 20)) { if (getenv("RR_ROADDUSTLOG")) { static int nl; if (nl++ % 30 == 0) LOG("roaddust: none on the road, piece %d lat %.0f road %d..%d kind %d ground %d", kq, sp->lat, (int)sc->edgeL, (int)sc->edgeR, sp->kind, gk); } gk = 0; }
+                    else if (getenv("RR_ROADDUSTLOG")) { static int nl2; if (nl2++ % 30 == 0) LOG("roaddust: thrown off the road, piece %d lat %.0f road %d..%d kind %d ground %d", kq, sp->lat, (int)sc->edgeL, (int)sc->edgeR, sp->kind, gk); } } }
             if (gk) {
                 q = vp + sp->objDepth - 1.0;
                 C3_PointF(&g_w3c, W3SprFr(sp->oflags), q, sp->lat, 0, t0); C3_PointF(&g_w3c, W3SprFr(sp->oflags), q + 0.5, sp->lat, 0, t1);
@@ -4853,6 +4925,7 @@ static void W3Draw(int w, int h, const SDL_FRect *r)
     WxWorld(&f);   /* time of day / weather: tint, fog, snow (weather.inc) */
     f.sun[3] = WxSunDir(fwd, f.right, f.sun);   /* the sun on the buildings' walls (render3d.h) */
     f.shadow = 0;   /* (the buildings' shadows - the sun's shadow map, W3SunShadowMap - are off: removed for now, user 2026-11-15) */
+    if (!getenv("RR_NOSHMAP") && !g_w3InTunnel) W3SunShadowMap(&f, eye, fwd);   /* (none in a tunnel: user 2026-12-31 "there should be no shadows in any tunnel") */ g_w3ShMapOn = f.shadow > 0;   /* (on again, user 2026-12-31 "apply the shadows in more places and walls" / "safety guards, walls? go for it": the flat ground shadows - W3BldgShadows - could not fall on a wall; test switch RR_NOSHMAP=1) */
     if (f.puddles > 0 && g_vid.refl && !getenv("RR_W3NOREFL")) {   /* rain: the puddles mirror the world, in the plane of the road a little ahead (test switch RR_W3NOREFL=1: the sky only) */
         float a[3]; C3_PointF(&g_w3c, W3Fr(), p + 2.0, g_w3camB ? W3MidB(p + 2.0) : C3_RoadMid(&g_w3c, p + 2.0), 0, a); f.reflect = 1; f.reflectY = a[1]; }
     {   /* per-frame geometry of the world pass: trams, then the light halos (their point lights into f) */

@@ -82,6 +82,10 @@ static float TxWidth(HDC dc,const TxItem *t)
 /* a live item of s that draws exactly what t draws, at the same place (-1 = none) */
 static int TxFind(const Surf *s,const TxItem *t)
 {   int i; for(i=0;i<g_txN;i++) if(g_tx[i]!=t && g_tx[i]->s==s && g_tx[i]->vorg.x==t->vorg.x && g_tx[i]->vorg.y==t->vorg.y && TxSame(g_tx[i],t)) return i; return -1; }
+/* an item kept for a text drawn again goes to the end of the list - the order the texts are replayed in is the order they were last drawn in.  It stayed where it was: of a label outlined in black
+   (16 calls, the fill last) some calls' items outlived a repaint and some were made anew behind them, and the black outline was replayed over the fill - the track page's "Midday" all black
+   after the first change of track (user 2026-12-31) */
+static void TxToEnd(int i){ TxItem *t=g_tx[i]; if(i<g_txN-1){ memmove(g_tx+i,g_tx+i+1,(g_txN-i-1)*sizeof g_tx[0]); g_tx[g_txN-1]=t; g_txGen++; } }
 /* after it: the changed area becomes an item (t: the call's parameters, filled by the hook) */
 static void TxEnd(Surf *s,HDC dc,TxItem *t,const char *str,int n)
 {   RECT b; int y, x, bpp=s->bytes, top=-1, bot=-1, l=s->w, r=-1, i; TxItem *it; HGDIOBJ f;
@@ -101,7 +105,7 @@ static void TxEnd(Surf *s,HDC dc,TxItem *t,const char *str,int n)
     for(y=b.top;y<b.bottom;y++) memcpy(it->before+(y-b.top)*(b.right-b.left)*bpp,g_txSnap+y*s->pitch+b.left*bpp,(size_t)(b.right-b.left)*bpp);
     TxKeep(it); f=GetCurrentObject(dc,OBJ_FONT); memset(&it->lf,0,sizeof it->lf); if(f) GetObjectA(f,sizeof it->lf,&it->lf);
     it->col=GetTextColor(dc); GetViewportOrgEx(dc,&it->vorg); it->w0=-1;   /* (its width at 640 x 480: when it is first drawn sharp, TxWidthLo) */
-    if((i=TxFind(s,it))>=0){ TxKeep(g_tx[i]); free(it->str); free(it->before); free(it->after); free(it); TxUnlock(); return; }   /* (the same text again on top: the old item keeps the real background) */
+    if((i=TxFind(s,it))>=0){ TxKeep(g_tx[i]); TxToEnd(i); free(it->str); free(it->before); free(it->after); free(it); TxUnlock(); return; }   /* (the same text again on top: the old item keeps the real background) */
     if(getenv("RR_HITEXT_LOG")) LOG("hitext: rec '%s' on %p bb %ld,%ld-%ld,%ld",it->str,(void*)s,b.left,b.top,b.right,b.bottom);
     g_tx[g_txN++]=it; g_txGen++; TxUnlock(); }
 
@@ -143,7 +147,7 @@ static void TxBltEnd(Surf *d,RECT dr,Surf *s,RECT sr,int key)
         b=t->bb; OffsetRect(&b,dx,dy); w=b.right-b.left; h=b.bottom-b.top;
         if(b.left<0 || b.top<0 || b.right>d->w || b.bottom>d->h || !TxSameArea(s,t->bb,d,b,key)) continue;   /* (the whole text is on d now - this copy may have brought only part of it: the update rectangles slice through texts) */
         { TxItem probe=*t; int k; probe.s=d; probe.vorg.x+=dx; probe.vorg.y+=dy;   /* (copied again over itself - a repaint: the item already there stays) */
-          if((k=TxFind(d,&probe))>=0){ TxKeep(g_tx[k]); continue; } }
+          if((k=TxFind(d,&probe))>=0){ TxKeep(g_tx[k]); TxToEnd(k); if(k<i){ i--; n0--; } else if(k<n0) n0--; continue; } }
         c=(TxItem*)malloc(sizeof *c); if(!c) break; *c=*t; c->after=NULL; c->s=d; c->bb=b; c->vorg.x+=dx; c->vorg.y+=dy;
         c->str=(char*)malloc(t->n+1); c->before=(BYTE*)malloc((size_t)w*h*bpp);
         if(!c->str || !c->before){ free(c->str); free(c->before); free(c); break; }

@@ -596,7 +596,7 @@ static int WpPlayerPic(int spr)
 #define WP_KATANA 9                 /* the assassins' katana: g_wp's picture (WpList) */
 #define WP_BACK_KATANA RRA_N        /* ... and its slot in g_wpBack, past the arsenal's weapons (the player's own is RRA_KATANA, 2026-12-26) */
 #define WP_BACK_N (RRA_N + 1)
-static WpImg g_wpBack[WP_BACK_N]; static int g_wpBackLoaded;
+static WpImg g_wpBack[WP_BACK_N]; static int g_wpBackLoaded; static WpImg g_wpShK[RRA_SHK_N], g_wpShFlat[RRA_SHK_N]; static int g_wpSh3d;   /* (g_wpShFlat: the flat pictures - on his back; g_wpSh3d: the kinds with a turned picture, bit k) */
 static void WpBackLoad(void)   /* (the main thread: the worker only looks at them) */
 {   static const char *key[WP_BACK_N] = { NULL, "metal_bat", NULL, "tire_iron", "bike_chain", NULL, NULL, "mace", NULL, "shield", "wrench", NULL, NULL, "katana", "bb_shotgun_back", "bb_rifle_back", "katana" };
     int i, y; if (g_wpBackLoaded) return; g_wpBackLoaded = 1;
@@ -607,7 +607,20 @@ static void WpBackLoad(void)   /* (the main thread: the worker only looks at the
         if (!c) continue;
         lstrcpynA(m->name, key[i], sizeof m->name); m->w = c->w; m->h = c->h; m->px = (DWORD *)malloc((size_t)c->w * c->h * 4);
         if (m->px) for (y = 0; y < c->h; y++) memcpy(m->px + y * c->w, (BYTE *)c->pixels + (size_t)y * c->pitch, (size_t)c->w * 4);
+        SDL_DestroySurface(c); }
+    g_wpShK[0] = g_wpBack[RRA_SHIELD];   /* the other kinds of shield (arsenal_api.h g_rraShields): their pictures, put in the shield's place by WpShieldSync */
+    /* (user 2026-12-31 "make the shields 3d in blender and angle them a little bit like they are protecting the player": <key>_3d.png, a Blender render of the
+       picture as a plate turned outward - analysis\shop\s3d; drawn for the raised shield where it is there, the shop keeps the flat picture) */
+    for (i = 0; i < 2 * RRA_SHK_N; i++) { char path[MAX_PATH]; SDL_Surface *s, *c = NULL; WpImg *m = &g_wpShK[i % RRA_SHK_N]; int d3 = i >= RRA_SHK_N;
+        if (!d3 && i == 0) continue;
+        _snprintf(path, sizeof path, d3 ? "mod\\shop\\%s_3d.png" : "mod\\shop\\%s.png", g_rraShields[i % RRA_SHK_N].key); path[sizeof path - 1] = 0;
+        if ((s = SDL_LoadPNG(path)) != NULL) { c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888); SDL_DestroySurface(s); }
+        if (!c) continue;
+        if (d3) { g_wpSh3d |= 1 << (i % RRA_SHK_N); g_wpShFlat[i % RRA_SHK_N] = *m; }
+        lstrcpynA(m->name, "shield", sizeof m->name); m->w = c->w; m->h = c->h; m->px = (DWORD *)malloc((size_t)c->w * c->h * 4);
+        if (m->px) for (y = 0; y < c->h; y++) memcpy(m->px + y * c->w, (BYTE *)c->pixels + (size_t)y * c->pitch, (size_t)c->w * 4);
         SDL_DestroySurface(c); } }
+static void WpShieldSync(void) { int k = g_ars ? RraShieldKind(&g_ars->s) : 0; if (g_wpShK[k].px && g_wpBack[RRA_SHIELD].px != g_wpShK[k].px) g_wpBack[RRA_SHIELD] = g_wpShK[k]; }
 /* the chain's swing poses (HiBob 81..89, 100..117: the HD Rider pack draws the chain as a thin grey whip there): no chain on the back while one is swung (user,
    2026-12-06 "chain is still on back while waving the chain"), and the whip drawn as a chain - steel links, dark and bright by turns, a dark rim a pixel
    out, as the game's own sprite has it (user, 2026-12-06 "replace the attack chain please with something that looks more like the sprite") */
@@ -667,6 +680,9 @@ static void WpWhipLive(int pi, unsigned key, int spr)   /* the chain whip of cha
 static int WpRidingPose(int spr) { return (spr >= 0 && spr <= 232) || (spr >= 252 && spr <= 255) || spr == 326 || spr == 327; }   /* (326 / 327: hdrider.inc's guard poses) */
 static int WpBackOfPic(int pic)   /* the g_wpBack slot of WpList picture pic (2 the tire iron .. 9 the katana; a mod's own picture: the club) */
 {   static const int map[10] = { 0, 1, 3, 5, 6, 7, 9, 8, 10, WP_BACK_KATANA }; pic &= 255; return pic > 0 && pic < 10 ? map[pic] : 1; }
+static int WpBackShield(const RrGpuQuad *q)   /* 1: the player carries a shield that is not in his hand - on his back, over the weapon there (user 2026-12-31 "show me the shields on the back of the rider": put away it was not drawn at all) */
+{   if (q->riderSprite < 0 || q->objKind != RRO_PLAYER || WpClubSprite(q->riderSprite) || WpChainPose(q->riderSprite) || !WpRidingPose(q->riderSprite) || !WpBigGame()) return 0;
+    return RraCarried(&g_ars->s, RRA_SHIELD) && g_ars->s.equipped != RRA_SHIELD; }
 static int WpBackOf(const RrGpuQuad *q)   /* the weapon on rider q's back: an arsenal weapon number (arsenal_api.h), 0 = none */
 {   int w;
     if (q->riderSprite < 0 || (q->objKind != RRO_PLAYER && q->objKind != RRO_RIDER) || WpClubSprite(q->riderSprite) || WpChainPose(q->riderSprite)
@@ -758,14 +774,16 @@ static void WpLeanOf(const DWORD *px, const BYTE *lab, int W, int H, float *a)
 static void WpBackLive(int pi, int pw, int ph, int back, int act, const float *a, SDL_Texture *mk)
 {   const WpImg *m; int mir = back & 0x80, W = 4 * pw, H = 4 * ph, k; float cx, top, th, tw, S, Lw, Ww, ax, ay, nx, ny, gx, gy, X[4], Y[4];
     back &= 0x7f;
+    if (back == RRA_SHIELD) WpShieldSync();
     if (!a || a[2] <= 0 || back <= 0 || back >= WP_BACK_N || back == RRA_TASER || !(m = &g_wpBack[back])->px || m->w <= 0 || m->h <= 0) return;
+    if (back == RRA_SHIELD && g_ars && g_wpShFlat[RraShieldKind(&g_ars->s)].px) m = &g_wpShFlat[RraShieldKind(&g_ars->s)];   /* (flat on his back, not the turned picture of the guard) */
     cx = a[0]; top = a[1]; th = a[2]; tw = a[3]; S = a[4];
     Lw = S * (back == RRA_MACE ? 0.84f : back == 4 ? 0.55f : 0.80f); Ww = Lw * m->w / m->h;   /* (0.80 of the rider from the helmet's top to the jacket's end - was 0.95: user, 2026-12-22
                                                                     "make the weapon on the back abit smaller please it seems too long"; 4, the bike chain: a coil over the back, smaller - user, 2026-12-06 "chain is
                                                                     too big, reduce it please"; the mace: a short weapon) */
     if (back == 1) { Lw *= 0.88f; Ww *= 1.14f; }   /* (30 % thicker for its length: user 2026-12-23 "make the bat abit thicker on the back") */   /* (the metal bat: shorter on the back - user, 2026-12-22 20 %; then the whole bat 10 % bigger, here and in the hand, 2026-12-23) */
 
-    if (back == RRA_SHIELD) { Lw = 190; Ww = Lw * m->w / m->h; }   /* (as big as in his hand - WpSignQuad: 2 x 0.62 x the club's 37.5 sprite pixels -, over his whole back, one size in every pose: user 2026-12-24 "the stop sign on the back seems to have gone small again can you make it bigger", "way too small still") */   /* (the stop sign: on his back like the rest now, behind his helmet and arms - user, 2026-12-22 "the stop sign should be angled on
+    if (back == RRA_SHIELD) { Lw = 190 * (g_ars ? RraShield(&g_ars->s)->size / 100.0f : 1); Ww = Lw * m->w / m->h; }   /* (as big as in his hand - WpSignQuad: 2 x 0.62 x the club's 37.5 sprite pixels -, over his whole back, one size in every pose: user 2026-12-24 "the stop sign on the back seems to have gone small again can you make it bigger", "way too small still") */   /* (the stop sign: on his back like the rest now, behind his helmet and arms - user, 2026-12-22 "the stop sign should be angled on
                                                                     the back, seems to be in front of the sprite not behind it"; it was hung over him, WpBackSign) */
     else if (Ww > tw * 0.9f) { Lw *= tw * 0.9f / Ww; Ww = tw * 0.9f; }   /* (a wide picture: smaller) */
     {   float kd = (back == RRA_KATANA || back == WP_BACK_KATANA) ? (getenv("RR_OLDKATBACK") ? 0.0f : 12.0f) : 0.0f, d0 = (39.8f + kd) * 0.0174533f;   /* (the katana: 12 degrees more over to the right, 52 off upright - the long gun
@@ -791,6 +809,7 @@ static void WpBackLive(int pi, int pw, int ph, int back, int act, const float *a
             if (!(i & 1)) { WpNunQuad(&like, mx - ex, my - ey, mx + ex, my + ey, 4.5f * sc, 176, 179, 187); WpNunQuad(&like, mx - ex * 0.55f, my - ey * 0.55f, mx + ex * 0.55f, my + ey * 0.55f, 1.7f * sc, 40, 40, 45); }
             else WpNunQuad(&like, mx - ex, my - ey, mx + ex, my + ey, 1.8f * sc, 132, 135, 143); }
         WpOccluder(pi, mk); return; }
+    if (back == RRA_SHIELD) { ax = 0; ay = -1; nx = 1; ny = 0; }   /* (a shield hangs upright, its top up - not slung across as a weapon: the Stop Sign read upside down) */
     gx = cx + (mir ? -0.05f : 0.05f) * tw - ax * Lw * 0.5f; gy = top + (back == RRA_SHIELD ? 0.30f : 0.18f) * th - ay * Lw * 0.5f;   /* (the middle high on the back - 0.18 of it down, was 0.30: the grip up past the right shoulder) */
     for (k = 0; k < 4; k++) { float t = k < 2 ? Lw : 0, s = (k == 0 || k == 3) ? -Ww * 0.5f : Ww * 0.5f;   /* (0 tip left, 1 tip right, 2 grip right, 3 grip left: u across, v from the tip) */
         X[k] = (gx + ax * t + nx * s) / W; Y[k] = (gy + ay * t + ny * s) / H; }
@@ -847,6 +866,7 @@ static const struct { float len, back; } g_wpgShape[WP_BACK_N] = {   /* g_wpBack
     { 0, 0 }, { 1.0f, 0.12f }, { 1.0f, 0.10f }, { 1.0f, 0.08f }, { 0.9f, 0.05f }, { 1.10f, 0.55f }, { 1.12f, 0.06f }, { 1.38f, 0.23f }, { 1.15f, 0.10f }, { 0.62f, 1.0f }, { 0.95f, 0.08f }, { 0, 0 }, { 0, 0 }, { 1.6f, 0.084f }, { 0, 0 }, { 0, 0 }, { 1.6f, 0.084f } };   /* (11, 12, 14, 15: ranged; the player's katana and the assassins') */
 static void WpGuardWeapon(int right, int back, int pw, int ph, float fx, float fy, float ang, int front)
 {   static struct { const DWORD *px; SDL_Texture *t; } tex[WP_BACK_N]; const WpImg *m; W3Spr like, *s; float umin, umax, vmin, vmax, dx, dy, gx, gy, ex, ey, ax, ay, nx, ny, sc, Lw, bk, hw; int k, flip;
+    if (back == RRA_SHIELD) WpShieldSync();
     if (g_w3ns < 1 || back <= 0 || back >= WP_BACK_N || pw <= 0 || ph <= 0 || !(m = &g_wpBack[back])->px || m->w <= 0 || m->h <= 0) return;
     if (tex[back].px != m->px) { if (tex[back].t) SDL_DestroyTexture(tex[back].t); tex[back].px = m->px;
         tex[back].t = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, m->w, m->h);
@@ -855,6 +875,7 @@ static void WpGuardWeapon(int right, int back, int pw, int ph, float fx, float f
     like = g_w3s[g_w3ns - 1];
     umin = umax = like.u[0]; vmin = vmax = like.v[0];
     for (k = 1; k < 4; k++) { if (like.u[k] < umin) umin = like.u[k]; if (like.u[k] > umax) umax = like.u[k]; if (like.v[k] < vmin) vmin = like.v[k]; if (like.v[k] > vmax) vmax = like.v[k]; }
+    if (back == RRA_SHIELD && g_ars && RraShieldKind(&g_ars->s) == RRA_SHK_SIGN) fx -= 5.0f;   /* the Stop Sign a little out from him (user 2026-12-31 "hold it further away from the rider just slightly"): 5 sprite pixels, before the mirror */
     if (right) fx = pw - fx;
     ang *= 0.0174533f; dx = (right ? -10.0f : 10.0f) * cosf(ang); dy = -10.0f * sinf(ang);   /* (10 sprite pixels along the weapon, in the picture) */
     if (!W3TexToScreen(like.u, like.v, like.x, like.y, umin + (umax - umin) * fx / pw, vmin + (vmax - vmin) * fy / ph, &gx, &gy)) return;
@@ -863,8 +884,8 @@ static void WpGuardWeapon(int right, int back, int pw, int ph, float fx, float f
     { static int lg = -1, n; if (lg < 0) lg = getenv("RR_GUARDLOG") != NULL; if (lg && n++ < 30) LOG("guardwpn frame %lu back %d right %d pic %dx%d fist %.1f,%.1f dir %.1f,%.1f uv %.2f..%.2f %.2f..%.2f dObj %.1f", (unsigned long)g_gpuFrame, back, right, pw, ph, gx, gy, ax, ay, umin, umax, vmin, vmax, like.dObj); }   /* (test switch RR_GUARDLOG=1) */
     if (sc < 0.5f) return;
     ax /= sc; ay /= sc; sc /= 10.0f;   /* (screen pixels a sprite pixel) */
-    Lw = 37.5f * g_wpgShape[back].len * sc; bk = g_wpgShape[back].back; hw = Lw * (1 + bk) * m->w / m->h * 0.5f;
-    nx = -ay; ny = ax; flip = ny > 0 && back != RRA_SHIELD;   /* (the picture's right side - a katana's spine - up) */
+    Lw = 37.5f * g_wpgShape[back].len * sc; if (back == RRA_SHIELD && g_ars) Lw *= RraShield(&g_ars->s)->size / 100.0f;   /* (the smaller kinds of shield: arsenal_api.h) */ bk = g_wpgShape[back].back; hw = Lw * (1 + bk) * m->w / m->h * 0.5f;
+    nx = -ay; ny = ax; flip = back == RRA_SHIELD ? (g_ars && (g_wpSh3d >> RraShieldKind(&g_ars->s) & 1) && !right) : ny > 0;   /* (a turned shield: its far edge outward on either side) */   /* (the picture's right side - a katana's spine - up) */
     if (g_w3ns == g_w3scap) { int nc = g_w3scap ? g_w3scap * 2 : 1024; W3Spr *nw = (W3Spr *)realloc(g_w3s, sizeof(W3Spr) * nc); if (!nw) return; g_w3s = nw; g_w3scap = nc; }
     s = &g_w3s[g_w3ns++]; *s = like;
     for (k = 0; k < 4; k++) { int tip = k == 0 || k == 1; float w = (k == 0 || k == 3) ? -1.0f : 1.0f, a = tip ? Lw : -Lw * bk;   /* (0 tip left, 1 tip right, 2 butt right, 3 butt left) */

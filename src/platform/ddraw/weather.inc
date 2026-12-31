@@ -468,9 +468,12 @@ static void WxSky(int P, int R, int y0, int y1, int fore, const SDL_Rect *cr)
             if (tt < 0) tt = 0; if (tt > 1) tt = 1; if (el > 1) el = 1;
             u = (0.22f + 0.56f * tt) * P; y = hr - el * R * 0.74f;
             if (g_w3On && g_wxHdOn) { u = (float)g_w3cam.centreX + WxSunBear(tt, P) / 6.2831853f * P - g_hsLeft - g_hsX; u = (float)fmod(u, (float)P); if (u < 0) u += P; }   /* (True 3D: where the shadows say it is) */ gr = R * WxL(0.70f, 0.55f, low); gl = WxL(0.30f, 0.55f, low);
-            { float X = WxOnce(u, P, g_w3On && g_wxHdOn, WxSunBear(tt, P)); if (X > -1e8f) { WxSpot(X, y, gr, 1.0f, WxL(0.95f, 0.55f, low), WxL(0.78f, 0.30f, low), gl * vis, SDL_BLENDMODE_ADD);
-                         WxSpot(X, y, R * WxL(0.06f, 0.075f, low), 1.0f, WxL(1.0f, 0.75f, low), WxL(0.92f, 0.5f, low), 1.0f * vis, SDL_BLENDMODE_BLEND);
-                         WxSpot(X, y, R * WxL(0.06f, 0.075f, low), 1.0f, 1.0f, 0.9f, 0.9f * vis, SDL_BLENDMODE_ADD); } } }
+            { float X = WxOnce(u, P, g_w3On && g_wxHdOn, WxSunBear(tt, P)); if (X > -1e8f) { static float ClCover(float X, float Y); float cv, dk; if (getenv("RR_SUNCLOUDPIN")) { g_clPinX = X; g_clPinY = y; } cv = getenv("RR_OLDSUNCLOUD") ? 0 : getenv("RR_SUNCLOUDTEST") ? 1 : ClCover(X, y); dk = 1 - 0.8f * cv;   /* (behind a moving cloud: the disc mostly
+                             gone - through the cloud's thin picture it stayed a hard white disc, on an HDR display far brighter than the cloud, "in front" of it: user 2026-12-31; a wider soft glow lights the cloud instead) */
+                         WxSpot(X, y, gr, 1.0f, WxL(0.95f, 0.55f, low), WxL(0.78f, 0.30f, low), gl * vis, SDL_BLENDMODE_ADD);
+                         if (cv > 0.01f) WxSpot(X, y, R * 0.22f, 1.0f, WxL(0.97f, 0.7f, low), WxL(0.88f, 0.45f, low), 0.35f * cv * vis, SDL_BLENDMODE_ADD);
+                         WxSpot(X, y, R * WxL(0.06f, 0.075f, low), 1.0f, WxL(1.0f, 0.75f, low), WxL(0.92f, 0.5f, low), 1.0f * vis * dk, SDL_BLENDMODE_BLEND);
+                         WxSpot(X, y, R * WxL(0.06f, 0.075f, low), 1.0f, 1.0f, 0.9f, 0.9f * vis * dk, SDL_BLENDMODE_ADD); } } }
         if (w->stars > 0.2f) {   /* the moon */
             float u = 0.55f * P, y = g_hsTop + R * 0.22f, a = WxS(0.2f, 0.6f, w->stars);
             float X = WxOnce(u, P, g_w3On && g_wxHdOn, WxWrapPi(WX_SUNAZ + 3.14159265f - (float)g_wxHd));   /* (True 3D: across the sky from the noon sun) */
@@ -548,9 +551,12 @@ static void WxGlare(int fw, int fh)
     if (!g_wxGlow) WxGlowMake();
     {   float cx = fw * 0.5f, cy = fh * 0.45f, H = (float)fh; static const float gk[5] = { 0.45f, 0.75f, 1.2f, 1.55f, 1.9f }, gr[5] = { 0.035f, 0.06f, 0.025f, 0.08f, 0.045f };
         static const float gc[5][3] = { { 1.0f, 0.75f, 0.35f }, { 0.5f, 0.9f, 0.6f }, { 1.0f, 0.55f, 0.3f }, { 0.45f, 0.6f, 1.0f }, { 0.9f, 0.85f, 0.5f } };
-        WxSpot(X, Y, H * 0.34f, 1.0f, 0.88f, 0.62f, 0.18f * g, SDL_BLENDMODE_ADD);   /* the bloom */
-        WxSpot(X, Y, H * 0.12f, 1.0f, 0.96f, 0.85f, 0.30f * g, SDL_BLENDMODE_ADD);
-        for (k = 0; k < 5; k++) WxSpot(X + (cx - X) * gk[k], Y + (cy - Y) * gk[k], H * gr[k], gc[k][0], gc[k][1], gc[k][2], 0.14f * g, SDL_BLENDMODE_ADD); } }   /* the ghosts */
+        float cv = getenv("RR_OLDSUNCLOUD") ? 0 : getenv("RR_SUNCLOUDTEST") ? 1 : ClCover(X, Y), op = 1 - cv;
+        if (getenv("RR_SUNLOG")) { static int n; if (n++ % 20 == 0) LOG("sunglare frame %lu cover %.2f glare %.2f at %.0f %.0f", (unsigned long)g_frame, cv, g, X, Y); }   /* (test switches) */   /* (behind a cloud: no bright core or ghosts over the cloud - the cloud lit softly from behind instead; hdsky.inc ClCover) */
+        WxSpot(X, Y, H * 0.34f, 1.0f, 0.88f, 0.62f, 0.18f * g * (1 - 0.6f * cv), SDL_BLENDMODE_ADD);   /* the bloom */
+        if (cv > 0.01f) WxSpot(X, Y, H * 0.20f, 1.0f, 0.95f, 0.82f, 0.10f * g * cv, SDL_BLENDMODE_ADD);   /* (the cloud's glow) */
+        if (op > 0.01f) { WxSpot(X, Y, H * 0.12f, 1.0f, 0.96f, 0.85f, 0.30f * g * op, SDL_BLENDMODE_ADD);
+            for (k = 0; k < 5; k++) WxSpot(X + (cx - X) * gk[k], Y + (cy - Y) * gk[k], H * gr[k], gc[k][0], gc[k][1], gc[k][2], 0.14f * g * op, SDL_BLENDMODE_ADD); } } }   /* the ghosts */
 /* ---- rain / snow: particles in the camera's space (x right, y up from the eye, z ahead; lateral units), moved by the fall and the ride, drawn over the
  * world and under the HUD (GpuCompose) ---- */
 #define WX_NP 9600
