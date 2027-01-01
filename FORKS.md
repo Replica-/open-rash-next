@@ -304,3 +304,8 @@ Each row: what it looks like / what caused it before / where to look.
 21. **B's edits applied to A** (or the other way round). Before: e67d6fe loader fix.
 22. **Crashes near forks**: stale sprite slots after a rebind, division by zero on a collapsed
     side, shift-table indices (154d41c, 4a08c56).
+53. **The dirt verge beside one road is gone: grass and the rail right at the lane.** Before: Napa fork 1, B's right side, 701 .. 725
+    and 975 .. 997 (course scan 2027-01-01): the original data narrows B's outer verge to 10 units there. Filled in the drawn copy by
+    C3_ForkVerge (course3d.h; RR_OLDFORKVERGE=1 as before). Check RR_ROWAT=<piece> with RR_ROWATB=1: outer - laneEdge under 224 on an outer side.
+54. **A bare, dark, sharp-edged hill beside a fork.** Before: Pacific fork 1, B's left, 1569 .. 1585 (course scan 2027-01-01): C3_HillScrub skipped
+    every split piece. Now both roads' hills get their scrub, the side between the roads only where they are 9000 apart (RR_OLDHILLSCRUB=1 as before).

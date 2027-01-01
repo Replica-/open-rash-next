@@ -402,8 +402,8 @@ static void Present(Surf *s)
     if (g_raceFrame0 && g_sceneThis && RaceTick(g_raceN) && g_dumpDir[0]) { sprintf(path,"%s/race%06lu.bmp",g_dumpDir,g_raceN); DumpBmp(s,path); gpuDump=1; }
     {   /* test switch RR_SHOT_SEGS=<seg>,<seg>,... (ascending, with RR_DUMP_DIR): the race frame on which the view first reaches each road segment (the RR_SHOW_POS
            "SEG") -> seg<n>.bmp (+ the GPU picture with RR_DUMP_GPU); analysis\fork_shots.ps1 */
-        static int segs[64], ns=-1, next; char *e;
-        if(ns<0){ ns=0; if((e=getenv("RR_SHOT_SEGS"))!=NULL) while(*e && ns<64){ segs[ns++]=atoi(e); while(*e && *e!=',') e++; if(*e==',') e++; } }
+        static int segs[400], ns=-1, next; char *e;
+        if(ns<0){ ns=0; if((e=getenv("RR_SHOT_SEGS"))!=NULL) while(*e && ns<400){ segs[ns++]=atoi(e); while(*e && *e!=',') e++; if(*e==',') e++; } }
         while(next<ns && g_sceneThis && g_raceFrame0 && g_posRoad && g_dumpDir[0] && (*g_posRoad>>8)>=segs[next]){
             if((*g_posRoad>>8)<segs[next]+40){ sprintf(path,"%s/seg%05d.bmp",g_dumpDir,segs[next]); DumpBmp(s,path); gpuDump=1; LOG("shot seg %d at race frame %lu",segs[next],g_raceN); }
             next++; } }

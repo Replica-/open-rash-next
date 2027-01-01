@@ -126,12 +126,15 @@ void __stdcall rr_HudPickupCounter(void)
 }
 
 /* menu bar position of the selected slot: two scalings depending on UseMetric */
+static int g_hudTenths;   /* the distance ridden in tenths, whole: the original's byte wrapped round past 25.5 (course scan 2027-01-01) */
 RR_REPLACE_STD(HudMenuBarPos, rr_HudMenuBarPos, 0);
 void __stdcall rr_HudMenuBarPos(void)
 {
     int pos = I32(g_playerRider, 0x44);
-    if ((unsigned char)UseMetric()) g_hudPosition = (char)(((pos >> 5) - 400) / 0xa5);
-    else                               g_hudPosition = (char)(((pos >> 8) - 0x32) / 0x21);
+    if ((unsigned char)UseMetric()) g_hudTenths = ((pos >> 5) - 400) / 0xa5;
+    else                               g_hudTenths = ((pos >> 8) - 0x32) / 0x21;
+    g_hudPosition = (char)g_hudTenths;
+    if (g_hudTenths < 0) g_hudTenths = 0;
 }
 
 /* ---- HUD lines ---- */
@@ -330,7 +333,7 @@ unsigned __stdcall rr_HudDraw(void)
     oldFont = SelectObject(dc, g_fontMedium);
     SetBkMode(dc, 1);
     if ((*(char *)&rec_fadeFactors.g_hudMode) != 2) {
-        num = (char *)FormatDecimal((int)&s_pct02dpctcpctd, g_hudPosition_as_uchar, 10);     /* position (static buffer of FormatDecimal) */
+        num = (char *)FormatDecimal((int)&s_pct02dpctcpctd, g_hudTenths, 10);     /* position (static buffer of FormatDecimal) */
         hud_text(dc, num, LR(0x84), (UINT)LI(0x80), 0xffffff);
         sprintf(buf, &(*(char *)&rec_Controls.s_pctd), (unsigned)g_hudLap_as_uchar);                   /* lap */
         hud_text(dc, buf, LR(0x70), (UINT)LI(0x6c), 0xffffff);

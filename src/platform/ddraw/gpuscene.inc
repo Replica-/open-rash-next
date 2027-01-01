@@ -142,10 +142,52 @@ static DWORD GcRgb(DWORD a, float h, float s, float v)
     switch (((i % 6) + 6) % 6) { case 0: r = v; g = tt; b = pp; break; case 1: r = qq; g = v; b = pp; break; case 2: r = pp; g = v; b = tt; break;
         case 3: r = pp; g = qq; b = v; break; case 4: r = tt; g = pp; b = v; break; default: r = v; g = pp; b = qq; }
     return (a & 0xFF000000u) | ((DWORD)(r * 255 + 0.5f) << 16) | ((DWORD)(g * 255 + 0.5f) << 8) | (DWORD)(b * 255 + 0.5f); }
+static int GcOld(void) { static int old = -1; if (old < 0) old = getenv("RR_OLDCARPAINT") != NULL; return old; }
+/* a car's 4x picture scaled to the original's brightness, not to its hue: the redrawn cars are not quite the originals' colours, and the three channels' own scales turned black
+   Mazdas teal, white pickups pink and their plates lilac (user 2027-01-02) */
+static void GcScale(double *f) { double a = f[0] * 0.30 + f[1] * 0.59 + f[2] * 0.11; if (!GcOld()) f[0] = f[1] = f[2] = a > 0.97 && a < 1.03 ? 1.0 : a; }
+static int GcIsCar(const char *nm)
+{   static const char *const k[] = { "GOLF", "HONDA", "JETTA", "MAZDA", "MZDRX", "MZRX", "MIATA", "MUSTX", "PICKPC", "PICKPG", "PICKUP", "PORCH", "SAAB", "TAXI", "TERC", "VANG", "VANC", "VANS", "VETTE", "POLICES" }; int i;
+    for (i = 0; i < (int)(sizeof k / sizeof k[0]); i++) if (!_strnicmp(nm, k[i], strlen(k[i]))) return 1;
+    return 0; }
 static float GcHd(float a, float b) { float d = fabsf(a - b); return d > 0.5f ? 1 - d : d; }
+/* the same on a 4x picture, by that picture's own pixels (user 2027-01-02 "check all cars ... irregular palette problems"): the small original's paint, pixel for pixel, no longer
+   lies where the redrawn car's is - unpainted blotches on the Golfs' bonnets, painted squares in the Hondas' and Saab's glass, and some views of a car repainted, others not.
+   Paint = about the main hue and at least half as saturated as the paint's mean; its pale reflections (bright, about that hue) go with it; glass, chrome, plates, lamps do not.
+   RR_OLDCARPAINT=1 as before.  0 = no coloured paint */
+static int GpuCarPaintHd(DWORD *dst, int w, int h, int col)
+{   int hist[36], i, x, y, n0 = 0, best = 0, hv[64], q = 0, nb = 0, nw = 0; float h0, c0, th, ts, tv, vm = 0, sm = 0, sx = 0, sy = 0, hh, ss, vv, *wt, *wb; DWORD c;
+    memset(hist, 0, sizeof hist); memset(hv, 0, sizeof hv);
+    for (i = 0; i < w * h; i++) if ((dst[i] >> 24) >= 128) { GcHsv(dst[i], &hh, &ss, &vv); if (vv > 0.18f) { n0++; if (ss > 0.22f) hist[(int)(hh * 36) % 36]++; } }
+    for (i = 1; i < 36; i++) if (hist[i] + hist[(i + 1) % 36] + hist[(i + 35) % 36] > hist[best] + hist[(best + 1) % 36] + hist[(best + 35) % 36]) best = i;
+    if (!n0 || (hist[best] + hist[(best + 1) % 36] + hist[(best + 35) % 36]) * 100 < n0 * 30) return 0;
+    c0 = (best + 0.5f) / 36;
+    for (i = 0; i < w * h; i++) if ((dst[i] >> 24) >= 128) { GcHsv(dst[i], &hh, &ss, &vv); if (ss > 0.22f && vv > 0.18f && GcHd(hh, c0) < 0.06f) { sx += (float)cos(hh * 6.2831853f); sy += (float)sin(hh * 6.2831853f); vm += vv; sm += ss; nb++; } }
+    h0 = (float)(atan2(sy, sx) / 6.2831853); if (h0 < 0) h0 += 1; vm /= nb; sm /= nb;
+    for (i = 0; i < w * h; i++) if ((dst[i] >> 24) >= 128) { GcHsv(dst[i], &hh, &ss, &vv); if (ss < 0.12f && vv > vm * 1.15f) nw++; }
+    if (nw * 100 > n0 * 14) return 0;   /* (a white bonnet or roof: a two-colour car, the Peninsula's cream van - 18 % and up, every other car 11 or less: left as it is) */
+    if (!(wt = (float *)calloc((size_t)w * h * 2, sizeof(float)))) return 0;
+    wb = wt + (size_t)w * h;
+    for (i = 0; i < w * h; i++) if ((dst[i] >> 24) >= 128) { float a, b, d; GcHsv(dst[i], &hh, &ss, &vv); d = GcHd(hh, h0);
+        a = (ss / sm - 0.35f) / 0.25f;                                                                              /* the paint: as saturated as it ... */
+        if (vv > vm * 0.9f) { b = (ss - 0.05f) / 0.05f; if (b > a) a = b; }                                         /* ... or a bright reflection in it, of its hue */
+        if (ss > sm * 1.6f && d > 0.04f) a = 0;                                                                     /* (a lamp's glass) */
+        b = (0.11f - d) / 0.03f; if (b < a) a = b; b = (vv - 0.06f) / 0.06f; if (b < a) a = b;
+        wt[i] = a < 0 ? 0 : a > 1 ? 1 : a; if (wt[i] > 0.5f) { hv[(int)(vv * 63)]++; q++; } }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { int dx, dy, n = 0; float a = 0;                                /* (no lone specks either way: each pixel as those round it) */
+        if ((dst[y * w + x] >> 24) < 128) continue;
+        for (dy = -2; dy <= 2; dy++) for (dx = -2; dx <= 2; dx++) if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h && (dst[(y + dy) * w + x + dx] >> 24) >= 128) { a += wt[(y + dy) * w + x + dx]; n++; }
+        a = a / n; a = (a - 0.25f) * 2; wb[y * w + x] = a < 0 ? 0 : a > 1 ? 1 : a; }
+    c = 0xFF000000u | ((DWORD)g_gcCol[col - 1][0] << 16) | ((DWORD)g_gcCol[col - 1][1] << 8) | g_gcCol[col - 1][2]; GcHsv(c, &th, &ts, &tv);
+    {   int t = 0; float p95; for (i = 63; i > 0; i--) { t += hv[i]; if (t * 20 >= q) break; } p95 = (i + 0.5f) / 63 / vm; if (p95 > 1 && p95 * tv > 1) tv = 1 / p95; }   /* (a light paint's brightest parts just white) */
+    for (i = 0; i < w * h; i++) if (wb[i] > 0) { DWORD p = dst[i], o; int k; float a = wb[i]; GcHsv(p, &hh, &ss, &vv); ss /= sm; if (ss > 1.4f) ss = 1.4f;
+        o = GcRgb(p, th, ts < 0.1f ? ts : ts * ss, vv / vm * tv);
+        for (k = 0; k < 24; k += 8) { int u = (int)((p >> k) & 255), v = (int)((o >> k) & 255); p = (p & ~(255u << k)) | ((DWORD)(u + (v - u) * a + 0.5f) << k); } dst[i] = p; }
+    free(wt); return 1; }
 static int GpuCarPaint(DWORD *dst, int dw, int dh, const DWORD *orig, int w, int h, int col)
 {   int hist[36], i, x, y, n0 = 0, best = 0, sc = w > 0 ? dw / w : 1, nb = 0; float h0, th, ts, tv, lt = 0, vm = 0, sm = 0, hh, ss, vv; BYTE *m; DWORD *src;
     if (col < 1 || col > GC_NCOL || w <= 0 || h <= 0 || sc < 1) return 0;
+    if (sc > 1 && !GcOld()) return GpuCarPaintHd(dst, dw, dh, col);
     memset(hist, 0, sizeof hist);
     for (i = 0; i < w * h; i++) if ((orig[i] >> 24) >= 128) { n0++; GcHsv(orig[i], &hh, &ss, &vv); if (ss > 0.22f && vv > 0.18f) hist[(int)(hh * 36) % 36]++; }
     for (i = 1; i < 36; i++) if (hist[i] > hist[best]) best = i;
@@ -469,6 +511,7 @@ static int GpuTexBuild(GpuTex *e, const GpuTexSrc *s, Pal *pal, const RrGpuQuad 
             for(i=0;i<n;i++) if(px[i]&0xFF000000u){ so[0]+=(px[i]>>16)&255; so[1]+=(px[i]>>8)&255; so[2]+=px[i]&255; no++; }
             for(i=0;i<16*n;i++) if((hp[i]>>24)>=128){ sh[0]+=(hp[i]>>16)&255; sh[1]+=(hp[i]>>8)&255; sh[2]+=hp[i]&255; nh++; }
             for(c=0;c<3;c++){ f[c]=(no && nh && sh[c]>0)?(so[c]/no)/(sh[c]/nh):1.0; if(f[c]>2.0) f[c]=2.0; if(f[c]>0.97 && f[c]<1.03) f[c]=1.0; }
+            if(GcIsCar(nm)) GcScale(f);
             if(hv) hp=hv;
             if(cc && (rp=(DWORD*)malloc((size_t)16*w*h*4))!=NULL){ memcpy(rp,hp,(size_t)16*w*h*4); if(GpuCarPaint(rp,4*w,4*h,px,w,h,cc)) hp=rp; }   /* (another paint, then the scale) */
             for(i=0;i<16*n;i++){ DWORD p=hp[i]; int r=(int)(((p>>16)&255)*f[0]+0.5), g=(int)(((p>>8)&255)*f[1]+0.5), b=(int)((p&255)*f[2]+0.5);
