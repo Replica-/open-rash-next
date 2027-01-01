@@ -9,7 +9,7 @@
  *                       slots 15 and up are this file's (RrRiders / RrRankRiders, RrKindParams, RrRecord); an extra rider borrows a computer
  *                       rider's character (RrSlotChar: specs, sprites, bike, record values) but gets a name of its own (RrRiderName) and its
  *                       gang's colours (RrSlotColour).  The original data is never written then, so 14 opponents is the original exactly.
- * The count comes from the level (rr_LevelRiders: 7 at level 1 up to 35 at level 5) or the test switch RR_OPPONENTS=<n>. */
+ * The count comes from the level (rr_LevelRiders: 14 at level 1 up to 35 at level 5) or the test switch RR_OPPONENTS=<n>. */
 #include "../rr.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
@@ -29,7 +29,7 @@ static char g_rec[RR_SLOTS_MAX][0x204];
    only and each level should add a wingman to each gang": the seven gangs that race (the player's own does not), each its leader and one member more a level: 7, 14, 21, 28, 35 (before:
    14, 23, 32, 40, 49).  Also the track page's level panel (ui\menu_screen.c LevelModsDraw) */
 #define LEADER_SLOTS 8                       /* the leaders ride in slots 1..8, the player's character's slot empty; the members from slot 9 on */
-int rr_LevelRiders(int lv) { return 7 * ((lv < 0 ? 0 : lv > 4 ? 4 : lv) + 1); }
+int rr_LevelRiders(int lv) { lv = lv < 0 ? 0 : lv > 4 ? 4 : lv; return 14 + (21 * lv + 2) / 4; }   /* 14 19 25 30 35 (user 2027-01-01 "put 14 as the minimum please then scale it per level" - the original's 14; it was 7 a level): level 1 each leader and one member, the rest shared out in turn */
 static int Wanted(void)
 {
     char e[8]; int n = -1, i;
@@ -133,7 +133,7 @@ int rr_GangOf(int slot)
     if (slot < 1 || slot >= RR_WINGKIND(0) || slot == rr_slots - 1) return 0;   /* (the police, the wingmen and the assassins ride for no gang) */
     if ((L = SlotLeader(slot)) != 0) return L == pc ? 0 : L;
     for (c = 1; c <= 8; c++) if (c != pc) lead[n++] = c;
-    return n ? lead[(slot > LEADER_SLOTS ? slot - LEADER_SLOTS - 1 : slot) % n] : 0;   /* (the members in turn from slot 9: every gang the same number at every level) */
+    return n ? lead[(slot > LEADER_SLOTS ? slot - LEADER_SLOTS - 1 : slot) % n] : 0;   /* (the members in turn from slot 9: the gangs' sizes one apart at most) */
 }
 /* the gang members' names (user 2026-12-22 "give gang member names that correspond with the gang theme (Dont rename the leaders)"): each gang's own, by its leader's character
    (the Road Rash wiki, as the gangs' names above) - a member is the k-th of his gang in the field, his name the k-th of its list */

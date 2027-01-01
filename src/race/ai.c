@@ -884,7 +884,7 @@ void __fastcall rr_AiTargetUpdate(int a, int b, unsigned char kind)
 
 int rr_ArsenalSteal(int a, int cls);   /* arsenal.c: may rider object a take weapon class cls (1 = it is taken) */
 int rr_DuelPair(int a, int b); void rr_DuelBlow(int a, int b, int out, int dmg);   /* rules.c: the duel test (RR_DUEL) */
-int rr_ArsenalStealRoll(int a, int orig);   /* arsenal.c: the steal's dice - orig = the game's 1-in-4 roll (every rider but the player in a Big Game) */
+int rr_ArsenalStealRoll(int a, int orig);   /* arsenal.c: the steal's dice - orig = the game's 1-in-4 roll; a computer rider never steals */
 /* A rider's celebration after a blow (anim slot 6, a quarter of the blows that land): up to level 3 at once, as the original; from level 4 only when the one he hit
    - his target - actually comes off the bike within 8 s of the blow (user 2026-12-22: "after level 3 they should only celebrate until their rival target is actually
    knocked off the bike not after they've landed a hit").  The blow is noted here (AiCelebLater) and rider.c rr_RiderApplyHit calls rr_AiCelebDown when someone comes off. */

@@ -100,7 +100,7 @@ typedef struct RrCourseProgress {
     int guarding;                           /* 1 = the block key is held */
     int guardAge, guardKind;                /* race ticks since the last blow turned (-1 = none), 1 blocked / 2 parried */
     int wpnPad;                             /* (was the weapon's condition: gone, user 2026-12-26) */
-    int wpnAge, wpnEvent;                   /* race ticks since the last weapon event (-1 = none): 2 stolen, 3 not taken (owned), 4 not taken (two carried) */
+    int wpnAge, wpnEvent;                   /* race ticks since the last weapon event (-1 = none): 2 stolen, 3 not taken (owned), 4 not taken (two carried), 5 a stolen one broke */
     char wpnName[24];                       /* the weapon of the condition / the event */
     int wpnAlt[2];                          /* the two other choices of the weapon switch - of fists and the two weapons at hand (-1 = none) */
     int wpnIdx, brass;                      /* the weapon carried (arsenal_api.h g_rraWeapons; its picture), the brass knuckles' level (0 none, 1..3) */

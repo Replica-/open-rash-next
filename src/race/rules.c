@@ -575,6 +575,42 @@ static int AssWait(int b)   /* -1 = not waiting */
 int rr_FightsWingman(int o)
 {   int b = o && I32(o, 0x2f4) == 0 ? WingTaunter(o) : 0, d; if (!b) return 0;
     d = I32(o, 0x1c) - I32(b, 0x1c); return d > -0x200 && d < 0x200; }
+/* the race's pace (user 2027-01-01 "i want to make it so that the ai always outpaces you until 60% of the course otherwise the race gets boring" / "you should be able to reach one by one
+   atleast, just not all should be outpaced"): until LEAD_PCT of the course the leader cannot be caught, and the riders between keep their distance, so they are passed one by one
+   ("its ok to pass 50% of the bikes before the 40% mark but space the other ones out"):
+     the back half            may be passed from the start; the front half is held ahead till LEAD_HALF of the course, then let go in turn from its back, the leader last, at LEAD_PCT
+     the next rider ahead     if not of those held, rides as he always did: he can be reached, fought, passed
+     the LEAD_HELD after him  each LEAD_GAP pieces further on at least: nearer, he goes faster than the player whatever the player's bike
+     the leader               LEAD_FIRST pieces ahead at least, even when he is the only one left ahead; off his bike, the next one standing is the leader - from behind if need be
+   A held rider knocked off, or got past all the same, is beaten: only the leader comes back up.  Only ever faster, never slowed: a rider further on than that is left alone.  Nothing while the player is down.  Past LEAD_PCT the riders race as before.
+   Test switch RR_LEADPCT=<0..100> (0 = off, as before) */
+#define LEAD_PCT 60
+#define LEAD_HALF 40
+#define LEAD_GAP 5
+#define LEAD_HELD 8
+#define LEAD_FIRST 10
+static void LeadTick(unsigned t)
+{   static int pct = -1; int i, j, n = 0, o[RR_SLOTS_MAX], gone, togo, prog, ahead = 0, all = 0, held, half;
+    if (pct < 0) { char e[8]; pct = LEAD_PCT; if (GetEnvironmentVariableA("RR_LEADPCT", e, sizeof e) > 0) { pct = 0; for (i = 0; e[i] >= '0' && e[i] <= '9'; i++) pct = pct * 10 + (e[i] - '0'); } }
+    if (t < 90 || rr_Duel() || !g_playerRider || !I32(g_playerRider, 0x2fc) || rec_sndPlayerEngine.g_raceState != 1) return;
+    gone = I32(g_playerRider, 0x1c) >> 8; togo = I32(I32(g_playerRider, 0x2fc), 0x1f8) >> 8; if (gone < 0 || togo <= 0 || togo > 0x400000) return;
+    prog = gone * 100 / (gone + togo);
+    for (i = 1; i < RrFieldN(); i++) { int b = RrRiderAt(i);   /* (the racers on their bikes, the furthest on first) */
+        if (!b || b == g_playerRider || RrCopBike(b) || RrAssassinBike(b) || RrWingBike(b) || !I32(b, 0x2fc)) continue;
+        all++;
+        if (I32(b, 0x2f4) != 0 || I32(b, 0x324) == -1 || (*(unsigned char *)(b + 0xc0) & 0x10)) continue;
+        for (j = n++; j > 0 && I32(o[j - 1], 0x1c) < I32(b, 0x1c); j--) o[j] = o[j - 1];
+        o[j] = b; if (Gap(b) < 0) ahead++; }
+    half = pct * LEAD_HALF / LEAD_PCT; held = (all + 1) / 2;   /* (how many from the front are held now: half the field, from LEAD_HALF on fewer and fewer, one to the end) */
+    if (prog >= half) held = pct > half && prog < pct ? 1 + (held - 1) * (pct - prog) / (pct - half) : 0;
+    if (t % 300 < 2) { static unsigned last; if (t / 300 != last) { char m[120]; last = t / 300; sprintf(m, "lead: t=%u, %d%% of the course, %d of %d riders ahead (%d held), the next %d pieces on, the leader %d", t, prog, ahead, all, held, ahead ? -Gap(o[ahead - 1]) : 0, n ? -Gap(o[0]) : 0); Log(m); } }
+    if (!n || prog >= pct || !PlayerUp()) return;
+    for (i = 0; i < n; i++) { int b = o[i], k = ahead - 1 - i, want, d, v;   /* (k: how many are between the player and him) */
+        if (i && (k < (i < held ? 0 : 1) || k > LEAD_HELD)) continue;
+        want = (k > LEAD_HELD + 1 ? LEAD_HELD + 1 : k) * LEAD_GAP;   /* (the leader of a big field no further on than that: he was sent 130 pieces off at level 5) */ if (i < held && want < LEAD_GAP) want = LEAD_GAP; if (!i && want < LEAD_FIRST) want = LEAD_FIRST;
+        d = want * 256 - (I32(b, 0x1c) - I32(g_playerRider, 0x1c)); if (d <= 0) continue;
+        d = d * 2; if (d > 4500) d = 4500;
+        v = I32(b, 0xec); want = I32(g_playerRider, 0xec) + d; if (v < want) { v += 450; if (v > want) v = want; I32(b, 0xec) = v; } } }
 /* every race frame of the player (arsenal.c rr_ArsenalPlayerTick) */
 void rr_RulesTick(void)
 {
@@ -672,6 +708,7 @@ void rr_RulesTick(void)
         else if (b && (Gap(b) > 70 || Gap(b) < -70)) { g_assDropAt[i] = 0; Log("an assassin left behind: dropped"); rr_AssassinDrop(i); if (rr_DuelLive()) { char m[80]; g_dDrop = t; g_dDrops++;
             sprintf(m, "duel: the assassin out of reach (gap %d) - dropped, another in 2 s", Gap(b)); DuelLog(m); } } }   /* (out of reach) */
     if (rr_Duel()) DuelTick(t);
+    LeadTick(t);
 }
 
 /* retaliation (user 2026-12-21: "as the skill level of the opponent gets higher they should block more often and retaliate more aggressively with weapons and try to kick

@@ -418,10 +418,10 @@ static const char r3_hlsl[] =
     "      float pn = Nu(p / 1500 + 2.3) * 0.5 + Nu(p / 430 + 7.9) * 0.32 + Nu(p / 120 + 3.1) * 0.18, cv = smoothstep(0.55, 0.61, pn + slo * 0.16 + (ll - 0.33) * 0.22), lf = smoothstep(0.58, 0.68, s1.r) * smoothstep(0.50, 0.57, pn);\n"
     "      float sl = saturate(0.30 + dot(wat.rgb, float3(0.30, 0.59, 0.11)) * 1.0); c.rgb = lerp(c.rgb, s1 * (0.66 + 0.34 * Nu(p / 700)) * sl, max(cv * 0.93, lf)); } }\n"
     "  if (shp.x > 0 && lit.w == 0 && rfl.y == 0 && sun.w > 0) { float3 gn = normalize(n); if (dot(gn, eye.xyz - i.w) < 0) gn = -gn;\n"   /* the buildings' shadows (the sun's shadow map): */
-    "    bool tram = abs(i.c.a - 0.996) < 0.002 && i.t.x >= 16 && i.t.x < 40; if (tram || dot(gn, sun.xyz) > 0.02) { float4 sp = mul(float4(i.w + gn * (3 + i.d * 0.0008), 1), svp); float2 su = float2(sp.x * 0.5 + 0.5, 0.5 - sp.y * 0.5); int ix, iy; float sd = dot(gn, sun.xyz), bz = shp.z + (tram ? 0.06 : min(0.0016, 0.0002 * sqrt(1 - sd * sd) / sd));\n"   /* (the
+    "    bool tram = abs(i.c.a - 0.996) < 0.002 && i.t.x >= 16 && i.t.x < 40; if (tram || dot(gn, sun.xyz) > 0.02) { float4 sp = mul(float4(i.w + gn * (3 + i.d * 0.0008), 1), svp); float2 su = float2(sp.x * 0.5 + 0.5, 0.5 - sp.y * 0.5); int ix, iy; float sd = dot(gn, sun.xyz), bz = shp.z + (tram ? 0.06 : min(0.0016, 0.0002 * sqrt(1 - sd * sd) / sd) * shp.z / 0.0004);\n"   /* (the
                                                                      map's texels are ~5 units: a face the sun only grazes needs more room or it shades itself in stripes - Peninsula 1855's pleated bank; a tram is shaded by the buildings alone, all of it alike: its own shape in the map and its grainy normals gave speckles, City 4775 - course scan 2027-01-01) */   /* on whatever faces the sun (the road, */
     "      if (all(su > 0.002) && all(su < 0.998) && sp.z > 0) { float s2 = 0; [unroll] for (iy = -1; iy <= 1; iy++) [unroll] for (ix = -1; ix <= 1; ix++) s2 += Sm.SampleCmpLevelZero(SC, su + float2(ix, iy) * shp.y, sp.z + bz);\n"   /* the footpath, */
-    "        c.rgb *= 1 - shp.x * (1 - s2 / 9) * (tram ? 0.8 : smoothstep(0.02, 0.24, sd)) * saturate(min(min(su.x, su.y), min(1 - su.x, 1 - su.y)) * 25); } } }\n"   /* the other buildings), soft edged (3 x 3), faded at the map's edge */
+    "        c.rgb *= 1 - shp.x * (1 - s2 / 9) * (tram ? 0.8 : smoothstep(0.02, 0.24, sd)) * (shp.z > 0.00045 ? 1 - smoothstep(4500, 10000, i.d) : 1) * saturate(min(min(su.x, su.y), min(1 - su.x, 1 - su.y)) * (shp.z > 0.00045 ? 10 : 25)); } } }\n"   /* the other buildings), soft edged (3 x 3), faded at the map's edge */
     "  { float2 p = i.w.xz; float nn = Nu(p / 300 + 17.3) * 0.72 + Nu(p / 85 + 3.3) * 0.28, fl = saturate((abs(normalize(n).y) - 0.8) * 8), on = fad.z > 0 && lit.w == 0 && rfl.y == 0 && abs(i.c.a - 0.992) >= 0.002 && abs(i.c.a - 0.976) > 0.0015 ? min(fad.z, 1) * fl : 0, th = 0.59 - saturate(fad.z - 1) * 0.06;\n"   /* rain: puddles on what lies flat */
     "    float pd = smoothstep(th, th + 0.025, nn) * on, wet = smoothstep(th - 0.11, th + 0.01, nn) * on; float3 V = normalize(eye.xyz - i.w); c.rgb *= a;\n"                                      /* (irregular, a damp rim round them) */
     "    if (pd > 0) { float2 rg = 0, cl, q; float t = fad.w, fr; float3 sk = fogc.rgb * tint.rgb * 0.35, bd;\n"
@@ -975,6 +975,7 @@ static int R3_EnsureRefl(R3 *r, int w, int h)
 /* the shadow map is drawn again only every R3_SHEVERY-th frame (test switch RR_SHEVERY=<n>): what casts stands still and the map's box moves in whole texels, so in between the
    last one is read with the matrix it was drawn with (g_r3ShVP) - on the Steam Deck the pass cost the Sierra 7 ms a frame, 65 fps against 124 (2026-12-31) */
 #define R3_SHEVERY 8
+static int g_r3ShFade = 1;   /* (the wider map, faded in by distance: world3d.inc W3SunShadowMap; RR_OLDSHPOP=1: 0) */
 static float g_r3ShVP[16], g_r3ShC[3], g_r3ShCNow[3]; static int g_r3ShHave, g_r3ShN;   /* (g_r3ShCNow: the box's middle now, set by the caller; g_r3ShC: as the map was drawn - moved 1500 or more, it is drawn at once) */
 static int R3_EnsureShadow(R3 *r)
 {
@@ -1022,7 +1023,7 @@ static void R3_Consts(R3 *r, const R3Frame *f, const float *vpm, const float *rf
         c[240] = f->trackScale; c[241] = f->tracks ? f->trackAmt : 0.0f; c[242] = (float)(f->nSpots < 6 ? f->nSpots : 6); c[243] = f->night;
         c[244] = f->fadeStart; c[245] = f->fadeEnd > f->fadeStart ? 1.0f / (f->fadeEnd - f->fadeStart) : 0.0f; c[246] = f->puddles; c[247] = f->time; memcpy(c + 248, f->water, 16);
         memcpy(c + 252, rfl, 16); memcpy(c + 256, f->sun, 16); memcpy(c + 260, f->opt, 16);
-        memcpy(c + 264, g_r3ShHave ? g_r3ShVP : f->shadowVP, 64); c[280] = r->shSrv ? f->shadow : 0.0f; c[281] = 1.0f / R3_SHMAP; c[282] = 0.0004f; c[283] = f->beach;
+        memcpy(c + 264, g_r3ShHave ? g_r3ShVP : f->shadowVP, 64); c[280] = r->shSrv ? f->shadow : 0.0f; c[281] = 1.0f / R3_SHMAP; c[282] = g_r3ShFade ? 0.00054f : 0.0004f;   /* (the bias; above 0.00045 the shader also fades the shadows in by distance, 10000 .. 4500 from the eye: at the map's edge alone they popped in, a step every 8th frame - user 2027-01-01 "the shadow pop in is distracting") */ c[283] = f->beach;
         memcpy(c + 284, f->tunnel, 64); memcpy(c + 300, f->tunnelPath, 128); memcpy(c + 332, f->tunnelWin, 128);
         ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)r->cb, 0);
     }

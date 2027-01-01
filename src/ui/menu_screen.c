@@ -108,7 +108,7 @@ static void copy14(int *dst, const int *src)
 
 /* the track page's level panel (user, 2026-12-14: "when selecting a level it should list the level modifiers, these will change as the Level numbers go up"), bottom right over the
    background (g_surfaceA, so the menu's own redraws keep it).  Icons since 2026-12-27 (user "make all the modifiers icons please, weather / time icons, less text"):
-     line 1   a helmet and the riders (race\rider_slots.c rr_LevelRiders: 7 14 21 28 35), a fist and the aggression as five bars (the computer riders' speed edge, race\ai.c rr_LevelEdgePct),
+     line 1   a helmet and the riders (race\rider_slots.c rr_LevelRiders: 14 19 25 30 35), a fist and the aggression as five bars (the computer riders' speed edge, race\ai.c rr_LevelEdgePct),
               a badge and how often the police come as three bars (race\rules.c), a bolt from level 4: they carry tasers (race\arsenal.c CopTaserTick)
      line 2   the weather, icon and words (torrential spells to come), and line 3 the part of the day (the arrows: the day cycles) - words again since the same day (user "the
               weather symbols are too ambigious day/night cycle etc maybe put some words there") - the shim's roll for this level (platform\ddraw\weather.inc RR_LevelWxIcons; no lines when Game Options > Weather by level is off)

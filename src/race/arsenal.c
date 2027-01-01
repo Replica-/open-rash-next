@@ -180,6 +180,7 @@ static unsigned g_healT;      /* race time of the last medikit (+1): "+HEALTH" o
 static unsigned g_wpnEvT;     /* race time of the last weapon event (+1; 0 = none): the HUD */
 static int g_wpnEv, g_wpnEvW; /* the event (RrCourseProgress.wpnEvent: 2 stolen, 3 / 4 not taken) and its weapon */
 static int g_wpnStolen;       /* weapons the player took this race (bits): given back at its end (StolenBack) */
+static int g_stolenHits[RRA_N], g_stolenLife[RRA_N];   /* the hits each has landed, and how many it lasts (RRA_STOLEN_MIN .. MAX) */
 static unsigned char g_wpnHad[3];   /* what he carried before the first one he took: the two places, the one in his hand */
 static int g_guardHeld;       /* the block key is held (this race tick) */
 static unsigned g_guardDownT; /* race time the block key went down (+1; 0 = up) */
@@ -884,9 +885,25 @@ static void CopTaserHud(RrCourseProgress *p)   /* (what the picture needs: ddraw
         p->copTzId[i] = g_ct[i].aim && g_ct[i].bike && t >= g_ct[i].aim ? (unsigned)I32(g_ct[i].bike, 0x2fc) : 0; p->copTzDir[i] = g_ct[i].dir;
         p->copTzArm[i] = g_ct[i].bike && I32(g_ct[i].bike, 0x2f4) == 0 && rr_PoliceLevel() >= COPTZ_LEVEL && (g_ct[i].shots > 0 || g_ct[i].aim) ? (unsigned)I32(g_ct[i].bike, 0x2fc) : 0;
         p->copTzHit[i] = (unsigned)g_ct[i].hit; p->copTzAge[i] = g_ct[i].shot && t >= g_ct[i].shot && t - g_ct[i].shot < 45 ? (int)(t - g_ct[i].shot) : -1; } }
+/* a blow of the player's with class cls landed: one with a pickpocketed weapon counts towards its end */
+static int Carried(int cls);
+static void StolenHit(int cls)
+{   int w = Carried(cls); char m[80];
+    if (w <= 0 || !(g_wpnStolen >> w & 1)) return;
+    g_stolenHits[w]++; sprintf(m, "race: stolen %s: hit %d of %d", g_rraWeapons[w].name, g_stolenHits[w], g_stolenLife[w]); ArsLog(m); }
+/* a pickpocketed weapon that has landed its last hit breaks (from the player's tick, not in the blow: that one still has its damage): out of his hand, what it took the place of back at hand, and it can be
+   stolen again */
+static void StolenBreak(void)
+{   int w, i; char m[96];
+    for (w = 1; w < RRA_N; w++) { if (!(g_wpnStolen >> w & 1) || g_stolenHits[w] < g_stolenLife[w]) continue;
+        g_wpnStolen &= ~(1 << w); g_arsenal.s.owned &= (unsigned short)~(1 << w);
+        for (i = 0; i < 2; i++) if (RraSlot(&g_arsenal.s, i) == w) { RraSlot(&g_arsenal.s, i) = 0; if (g_wpnHad[i] && !RraCarried(&g_arsenal.s, g_wpnHad[i])) RraSlot(&g_arsenal.s, i) = g_wpnHad[i]; }
+        if (g_arsenal.s.equipped == w) g_arsenal.s.equipped = RraCarried(&g_arsenal.s, g_wpnHad[2]) ? g_wpnHad[2] : 0;   /* (what he had in his hand before - stolen bare-handed: his fists) */
+        g_unsavedChanges = 1; WpnEvent(5, w);
+        sprintf(m, "race: the stolen %s broke after %d hits, in hand %d, carried %d %d", g_rraWeapons[w].name, g_stolenHits[w], g_arsenal.s.equipped, RraSlot(&g_arsenal.s, 0), RraSlot(&g_arsenal.s, 1)); ArsLog(m); } }
 /* every racing frame of the player (player_control.c; self = the player's rider record): at the race start and when the choice changes, the
    player's weapon class - in a Big Game the carried weapon's (bare knuckles = 0), else the shim's Esc choice (weapons.inc RR_PlayerWeapon:
-   0 = the game's own, 1 = its club); a rival can still steal it for the rest of the race */
+   0 = the game's own, 1 = its club) */
 void rr_ArsenalPlayerTick(int self)
 {
     static int (__stdcall *pw)(void); static int init, last = -2, lastSelf; static unsigned lastT;
@@ -894,6 +911,7 @@ void rr_ArsenalPlayerTick(int self)
     int start = self != lastSelf || t < lastT, w;
     if (!init) { HMODULE m = GetModuleHandleA("rrddraw.dll"); init = 1; pw = m ? (int (__stdcall *)(void))GetProcAddress(m, "RR_PlayerWeapon") : 0; }
     if (start) RaceBegin();
+    if (BigGame()) StolenBreak();
     if (BigGame()) w = g_rraWeapons[g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0].cls;
     else { w = pw ? pw() : 0; w = w == 0 ? -1 : w < 0 ? 0 : w; }   /* (0 the level's own: kept; -1 bare fists: class 0) */
     if (start || w != last) { if (w >= 0) { I32(self, 0x1c8) = w; I32(self, 0x1d4) = w; } last = w; lastSelf = self;
@@ -955,7 +973,8 @@ int rr_ArsenalStrength(int a, int b, int cls, int t)
     if (!BigGame()) return t;
     if (a == g_playerRider) {
         if (cls == 3) t = Pct(t, 100 + 30 * g_arsenal.s.bootDmg);
-        else if ((w = Carried(cls)) >= 0) t = Pct(t, RraDamage(&g_arsenal.s, w));
+        else if ((w = Carried(cls)) >= 0) { int t0 = t; t = Pct(t, RraDamage(&g_arsenal.s, w));
+            if (w > 0 && g_wpnStolen >> w & 1) { char m[80]; int t1 = t; t = Pct(t, RRA_STOLEN_PCT); sprintf(m, "race: stolen weapon's blow: %d -> %d (base %d)", t1, t, t0); ArsLog(m); } }   /* (pickpocketed: twice as hard) */
         if (Adrenal()) t = Pct(t, 150);
     } else if (b == g_playerRider) {
         int RrAssassinBike(int b);
@@ -1152,10 +1171,15 @@ static void GuardTick(void)
     }
     {   /* test switch RR_STEALTEST=1: the player takes a club (refused if owned), a chain, a chain again off a rival, 90 ticks apart, through rr_ArsenalSteal */
         static int wt = -1, tries;
-        if (wt < 0) { char e[4]; wt = GetEnvironmentVariableA("RR_STEALTEST", e, sizeof e) > 0 && e[0] == '1'; }
+        if (wt < 0) { char e[4]; wt = GetEnvironmentVariableA("RR_STEALTEST", e, sizeof e) > 0 && (e[0] == '1' || e[0] == '2'); }
         if (wt && BigGame() && g_playerRider && t > 90 && t % 90 == 0 && tries < 3) { char m[64]; int cls = tries == 0 ? 1 : 2, k = rr_ArsenalSteal(g_playerRider, cls);
             tries++; sprintf(m, "race: RR_STEALTEST class %d -> %d", cls, k); ArsLog(m);
         }
+        {   /* RR_STEALTEST=2: and then a blow with what is in hand on the first rider every 12 ticks, through the game's own strength and hit code, and that rider's own grab at the player's weapon */
+            static int two = -1, n; int o = RrRiderAt(1); if (two < 0) { char e[4]; two = GetEnvironmentVariableA("RR_STEALTEST", e, sizeof e) > 0 && e[0] == '2'; if (two) wt = 1; }
+            if (two && BigGame() && g_playerRider && o && o != g_playerRider && tries >= 3 && t % 12 == 0 && n < 40) { int own = I32(g_playerRider, 0x2fc), was, s, w = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0; char m[96];
+                was = I32(own, 0x1d4); I32(own, 0x1d4) = g_rraWeapons[w].cls; s = rr_ArsenalStrength(g_playerRider, o, g_rraWeapons[w].cls, 1000); rr_ArsenalHit(g_playerRider, o); I32(own, 0x1d4) = was; n++;
+                sprintf(m, "race: RR_STEALTEST blow %d with %s: 1000 -> %d, the rider's grab %d", n, g_rraWeapons[w].name, s, rr_ArsenalStealRoll(o, 1)); ArsLog(m); } }
     }
 }
 /* player_control.c: the block key is held - the player does not start a swing */
@@ -1377,6 +1401,7 @@ void rr_ArsenalHit(int a, int b)
         static void (__stdcall *f)(float, float); static int init;
         if (!init) { HMODULE m = GetModuleHandleA("rrdsound.dll"); init = 1; f = m ? (void (__stdcall *)(float, float))GetProcAddress(m, "RR_Punch") : 0; }
         if (f) { f(0.9f, I32(a, 0x28) < I32(b, 0x28) ? 0.65f : 0.35f); ArsLog("race: the mace's thump"); } }
+    if (own) StolenHit(I32(own, 0x1d4));
     AmmoCharms(BackhandOut(own));
     if (RraCharmWorn(&g_arsenal.s, RRC_NITRO)) {   /* Spark Plug Charm: the nitro meter (24.8) up by a quarter of its cap */
         int cap = rec_hudScoreStep.g_hudScoreBase << 8;
@@ -1394,13 +1419,14 @@ void rr_ArsenalRemount(int o, int hp, int full) { char m[96]; sprintf(m, "race: 
 int rr_ArsenalRegen(void) { return BigGame() && RraCharmWorn(&g_arsenal.s, RRC_TAIL); }
 /* ai.c rr_AiAttackResolve: rider object a (bare-handed) is about to take weapon class cls off a rival mid-swing - 1 = it is taken.  The player in
    a Big Game has what he takes to the end of the race, but not one he owns already */
-/* the steal's dice for rider object a (ai.c rr_AiAttackResolve: a bare-handed blow on an armed rider): every rider but the player in a Big Game keeps the game's own roll
-   (orig, 1 in 4); the player takes nothing without the Pickpocket's Glove, with it RRA_THIEF_PCT of its level (own random sequence).  Test switch RR_ARS_THIEF=<0..3>:
+/* the steal's dice for rider object a (ai.c rr_AiAttackResolve: a bare-handed blow on an armed rider): a computer rider never takes a weapon, off the player or
+   another rider (user 2027-01-01 "make it so ai opponents cant steal weapons"; his blow lands as a punch; test switch RR_OLDAISTEAL=1: the game's own roll, orig, 1 in 4); the player takes nothing without the Pickpocket's Glove, with it RRA_THIEF_PCT of its level (own random sequence).  Test switch RR_ARS_THIEF=<0..3>:
    the glove's level for this run */
 int rr_ArsenalStealRoll(int a, int orig)
 {
     static unsigned rs = 0x51c7e3a9u; static int tst = -2; int lv, r; char m[80];
-    if (a != g_playerRider || !BigGame()) return orig;
+    if (a != g_playerRider) { static int os = -1; if (os < 0) { char e[4]; os = GetEnvironmentVariableA("RR_OLDAISTEAL", e, sizeof e) > 0; } if (orig && !os) ArsLog("race: a rider's grab: never"); return os ? orig : 0; }
+    if (!BigGame()) return orig;
     if (tst == -2) { char e[4]; tst = GetEnvironmentVariableA("RR_ARS_THIEF", e, sizeof e) > 0 && e[0] >= '0' && e[0] <= '3' ? e[0] - '0' : -1; }
     lv = tst >= 0 ? tst : RraCharmWorn(&g_arsenal.s, RRC_THIEF) ? RraThief(&g_arsenal.s) : 0;
     if (!lv) return 0;
@@ -1421,8 +1447,9 @@ int rr_ArsenalSteal(int a, int cls)
     RraCarry(&g_arsenal.s, w);
     g_unsavedChanges = 1;
     g_wpnStolen |= 1 << w;
+    { static unsigned rs = 0x2b7e1516u; rs = rs * 1103515245u + 12345u + RaceT(); g_stolenHits[w] = 0; g_stolenLife[w] = RRA_STOLEN_MIN + (int)((rs >> 12) % (RRA_STOLEN_MAX - RRA_STOLEN_MIN + 1)); }   /* (its own random sequence) */
     WpnEvent(2, w);
-    sprintf(b, "race: the player stole a %s", g_rraWeapons[w].name); ArsLog(b);
+    sprintf(b, "race: the player stole a %s, good for %d hits", g_rraWeapons[w].name, g_stolenLife[w]); ArsLog(b);
     return 1;
 }
 /* rider.c rr_RiderApplyHit: rider object r comes off the bike.  The target down within 4 s of the player's last hit on it = taken out */

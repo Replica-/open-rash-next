@@ -170,7 +170,7 @@ static __inline int RraBribePrice(int lvl) { return 1000 * ((lvl < 0 ? 0 : lvl >
 #define RRA_BRIBE_MAX   3
 #define RRA_BRIBE_TICKS 3600                /* race ticks (30 a second): 2 minutes with no police after a bribe */
 
-/* (no wear, no durability: a weapon never breaks - user 2026-12-26 "Remove durability completely".  It wore down and broke from 2026-12-05 on; what a rider steals goes back at the race's end:
+/* (no wear, no durability: a weapon never breaks - but a pickpocketed one, RRA_STOLEN_MIN - user 2026-12-26 "Remove durability completely".  It wore down and broke from 2026-12-05 on; what a rider steals goes back at the race's end:
    arsenal.c StolenBack) */
 
 /* supplies, gear and charms */
@@ -253,6 +253,10 @@ enum { RRC_NITRO, RRC_BOOST, RRC_LEECH, RRC_TORCH, RRC_GOGGLES, RRC_THIEF, RRC_B
    bit RRC_THIEF, the upgrades in charms bits 6-7), RRA_THIEF_PCT(lv) of the blows that could take one (the game's own rule: every rider, 25 %).  Upgrades as the others':
    tier lv (0..1) needs level RraUpgradeReq(lv) + 1 */
 #define RRA_THIEF_MAX     3
+#define RRA_STOLEN_PCT    200               /* a pickpocketed weapon (user 2027-01-01 "pick pocketed weapons are 100% more powerful but only last a few hits randomly between 10-15"): twice its
+                                               damage, and it breaks after RRA_STOLEN_MIN .. MAX hits that land (arsenal.c StolenHit, StolenBreak) */
+#define RRA_STOLEN_MIN    10
+#define RRA_STOLEN_MAX    15
 #define RRA_THIEF_PCT(lv) ((lv) <= 1 ? 8 : (lv) == 2 ? 16 : 25)
 static __inline int RraThief(const RrArsenalSave *s) { return s->charms >> RRC_THIEF & 1 ? 1 + (s->charms >> 6 & 3) : 0; }
 static __inline int RraThiefPrice(int lv) { return lv <= 0 ? 1900 : lv == 1 ? 2300 : 2900; }   /* buy (lv 0, from level 3), then the upgrades (levels 4 and 5) */
@@ -265,7 +269,7 @@ static const RrCharm g_rraCharms[RRC_N] = {
     { "Vampire Fang", 3, 3800, "Each hit you land patches you up a little.  Bleed them, heal yourself." },
     { "Miner's Lamp", 0, 500, "See further in the dark, the fog and the rain: a brighter headlight and the murk pushed back." },
     { "VR Goggles", 1, 1500, "Augmented-reality lenses: the five riders closest to you get a health bar and their gang's symbol floating over their head." },   /* (user 2026-12-20) */
-    { "Pickpocket's Glove", 2, 1900, "Light fingers.  Swing bare-handed at an armed rider and now and then their weapon ends up in your hand.  Without it, fists just hit.  Upgrade it twice for quicker fingers." },
+    { "Pickpocket's Glove", 2, 1900, "Light fingers.  Swing bare-handed at an armed rider and now and then their weapon ends up in your hand.  A stolen weapon hits twice as hard, but breaks after 10 to 15 hits.  Upgrade it twice for quicker fingers." },
     /* (user 2026-12-22 "can you make more charms to refill ammo on melee attacks from level 3 on wards": they give back shots of the secondary weapon equipped, never more than it carries) */
     { "Lucky Bullet", 2, 2400, "Every fourth blow you land by hand, boot or weapon puts one shot back in your secondary weapon." },
     { "Magpie Feather", 3, 3200, "Every second backhand that lands steals back a shot for your secondary weapon." },

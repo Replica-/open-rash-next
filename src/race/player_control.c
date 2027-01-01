@@ -175,7 +175,7 @@ void __fastcall rr_PlayerControlTick(int self)
             if (asph) asph((float)I32(ctl, 0xec) / 16000.0f); }
     }
     {   /* the player's weapon (arsenal.c: a Big Game's carried weapon, else the Esc pause choice) at the race start and when it changes; the race
-           set-up gave the level's weapon; a rival can still steal it */
+           set-up gave the level's weapon */
         void rr_ArsenalPlayerTick(int self);
         rr_ArsenalPlayerTick(self);
     }

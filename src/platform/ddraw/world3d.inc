@@ -3591,6 +3591,8 @@ static int W3GroundY(float x, float z, int k0, unsigned stamp, float *y)
     return 1; }
 #define W3_SHL 10   /* a caster's shadow: at most W3_SHL x W3_SHW cells, draped over the ground (W3GroundY) */
 #define W3_SHW 3
+#define W3_SHFAR 30    /* the trees', lamps', poles' shadows: pieces ahead, faded in over the last W3_SHIN (they came at full darkness 24 pieces off - user 2027-01-01 "the shadow pop in is distracting"; RR_OLDSHPOP=1 as before) */
+#define W3_SHIN 16
 static int W3CasterShadows(const R3Frame *f, R3Vert *v, int start, int cap, double p, R3Batch *cb, int *nb, int nbcap)   /* vertices v[start .. cap); returns how many */
 {   static int sel[512]; static unsigned stamp; float bear, len, op = WxSunShadow(&bear, &len), fw[3], sd[3], ax[3]; int kc = (int)floor(p), lo = 0, hi = g_w3ncst, n = 0, i, k, nv = start, last = -1;
     if (!g_vid.oshadow) return 0;   /* (True 3D detail > Object shadows off) */
@@ -3599,14 +3601,14 @@ static int W3CasterShadows(const R3Frame *f, R3Vert *v, int start, int cap, doub
     fw[0] = -f->right[2]; fw[2] = f->right[0];
     sd[0] = -(fw[0] * cosf(bear) + f->right[0] * sinf(bear)); sd[2] = -(fw[2] * cosf(bear) + f->right[2] * sinf(bear));   /* away from the sun */
     ax[0] = sd[2]; ax[2] = -sd[0];   /* (square to it) */
-    while (lo < hi) { int m = (lo + hi) / 2; if (g_w3cst[m].piece < kc - 1) lo = m + 1; else hi = m; }
-    for (i = lo; i < g_w3ncst && g_w3cst[i].piece <= kc + 24 && n < 512; i++) sel[n++] = i;   /* (the next ~24 pieces) */
+    while (lo < hi) { int m = (lo + hi) / 2; if (g_w3cst[m].piece < kc - (g_r3ShFade ? 3 : 1)) lo = m + 1; else hi = m; }
+    for (i = lo; i < g_w3ncst && g_w3cst[i].piece <= kc + (g_r3ShFade ? W3_SHFAR : 24) && n < 512; i++) sel[n++] = i;   /* (the next W3_SHFAR pieces) */
     qsort(sel, n, sizeof(int), W3CstTexCmp);
     stamp++;
     for (i = 0; i < n && nv + 6 * W3_SHL * W3_SHW <= cap; i++) {
-        const W3Cst *C = &g_w3cst[sel[i]]; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; float half = (C->oxb - C->oxa) * 0.5f, mid = (C->oxa + C->oxb) * 0.5f, H = C->oyb - C->oya, bx, bz, by, c0[2], g[W3_SHW + 1][W3_SHL + 1][3];
+        const W3Cst *C = &g_w3cst[sel[i]]; static const int o6[6] = { 0, 1, 2, 0, 2, 3 }; float in = g_r3ShFade ? (float)(W3_SHFAR - (C->piece - p)) / W3_SHIN : 1, half = (C->oxb - C->oxa) * 0.5f, mid = (C->oxa + C->oxb) * 0.5f, H = C->oyb - C->oya, bx, bz, by, c0[2], g[W3_SHW + 1][W3_SHL + 1][3];
         int gt = W3GpuTex(C->tex), nl, nw, a, b; unsigned rgba;
-        if (gt < 0 || H <= 0) continue;
+        if (in > 1) in = 1; if (gt < 0 || H <= 0 || in < 0.02f) continue;
         bx = C->x + f->right[0] * mid; bz = C->z + f->right[2] * mid; by = C->y + 6.0f;
         if (!W3InView(bx + sd[0] * H * len * 0.5f, by, bz + sd[2] * H * len * 0.5f, half + H * len * 0.5f + 20)) continue;   /* (the shadow out of view) */   /* (test switch RR_W3SHTEST=1: lifted, black) the foot on the ground (the pictures are sunk a little into it: oya < 0), just above it */
         /* draped over the ground: a grid of cells along the shadow (one every ~60 units) and across it (~120), each corner 6 units above the 3D ground
@@ -3617,7 +3619,7 @@ static int W3CasterShadows(const R3Frame *f, R3Vert *v, int start, int cap, doub
         for (a = 0; a <= nw; a++) for (b = 0; b <= nl; b++) { float *q = g[a][b], s = 2 * half * a / nw, t = H * len * b / nl, gy;
             q[0] = c0[0] + ax[0] * s + sd[0] * t; q[2] = c0[1] + ax[2] * s + sd[2] * t;
             q[1] = W3GroundY(q[0], q[2], C->piece, stamp, &gy) ? gy + 6.0f : by; }
-        rgba = W3Rgba(getenv("RR_W3SHTEST") ? 1.0f : (op * 1.8f > 0.5f ? 0.5f : op * 1.8f), 0, 0, 251.5f / 255.0f);   /* (darker than the bikes' halved ones; RR_W3SHTEST=1: black) */
+        rgba = W3Rgba(getenv("RR_W3SHTEST") ? 1.0f : (op * 1.8f > 0.5f ? 0.5f : op * 1.8f) * in * in * (3 - 2 * in), 0, 0, 251.5f / 255.0f);   /* (darker than the bikes' halved ones; RR_W3SHTEST=1: black) */
         if (gt != last) { if (*nb >= nbcap) break; cb[*nb].first = nv; cb[*nb].count = 0; cb[*nb].tex = gt; cb[*nb].alpha = 4; (*nb)++; last = gt; }
         for (a = 0; a < nw; a++) for (b = 0; b < nl; b++) {
             {   float y0 = g[a][b][1], y1 = g[a + 1][b][1], y2 = g[a + 1][b + 1][1], y3 = g[a][b + 1][1], lo2 = y0, hi2 = y0;   /* (a cell on a steep face - a cliff, the rock cut beside the road: none.
@@ -3720,11 +3722,12 @@ static int W3BldgShadows(const R3Frame *f, R3Vert *v, int start, int cap, double
    eye, its texel grid fixed in the world so the edges do not crawl as the camera moves) and every lit surface that faces the sun - road, footpath,
    kerbs, the other buildings, the ground - is darkened where a wall stands between it and the sun (render3d.h).  The Esc row BUILDING SHADOWS /
    test switch RR_BLDGSHADOW=0 / 1 as before; only with a real sun */
-#define W3_SHR 5200.0f
+#define W3_SHR (g_r3ShFade ? 7000.0f : 5200.0f)   /* (wider and further ahead, so the shadows fade in by distance - render3d.h - inside the map, not at its edge; RR_OLDSHPOP=1 as before) */
 #define W3_SHLONG 2.6f
-#define W3_SHAHEAD 3000.0f
+#define W3_SHAHEAD (g_r3ShFade ? 4800.0f : 3000.0f)
 static void W3SunShadowMap(R3Frame *f, const float *eye, const float *fwd)
 {   float bear, len, op = WxSunShadow(&bear, &len), d[3], c[3], L[3], dn[3], up[3] = { 0, 1, 0 }, view[16], proj[16], l, ts, cx, cy; const float Z = 40000.0f;
+    { static int old = -1; if (old < 0) { old = getenv("RR_OLDSHPOP") != NULL; g_r3ShFade = !old; } }
     f->shadow = 0;
     if (getenv("RR_W3LOGSH")) { static int m; if (m++ % 300 == 0) LOG("w3sunshadow in: op %.2f sun.w %.2f noshadow %d option %d", op, f->sun[3], g_w3NoShadow, WxEnv("RR_BLDGSHADOW", g_vid.bldgShadow, 0, 1)); }
     if (op < 0.01f || f->sun[3] <= 0 || g_w3NoShadow || !WxEnv("RR_BLDGSHADOW", g_vid.oshadow, 0, 1)) return;

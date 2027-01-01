@@ -860,8 +860,8 @@ static void GpuItemHud(int w, int h)
                         SDL_SetTextureColorMod(gt, 255, 255, 255); SDL_SetTextureAlphaMod(gt, p->targetDone ? 140 : 255); SDL_RenderTexture(g_ren, gt, NULL, &r); }
                     n++; } }
             if (p->healAge >= 0 && p->healAge < 60) LINE("+HEALTH", grn);
-            if (p->wpnAge >= 0 && p->wpnAge < 120 && p->wpnEvent >= 2 && p->wpnEvent <= 4) {
-                static const char *const ev[5] = { "", "", "STOLE %s", "ALREADY GOT %s", "HANDS FULL" };
+            if (p->wpnAge >= 0 && p->wpnAge < 120 && p->wpnEvent >= 2 && p->wpnEvent <= 5) {
+                static const char *const ev[6] = { "", "", "STOLE %s", "ALREADY GOT %s", "HANDS FULL", "%s BROKE" };
                 _snprintf(b, sizeof b, ev[p->wpnEvent], p->wpnName); b[sizeof b - 1] = 0; CharUpperA(b); LINE(b, p->wpnEvent == 2 ? yel : wht); }
 
             if (p->scanner) {   /* the scanner (user 2026-12-22: one for both): a line for the cop, one for the nearer assassin; nobody about = nothing (user 2026-12-23 "remove the words Scanner: clear") */
