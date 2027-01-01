@@ -134,6 +134,7 @@ typedef struct RrCourseProgress {
     int copTzDir[2], copTzAge[2];           /* the side he holds it to (1 right) / race ticks since it hit (-1 = not lately) */
     unsigned asThId[2], asThTgt[2];         /* an assassin throwing a bo-shuriken (his record; 0 = none) / the rider he throws at */
     int asThDir[2], asThAge[2], asThFly[2]; /* to which side (1 right) / race ticks since it left his hand (-1 = still in it) / ticks it flies */
+    int asThGun[2];                         /* 1 = it is an Uzi, held out at him (level 5): asThAge since its last shot, -1 none yet */
     int asThHit[2], asThLat[2];             /* 1 = it landed / how far across the road the two are, x 0x1000 */
 } RrCourseProgress;
 

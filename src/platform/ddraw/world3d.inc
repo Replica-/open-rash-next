@@ -4549,13 +4549,14 @@ static void W3Ray(float x, float y, float an, float len, float wd, SDL_FColor c)
     v[0].color = v[1].color = v[2].color = c; v[2].color.a = 0; SDL_RenderGeometry(g_ren, NULL, v, 3, ix, 3); }
 /* a gun's muzzle flash (user 2026-12-23 "also make a muzzle flash"): a tongue of flame out of the barrel, shorter ones round it, a white-hot heart, then a wisp of smoke;
    p race ticks after the shot, sz its size */
+static int g_mzSil;   /* (an assassin's Uzi: W3AssUzi) */
 static void W3Muzzle(const SDL_FRect *r, float k, float p, float sz)
 {   float x = r->x + g_stB.mx * k, y = r->y + g_stB.my * k, H = r->h * sz, m, fw = g_wpMzFwd ? -1.5708f : g_stB.dir > 0 ? -g_wpMzUp : 3.14159f + g_wpMzUp;   /* (at the muzzle wherever the kick has it, along the barrel) */ int i; unsigned s = (unsigned)g_gpuFrame * 2654435761u + 17;
    static const float an[6] = { 0, 0.38f, -0.38f, 0.95f, -0.95f, 3.14159f }, ln[6] = { 0.150f, 0.085f, 0.085f, 0.055f, 0.055f, 0.025f };
     if (p < 0 || p > 11) return; if (!g_wxGlow) WxGlowMake();
     if (p > 0.5f) { float a = 1 - p / 11; SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
         for (i = 0; i < 4; i++) W3SoftDisk(x + g_stB.dir * H * (0.012f + 0.016f * i) * (1 + p * 0.12f), y - H * (0.004f * p + 0.006f * i), H * (0.010f + 0.003f * p), (SDL_FColor){ 0.78f, 0.77f, 0.75f, 0.20f * a }); }
-    int sil = g_cmProg.ranged == RRA_UZI; if (p >= (sil ? 1.6f : 3)) return;   /* (the Uzi's silencer: a flicker - user 2026-12-26 "much smaller muzzle flash") */
+    int sil = g_cmProg.ranged == RRA_UZI || g_mzSil; if (p >= (sil ? 1.6f : 3)) return;   /* (the Uzi's silencer: a flicker - user 2026-12-26 "much smaller muzzle flash") */
     m = sil ? 0.7f * (1 - p / 1.6f) : p < 1 ? 1 : 1 - (p - 1) / 2;
     WxSpot(x, y, H * 0.24f, 1, 0.45f, 0.12f, 0.75f * m, SDL_BLENDMODE_ADD); WxSpot(x + g_stB.dir * H * 0.03f, y, H * 0.11f, 1, 0.70f, 0.30f, m, SDL_BLENDMODE_ADD);
     SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_ADD);
@@ -4674,14 +4675,29 @@ static int W3ThrowFist(unsigned id, float *hx, float *hy)   /* where rider id's 
         return W3TexToScreen(U, V, g_w3P + 8 * j, g_w3P + 8 * j + 4, a + (b - a) * fx, c + (d - c) * fy, hx, hy); }
     return 0; }
 static void W3AssThrowFind(int w, int h)
-{   int k; for (k = 0; k < 2; k++) { float x0, y0, x1, y1, u0, v0, u1, v1, c; int d = g_cmProg.asThDir[k]; g_asB[k].on = 0;
+{   int k; for (k = 0; k < 2; k++) { float x0, y0, x1, y1, u0, v0, u1, v1, c; int gun = 0; int d = g_cmProg.asThDir[k]; g_asB[k].on = 0;
         if (!g_cmHaveProg || !g_cmProg.asThId[k] || !W3SprBox(g_cmProg.asThId[k], &x0, &y0, &x1, &y1) || !W3SprBox(g_cmProg.asThTgt[k], &u0, &v0, &u1, &v1) || x1 < 0 || x0 > w || y1 < 0 || y0 > h) continue;
         c = (x0 + x1) * 0.5f; g_asB[k].h = y1 - y0; { int in = g_cmProg.asThAge[k] < 0; g_asB[k].hx = c + d * (x1 - x0) * (in ? 0.30f : 0.42f); g_asB[k].hy = y0 + (y1 - y0) * (in ? 0.13f : 0.28f); }   /* (drawn back: the fist up at his shoulder) */
         {   static struct { unsigned id; float x, y; } was[2]; float fx, fy, bh = g_asB[k].h;   /* (in the fist, its point out; thrown: from where the fist last was on his box - it fell to his hip for a picture) */
             if (g_cmProg.asThAge[k] < 0) { was[k].id = 0; if (W3ThrowFist(g_cmProg.asThId[k], &fx, &fy)) { g_asB[k].hx = fx + d * bh * 0.04f; g_asB[k].hy = fy; was[k].id = g_cmProg.asThId[k]; was[k].x = (g_asB[k].hx - c) / bh; was[k].y = (fy - y0) / bh; } }
-            else if (was[k].id == g_cmProg.asThId[k]) { g_asB[k].hx = c + was[k].x * bh; g_asB[k].hy = y0 + was[k].y * bh; } }
+            else if (g_cmProg.asThGun[k] && W3ThrowFist(g_cmProg.asThId[k], &fx, &fy)) { g_asB[k].hx = fx; g_asB[k].hy = fy; was[k].id = g_cmProg.asThId[k]; was[k].x = (fx - c) / bh; was[k].y = (fy - y0) / bh; }   /* (the arm stays out) */
+            else if (was[k].id == g_cmProg.asThId[k]) { g_asB[k].hx = c + was[k].x * bh; g_asB[k].hy = y0 + was[k].y * bh; } 
+            gun = was[k].id == g_cmProg.asThId[k]; }
         g_asB[k].tx = (u0 + u1) * 0.5f - d * (u1 - u0) * 0.15f; g_asB[k].ty = v0 + (v1 - v0) * 0.32f;
-        g_asB[k].ppu = fabsf((u0 + u1) * 0.5f - c) / (g_cmProg.asThLat[k] > 1 ? g_cmProg.asThLat[k] : 1); g_asB[k].on = 1; } }
+        g_asB[k].ppu = fabsf((u0 + u1) * 0.5f - c) / (g_cmProg.asThLat[k] > 1 ? g_cmProg.asThLat[k] : 1); g_asB[k].on = !g_cmProg.asThGun[k] || gun; } }   /* (the Uzi: not before his arm is seen out - it hung by his head) */
+/* assassin z's Uzi (level 5: race\arsenal.c AssThrowTick): the gun in his fist, kicking back at every shot, its flash, the two pellets across to the player and where they land */
+static void W3AssUzi(const SDL_FRect *r, float k, int z, float p)
+{   int d = g_cmProg.asThDir[z], pw, ph, i; float x = r->x + g_asB[z].hx * k, y = r->y + g_asB[z].hy * k, H = g_asB[z].h * k, L, back, mx, my, tx, ty; SDL_Texture *t = HudPic("bb_uzi_hand", &pw, &ph); SDL_FRect q;
+    if (!t || pw <= 1) return;
+    L = H * 0.25f; back = p >= 0 && p < 4 ? L * 0.07f * (1 - p / 4) : 0; q.w = L; q.h = L * ph / pw; q.x = x - (d > 0 ? 1 - 0.55f : 0.55f) * q.w - d * back; q.y = y - 0.50f * q.h;
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND); SDL_SetTextureColorMod(t, 255, 255, 255); SDL_SetTextureAlphaMod(t, 255); SDL_RenderTextureRotated(g_ren, t, NULL, &q, 0, NULL, d > 0 ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
+    if (p < 0) return;
+    mx = d > 0 ? q.x + q.w : q.x; my = q.y + q.h * 0.19f; tx = r->x + g_asB[z].tx * k; ty = r->y + g_asB[z].ty * k;
+    {   float omx = g_stB.mx, omy = g_stB.my, od = g_stB.dir, ou = g_wpMzUp; int of = g_wpMzFwd; g_stB.mx = (mx - r->x) / k; g_stB.my = (my - r->y) / k; g_stB.dir = (float)d; g_wpMzUp = 0; g_wpMzFwd = 0; g_mzSil = 1;
+        W3Muzzle(r, k, p, 0.17f); g_mzSil = 0; g_stB.mx = omx; g_stB.my = omy; g_stB.dir = od; g_wpMzUp = ou; g_wpMzFwd = of; }
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    for (i = 0; i < 2 && p < 2; i++) { float f = p / 2, f0 = f - 0.35f, o = (i ? 1 : -1) * r->h * 0.003f; if (f0 < 0) f0 = 0; ExQuad(mx + (tx - mx) * f0, my + (ty - my) * f0 + o, mx + (tx - mx) * f, my + (ty - my) * f + o, r->h * 0.0022f < 1 ? 1 : r->h * 0.0022f, (SDL_FColor){ 0.95f, 0.92f, 0.80f, 0.8f }); }
+    if (p >= 2 && p < 6) { unsigned s = (unsigned)g_gpuFrame * 31u + z; float a = 1 - (p - 2) / 4; for (i = 0; i < 7; i++) { float an = GfRnd(&s) * 6.2832f, l = H * 0.035f * (0.5f + GfRnd(&s)), c = cosf(an), sn = sinf(an); ExQuad(tx + c * l * 0.3f, ty + sn * l * 0.3f, tx + c * l, ty + sn * l, 1.0f, (SDL_FColor){ 1, 0.85f, 0.45f, a }); } } }
 static void W3AssThrow(const SDL_FRect *r, float k)   /* the spike in his hand as he draws back, its flight across to the player, sparks where it lands */
 {   int z, i, pw, ph; DWORD now = GetTickCount(); static int la[2]; static DWORD lt[2]; SDL_Texture *t;
     for (z = 0; z < 2; z++) { int age = g_cmProg.asThAge[z], fly = g_cmProg.asThFly[z] > 0 ? g_cmProg.asThFly[z] : 1, d = g_cmProg.asThDir[z]; float p, q0, x, y; SDL_FRect q;
@@ -4689,6 +4705,7 @@ static void W3AssThrow(const SDL_FRect *r, float k)   /* the spike in his hand a
         q0 = g_asB[z].h * k * 0.18f; if (q0 < r->h * 0.028f) q0 = r->h * 0.028f;   /* (0.34, 0.045 before: as long as a club in his hand, the katana still on his back - user 2026-12-24
             "while the assassin was attacking the weapon was still on his back and i think it was a bat") */ SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
         p = (now - lt[z]) / 33.0f; if (p > 1) p = 1; p += age - 1; if (age < 0) p = 0;   /* (a tick behind the race, smooth between) */
+        if (g_cmProg.asThGun[z]) { W3AssUzi(r, k, z, age < 0 ? -1 : p < 0 ? 0 : p); continue; }
         if (p >= fly) {   /* landed */
             unsigned s = 77u + z; float el = (p - fly) / 8.0f; if (!g_cmProg.asThHit[z] || el >= 1) continue; x = r->x + g_asB[z].tx * k; y = r->y + g_asB[z].ty * k;
             for (i = 0; i < 12; i++) { float an = GfRnd(&s) * 6.2832f, l = q0 * (0.5f + 1.2f * GfRnd(&s)), c = cosf(an), sn = sinf(an); ExQuad(x + c * l * el * 0.6f, y + sn * l * el * 0.6f, x + c * l * (el + 0.25f), y + sn * l * (el + 0.25f), 1.2f, (SDL_FColor){ 1, 0.85f, 0.45f, 1 - el }); }
