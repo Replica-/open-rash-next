@@ -201,20 +201,23 @@ static const char *RepWhy(const char *w)
         { "bounty failed", "you failed their bounty" }, { "knockout bounty done", "you did their gang job" }, { "knockout bounty forfeited", "you touched them or their gang" } };
     int i; for (i = 0; i < (int)(sizeof m / sizeof m[0]); i++) if (!strcmp(m[i][0], w)) return m[i][1]; return w; }
 /* the race is over: apply the queue, and the lines for the win / loss screen (appended to *note) */
+const char *rr_GangName(int leader);   /* rider_slots.c */
 static void RepFlush(char *note, int noteN, char *title, int titleN)
-{   char t[420]; int i, any = 0, c, most = 0, who = 0, lost = rec_sndPlayerEngine.g_raceState != 2; t[0] = 0;   /* (lost: wrecked, busted or beaten - session.c's result screens) */
+{   char t[1100]; int i, any = 0, c, most = 0, who = 0, lost = rec_sndPlayerEngine.g_raceState != 2; t[0] = 0;   /* (lost: wrecked, busted or beaten - session.c's result screens) */
     for (c = 1; c <= 8; c++) if (g_annoy[c] > most) { most = g_annoy[c]; who = c; }   /* (the one gang annoyed the most: -1; nobody knocked off, nobody annoyed) */
     if (who && !lost) rr_RepAdd(who, -1, g_charBike[who] && g_annoy[who] >= 2 && g_annoyLeader[who] ? "annoyed most, him too" : "annoyed most");
     if (lost) { int k = 0; for (i = 0; i < g_rqN; i++) if (g_rq[i].d > 0) g_rq[k++] = g_rq[i]; if (k < g_rqN) Log("reputation: race lost - its losses dropped"); g_rqN = k; }   /* (a race lost costs
                                                                     no reputation - user 2026-12-22 "when you completely crash out / or lose forget the reputation hit, the damage is bad enough") */
     memset(g_annoy, 0, sizeof g_annoy); memset(g_annoyLeader, 0, sizeof g_annoyLeader);
     g_inRace = 0;
-    for (i = 0; i < g_rqN; i++) { char l[100]; int c = g_rq[i].c, d = g_rq[i].d, before = g_arsenal.s.rep[c - 1];
-        RepApply(c, d, g_rq[i].why);
-        if (!d) continue;
-        if (!any) { lstrcpyA(t, "Reputation:"); any = 1; }
-        if (strlen(t) > 300) continue;
-        sprintf(l, "\n%s %+d (now %d): %s%s", rr_CharacterNameOf((unsigned char)c), d, g_arsenal.s.rep[c - 1], RepWhy(g_rq[i].why), g_rq[i].n > 1 ? "" : ""); (void)before; strcat(t, l); }
+    /* a line for each gang leader, for the message box to draw as a card (msgbox.inc MbRepCards: the emblem, the gang's colours, before -> after, up or down - user 2027-01-01 "make this more
+       visual show the gang colours and -1 +1 etc or down arrow show before nad after reputation"): \x01 leader | before | after | name | gang | why; several reasons for one leader: one line, the net change */
+    for (c = 1; c <= 8; c++) { char l[200], why[96]; int before = g_arsenal.s.rep[c - 1], k = 0; why[0] = 0;
+        for (i = 0; i < g_rqN; i++) if (g_rq[i].c == c && g_rq[i].d) { const char *w = RepWhy(g_rq[i].why); RepApply(c, g_rq[i].d, g_rq[i].why);
+            if (strlen(why) + strlen(w) + 3 < sizeof why) { if (k) strcat(why, ", "); strcat(why, w); } k++; }
+        if (!k) continue;
+        sprintf(l, "%s\x01%d|%d|%d|%s|%s|%s", any ? "\n" : "", c, before, g_arsenal.s.rep[c - 1], rr_CharacterNameOf((unsigned char)c), rr_GangName(c), why); any = 1;
+        if (strlen(t) + strlen(l) < sizeof t) strcat(t, l); }
     g_rqN = 0;
     if (!any) return;
     if (note[0] && (int)(strlen(note) + strlen(t) + 4) < noteN) { strcat(note, "\n\n"); strcat(note, t); }

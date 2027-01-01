@@ -36,7 +36,7 @@ void __stdcall rr_MenuTextRedraw(void);                      /* render\menu_text
 RrArsenal g_arsenal;
 static int g_schmoozeChar;              /* who talks on the Schmooze page (1..8) */
 static int g_offerMade;                 /* an offer was made since the last race / visit to The Street */
-static char g_note[400], g_noteTitle[48];   /* a message for the next menu screen (the bounty's outcome) */
+static char g_note[1400], g_noteTitle[48];   /* a message for the next menu screen (the bounty's outcome) */
 static int g_bountyOwn, g_bountyDone, g_bountyIn;    /* this race: the target's rider record, taken out, in the race */
 static unsigned g_bountyHitT;           /* race time of the player's last hit on the target (+1; 0 = none) */
 
