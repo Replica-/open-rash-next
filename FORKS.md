@@ -309,3 +309,4 @@ Each row: what it looks like / what caused it before / where to look.
     C3_ForkVerge (course3d.h; RR_OLDFORKVERGE=1 as before). Check RR_ROWAT=<piece> with RR_ROWATB=1: outer - laneEdge under 224 on an outer side.
 54. **A bare, dark, sharp-edged hill beside a fork.** Before: Pacific fork 1, B's left, 1569 .. 1585 (course scan 2027-01-01): C3_HillScrub skipped
     every split piece. Now both roads' hills get their scrub, the side between the roads only where they are 9000 apart (RR_OLDHILLSCRUB=1 as before).
+    The hill itself (HILL12 / HILL13, 1530 .. 1577, left of both roads) is an earth cliff with a grass top now: C3_HillCliff (RR_OLDHILLCLIFF=1 as before).
