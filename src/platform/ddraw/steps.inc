@@ -115,6 +115,7 @@ static DWORD WINAPI StepThread(LPVOID p)
             DWORD t0 = GetTickCount(); int n = atoi(a1); while ((int)(GetTickCount() - t0) < 600000 && !(g_posRoad && (*g_posRoad >> 8) >= n)) Sleep(10);
             StepOut("atpiece %d -> %d", n, g_posRoad ? *g_posRoad >> 8 : -1); }
         else if (!_stricmp(cmd, "race")) { DWORD t0 = GetTickCount(); while (!g_raceFrame0 && (int)(GetTickCount() - t0) < 120000) Sleep(50); StepOut(g_raceFrame0 ? "race_start" : "race_start TIMEOUT"); }
+        else if (!_stricmp(cmd, "grid")) { DWORD t0 = GetTickCount(); while (!(g_cmHaveProg && g_cmProg.launch >= 0) && (int)(GetTickCount() - t0) < 60000) Sleep(5); StepOut("grid"); }   /* the start countdown is running (also without RR_DETERMINISTIC) */
         else if (!_stricmp(cmd, "endrace")) {
             DWORD t0 = GetTickCount(); while ((int)(GetTickCount() - t0) < 900000) { Sleep(50); if (g_raceFrame0 && g_raceN > 30 && g_lastSceneTick && (int)(GetTickCount() - g_lastSceneTick) > 5000) break; }   /* (not the pause of a slow load after the first frame) */
             g_fhStop = 1; StepOut("race_end %lu", g_raceN); }

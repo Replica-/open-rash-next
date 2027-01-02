@@ -213,6 +213,7 @@ unsigned __stdcall rr_RaceTimersReset(void)
     g_raceStartDone = 0; g_startCountdown = 0; (*(int *)&rec_featureAccum1.g_inputBits) = 0;
     g_frameRate = 0xb4;
     g_frameRateSet = g_frameRate;
+    { void rr_LaunchReset(void); rr_LaunchReset(); }
     return KeyBindingsAnySet();
 }
 
@@ -238,6 +239,7 @@ unsigned __fastcall rr_FramePump(int step)
     if (g_raceStartDone == 0) {
         if (g_frameRateSet > 0) {
             g_frameRateSet -= step;
+            { void rr_LaunchTick(int step, int left); rr_LaunchTick(step, g_frameRateSet); }   /* (the player revs: race\player_control.c) */
             if (g_frameRateSet <= 0) {
                 VCALL(g_ddPalette_as_int, 0x18)(g_ddPalette_as_int, 0, 0, 0x100, &tbl_gamePalette_as_int);   /* palette SetEntries */
                 g_frameRateSet = 0;

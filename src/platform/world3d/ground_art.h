@@ -752,8 +752,12 @@ static int C3_GroundArt(RxAssets *ra, const char *hdDir)
         for (j = 0; j < 2; j++) { free(tmPx[j]); tmPx[j] = NULL; }
         if (hdDir[0] && ra->ntex + 1 < 8192 && !getenv("RR_OLDTIMBER")) { for (j = 0; j < 2; j++) { _snprintf(p, sizeof p - 1, "%s\\ground\\%s.png", hdDir, tn[j]); p[sizeof p - 1] = 0; tmPx[j] = C3G_LoadPng(p, 1024, j ? 1024 : 512); }
             if (tmPx[0] && tmPx[1]) for (j = 0; j < 2; j++) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, j ? "TIMBERE" : "TIMBERB"); x->w = 1024; x->h = j ? 1024 : 512; x->gen = tmPx[j]; x->gpu = -1; ra->ntex++; if (j) ra->timberEndTex = ra->ntex; else ra->timberTex = ra->ntex; } } }
+    {   static unsigned *dcPx, *dcH; ra->dirtTex = 0; ra->dirtH = NULL; free(dcPx); free(dcH); dcPx = dcH = NULL;   /* the Sierra's earth cliff (course3d.h C3_DirtCliff) */
+        if (hdDir[0] && ra->ntex < 8192 && (g_c3GroundTrack == 2 || g_c3GroundTrack == 5)) { _snprintf(p, sizeof p - 1, "%s\\ground\\DIRTCLIFF_H.png", hdDir); p[sizeof p - 1] = 0; dcH = C3G_LoadPng(p, 512, 96);
+            _snprintf(p, sizeof p - 1, "%s\\ground\\DIRTCLIFF.png", hdDir); p[sizeof p - 1] = 0; if (dcH) dcPx = C3G_LoadPng(p, 4096, 768);
+            if (dcPx) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, "DIRTCLF"); x->w = 4096; x->h = 768; x->gen = dcPx; x->gpu = -1; ra->dirtTex = ++ra->ntex; ra->dirtH = dcH; } } }
     {   static unsigned *bankPx; ra->penBankTex = 0; free(bankPx); bankPx = NULL;   /* the Peninsula's earth bank (course3d.h C3_PenBank) */
-        /* (Pacific's: C3_HillCliff) */ if (hdDir[0] && ra->ntex < 8192 && (g_c3GroundTrack == 3 || g_c3GroundTrack == 5)) { _snprintf(p, sizeof p - 1, "%s\\ground\\BANK.png", hdDir); p[sizeof p - 1] = 0; bankPx = C3G_LoadPng(p, 2048, 640);
+        /* (Pacific's: C3_HillCliff) */ if (hdDir[0] && ra->ntex < 8192 && (g_c3GroundTrack == 2 || g_c3GroundTrack == 3 || g_c3GroundTrack == 5)) { _snprintf(p, sizeof p - 1, "%s\\ground\\BANK.png", hdDir); p[sizeof p - 1] = 0; bankPx = C3G_LoadPng(p, 2048, 640);
             if (bankPx) { RxTex *x = &ra->tex[ra->ntex]; memset(x, 0, sizeof *x); strcpy(x->name, "BANK"); x->w = 2048; x->h = 640; x->gen = bankPx; x->gpu = -1; ra->penBankTex = ++ra->ntex; } } }
     {   static unsigned *rockPx, *rockH, *rockN; ra->cliffTex = ra->cliffNTex = 0; ra->cliffH = NULL; free(rockPx); free(rockH); rockPx = rockH = NULL;   /* the cliffs' rock (user 2026-12-27 "lets try use blender for a proper cliff face") */
         if (hdDir[0] && ra->ntex < 8192 && !getenv("RR_OLDCLIFFFACE")) { _snprintf(p, sizeof p - 1, "%s\\ground\\CLIFFROCK_H.png", hdDir); p[sizeof p - 1] = 0; rockH = C3G_LoadPng(p, 256, 256);

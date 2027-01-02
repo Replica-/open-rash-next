@@ -654,6 +654,8 @@ __declspec(dllexport) void __stdcall RR_GpuQuad(const RrGpuQuad *q)
    riders' distances to the finish line (the game's own values). */
 static float *g_cmX, *g_cmY, *g_cmBX, *g_cmBY, g_cmOff[RRC_MAX], g_cmRamp[RRC_MAX]; static unsigned char *g_cmSplit; static int g_cmN, g_cmFinish = -1;
 static RrCourseProgress g_cmProg; static int g_cmHaveProg;
+#define BT_SHOWN 5   /* bounty targets marked at once: the nearest in the picture */
+static struct { float x, y, sz; int kind, gang; } g_btLab[BT_SHOWN]; static int g_btLabN;   /* (world3d.inc finds them; x, y, sz 0..1 of the picture's width, height, width) */
 static int g_chSeen[4], g_wgSeen[3]; static float g_chMeX = 0.5f, g_chMeY = 0.68f;   /* the scanner's chasers drawn in this frame's picture; the player's bike across it, 0..1 (world3d.inc) */
 /* how the cops, the assassins and the wingmen are pointed out, each its own way (Restroom > Game Options > Show cops / assassins / wingmen; user, 2026-12-29 "make them more subtle and put
    them at the bottom ... indicator arrows from the biker, or right hand side of the screen in the list of wingmen or on the map ... by default just give me black arrows at the bottom of the
@@ -796,7 +798,7 @@ static void GpuItemHud(int w, int h)
     (void)w;
     if (g_cmHaveProg && p->rulesAge >= 0 && p->rulesAge < 180 && p->rulesMsg[0]) {   /* the rules' message on the course (src\race\rules.c - user, 2026-12-20 "There should be a warning on the
                                                                      course that someone is out to get you"): big, centred, a third down, flashing for its first second, fading out */
-        SDL_Color c = (p->rulesAge < 30 && (p->rulesAge / 5) & 1) ? (SDL_Color){ 255, 255, 255, 255 } : (SDL_Color){ 255, 70, 50, 255 };
+        SDL_Color c = (p->rulesAge < 30 && (p->rulesAge / 5) & 1) ? (SDL_Color){ 255, 255, 255, 255 } : p->rulesGood ? (SDL_Color){ 120, 245, 120, 255 } : (SDL_Color){ 255, 70, 50, 255 };
         if (p->rulesAge > 140) c.a = (Uint8)(255 * (180 - p->rulesAge) / 40);
         HudText(w / 2.0f, h * 0.20f, p->rulesMsg, (int)(30 * (s < 0.75f ? 0.75f : s)), RR_FONT_IMPACT, c, 1); }
     if (!g_cmHaveProg || (p->medikits < 0 && !p->blockKey)) return;
@@ -852,7 +854,7 @@ static void GpuItemHud(int w, int h)
                                                                                                     no count either: the guard break is gone) */
             /* (no standing "PARRY / BLOCK <key>" line - user 2026-12-22 "remove the parry / block page up thing": the keys are on the pause screen's controls preview, Escape) */ }
         if (big) {
-            if (p->target >= 0) { _snprintf(b, sizeof b, p->targetDone ? "%s: DONE" : "GET %s", p->targetName); b[sizeof b - 1] = 0; CharUpperA(b);
+            if (p->target >= 0 && !p->jobN) { _snprintf(b, sizeof b, p->targetDone ? "%s: DONE" : "GET %s", p->targetName); b[sizeof b - 1] = 0; CharUpperA(b);
                 {   /* the target's gang symbol after the name (user 2026-12-20): data\mod\shop\gang_<leader>.png */
                     float wd = HudText(x0l, ty + n * lh, b, px, RR_FONT_IMPACT, p->targetDone ? grn : red, 0); int gw, gh; char gk[16]; SDL_Texture *gt = NULL;
                     if (p->targetChar >= 1 && p->targetChar <= 8) { _snprintf(gk, sizeof gk, "gang_%d", p->targetChar); gt = HudPic(gk, &gw, &gh); }
@@ -893,9 +895,40 @@ static void MkArrow(float x, float y, float an, float s, float al, SDL_FColor in
         v[q].position.x = x + px * c - py * n; v[q].position.y = y + px * n + py * c; v[q].tex_coord.x = v[q].tex_coord.y = 0; v[q].color = q < 4 ? rim : in; }
     SDL_RenderGeometry(g_ren, NULL, v, 8, ix, 12); }
 static float MkTop(float x, int w, int h) { float d = (x - w * 0.5f) / (h * 0.5f), y = h * (0.79f + 0.20f * d * d); return y > h * 0.985f ? h * 0.985f : y; }   /* the bottom of the screen, over the dash's curve */
+/* the bounties accepted, under the course map (user 2027-01-02): a title, then a row each - the gang's symbol, a target over it for its leader; or CRASH / CHAOS - with how many are down of how many, an
+   arrow to the nearest target and his metres; green when done, grey when its own gang was touched.  Returns the y under it */
+static void BtRing(float x, float y, float s, float al)   /* a round target: red, white, red */
+{   static const float r[4] = { 5.6f, 4.7f, 3.1f, 1.6f }; int i; for (i = 0; i < 4; i++) { SDL_FColor c = i == 0 ? (SDL_FColor){ 0, 0, 0, 0.7f * al } : i == 2 ? (SDL_FColor){ 1, 1, 1, al } : (SDL_FColor){ 1, 0.14f, 0.1f, al }; float R = r[i] * s; HudPlate(x - R, y - R, 2 * R, 2 * R, R, c, c); } }
+static float BtRows(float x0, float y0, float s)   /* in columns (user 2027-01-02 "this looks very squished"): symbol | count | arrow and metres, or the job's name */
+{   const RrCourseProgress *p = &g_cmProg; int i; const int px = (int)(15 * s), ps = (int)(12 * s); const float lh = 30 * s, xc = x0 + 34 * s, xr = x0 + 66 * s;
+    if (p->jobN <= 0) return y0;
+    y0 += 6 * s; HudText(x0 + 2 * s, y0, p->jobN > 1 ? "BOUNTIES ACCEPTED" : "BOUNTY ACCEPTED", (int)(11 * s), RR_FONT_IMPACT, (SDL_Color){ 255, 205, 90, 255 }, 0); y0 += 21 * s;
+    for (i = 0; i < p->jobN && i < 4; i++, y0 += lh) { int done = p->jobHave[i] >= p->jobNeed[i], off = p->jobOff[i] && !done, tw = 0, th = 0, gw, gh, m; float cy = y0 + lh / 2; char t[32]; const char *nm; SDL_Texture *gt = NULL;
+        SDL_Color c = done ? (SDL_Color){ 120, 245, 120, 255 } : off ? (SDL_Color){ 150, 150, 160, 220 } : (SDL_Color){ 255, 255, 255, 255 }, g = done ? c : (SDL_Color){ 200, 204, 216, 255 };
+        if (p->jobGang[i] >= 1 && p->jobGang[i] <= 8) { char gk[16]; _snprintf(gk, sizeof gk, "gang_%d", p->jobGang[i]); gt = HudPic(gk, &gw, &gh); }
+        if (gt) { float f = 23 * s / (float)(gw > gh ? gw : gh); SDL_FRect d; d.w = gw * f; d.h = gh * f; d.x = x0 + 13 * s - d.w / 2; d.y = cy - d.h / 2;
+            SDL_SetTextureColorMod(gt, 255, 255, 255); SDL_SetTextureAlphaMod(gt, done || off ? 130 : 255); SDL_RenderTexture(g_ren, gt, NULL, &d); if (p->jobKind[i] == 0) BtRing(x0 + 22 * s, cy + 7 * s, s * 0.85f, done ? 0.5f : 1); }
+        _snprintf(t, sizeof t, "%d/%d", p->jobHave[i], p->jobNeed[i]); t[sizeof t - 1] = 0;
+        if (HudTextTex(t, px, RR_FONT_IMPACT, &tw, &th)) HudText(xc, cy - th / 2.0f, t, px, RR_FONT_IMPACT, c, 0);
+        nm = off ? "OFF" : p->jobKind[i] == 2 ? "CRASH" : p->jobKind[i] == 3 ? "CHAOS" : done ? "DONE" : NULL;
+        if (nm) { if (HudTextTex(nm, ps, RR_FONT_IMPACT, &tw, &th)) HudText(xr, cy - th / 2.0f, nm, ps, RR_FONT_IMPACT, off ? c : g, 0); continue; }
+        if (!p->jobNear[i]) continue;
+        MkArrow(xr + 5 * s, cy, (float)atan2(p->jobDx[i], -(float)p->jobM[i]), s * 0.7f, 1, (SDL_FColor){ 1, 0.25f, 0.18f, 1 }); m = p->jobM[i] < 0 ? -p->jobM[i] : p->jobM[i];
+        if (m < 1000) _snprintf(t, sizeof t, "%d m", m); else _snprintf(t, sizeof t, "%.1f MI", m / 1609.0f); t[sizeof t - 1] = 0;
+        if (HudTextTex(t, ps, RR_FONT_IMPACT, &tw, &th)) HudText(xr + 17 * s, cy - th / 2.0f, t, ps, RR_FONT_IMPACT, (SDL_Color){ 255, 130, 110, 255 }, 0); }
+    return y0 + 6 * s; }
+static void BtLabels(int w, int h)   /* a crosshair over the riders who count, with the VR Goggles worn only (user 2027-01-02 "the indicators should only be visible if you have the VR goggles. show target crosshairs btw not arrows") */
+{   float s = h / 480.0f; int i, p; if (s < 0.75f) s = 0.75f;
+    for (i = g_btLabN - 1; i >= 0; i--) { float bw = g_btLab[i].sz * w, k = bw / (62 * s), x = g_btLab[i].x * w, y, z, a;
+        k = k < 0.6f ? 0.6f : k > 1.15f ? 1.15f : k; z = s * k; y = g_btLab[i].y * h - 32 - 10 * z;   /* (over the goggles' own label: a bar and a symbol, 30 pixels) */
+        for (p = 0; p < 2; p++) { SDL_FColor c = p ? (SDL_FColor){ 1, 0.16f, 0.1f, 1 } : (SDL_FColor){ 0, 0, 0, 0.75f }; float wd = (p ? 1.5f : 3.2f) * z, e = p ? 0 : 0.8f * z; int q;
+            for (q = 0; q < 20; q++) { a = q * 0.314159f; ExQuad(x + sinf(a) * 6 * z, y - cosf(a) * 6 * z, x + sinf(a + 0.33f) * 6 * z, y - cosf(a + 0.33f) * 6 * z, wd, c); }
+            for (q = 0; q < 4; q++) { float dx = (float)((q == 1) - (q == 3)), dy = (float)((q == 2) - (q == 0)); ExQuad(x + dx * (3 * z - e), y + dy * (3 * z - e), x + dx * (9.5f * z + e), y + dy * (9.5f * z + e), wd, c); } }
+        ExDot(x, y, 0.9f * z, (SDL_FColor){ 1, 0.16f, 0.1f, 1 }); } }
 static void MkRows(int w, int h)   /* style 2, under the course map: each his symbol (the gang's, the police badge, the assassins' mask), an arrow to where he is (up = ahead), the metres */
 {   HudMk l[7]; int i, n = MkList(l), px, tw, th; float s = h / 480.0f, lh, x0, y0; char t[24];
     if (s < 0.75f) s = 0.75f; px = (int)(17 * s); lh = 27 * s; x0 = w - 132 * s; y0 = CourseMapWanted() && g_cmN > 1 ? 30 * s + 221 * s + 8 * s : 30 * s;
+    y0 = BtRows(x0, y0, s);
     for (i = 0; i < n; i++) { const HudMk *q = &l[i]; int gw = 0, gh = 0, m = q->m < 0 ? -q->m : q->m; float cy = y0 + lh / 2; SDL_Texture *gt; if (HudMark(q->kind) != 2) continue;
         gt = q->kind == MK_WING ? HudOwnGang(&gw, &gh) : HudPic(q->kind == MK_COP ? "vr_police" : "vr_assassin", &gw, &gh);
         if (gt) { float f = (q->kind == MK_ASS ? 20 : 25) * s / (float)(gw > gh ? gw : gh); SDL_FRect d; d.w = gw * f; d.h = gh * f; d.x = x0 + 13 * s - d.w / 2; d.y = cy - d.h / 2;
@@ -943,6 +976,7 @@ static int CmBegin(float x, float y, float w, float h, SDL_FRect *dst)
 static void GpuDrawExtras(int w,int h)
 {   SDL_SetRenderDrawBlendMode(g_ren,SDL_BLENDMODE_BLEND);
     GpuItemHud(w,h);
+    BtLabels(w,h);
     GpuChaserHud(w,h);   /* the scanner: who is behind him */
     HhTextDraw();    /* the HUD's lettering (hdhud.inc) */
     HhRivalDraw();   /* the gang symbol and standing after the rider's name on the dash (hdhud.inc) */
@@ -992,7 +1026,7 @@ cmShow:         SDL_RenderTexture(g_ren,g_cmTx,NULL,&td); } }
             for(k=0;k<6;k++){ float a0=-L+2*L*k/6, a1=-L+2*L*(k+1)/6; SDL_FColor c=(k&1)?(SDL_FColor){0.05f,0.05f,0.05f,1}:(SDL_FColor){1,1,1,1};
                 ExQuad(MX(g_cmX[f])+dy/l*a0,MY(g_cmY[f])+dx/l*a0,MX(g_cmX[f])+dy/l*a1,MY(g_cmY[f])+dx/l*a1,4*s,c); } }
         if(g_cmHaveProg){ for(i=0;i<g_cmProg.nRivals;i++){ float r=g_cmFinish-g_cmProg.rival[i]; int k; if(r<0||r>last || (HudMark(MK_ASS)>=3 && (i==g_cmProg.ass[0]||i==g_cmProg.ass[1]))) continue; k=(int)r; ExDot(MX(g_cmX[k]),MY(g_cmY[k]),1.8f*s,them); }
-            if(g_cmProg.target>=0 && g_cmProg.target<g_cmProg.nRivals){   /* a Big Game bounty's target (race\arsenal.c): a blinking red ring, grey once taken out */
+            if(g_cmProg.target>=0 && g_cmProg.target<g_cmProg.nRivals && !g_cmProg.targetDone){   /* a Big Game bounty's target (race\arsenal.c): a blinking red ring, grey once taken out */
                 float r=g_cmFinish-g_cmProg.rival[g_cmProg.target]; if(r>=0 && r<=last){ int k=(int)r; float x=MX(g_cmX[k]), y=MY(g_cmY[k]);
                     SDL_FColor ring=g_cmProg.targetDone?(SDL_FColor){0.6f,0.6f,0.65f,1}:(SDL_FColor){1,0.1f,0.1f,(GetTickCount()/300)&1?1.0f:0.55f}, core={0.05f,0.05f,0.08f,1};
                     ExDot(x,y,4.5f*s,ring); ExDot(x,y,2.3f*s,core); ExDot(x,y,1.3f*s,ring); } }

@@ -70,6 +70,7 @@ typedef struct RxAssets {
     int bankTex, bankOf;                       /* the Napa Valley's dry grass banks (hd\t4\ground\BANK.png) in place of the course's HILL20D; tex index + 1 each; 0 none */
     int boulderTex;                            /* the redwood forest's boulders (hd\ground\BOULDER.png 1024 x 1024, 2 x 2: course3d.h C3_ForestBoulder; tex index + 1; 0 none) */
     int timberTex, timberEndTex;               /* the logs' bark (hd\ground\TIMBERBARK.png 1024 x 512: u along the log, v round it) and their sawn ends (TIMBEREND.png 1024 x 1024, 2 x 2 of them; tex index + 1; 0 none) - modelled in Blender, analysis\timber3d; course3d.h C3_TimberLog */
+    int dirtTex; const unsigned *dirtH;   /* the Sierra's earth cliff (hd\\ground\\DIRTCLIFF.png, tex index + 1; 0 none) and its shape (DIRTCLIFF_H.png 512 x 96) - modelled in Blender, analysis\\dirtcliff; course3d.h C3_DirtCliff */
     int penBankTex;   /* the Peninsula's earth bank (hd\\ground\\BANK.png, tex index + 1; 0 none): course3d.h C3_PenBank */
     int cliffTex; const unsigned *cliffH;      /* the rock of the cliff faces (hd\\ground\\CLIFFROCK.png, tex index + 1) and its shape (CLIFFROCK_H.png 256 x 256: R out, G light) - modelled in Blender, analysis\\cliff3d; course3d.h C3_CliffRock */
     const unsigned *cliffBig;                  /* the very tall cliffs' own shape (hd\\ground\\CLIFFBIG_H.png 512 x 512: R out, G light: 32000 along, C3_CBH up) - modelled in Blender, analysis\\cliff3d\\big; NULL none */
@@ -95,10 +96,13 @@ static RxTex *RX_AddTex(RxAssets *a, unsigned addr, const unsigned *t, const uns
     return x;
 }
 
+/* +1 each time a race's pictures are loaded.  What course3d.h finds once a course it kept by the set's address and the course's length: the same course raced twice in a row has both the same, but its pictures
+   numbered anew - cones and bins stood there as strips of green ground (user 2027-01-02 "racing sierra nevada twice in a row this happen").  Each of those checks this number too */
+static int g_rxLoad;
 static int RX_Load(RxAssets *a, const char *path)
 {
     unsigned hdr[16], ch[2]; FILE *f = fopen(path, "rb"); long at; size_t total = 0, cap = 0; int i;
-    memset(a, 0, sizeof *a);
+    memset(a, 0, sizeof *a); g_rxLoad++;
     for (i = 0; i < 64; i++) a->global[i] = -1;
     if (!f) return 0;
     if (fread(hdr, 4, 16, f) != 16 || hdr[0] != 0x31585252 || hdr[1] < 2) { fclose(f); return 0; }

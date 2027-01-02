@@ -509,6 +509,9 @@ static void InitVideo(void)
     if (g_ren) {   /* HDR (Video Options > HDR; test switch RR_HDR=1 / 0; hdrout.inc): only when the display has HDR on - never in a quiet test run unless RR_HDR=1 asks.  Before the logical
                       presentation below: it belongs to the frame picture then */
         const char *eh = getenv("RR_HDR"); int want = eh && *eh ? *eh == '1' : (g_vid.hdr && !g_quiet), has = SDL_GetBooleanProperty(SDL_GetDisplayProperties(SDL_GetDisplayForWindow(g_win)), SDL_PROP_DISPLAY_HDR_ENABLED_BOOLEAN, false);
+        /* not under Wine / Proton: the HDR picture is a child window there that Wine copies over by hand and gamescope shows in turn with the game window - black every other frame in the menus, two processor cores
+           busy (user 2027-01-02, the Steam Deck: "the menus they were flickering and fps was bad"; Steam gives its games DXVK_HDR=1 on a Deck OLED).  RR_HDR=1 still asks for it */
+        if (want && has && !(eh && *eh) && GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version")) { LOG("hdr: not under Wine - SDR"); want = 0; }
         if (want && has) { if (HdrInit()) { g_hdrOn = 1; HdrMake(); LOG("hdr: %s", g_hdrOn ? "on" : "off"); } }
         else if (want) LOG("hdr: asked for, but the display has HDR switched off - SDR"); }
     if (!g_ren) { LOG("no Direct3D 11 SDL renderer: %s",SDL_GetError()); if (!g_quiet) MessageBoxA(NULL,"Open Rash needs a graphics card with Direct3D 11 (no Direct3D 11 renderer could be created).","Open Rash",MB_OK|MB_ICONERROR); ExitProcess(1); }
@@ -738,6 +741,7 @@ HRESULT WINAPI DirectDrawCreate(GUID *guid, LPDIRECTDRAW *out, IUnknown *outer)
 #include "steps.inc"
 #include "setup.inc"   /* first-run setup: the original game files and the HD assets copied into the game folder */
 /* The DLL is loaded (static import) before the game's WinMain runs: start the shim hooks here, before the game runs. */
+void __stdcall RR_MakeShaders(HWND h,HINSTANCE i,char *dir,int show){ (void)h; (void)i; (void)show; R3_MakeShaders(dir); }   /* scripts\build_shaders.ps1 */
 BOOL WINAPI DllMain(HINSTANCE inst,DWORD why,LPVOID rsv)
 {   if(why==DLL_PROCESS_DETACH){ RegIsolateDone(); return TRUE; }
     if(why==DLL_PROCESS_ATTACH){ char *lg=getenv("RR_LOG"); DisableThreadLibraryCalls(inst); if(lg && !g_log) g_log=fopen(lg,"w"); LOG("rrddraw loaded"); { char *dp=getenv("RR_DPI"); if(!(dp && *dp=='0')){ BOOL (WINAPI *sda)(void)=(BOOL(WINAPI*)(void))GetProcAddress(GetModuleHandleA("user32.dll"),"SetProcessDPIAware"); if(sda) sda(); } }   /* real pixels on scaled desktops: the window and the fullscreen modes are in physical pixels */ CampInit(); StepsInit(); CrashInit(); CreateThread(NULL,0,PostThread,NULL,0,NULL); HookWindowRect(); HookMsgBox(); HookSpin(); HookMods(); HookTimeTrace(); HookMmTrace(); HookDetMenu(); HookShareRead(); HookRegIsolate(); }

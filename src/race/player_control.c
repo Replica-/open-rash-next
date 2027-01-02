@@ -4,6 +4,7 @@
 #include "../rr.h"
 #include "../data/records.h"
 #include "../legacy_decls.h"
+#include "../platform/gpu_api.h"
 int rr_PlayerGhost(void);   /* (system\shutdown.c: the Course Editor's AI drive - the player a ghost) */
 
 RR_DATA(int,      g_playerRider);
@@ -288,12 +289,40 @@ unsigned __stdcall rr_RaceSoundTick(void)
     return BikeWheelSpeedUpdate(g_playerRider);
 }
 
+/* the start (user 2027-01-02 "let the player rev the engine and if they do a perfect start they get a boost of acceleration"): in the countdown the throttle (accelerate) revs the engine - a second and a
+   bit from idle to the limiter, back down a little faster when let go.  The revs at GO decide: the needle in the red (gpu_api.h RRL_RED; user 2027-01-02 "the rpm red line is enough for a perfect start no need to put an indicator") a perfect start, LAUNCH_PERFECT percent more drive for 2.5 s;
+   just short of it a good one, LAUNCH_GOOD; less an ordinary one, no penalty.  Test switch RR_TESTLAUNCH=<revs 0..1000>: these at GO */
+#define LAUNCH_PERFECT 60
+#define LAUNCH_GOOD 30
+#define LAUNCH_TICKS 150
+static int g_lcRev = -1, g_lcPct;
+int rr_LaunchRevs(void) { return g_lcRev; }
+void rr_LaunchTick(int step, int left)   /* system\race_session.c rr_FramePump: `step` ticks (60 a second) of the countdown gone, `left` to go */
+{
+    void rr_RulesMsg(const char *t, int good); static int test = -2; int v;
+    if (test == -2) { char e[8]; int i; test = -1; if (GetEnvironmentVariableA("RR_TESTLAUNCH", e, sizeof e) > 0) for (test = 0, i = 0; e[i] >= '0' && e[i] <= '9'; i++) test = test * 10 + e[i] - '0'; }
+    if (g_lcRev < 0) g_lcRev = 0;
+    v = g_lcRev;
+    if ((*(unsigned *)&rec_featureAccum1.g_inputBits) & 1) { v += step * 1000 / 68; if (v > 1000) v = 1000 - (left & 4 ? 45 : 0); } else v -= step * 1000 / 52;
+    if (v < 0) v = 0;
+    if (test >= 0) v = left > 90 ? 0 : test * (90 - left) / 90;
+    g_lcRev = v; g_lcPct = 0;
+    if (left > 0) return;
+    g_lcRev = -1;
+    if (v >= RRL_RED) { g_lcPct = LAUNCH_PERFECT; rr_RulesMsg("PERFECT START!", 1); }
+    else if (v >= RRL_GOOD) { g_lcPct = LAUNCH_GOOD; rr_RulesMsg("GOOD START", 1); }
+}
+void rr_LaunchReset(void) { g_lcRev = -1; g_lcPct = 0; }
+int rr_LaunchPct(void)   /* physics.c: percent more drive just now */
+{   return g_lcPct && (*(unsigned *)&rec_featureAccum1.g_raceTime) < LAUNCH_TICKS ? g_lcPct : 0; }
+
 /* the per-bike steering state: wheel speed (+0x2dc) chases a target derived from speed and gear table, with fixed step sizes */
 RR_REPLACE_FAST(BikeWheelSpeedUpdate, rr_BikeWheelSpeedUpdate, 4);
 void __fastcall rr_BikeWheelSpeedUpdate(int obj)
 {
     int speed = I32(obj, 0xec);
     int cur, target, next;
+    if (obj == g_playerRider && g_lcRev > 0) { I32(obj, 0x2dc) = 0x2000 + g_lcRev * (0xffff - 0x2000) / 1000; I32(obj, 0x2e0) = 0x9ffe; I32(obj, 0x2e8) = -1; return; }   /* (revving on the grid) */
     if (I32(obj, 0x2e8) == speed && speed != 0) return;
     if (I32(obj, 0x20) < 0x65 || speed == 0) {
         I32(obj, 0x2e8) = speed;

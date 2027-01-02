@@ -740,6 +740,8 @@ void rr_DuelPlayerAttack(int ab)
 {   static unsigned last; unsigned t = (*(unsigned *)&rec_featureAccum1.g_raceTime); int p = g_playerRider, own, dz, dx;
     int rr_ArsenalStaggered(int o);
     if (!p || !ab || !(own = I32(p, 0x2fc))) return;
+    {   static int lg = -1; char m[128]; static void (__stdcall *dl)(const char *); if (lg < 0) { char e[4]; HMODULE sh = GetModuleHandleA("rrddraw.dll"); lg = GetEnvironmentVariableA("RR_KICKLOG", e, sizeof e) > 0; dl = lg && sh ? (void (__stdcall *)(const char *))GetProcAddress(sh, "RR_DbgLog") : 0; }
+        if (dl) { wsprintfA(m, "kicklog %u rider %08x lat %d lean %d of %d kick %d", t, ab, I32(ab, 0x28) >> 8, I32(ab, 0x288), I32(ab, 0x29c), (char)RRF_RiderInLaneSlots(p) && I32(own, 0x1d4) == 3); dl(m); } }   /* (test switch RR_KICKLOG=1: where the rival is, tick by tick; 1 = the player's kick is out) */
     if ((char)RRF_RiderInLaneSlots(p)) { RRF_AiAttackResolve(p); return; }
     dz = I32(ab, 0x1c) - I32(p, 0x1c); dx = (I32(ab, 0x28) - I32(p, 0x28)) >> 8;
     if (dz < -260 || dz > 260 || dx < -0x48 || dx > 0x48 || t < last + 20 || rr_ArsenalStaggered(p) || AkRnd(5)) return;
@@ -907,7 +909,7 @@ void __fastcall rr_AiAttackResolve(int a)
     int pa = *(int *)(a + 0x2fc);                 /* A's rider record */
     int b = *(int *)(pa + 0x1d8);                 /* the other rider (or 0) */
     int *obj;
-    int pbAnim = pa + 0x70, pb, bAnim, state, guard = 0;
+    int pbAnim = pa + 0x70, pb, bAnim, state, guard = 0, was;   /* (was: b's lean before this blow) */
     char bHit;
     { int rr_ArsenalCopTasing(int o); if (rr_ArsenalCopTasing(a)) return; }   /* (a police rider's arm out with the taser: no punch) */
     { int rr_ArsenalStaggered(int o); if (rr_ArsenalStaggered(a)) return; }   /* (parried: his blows go nowhere for a moment - arsenal.c) */
@@ -929,7 +931,7 @@ void __fastcall rr_AiAttackResolve(int a)
         if (obj[0x69]) ((void (__fastcall *)(int *))obj[0x69])(obj);
         return;
     }
-    pb = *(int *)(b + 0x2fc);
+    pb = *(int *)(b + 0x2fc); was = *(int *)(b + 0x288);
     bAnim = pb + 0x70;
     { int rr_ArsenalStunOpen(int o); if (*(char *)(pb + 0x80) == 9 && !rr_ArsenalStunOpen(b)) return; }   /* (stunned by the taser he holds this pose, and can be struck: arsenal.c) */
     if (!(char)RidersAlongside(a, pb, (unsigned char)RiderInLaneSlotsB(a), *(int *)(pa + 0x1d4))) return;
@@ -988,6 +990,10 @@ void __fastcall rr_AiAttackResolve(int a)
         if (a != g_playerRider) { int lv = (unsigned char)rec_playerRecord.g_playerLevel; char e[4]; if (lv > 4) lv = 4; if (GetEnvironmentVariableA("RR_OLDKICK", e, sizeof e) <= 0) sv = sv / 8 * (4 + lv); }   /* (an opponent's kick: half the shove on level 1, 5/8, 3/4, 7/8, all of it on level 5 - user 2026-12-31 "on level 1 can you change the kick strength and scale it to level 5"; RR_OLDKICK=1: full on every level) */
         *(int *)(b + 0x288) += guard ? rr_ArsenalBlockKick(sv) : sv; }   /* (a kick's shove; the boots: arsenal.c; blocked: cut harder than a blow's) */
     { int lim = *(int *)(a + 0x29c); if (*(int *)(a + 0x288) > lim) *(int *)(a + 0x288) = lim; if (*(int *)(a + 0x288) < -lim) *(int *)(a + 0x288) = -lim; }
+    if (*(int *)(*(int *)(a + 0x2fc) + 0x1d4) == 3) { int rr_ArsenalPlainKick(int a), pl = rr_ArsenalPlainKick(a), lim = *(int *)(b + 0x29c) / 100 * pl;   /* (the shove comes every tick of the kick, up to his
+            full lean: the player's plain kick stops at that share of it - else a weaker shove only got there a tick later) */
+        if (pl && bHit != 0 && *(int *)(b + 0x288) > lim) *(int *)(b + 0x288) = was > lim ? was : lim;
+        if (pl && bHit == 0 && *(int *)(b + 0x288) < -lim) *(int *)(b + 0x288) = was < -lim ? was : -lim; }
     { int lim = *(int *)(b + 0x29c); if (*(int *)(b + 0x288) > lim) *(int *)(b + 0x288) = lim; if (*(int *)(b + 0x288) < -lim) *(int *)(b + 0x288) = -lim; }
 }
 

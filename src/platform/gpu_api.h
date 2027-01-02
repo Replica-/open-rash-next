@@ -110,7 +110,16 @@ typedef struct RrCourseProgress {
     int itemNoAge;                          /* race ticks since a Use item found nothing to use (-1 = none) */
     int nitroExtra, ammoGain;             /* the charges from nitro packs left, used after the bike's own (they are in `nitro` too) / the shots an ammo charm just gave back (0 = none lately) */
     int rulesAge;                           /* race ticks since the rules' message (race\rules.c: an assassin, a bribe, a grudge; -1 = none) */
-    char rulesMsg[64];
+    char rulesMsg[64]; int rulesGood;       /* (rulesGood: 1 = good news, drawn green) */
+    int launch;                             /* the start countdown: the player's revs 0..1000 (race\player_control.c rr_LaunchTick), -1 = not in the countdown */
+#define RRL_RED 825   /* the needle at the dial's red line (src\ui\hud.c rr_HudTick): a perfect start */
+#define RRL_GOOD 680   /* just short of it: a good one */
+    /* the bounties accepted (race\rules.c rr_JobsHud; user 2027-01-02 "show Bounty accepted x/y on the level and show the targets above the enemy riders and in the list on the right"): kind 0 a leader,
+       1 a gang's riders, 2 the crash job, 3 chaos; so many done of so many; the gang (0 = none); off = its own gang was touched; the nearest target's metres behind the player (negative = ahead) and to his right,
+       jobNear 0 = none left on a bike */
+    int jobN, jobKind[4], jobHave[4], jobNeed[4], jobGang[4], jobOff[4], jobNear[4], jobM[4]; float jobDx[4];
+#define RRB_MAX 24
+    int btN; unsigned btId[RRB_MAX]; int btKind[RRB_MAX], btGang[RRB_MAX];   /* the riders who count, nearest first: their records (RrGpuQuad.objId), the job they are marked for (kind above, a leader before a gang before anyone), their gang */
     int guardSide;                          /* the guard pose (ddraw\hdrider.inc): -1 the nearest rival on the left, 1 on the right (race\arsenal.c) */
     int guardHits, guardHitsMax;            /* blows blocked within the last 5 s, and how many break the guard */
     int guardBroken;                        /* race ticks the guard stays broken (0 = not broken) */

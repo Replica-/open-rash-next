@@ -101,7 +101,8 @@ static void CourseProgress(void)
     p.nRivals = 0;
     p.target = -1; p.targetDone = 0; p.targetName[0] = 0; p.targetChar = 0;
     { int rr_WingInfo(int k, int *metres, int *hp, float *dx); int k; for (k = 0; k < 3; k++) { int m = 0, hp = 0; if (rr_WingInfo(k, &m, &hp, &p.wingDx[k])) { extern int rr_wingBike[3]; p.wingHp[k] = hp; p.wingM[k] = m; p.wingId[k] = (unsigned)((int *)rr_wingBike[k])[0x2fc / 4]; } else { p.wingHp[k] = -1; p.wingM[k] = 0; p.wingId[k] = 0; } } }
-    rr_ArsenalHud(&p); p.cop = -1; p.ass[0] = p.ass[1] = -1; vrOn = p.vrN != 0; p.vrN = 0;
+    { void rr_JobsHud(RrCourseProgress *p); rr_JobsHud(&p); }
+    rr_ArsenalHud(&p); p.cop = -1; p.ass[0] = p.ass[1] = -1; vrOn = p.vrN != 0; p.vrN = 0; if (!vrOn) p.btN = 0;   /* (the bounties' crosshairs: the goggles show them) */
     for (i = 1; i < RrFieldN() && p.nRivals < 64; i++) {   /* (every slot, the police last, then the second police rider: race\rider_slots.c) */
         int *o = (int *)RrRiderAt(i), *r, done;
         if (!o) continue;

@@ -26,6 +26,7 @@
 #include "../rr.h"
 #include "../data/records.h"
 #include "../platform/arsenal_api.h"
+#include "../platform/gpu_api.h"
 #include "rider_slots.h"
 #include <string.h>
 
@@ -198,7 +199,8 @@ static const char *RepWhy(const char *w)
 {   static const char *const m[][2] = { { "hit", "you hit them" }, { "hit one of his gang", "you hit their gang" }, { "knocked off", "you knocked them off their bike" },
         { "knocked off one of his gang", "you knocked off their gang" }, { "knocked off an enemy of his", "you knocked off someone they hate" }, { "bounty done", "you finished their bounty" },
         { "annoyed most", "you knocked off their riders the most" }, { "annoyed most, him too", "you knocked them and their riders off the most" },
-        { "bounty failed", "you failed their bounty" }, { "knockout bounty done", "you did their gang job" }, { "knockout bounty forfeited", "you touched them or their gang" } };
+        { "bounty failed", "you failed their bounty" }, { "knockout bounty done", "you did their gang job" }, { "knockout bounty forfeited", "you touched them or their gang" }, { "crash job done", "you did their crash job" }, { "chaos job done", "you did their chaos job" },
+        { "crash job forfeited", "you put down one of their own" } };
     int i; for (i = 0; i < (int)(sizeof m / sizeof m[0]); i++) if (!strcmp(m[i][0], w)) return m[i][1]; return w; }
 /* the race is over: apply the queue, and the lines for the win / loss screen (appended to *note) */
 const char *rr_GangName(int leader);   /* rider_slots.c */
@@ -229,6 +231,7 @@ static unsigned g_lastHit[64]; static int g_lastHitBike[64];   /* the player's l
 #define HUNT_N 12
 static struct { int bike, kind; unsigned until; } g_hunt[HUNT_N];   /* kind 1 police, 2 grudge, 3 assassin; until 0 = no end */
 static unsigned g_immuneUntil;     /* a bribe paid: the police leave the player alone until then */
+static int g_jobCount[RRA_JOB_N], g_jobOff;   /* the crash and the chaos job: riders put down this race / the crash job's asker or his gang touched */
 static int g_koCount, g_koForfeit; /* knockout bounty: riders the player knocked off this race / knocked off the one who asked */
 static int g_assOn, g_assChar;     /* assassins this race, sent by character g_assChar */
 static int g_assStep, g_assVisits, g_assPair, g_assMet; static unsigned g_assWait;   /* pairs that reached the player so far; a pair is out; ... and one of them has been near him; none before this race time */
@@ -243,8 +246,10 @@ static int WingThrough(int k) { unsigned t = RaceT() + 1; return k >= 0 && g_win
 static unsigned g_wingYield[3]; static int g_wingSideY[3];   /* race tick + 1 he gives way until (0 = no) / to which side of the player (1 right) */
 static int g_wingFoe[3], g_wingHits;   /* each wingman's foe (WingPick), their blows this race */
 static int g_atkBike; static unsigned g_atkT;        /* the last rider to hit the player (not police, not a wingman) and when (race time + 1): the wingmen go for him */
-static char g_msg[64]; static unsigned g_msgT;   /* a message on the course (the HUD: rr_RulesHud) */
-static void Msg(const char *t) { lstrcpynA(g_msg, t, sizeof g_msg); g_msgT = RaceT() + 1; Log(t); }
+static char g_msg[64]; static int g_msgGood; static unsigned g_msgT;   /* a message on the course (the HUD: rr_RulesHud) */
+static void Msg(const char *t) { lstrcpynA(g_msg, t, sizeof g_msg); g_msgGood = 0; g_msgT = RaceT() + 1; Log(t); }
+void rr_RulesMsg(const char *t, int good) { Msg(t); g_msgGood = good; }
+int rr_RulesMsgGood(void) { return g_msgGood; }
 int rr_RulesHud(char *t, int n)   /* arsenal.c rr_ArsenalHud: the message's age in race ticks (-1 = none) and its text */
 {   unsigned now = RaceT(); if (!g_msgT || now + 1 < g_msgT || now + 1 - g_msgT > 180) return -1; lstrcpynA(t, g_msg, n); return (int)(now + 1 - g_msgT); }
 
@@ -316,7 +321,7 @@ void rr_RulesRaceBegin(void)
     rr_PrizeRaceBegin();
     g_inRace = BigGame(); g_rqN = 0; memset(g_annoy, 0, sizeof g_annoy); memset(g_annoyLeader, 0, sizeof g_annoyLeader);
     memset(g_charBike, 0, sizeof g_charBike); memset(g_lastHit, 0, sizeof g_lastHit); memset(g_lastHitBike, 0, sizeof g_lastHitBike); memset(g_hunt, 0, sizeof g_hunt);
-    g_immuneUntil = 0; g_koCount = g_koForfeit = 0; g_assOn = 0; g_assChar = 0; g_assNextDist = 0; g_msgT = 0; g_assDropAt[0] = g_assDropAt[1] = 0; g_grudgeBeat = 0;
+    g_immuneUntil = 0; g_koCount = g_koForfeit = 0; g_jobCount[0] = g_jobCount[1] = g_jobOff = 0; g_assOn = 0; g_assChar = 0; g_assNextDist = 0; g_msgT = 0; g_assDropAt[0] = g_assDropAt[1] = 0; g_grudgeBeat = 0;
     g_assVisits = g_assPair = g_assMet = 0; g_assWait = 0;
     memset(g_wingDropAt, 0, sizeof g_wingDropAt); memset(g_wingSpawnAt, 0, sizeof g_wingSpawnAt); g_atkBike = 0; g_atkT = 0; memset(g_wingFoe, 0, sizeof g_wingFoe); memset(g_wingYield, 0, sizeof g_wingYield); memset(g_wingT1, 0, sizeof g_wingT1); g_wingHits = 0;
     g_rs = 0x2545f491u ^ (unsigned)Level() * 977u ^ (unsigned)rec_playerRecord.g_playerCash * 7u;
@@ -632,6 +637,7 @@ void rr_RulesTick(void)
             for (i = 1; i < RrFieldN(); i++) { int b = RrRiderAt(i), g; if (!b || b == g_playerRider || RrCopBike(b) || RrAssassinBike(b)) continue; g = I32(b, 0x1c) - I32(g_playerRider, 0x1c); if (g < 0) g = -g; if (abs((I32(b, 0x28) - I32(g_playerRider, 0x28)) >> 8) >= 320 || I32(b, 0x2f4) != 0) continue; if (g < bg) { bg = g; best = b; } }
             if (best && bg < 0x100) {   /* (only a rider beside the player, within a piece and 320 across: a blow he could really land) */ int r = rr_ArsenalAiDefend(g_playerRider, best, 0); sprintf(m, "RR_AIBLOCKTEST: blow on rider %08x (gap %d): %s%s", best, bg, r ? "blocked" : "lands", rr_RulesRetaliating(best) ? ", he is after the player" : ""); Log(m); } }
     }
+    {   static unsigned lt; unsigned q = t / 50; char m[80]; if (q != lt && t <= 300) { sprintf(m, "start: t=%u, speed %d, %d along", t, I32(g_playerRider, 0xec), I32(g_playerRider, 0x1c)); Log(m); } lt = q; }   /* (RR_RULESLOG: the first seconds - what a perfect start gains) */
     {   static int kt = -1; static int g1; void rr_RulesDown(int r);
         if (kt < 0) { char e[4]; kt = GetEnvironmentVariableA("RR_KOTEST", e, sizeof e) > 0 && e[0] == '1'; }
         if (kt && (t == 300 || t == 360 || t == 420 || t == 480)) {
@@ -744,6 +750,43 @@ void rr_RulesHit(int a, int b)
     g_lastHitBike[i] = b; g_lastHit[i] = RaceT() + 1;
     (void)c;   /* (hits cost no reputation - user 2026-12-21: only knocking riders off annoys a gang, rr_RulesDown) */
 }
+/* the crash and the chaos job (arsenal_api.h RraJob): a rider of gang L put down by the player counts for both; the crash job's asker and his gang are off limits.  The counts go on the course's
+   message, after the knockout bounty's if that one counted him too */
+static void JobDown(int L)
+{
+    static const char *const what[RRA_JOB_N] = { "CRASHED", "CHAOS" }; const int fresh = g_msgT == RaceT() + 1; int good = 1; char t[sizeof g_msg]; int k;
+    lstrcpynA(t, fresh ? g_msg : "", sizeof t);
+    for (k = 0; k < RRA_JOB_N; k++) { const unsigned char *j = RraJob(&g_arsenal.s, k); char m[40];
+        if (!j[0] || !rr_Rule(RULE_BOUNTY) || (k == 0 && g_jobOff)) continue;
+        if (k == 0 && L == j[0]) { if (g_jobCount[0] >= j[1]) continue; g_jobOff = 1; good = 0; strcpy(m, "CRASH JOB OFF - THEIR GANG"); }   /* (the job already done stays done) */
+        else { if (g_jobCount[k] >= j[1]) continue; g_jobCount[k]++; if (g_jobCount[k] >= j[1]) sprintf(m, "%s %d OF %d - DONE", what[k], g_jobCount[k], j[1]); else sprintf(m, "%s %d OF %d", what[k], g_jobCount[k], j[1]); }
+        if (strlen(t) + strlen(m) + 4 < sizeof t) { if (t[0]) strcat(t, "   "); strcat(t, m); } }
+    if (t[0] && (!fresh || strcmp(t, g_msg))) rr_RulesMsg(t, good);
+}
+/* render\gpu_scene.c, every frame: the bounties accepted and the riders who count for them (gpu_api.h jobN .. btGang) */
+void rr_JobsHud(RrCourseProgress *p)
+{
+    int rr_ArsenalIsTarget(int o, int *done); int RrWingBike(int b); int i, j, k, slot[4] = { -1, -1, -1, -1 }, dist[RRB_MAX], best[4]; const RrArsenalSave *s = &g_arsenal.s;
+    p->jobN = p->btN = 0;
+    if (!BigGame() || !g_playerRider) return;
+#define JOB(kd, hv, nd, gg, of) do { slot[kd] = j = p->jobN++; p->jobKind[j] = (kd); p->jobHave[j] = (hv) > (nd) ? (nd) : (hv); p->jobNeed[j] = (nd); p->jobGang[j] = (gg); p->jobOff[j] = (of); p->jobNear[j] = 0; p->jobM[j] = 0; p->jobDx[j] = 0; best[j] = 0; } while (0)
+    if (s->bountyChar) { int done; rr_ArsenalIsTarget(0, &done); JOB(0, done != 0, 1, s->bountyChar, 0); }
+    if (s->koBy && rr_Rule(RULE_BOUNTY)) JOB(1, g_koCount, s->koN, s->pad2[1], g_koForfeit);
+    for (k = 0; k < RRA_JOB_N; k++) { const unsigned char *b = RraJob(s, k); if (b[0] && rr_Rule(RULE_BOUNTY)) JOB(2 + k, g_jobCount[k], b[1], k == 0 ? b[0] : 0, k == 0 && g_jobOff); }
+#undef JOB
+    if (!p->jobN) return;
+    for (i = 1; i < RrFieldN(); i++) { int o = RrRiderAt(i), L, done, kd = -1, d, m;
+        if (!o || o == g_playerRider || !I32(o, 0x2fc) || I32(o, 0x2f4) != 0 || RrCopBike(o) || RrAssassinBike(o) || RrWingBike(o)) continue;
+        L = GangOfBike(o); d = I32(o, 0x1c) - I32(g_playerRider, 0x1c); m = d < 0 ? -d : d;
+        for (k = 3; k >= 0; k--) { j = slot[k]; if (j < 0 || p->jobOff[j] || p->jobHave[j] >= p->jobNeed[j]) continue;   /* (the lowest kind he counts for is what he is marked as) */
+            if (k == 0 ? !rr_ArsenalIsTarget(o, &done) : k == 1 ? L != p->jobGang[j] : k == 2 ? L == RraJob(s, 0)[0] : 0) continue;
+            kd = k; if (!p->jobNear[j] || m < best[j]) { p->jobNear[j] = 1; best[j] = m; p->jobM[j] = (int)(-(double)d * 1609.0 / 85600.0); p->jobDx[j] = (I32(o, 0x28) - I32(g_playerRider, 0x28)) / 16 / 1120.0f; } }
+        /* (never one whose fall would cost another deal: the gang that asked for the crash or the knockout job) */
+        if (kd > 1 && ((slot[2] >= 0 && !p->jobOff[slot[2]] && p->jobHave[slot[2]] < p->jobNeed[slot[2]] && L == RraJob(s, 0)[0]) || (slot[1] >= 0 && !g_koForfeit && L == s->koBy))) kd = -1;
+        if (kd < 0 || p->btN >= RRB_MAX) continue;
+        for (k = p->btN++; k > 0 && dist[k - 1] > m; k--) { dist[k] = dist[k - 1]; p->btId[k] = p->btId[k - 1]; p->btKind[k] = p->btKind[k - 1]; p->btGang[k] = p->btGang[k - 1]; }
+        dist[k] = m; p->btId[k] = (unsigned)I32(o, 0x2fc); p->btKind[k] = kd; p->btGang[k] = L; }
+}
 /* rider r comes off the bike (arsenal.c rr_ArsenalDown) */
 void rr_RulesDown(int r)
 {
@@ -760,7 +803,8 @@ void rr_RulesDown(int r)
     {   /* the knockout bounty (user 2026-12-20): put down N riders of the rival gang the asker named; knock off the asker or anyone of his gang and the deal is off */
         int L = GangOfBike(r), by = g_arsenal.s.koBy;
         if (by && L == by && !g_koForfeit) { g_koForfeit = 1; sprintf(b, "YOU TOUCHED THE %s - THE DEAL'S OFF", rr_GangName(by)); { char *p; for (p = b + 10; *p && *p != '-'; p++) if (*p >= 'a' && *p <= 'z') *p -= 32; } Msg(b); }
-        else if (by && !g_koForfeit && rr_Rule(RULE_BOUNTY) && L == g_arsenal.s.pad2[1]) { g_koCount++; sprintf(b, "RIVAL GANG DOWN %d OF %d", g_koCount, g_arsenal.s.koN); Msg(b); }
+        else if (by && !g_koForfeit && rr_Rule(RULE_BOUNTY) && L == g_arsenal.s.pad2[1]) { if (++g_koCount <= g_arsenal.s.koN) { sprintf(b, "RIVAL GANG DOWN %d OF %d%s", g_koCount, g_arsenal.s.koN, g_koCount == g_arsenal.s.koN ? " - DONE" : ""); rr_RulesMsg(b, 1); } }
+        JobDown(L);
         if (!c && L >= 1 && L <= 8) g_annoy[L]++;   /* (a gang rider knocked off: his gang annoyed - the race end decides who loses a point) */
     }
     if (c) { g_annoy[c] += 2; g_annoyLeader[c] = 1; }   /* (the leader himself: twice as annoying) */
@@ -768,10 +812,26 @@ void rr_RulesDown(int r)
 
 /* the race is over (arsenal.c RaceEndMain): the knockout bounty paid or not; the note for the next menu (appended to *note) */
 static void RaceEndKo(char *note, int noteN, char *title, int titleN);
+static void RaceEndJobs(char *note, int noteN, char *title, int titleN);
 void rr_RulesRaceEnd(char *note, int noteN, char *title, int titleN)
 {
     RaceEndKo(note, noteN, title, titleN);
+    RaceEndJobs(note, noteN, title, titleN);
     RepFlush(note, noteN, title, titleN);
+}
+static void RaceEndJobs(char *note, int noteN, char *title, int titleN)   /* the crash and the chaos job paid or not */
+{
+    int k;
+    for (k = 0; k < RRA_JOB_N; k++) { unsigned char *j = RraJob(&g_arsenal.s, k); const int by = j[0], n = j[1], pay = j[2] * 50; char t[200]; const char *nm;
+        if (!BigGame() || !by) continue;
+        nm = rr_CharacterNameOf((unsigned char)by);
+        if (k == 0 && g_jobOff) { sprintf(t, "You put down one of %s's own.  The crash job is off - and that won't be forgotten.", nm); rr_RepAdd(by, -2, "crash job forfeited"); }
+        else if (g_jobCount[k] >= n) { rec_playerRecord.g_playerCash += pay; sprintf(t, k ? "Chaos!  %d riders off their bikes.  %s pays up: $%d." : "%d crashed, as ordered.  %s pays up: $%d.", g_jobCount[k], nm, pay); rr_RepAdd(by, 2, k ? "chaos job done" : "crash job done"); }
+        else sprintf(t, k ? "Only %d of the %d riders %s wanted off their bikes.  No pay." : "Only %d of the %d crashes %s wanted.  No pay.", g_jobCount[k], n, nm);
+        Log(t);
+        j[0] = j[1] = j[2] = 0; g_unsavedChanges = 1;
+        if (note[0] && (int)(strlen(note) + strlen(t) + 4) < noteN) { strcat(note, "\n\n"); strcat(note, t); }
+        else if (!note[0]) { lstrcpynA(note, t, noteN); lstrcpynA(title, k ? "Chaos job" : "Crash job", titleN); } }
 }
 static void RaceEndKo(char *note, int noteN, char *title, int titleN)
 {

@@ -236,6 +236,7 @@ int __stdcall rr_WinMainLoop(HINSTANCE inst, int created, int unused, int cmdSho
         g_unsavedChanges = 1;
         { void rr_ArsenalRaceEnd(void); rr_ArsenalRaceEnd(); }   /* a bounty paid or collected (race\arsenal.c) */
         rr_AutoSave();   /* the race is over: auto save (savegame.c) */
+        { char ag[4]; if (demoTrack && GetEnvironmentVariableA("RR_RACEAGAIN", ag, sizeof ag) > 0) autoTrack = demoTrack; }   /* test switch RR_RACEAGAIN=1 (with RR_AUTORACE): the same race once more, and again - what a race leaves behind for the next (user 2027-01-02, Sierra twice in a row) */
         if (demo) autoTrack = demoTrack = demoTrack % 5 + 1;   /* RR_DEMO_ALL=1 (with RR_AUTORACE): straight into the next track's race, round and round */
         mode = (int)GameQuit();
         ShowCursor(1);

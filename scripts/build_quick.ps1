@@ -4,4 +4,5 @@ param([switch]$NoShim,[switch]$Regen)   # -Regen: kept for old command lines, do
 . "$PSScriptRoot\common.ps1"
 if(-not $NoShim){ & "$PSScriptRoot\build_ddraw.ps1"; & "$PSScriptRoot\build_dsound.ps1" }
 & "$PSScriptRoot\build.ps1"
+& "$PSScriptRoot\build_shaders.ps1"
 "built: " + (Get-Item "$Build\OpenRash.exe").Length + " bytes, " + (Get-Item "$Build\OpenRash.exe").LastWriteTime

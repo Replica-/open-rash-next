@@ -34,8 +34,9 @@ typedef struct R3 {
     ID3D11ShaderResourceView *tex[R3_MAXTEX]; int ntex;
     ID3D11ShaderResourceView *ext[R3_MAXEXT]; int next;   /* views of textures owned by others (R3_External), batch tex = R3_EXT + index; released by R3_ExternalClear */
     ID3D11ShaderResourceView *white;
+    ID3D11ShaderResourceView *snowN;   /* the snow's noise (R3_SnowNoise), t8 */
     ID3D11ShaderResourceView *waterN;   /* the sea's bump map (R3_WaterNormals), t4 */
-    ID3D11Texture2D *shTex; ID3D11DepthStencilView *shDsv; ID3D11ShaderResourceView *shSrv; ID3D11SamplerState *smpCmp; ID3D11VertexShader *vsSh; ID3D11PixelShader *psSh;   /* the sun's shadow map (R3Frame.shadow) */
+    ID3D11Texture2D *shTex; ID3D11DepthStencilView *shDsv; ID3D11ShaderResourceView *shSrv; ID3D11Texture2D *sqTex; ID3D11DepthStencilView *sqDsv; ID3D11ShaderResourceView *sqSrv;   /* (sq: the trees', poles' and riders' own, for the sprites: R3Frame.cardVP) */ ID3D11SamplerState *smpCmp; ID3D11VertexShader *vsSh; ID3D11PixelShader *psSh;   /* the sun's shadow map (R3Frame.shadow) */
     ID3D11VertexShader *vsGrass; ID3D11PixelShader *psGrass; ID3D11InputLayout *ilGrass; ID3D11Buffer *vbGrass, *cbGrass;   /* the grass tufts (R3_SetGrass) */
     ID3D11VertexShader *vsRain, *vsSpray; ID3D11PixelShader *psRain, *psSpray; ID3D11Buffer *cbRain;   /* the rain (R3_Rain) */
     ID3D11Query *qDis[4], *qTs[4][6]; int qi, qMade;   /* GPU timestamps of the passes (RR_PROFILE: R3_GpuTimes) */
@@ -49,7 +50,7 @@ typedef struct R3Batch { int first, count, tex; int alpha; } R3Batch;   /* tex =
 
 static const char r3_hlsl[] =
     "cbuffer C : register(b0) { row_major float4x4 vp; float4 fogc; float4 fogp; float4 right; float4 eye; float4 tint; float4 litC; float4 lp[16]; float4 lc[16];\n"
-    "  float4 spP[6]; float4 spD[6]; float4 spC[6]; float4 trkC; float4 fadC; float4 wat; float4 rflC; float4 sun; float4 opt; row_major float4x4 svp; float4 shp; float4 tnAC; float4 tnD; float4 tnB; float4 tnE; float4 tnP[8]; float4 tnW[8]; };\n"   /* svp / shp: the sun's shadow map (R3Frame.shadow): its view-projection, strength, 1 / size, bias; spot lights (the bikes' headlights): position + range, direction + cos outer, colour + cos inner; trk.x = 1 / the tracks map's size, y = their strength, z = spots, w = night;
+    "  float4 spP[6]; float4 spD[6]; float4 spC[6]; float4 trkC; float4 fadC; float4 wat; float4 rflC; float4 sun; float4 opt; row_major float4x4 svp; float4 shp; float4 tnAC; float4 tnD; float4 tnB; float4 tnE; float4 tnP[8]; float4 tnW[8]; row_major float4x4 svq; float4 shq; };\n"   /* svp / shp: the sun's shadow map (R3Frame.shadow): its view-projection, strength, 1 / size, bias; spot lights (the bikes' headlights): position + range, direction + cos outer, colour + cos inner; trk.x = 1 / the tracks map's size, y = their strength, z = spots, w = night;
                                                                                                 fad = distance fade start, 1 / its length (0 = none), rain puddles, time (s); wat = the sky colour water reflects, sun glints;
                                                                                                 rfl = the mirror plane's height, 1 = this is the mirror pass, 1 / target size (0 = no mirror picture: puddles show the sky only) */
     /* the world's shader made for one kind of weather (R3_Var): what that weather has not got is 0 here, and the compiler leaves its code out - the same picture, less to run.  VAR 0 = everything,
@@ -60,12 +61,12 @@ static const char r3_hlsl[] =
     "#define FXD (opt.z > 0 ? opt.z : 7000)\n"   /* the effects' reach (R3Frame.opt[2]: True 3D detail > Effects distance; 0 = not given: 7000) */
     "struct VI { float3 p : POSITION; float2 t : TEXCOORD0; float4 c : COLOR; float k : TEXCOORD1; float2 o : TEXCOORD2; };\n"
     "struct VO { float4 p : SV_Position; float2 t : TEXCOORD0; float4 c : COLOR; float d : TEXCOORD1; float3 w : TEXCOORD2; float3 r : TEXCOORD3; float b : TEXCOORD4; };\n"   /* r: w from the eye - near nought, so its derivatives are exact (w is up to 600000: they jittered) */
-    "Texture2D T : register(t0); Texture2D K : register(t1); Texture2D Rf : register(t2); Texture2D Sm : register(t3); Texture2D Wn : register(t4); Texture2D Mk : register(t5); Texture2D Fl : register(t6); SamplerState S : register(s0); SamplerComparisonState SC : register(s1);\n"
+    "Texture2D T : register(t0); Texture2D K : register(t1); Texture2D Rf : register(t2); Texture2D Sm : register(t3); Texture2D Wn : register(t4); Texture2D Mk : register(t5); Texture2D Fl : register(t6); Texture2D Sq : register(t7); Texture2D Sn : register(t8); SamplerState S : register(s0); SamplerComparisonState SC : register(s1);\n"
     "VO vsshadow(VI i) { VO o; o.b = 0; o.t = i.t; o.c = i.c; o.d = 0; o.w = i.p; o.r = 0;\n"   /* the shadow map's pass (the sun's view, svp in vp): only the buildings' walls cast (vertex */
     "  o.p = all(i.o == 0) ? mul(float4(i.p, 1), vp) : float4(0, 0, -1, 1); return o; }\n"   /* alpha 254, not billboards: the trees / lamps have their own) */
     "float4 psshadow(VO i) : SV_Target { float3 n = cross(ddx(i.w), ddy(i.w)); if (T.Sample(S, i.t).a * i.c.a < 0.08 || abs(n.y) > 0.8 * length(n) || abs(i.c.a - 0.9098) < 0.002 && i.t.x >= 95) discard; return 0; }\n"   /* (232 with u from 96: course3d.h C3_PenBank) */   /* (what lies flat casts nothing: the ground, the road over its verge - all of the verges were dark) */
     "VO vsmain(VI i) { VO o; o.b = any(i.o != 0) ? 1 : 0; float3 w = i.p + right.xyz * i.o.x + float3(0, i.o.y, 0);\n"   /* billboards: upright, facing the camera */
-    "  if (lit.w > 0) { o.p = float4(i.p, 1); o.w = float3(i.k, i.o.x, i.o.y); o.r = o.w - eye.xyz; o.d = length(o.r); o.t = i.t; o.c = i.c; return o; }\n"   /* lit.w: clip-space vertices (the sprites pass), (k, o) = their place in the world (lights, fog) */
+    "  if (lit.w > 0) { o.p = float4(i.p, 1); o.w = float3(i.k, i.o.x, i.o.y); o.r = o.w - eye.xyz; o.d = length(o.r); o.t = i.t; o.c = i.c; if (i.t.x > 15.5) { o.t.x -= 16; o.b = 2; } return o; }\n"   /* (u + 16: a rider, a police rider, a car - the shadows fall on it, below) */   /* lit.w: clip-space vertices (the sprites pass), (k, o) = their place in the world (lights, fog) */
     "  if (eye.w > 0 && any(i.o != 0)) { float3 d = w - eye.xyz; float l = length(d), bb = abs(i.c.a - 0.9294) < 0.0015 ? 25 : i.t.x > 39.5 && i.t.x < 41.5 || i.t.x > 29.5 && i.t.x < 31.5 && i.c.a > 0.99 ? 40 : eye.w; w = eye.xyz + d * (max(l - bb, l * 0.5) / l); }\n"   /* (grass tufts, vertex alpha 237 (world3d.inc W3Grass): only 25 - the rails and fences in front of them still cover them) */   /* (people on the beach, u 40 .. 41 (course3d.h C3_BeachPerson): 40 - with the rest's 400 they came through the promenade's wall, 2026-12-29) */   /* billboards: eye.w units nearer along the view ray (same place on screen): the ground / a rail just in front of the foot cannot cover them (the game draws sprites over their surroundings) */
     "  else if (eye.w > 0 && abs(i.c.a - 0.984) < 0.002) { float3 d = w - eye.xyz; float l = length(d); w = eye.xyz + d * (max(l - 160, l * 0.7) / l); }\n"   /* a shadow on the ground (world3d.inc): a little nearer too - the hillside beside the road rises above the caster's foot */
     "  if (abs(i.c.a - 0.980) < 0.0015 && lit.y > 0) w.y -= i.t.y * 0.88 * Fl.SampleLevel(S, i.p.xz * trk.x, 0).r;\n"   /* a snow bank: ridden flat along the wheels' way (Fl: world3d.inc TbStamp; t.y = its height) */
@@ -88,17 +89,17 @@ static const char r3_hlsl[] =
     "float Nu(float2 p) { float2 f = frac(p), q = floor(p); f = f * f * (3 - 2 * f); return lerp(lerp(Hu(q), Hu(q + float2(1, 0)), f.x), lerp(Hu(q + float2(0, 1)), Hu(q + 1), f.x), f.y); }\n"   /* in C (world3d.inc W3PuddleAt) */
     /* the snow's own noise (user 2026-12-25 "the tyre tracks ... looks abit pixelayted and dirty", "even the snow looks pixelated"): a random slope at each point of the grid instead of a random
        height (Nu: squares show through), each octave turned out of line with the last; about 0 .. 1, 0.5 in the middle */
+    /* ... worked out once into a picture (R3_SnowNoise: 64 x 64 points of the grid, wrapping; r = the height - 0.5, g b = its slope / 4) and looked up here: the snow on a road took some 15 of these a
+       pixel, each ~55 instructions with 8 whole-number multiplies - the heaviest thing in the world on the Steam Deck (user 2027-01-02 "Yes, speed it up": Sierra at night in snow 53 fps) */
     "float2 Hg(float2 q) { uint2 u = (uint2)(int2)q; uint h = u.x * 374761393u + u.y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; return float2(h & 255u, (h >> 8) & 255u) / 127.5 - 1; }\n"
-    "float Sg(float2 p) { float2 f = frac(p), q = floor(p), w = f * f * f * (f * (f * 6 - 15) + 10); return 0.5 + 0.85 * lerp(lerp(dot(Hg(q), f), dot(Hg(q + float2(1, 0)), f - float2(1, 0)), w.x), lerp(dot(Hg(q + float2(0, 1)), f - float2(0, 1)), dot(Hg(q + 1), f - 1), w.x), w.y); }\n"
+    "float Sg(float2 p) { return 0.5 + Sn.SampleLevel(S, p / 64, 0).r; }\n"
     "float2 R1(float2 p) { return float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80); }\n"
     "float2 R2(float2 p) { return float2(p.x * 0.28 + p.y * 0.96, p.y * 0.28 - p.x * 0.96); }\n"
     /* the riders' tracks (world3d.inc TkStamp, cells of 4 units): how near the tyre's way, cut at its width */
     "float Tk(float2 p) { return smoothstep(0.57, 0.75, K.SampleLevel(S, p * trk.x, 0).r); }\n"
     /* the snow's relief: drifts, lumps, clods, grain (the fine ones near only) - its slope, worked out with the noise itself (2026-12-25, profile: it was the noise's height at three places, 12 noises a pixel,
        snow's heaviest part on the GPU); the smaller lumps fade out as they shrink to a pixel */
-    "float2 Sd(float2 p) { float2 f = frac(p), q = floor(p), w = f * f * f * (f * (f * 6 - 15) + 10), dw = 30 * f * f * (f * (f - 2) + 1), a = Hg(q), b = Hg(q + float2(1, 0)), c = Hg(q + float2(0, 1)), d = Hg(q + 1);\n"
-    "  float va = dot(a, f), vb = dot(b, f - float2(1, 0)), vc = dot(c, f - float2(0, 1)), vd = dot(d, f - 1), k = va - vb - vc + vd;\n"
-    "  return 0.85 * (a + w.x * (b - a) + w.y * (c - a) + w.x * w.y * (a - b - c + d) + dw * (w.yx * k + float2(vb, vc) - va)); }\n"
+    "float2 Sd(float2 p) { return Sn.SampleLevel(S, p / 64, 0).gb * 4; }\n"
     "float3 SnN(float2 p, float d) { float2 g = 0, k; [branch] if (d < 9000) { float e = (1.5 + d * 0.006) / 45; g = Sd(p / 330 + 3.1) * (34 / 330.0); k = Sd(R1(p) / 74 + 6.7) * (11 / 74.0) / (1 + e * e); g += float2(k.x * 0.80 + k.y * 0.60, k.y * 0.80 - k.x * 0.60);\n"
     "    [branch] if (d < 2600) { e *= 3.9; k = Sd(R2(p) / 19 + 1.3) * (2.6 / 19) * saturate(1 - d / 2600) / (1 + e * e); g += float2(k.x * 0.28 - k.y * 0.96, k.y * 0.28 + k.x * 0.96); }\n"
     "    [branch] if (d < 900) { k = Sd(R1(p) / 5.5 + 9.1) * (0.6 / 5.5) * saturate(1 - d / 900) * 0.8; g += float2(k.x * 0.80 + k.y * 0.60, k.y * 0.80 - k.x * 0.60); } }\n"
@@ -171,7 +172,7 @@ static const char r3_hlsl[] =
     "  if (abs(i.c.a - 0.9294) < 0.0015) c.a = min(c.a * (1 + opt.w * max(0, log2(max(length(dx * sz), length(dy * sz))))), i.c.a);\n"   /* grass tufts (vertex alpha 237): far off the smaller mips average the thin blades with the gaps between them and the cut-out lost them - the tufts thinned out with distance until the rider came near (user, 2026-11-15); alpha raised by the mip level */
     "  if (c.a < 0.5 || (rfl.y > 0 && (i.w.y < rfl.x - 40 || abs(normalize(n).y) > 0.8))) discard;\n"   /* (the mirror pass: only what stands up above the mirror - buildings, hillsides; not the road / ground) */
     "  float y = dot(c.rgb, float3(0.299, 0.587, 0.114)); float3 a = tint.rgb; int k; c.rgb = lerp(y.xxx, c.rgb, tint.w);\n"
-    "  if (tnA.w > 0) { float da = dot(i.w - tnA.xyz, tnD.xyz), db = dot(tnB.xyz - i.w, tnE.xyz); bool tin = false; for (int tq = 0; tq < 7; tq++) { float3 ab = tnP[tq + 1].xyz - tnP[tq].xyz, pa = i.w - tnP[tq].xyz; float3 pc = pa - ab * saturate(dot(pa, ab) / max(dot(ab, ab), 1)); if (dot(pc.xz, pc.xz) < tnP[tq].w * tnP[tq].w && pc.y < tnD.w) tin = true; } if (da > 0 && db > 0 && tin && i.w.y > tnE.w) { float dl = min(da, db) / tnB.w; for (int tw = 0; tw < 8; tw++) if (tnW[tw].w > 0) dl = min(dl, length(i.w.xz - tnW[tw].xz) / tnW[tw].w); a *=1 - tnA.w * saturate(dl); } }\n"   /* a tunnel (world3d.inc W3TunnelPlanes): */
+    "  bool tun = false; if (tnA.w > 0) { float da = dot(i.w - tnA.xyz, tnD.xyz), db = dot(tnB.xyz - i.w, tnE.xyz); bool tin = false; for (int tq = 0; tq < 7; tq++) { float3 ab = tnP[tq + 1].xyz - tnP[tq].xyz, pa = i.w - tnP[tq].xyz; float3 pc = pa - ab * saturate(dot(pa, ab) / max(dot(ab, ab), 1)); if (dot(pc.xz, pc.xz) < tnP[tq].w * tnP[tq].w && pc.y < tnD.w) tin = true; } if (da > -30 && db > -30 && tin && i.w.y > tnE.w) tun = true; if (da > 0 && db > 0 && tin && i.w.y > tnE.w) { float dl = min(da, db) / tnB.w; for (int tw = 0; tw < 8; tw++) if (tnW[tw].w > 0) dl = min(dl, length(i.w.xz - tnW[tw].xz) / tnW[tw].w); a *=1 - tnA.w * saturate(dl); } }\n"   /* a tunnel (world3d.inc W3TunnelPlanes): */
                                                                                                                        /* dark between its two openings, the daylight reaching in tnB.w from each - what lies beyond them as lit as ever */   /* time of day / weather: saturation, then the light */
     "  bool road = abs(i.c.a - 0.9725) < 0.0015;\n"   /* the road surface (vertex alpha 248, course3d.h C3_Lanes) */
     "  if (abs(i.c.a - 0.9333) < 0.0015) { float3 rn2 = normalize(n); if (dot(rn2, eye.xyz - i.w) < 0) rn2 = -rn2; float3 ld = sun.w > 0 ? sun.xyz : normalize(float3(0.3, 1, 0.2));\n"   /* a rock (vertex alpha 238, */
@@ -417,11 +418,20 @@ static const char r3_hlsl[] =
     "    if (sm) { float2 px = ddx(p), py = ddy(p); float2x2 rt = float2x2(0.8, -0.6, 0.6, 0.8); float3 s1 = lerp(T.SampleGrad(S, p / 520, px / 520, py / 520).rgb, T.SampleGrad(S, mul(rt, p) / 670 + 0.37, mul(rt, px) / 670, mul(rt, py) / 670).rgb, smoothstep(0.42, 0.58, Nu(p / 310 + 11.3))); float ll = dot(s1, float3(0.30, 0.59, 0.11));\n"   /* duckweed in rafts (course3d.h C3_SwScum's picture in the world's place, noise says where), lone leaves on the open water */
     "      float pn = Nu(p / 1500 + 2.3) * 0.5 + Nu(p / 430 + 7.9) * 0.32 + Nu(p / 120 + 3.1) * 0.18, cv = smoothstep(0.55, 0.61, pn + slo * 0.16 + (ll - 0.33) * 0.22), lf = smoothstep(0.58, 0.68, s1.r) * smoothstep(0.50, 0.57, pn);\n"
     "      float sl = saturate(0.30 + dot(wat.rgb, float3(0.30, 0.59, 0.11)) * 1.0); c.rgb = lerp(c.rgb, s1 * (0.66 + 0.34 * Nu(p / 700)) * sl, max(cv * 0.93, lf)); } }\n"
-    "  if (shp.x > 0 && lit.w == 0 && rfl.y == 0 && sun.w > 0) { float3 gn = normalize(n); if (dot(gn, eye.xyz - i.w) < 0) gn = -gn;\n"   /* the buildings' shadows (the sun's shadow map): */
+    "  if (!tun && shp.x > 0 && lit.w == 0 && rfl.y == 0 && sun.w > 0) { float3 gn = normalize(n); if (dot(gn, eye.xyz - i.w) < 0) gn = -gn;\n"   /* the buildings' shadows (the sun's shadow map): */
     "    bool tram = abs(i.c.a - 0.996) < 0.002 && i.t.x >= 16 && i.t.x < 40; if (tram || dot(gn, sun.xyz) > 0.02) { float4 sp = mul(float4(i.w + gn * (3 + i.d * 0.0008), 1), svp); float2 su = float2(sp.x * 0.5 + 0.5, 0.5 - sp.y * 0.5); int ix, iy; float sd = dot(gn, sun.xyz), bz = shp.z + (tram ? 0.06 : min(0.0016, 0.0002 * sqrt(1 - sd * sd) / sd) * shp.z / 0.0004);\n"   /* (the
                                                                      map's texels are ~5 units: a face the sun only grazes needs more room or it shades itself in stripes - Peninsula 1855's pleated bank; a tram is shaded by the buildings alone, all of it alike: its own shape in the map and its grainy normals gave speckles, City 4775 - course scan 2027-01-01) */   /* on whatever faces the sun (the road, */
     "      if (all(su > 0.002) && all(su < 0.998) && sp.z > 0) { float s2 = 0; [unroll] for (iy = -1; iy <= 1; iy++) [unroll] for (ix = -1; ix <= 1; ix++) s2 += Sm.SampleCmpLevelZero(SC, su + float2(ix, iy) * shp.y, sp.z + bz);\n"   /* the footpath, */
     "        c.rgb *= 1 - shp.x * (1 - s2 / 9) * (tram ? 0.8 : smoothstep(0.02, 0.24, sd)) * (shp.z > 0.00045 ? 1 - smoothstep(4500, 10000, i.d) : 1) * saturate(min(min(su.x, su.y), min(1 - su.x, 1 - su.y)) * (shp.z > 0.00045 ? 10 : 25)); } } }\n"   /* the other buildings), soft edged (3 x 3), faded at the map's edge */
+    /* the shadows on the riders, police riders and cars, pixel by pixel (user 2027-01-02 "in sierra nevada the shadows didnt impact the rider" / "can you do per pixel shadow on the rider not overall
+       shadow" / "anything that provides a shadow"): each pixel's own place in the world looked up in the sun's shadow map (walls, cliffs, buildings, rails) and in the cards' (Sq: trees, poles,
+       lamps, the other riders - world3d.inc W3Cards); the darker of the two, as dark as on the road */
+    "  if (lit.w > 0 && i.b > 1.5 && (shp.x > 0 || shq.x > 0)) { float dk = 0; int ix, iy;\n"
+    "    if (shp.x > 0) { float4 sp = mul(float4(i.w, 1), svp); float2 su = float2(sp.x * 0.5 + 0.5, 0.5 - sp.y * 0.5); if (all(su > 0.002) && all(su < 0.998) && sp.z > 0) { float s2 = 0;\n"
+    "      [unroll] for (iy = -1; iy <= 1; iy++) [unroll] for (ix = -1; ix <= 1; ix++) s2 += Sm.SampleCmpLevelZero(SC, su + float2(ix, iy) * shp.y, sp.z + shp.z); dk = shp.x * (1 - s2 / 9) * (1 - smoothstep(4500, 10000, i.d)); } }\n"
+    "    if (shq.x > 0) { float4 sp = mul(float4(i.w, 1), svq); float2 su = float2(sp.x * 0.5 + 0.5, 0.5 - sp.y * 0.5); if (all(su > 0.002) && all(su < 0.998) && sp.z > 0) { float s2 = 0;\n"
+    "      [unroll] for (iy = -1; iy <= 1; iy++) [unroll] for (ix = -1; ix <= 1; ix++) s2 += Sq.SampleCmpLevelZero(SC, su + float2(ix, iy) * shq.y, sp.z + shq.z); dk = max(dk, shq.x * (1 - s2 / 9) * (1 - smoothstep(shq.w * 0.6, shq.w, i.d))); } }\n"
+    "    c.rgb *= 1 - dk; }\n"
     "  { float2 p = i.w.xz; float nn = Nu(p / 300 + 17.3) * 0.72 + Nu(p / 85 + 3.3) * 0.28, fl = saturate((abs(normalize(n).y) - 0.8) * 8), on = fad.z > 0 && lit.w == 0 && rfl.y == 0 && abs(i.c.a - 0.992) >= 0.002 && abs(i.c.a - 0.976) > 0.0015 ? min(fad.z, 1) * fl : 0, th = 0.59 - saturate(fad.z - 1) * 0.06;\n"   /* rain: puddles on what lies flat */
     "    float pd = smoothstep(th, th + 0.025, nn) * on, wet = smoothstep(th - 0.11, th + 0.01, nn) * on; float3 V = normalize(eye.xyz - i.w); c.rgb *= a;\n"                                      /* (irregular, a damp rim round them) */
     "    if (pd > 0) { float2 rg = 0, cl, q; float t = fad.w, fr; float3 sk = fogc.rgb * tint.rgb * 0.35, bd;\n"
@@ -520,27 +530,34 @@ typedef HRESULT (WINAPI *R3Compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MA
 static volatile LONG r3_warmAt, r3_warmNew; static void (*r3_warmTell)(void);   /* the shader R3_Warm's thread is at (1..R3_NWARM, 0 = not running); 1 = one had to be compiled, not only read; told at each step */
 static CRITICAL_SECTION r3_shCs; static int r3_shCsOn;   /* (R3_Warm's thread and the race load: one compiles, the other waits and reads) */
 static ID3DBlob *R3_CompileNow(R3 *r, R3Compile cc, const char *entry, const char *target);
+static const char *r3_shMake;   /* R3_MakeShaders: the folder they are made in */
+typedef HRESULT (WINAPI *R3MkBlob)(SIZE_T, ID3DBlob **);
+static ID3DBlob *R3_ReadKept(const char *path, R3MkBlob mk)   /* { mark, size, the bytes' checksum, 0 } + the bytes */
+{   FILE *f = fopen(path, "rb"); unsigned hd[4], h = 2166136261u; ID3DBlob *b = NULL; size_t i; const unsigned char *p;
+    if (!f) return NULL;
+    if (fread(hd, 4, 4, f) == 4 && hd[0] == 0x31534352 && hd[1] > 0 && hd[1] < 4000000 && SUCCEEDED(mk(hd[1], &b))) {
+        p = (const unsigned char *)ID3D10Blob_GetBufferPointer(b);
+        if (fread((void *)p, 1, hd[1], f) == hd[1]) for (i = 0; i < hd[1]; i++) h = (h ^ p[i]) * 16777619u; else h = ~hd[2];
+        if (h != hd[2]) { ID3D10Blob_Release(b); b = NULL; } }
+    fclose(f); return b; }
 static ID3DBlob *R3_Compile(R3 *r, R3Compile cc, const char *entry, const char *target)
 {
     const char *dir = getenv("RR_SHADER_DIR");   /* (test switch RR_SHADER_DIR=<folder>: kept there instead - an empty one = a first start) */
-    typedef HRESULT (WINAPI *MkBlob)(SIZE_T, ID3DBlob **); HMODULE dc; MkBlob mk; char path[MAX_PATH], pat[MAX_PATH]; unsigned hd[4]; ID3DBlob *b = NULL; FILE *f; size_t i; int lock;
+    HMODULE dc; R3MkBlob mk; char path[MAX_PATH], pat[MAX_PATH]; unsigned hd[4]; ID3DBlob *b = NULL; FILE *f; size_t i; int lock;
     unsigned long long k = 14695981039346656037ull; const char *q = getenv("RR_OLDNEON") ? "0" : "1";
-    if (getenv("RR_NOSHADERCACHE") || (!(dc = GetModuleHandleA("rr_d3dcompiler_47.dll")) && !(dc = GetModuleHandleA("d3dcompiler_47.dll"))) || !(mk = (MkBlob)GetProcAddress(dc, "D3DCreateBlob"))) return R3_CompileNow(r, cc, entry, target);
+    if (getenv("RR_NOSHADERCACHE") || (!(dc = GetModuleHandleA("rr_d3dcompiler_47.dll")) && !(dc = GetModuleHandleA("d3dcompiler_47.dll"))) || !(mk = (R3MkBlob)GetProcAddress(dc, "D3DCreateBlob"))) return R3_CompileNow(r, cc, entry, target);
     for (i = 0; i < sizeof r3_hlsl - 1; i++) k = (k ^ (unsigned char)r3_hlsl[i]) * 1099511628211ull;
     k = (k ^ (unsigned char)*q) * 1099511628211ull; for (q = target; *q; q++) k = (k ^ (unsigned char)*q) * 1099511628211ull;
-    if (!dir || !*dir) dir = "cache\\shaders";
+    if (r3_shMake) dir = r3_shMake; else if (!dir || !*dir) dir = "cache\\shaders";
     _snprintf(path, sizeof path - 1, "%s\\%s_%08x%08x.cso", dir, entry, (unsigned)(k >> 32), (unsigned)k); path[sizeof path - 1] = 0;
     lock = r3_shCsOn && strncmp(entry, "psworld", 7) != 0;   /* (those are only made by the warm thread, a race goes without until then: it must not wait for them) */
     if (lock) EnterCriticalSection(&r3_shCs);
-    if ((f = fopen(path, "rb")) != NULL) {   /* { mark, size, the bytes' checksum, 0 } + the bytes */
-        if (fread(hd, 4, 4, f) == 4 && hd[0] == 0x31534352 && hd[1] > 0 && hd[1] < 4000000 && SUCCEEDED(mk(hd[1], &b))) { unsigned h = 2166136261u; const unsigned char *p = (const unsigned char *)ID3D10Blob_GetBufferPointer(b);
-            if (fread((void *)p, 1, hd[1], f) == hd[1]) for (i = 0; i < hd[1]; i++) h = (h ^ p[i]) * 16777619u; else h = ~hd[2];
-            if (h != hd[2]) { ID3D10Blob_Release(b); b = NULL; } }
-        fclose(f); }
+    b = R3_ReadKept(path, mk);
+    if (!b && !r3_shMake && !getenv("RR_SHADER_DIR")) { char sh[MAX_PATH]; _snprintf(sh, sizeof sh - 1, "mod\\shaders%s", strrchr(path, '\\')); sh[sizeof sh - 1] = 0; b = R3_ReadKept(sh, mk); }   /* (the ones that came with the game) */
     if (!b && !cc) return NULL;   /* (only if it is kept: R3_Init, psworld) */
     if (!b && !r3_warmNew) { InterlockedExchange(&r3_warmNew, 1); if (r3_warmAt && r3_warmTell) r3_warmTell(); }
     if (!b && (b = R3_CompileNow(r, cc, entry, target)) != NULL) { WIN32_FIND_DATAA fd; HANDLE h; const unsigned char *p = (const unsigned char *)ID3D10Blob_GetBufferPointer(b); char tmp[MAX_PATH + 16]; int ok;
-        CreateDirectoryA("cache", NULL); CreateDirectoryA("cache\\shaders", NULL);
+        if (!r3_shMake) { CreateDirectoryA("cache", NULL); CreateDirectoryA("cache\\shaders", NULL); }
         _snprintf(pat, sizeof pat - 1, "%s\\%s_*.cso", dir, entry); pat[sizeof pat - 1] = 0;
         if ((h = FindFirstFileA(pat, &fd)) != INVALID_HANDLE_VALUE) { do { char o[2 * MAX_PATH]; _snprintf(o, sizeof o - 1, "%s\\%s", dir, fd.cFileName); o[sizeof o - 1] = 0; DeleteFileA(o); } while (FindNextFileA(h, &fd)); FindClose(h); }
         hd[0] = 0x31534352; hd[1] = (unsigned)ID3D10Blob_GetBufferSize(b); hd[2] = 2166136261u; hd[3] = 0; for (i = 0; i < hd[1]; i++) hd[2] = (hd[2] ^ p[i]) * 16777619u;
@@ -550,18 +567,26 @@ static ID3DBlob *R3_Compile(R3 *r, R3Compile cc, const char *entry, const char *
     return b;
 }
 /* the game's start: the shaders not kept yet are compiled behind the menus */
-static DWORD WINAPI R3_WarmThread(void *arg)
-{
-    static const char *const s[R3_NWARM][2] = { { "vsmain", "vs_4_0" }, { "psmain", "ps_4_0" }, { "psglow", "ps_4_0" }, { "pslens", "ps_4_0" }, { "vsshadow", "vs_4_0" }, { "psshadow", "ps_4_0" },
+static const char *const r3_warm[R3_NWARM][2] = { { "vsmain", "vs_4_0" }, { "psmain", "ps_4_0" }, { "psglow", "ps_4_0" }, { "pslens", "ps_4_0" }, { "vsshadow", "vs_4_0" }, { "psshadow", "ps_4_0" },
         { "vsrain", "vs_4_0" }, { "psrain", "ps_4_0" }, { "vsspray", "vs_4_0" }, { "psspray", "ps_4_0" }, { "vsgrass", "vs_4_0" }, { "psgrass", "ps_4_0" },
         { "psworld1", "ps_4_0" }, { "psworld2", "ps_4_0" }, { "psworld3", "ps_4_0" } };   /* (psworld<n>: psmain with VAR n) */
+static DWORD WINAPI R3_WarmThread(void *arg)
+{
     static R3 r; int i; HMODULE dc = LoadLibraryA("rr_d3dcompiler_47.dll"); R3Compile cc; (void)arg;
     if (!dc) dc = LoadLibraryA("d3dcompiler_47.dll");
     cc = dc ? (R3Compile)GetProcAddress(dc, "D3DCompile") : NULL;
-    for (i = 0; cc && i < R3_NWARM; i++) { ID3DBlob *b; InterlockedExchange(&r3_warmAt, i + 1); if (r3_warmNew && r3_warmTell) r3_warmTell(); b = R3_Compile(&r, cc, s[i][0], s[i][1]); if (b) ID3D10Blob_Release(b); }
+    for (i = 0; cc && i < R3_NWARM; i++) { ID3DBlob *b; InterlockedExchange(&r3_warmAt, i + 1); if (r3_warmNew && r3_warmTell) r3_warmTell(); b = R3_Compile(&r, cc, r3_warm[i][0], r3_warm[i][1]); if (b) ID3D10Blob_Release(b); }
     InterlockedExchange(&r3_warmAt, 0); if (r3_warmNew && r3_warmTell) r3_warmTell();
     return 0;
 }
+/* scripts\build_shaders.ps1: every shader made in `dir`, all at once - they go out with the game (data\mod\shaders), so nobody compiles them: on the Steam Deck psmain alone took 42 s with two cores
+   busy, the psworld<n> minutes, and a game left before that began again at the next start ("fps was bad", user 2027-01-02) */
+static R3Compile r3_makeCc;
+static DWORD WINAPI R3_MakeThread(void *arg) { R3 *r = (R3 *)calloc(1, sizeof(R3)); int i = (int)(INT_PTR)arg; ID3DBlob *b = r ? R3_Compile(r, r3_makeCc, r3_warm[i][0], r3_warm[i][1]) : NULL; if (b) ID3D10Blob_Release(b); free(r); return b != NULL; }
+static void R3_MakeShaders(const char *dir)
+{   HANDLE th[R3_NWARM]; int i, n = 0; HMODULE dc = LoadLibraryA("d3dcompiler_47.dll"); r3_makeCc = dc ? (R3Compile)GetProcAddress(dc, "D3DCompile") : NULL; if (!r3_makeCc) return;
+    r3_shMake = dir; for (i = 0; i < R3_NWARM; i++) if ((th[n] = CreateThread(NULL, 0, R3_MakeThread, (void *)(INT_PTR)i, 0, NULL)) != NULL) n++;
+    WaitForMultipleObjects(n, th, TRUE, INFINITE); }
 static void R3_Warm(void)
 {
     HANDLE th; if (r3_shCsOn || getenv("RR_NOSHADERCACHE")) return;
@@ -654,6 +679,23 @@ static ID3D11ShaderResourceView *R3_MakeTexture(R3 *r, const unsigned *rgba, int
    wave vectors are whole numbers of cycles across the tile (so it repeats seamlessly), spread +-70 degrees round the wind, amplitude falling with the
    wave number - stored as its slopes (r = d/dx, g = d/dz: 0.5 + slope / 2) and its height (b); a full mip chain (R3_MakeTexture), so it never shimmers
    far off.  The shader (water, vertex alpha 253) lays it three times at different scales, drifting different ways */
+/* the snow's noise (r3_hlsl Sg / Sd): a random slope at each point of a 64 x 64 grid that wraps, 8 texels from point to point; r = the height, g b = its slope / 4 (16 bits each: 2 MB) */
+static ID3D11ShaderResourceView *R3_SnowNoise(R3 *r)
+{   enum { NP = 64, TX = 8, NN = NP * TX }; static float g[NP][NP][2]; short *px = (short *)malloc(NN * NN * 8), *o = px; int x, y, k; D3D11_TEXTURE2D_DESC d; D3D11_SUBRESOURCE_DATA sd; ID3D11Texture2D *t = NULL; ID3D11ShaderResourceView *v = NULL;
+    if (!px) return NULL;
+    for (y = 0; y < NP; y++) for (x = 0; x < NP; x++) { unsigned h = x * 374761393u + y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; g[y][x][0] = (h & 255) / 127.5f - 1; g[y][x][1] = ((h >> 8) & 255) / 127.5f - 1; }
+    for (y = 0; y < NN; y++) for (x = 0; x < NN; x++) {
+        float fx = (x % TX + 0.5f) / TX, fy = (y % TX + 0.5f) / TX, wx = fx * fx * fx * (fx * (fx * 6 - 15) + 10), wy = fy * fy * fy * (fy * (fy * 6 - 15) + 10), dx = 30 * fx * fx * (fx * (fx - 2) + 1), dy = 30 * fy * fy * (fy * (fy - 2) + 1), out[4];
+        int x0 = x / TX, y0 = y / TX, x1 = (x0 + 1) % NP, y1 = (y0 + 1) % NP; const float *a = g[y0][x0], *b = g[y0][x1], *c = g[y1][x0], *e = g[y1][x1];
+        float va = a[0] * fx + a[1] * fy, vb = b[0] * (fx - 1) + b[1] * fy, vc = c[0] * fx + c[1] * (fy - 1), vd = e[0] * (fx - 1) + e[1] * (fy - 1), q = va - vb - vc + vd;
+        out[0] = 0.85f * (va + wx * (vb - va) + wy * (vc - va) + wx * wy * q); out[3] = 0;
+        out[1] = 0.2125f * (a[0] + wx * (b[0] - a[0]) + wy * (c[0] - a[0]) + wx * wy * (a[0] - b[0] - c[0] + e[0]) + dx * (wy * q + vb - va));
+        out[2] = 0.2125f * (a[1] + wx * (b[1] - a[1]) + wy * (c[1] - a[1]) + wx * wy * (a[1] - b[1] - c[1] + e[1]) + dy * (wx * q + vc - va));
+        for (k = 0; k < 4; k++) { float z = out[k] < -1 ? -1 : out[k] > 1 ? 1 : out[k]; *o++ = (short)(z * 32767); } }
+    memset(&d, 0, sizeof d); d.Width = d.Height = NN; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_R16G16B16A16_SNORM; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_IMMUTABLE; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    sd.pSysMem = px; sd.SysMemPitch = NN * 8; sd.SysMemSlicePitch = 0;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(r->dev, &d, &sd, &t))) { ID3D11Device_CreateShaderResourceView(r->dev, (ID3D11Resource *)t, NULL, &v); ID3D11Texture2D_Release(t); }
+    free(px); return v; }
 static ID3D11ShaderResourceView *R3_WaterNormals(R3 *r)
 {
     enum { WN = 256, NW = 40 }; static float kx[NW], ky[NW], am[NW], ph[NW]; unsigned *px = (unsigned *)malloc(sizeof(unsigned) * WN * WN), s = 12345u; int i, x, y;
@@ -759,7 +801,7 @@ static int R3_Init(R3 *r, ID3D11Device *dev)
     if ((vsb = R3_Compile(r, cc, "vsspray", "vs_4_0")) != NULL) { ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsb), ID3D10Blob_GetBufferSize(vsb), NULL, &r->vsSpray); ID3D10Blob_Release(vsb); } else LOG("spray shader: %s", r->err);
     if ((psb = R3_Compile(r, cc, "psspray", "ps_4_0")) != NULL) { ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psb), ID3D10Blob_GetBufferSize(psb), NULL, &r->psSpray); ID3D10Blob_Release(psb); } else LOG("spray shader: %s", r->err);
     memset(&bd, 0, sizeof bd); bd.ByteWidth = 104 * 4; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE; ID3D11Device_CreateBuffer(dev, &bd, NULL, &r->cbRain);
-    memset(&bd, 0, sizeof bd); bd.ByteWidth = 364 * 4;   /* (R3_Render: the constants) */ bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    memset(&bd, 0, sizeof bd); bd.ByteWidth = 384 * 4;   /* (R3_Render: the constants) */ bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     ID3D11Device_CreateBuffer(dev, &bd, NULL, &r->cb);
     memset(&rd, 0, sizeof rd); rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
     ID3D11Device_CreateRasterizerState(dev, &rd, &r->rs);
@@ -794,7 +836,7 @@ static int R3_Init(R3 *r, ID3D11Device *dev)
     sm.BorderColor[0] = 0; sm.ComparisonFunc = D3D11_COMPARISON_GREATER_EQUAL; sm.MaxLOD = D3D11_FLOAT32_MAX;   /* lit where nothing nearer the sun (reversed depth: greater = nearer) */
     ID3D11Device_CreateSamplerState(dev, &sm, &r->smpCmp);
     r->white = R3_MakeTexture(r, whitePx, 2, 2);
-    r->waterN = R3_WaterNormals(r);
+    r->waterN = R3_WaterNormals(r); r->snowN = R3_SnowNoise(r);
     return r->vs && r->ps && r->psGlow && r->psLens && r->il && r->cb && r->bsAdd && r->white;
 }
 
@@ -880,6 +922,7 @@ typedef struct R3Frame {
     ID3D11ShaderResourceView *tracks, *flat; float trackScale, trackAmt;   /* snow tracks map (world x / z, wrapping every 1 / trackScale units), how much it clears the snow */
     float beach;                        /* 0 = people and their things on the beach; else 1 + the distance from the eye past which they are gone (vertex alpha 224, course3d.h C3_BeachMark) */
     float shadow; float shadowVP[16];   /* the buildings' shadows: how dark (0 = none), the sun's view-projection (orthographic, reversed depth): R3_Render draws the walls' depth map first */
+    float card, cardVP[16], cardFar; const R3Batch *cardBatches; int nCardBatches;   /* the sprites pass (clipSpace): the shadows of cards - trees, poles, riders - on its sprites: how dark, the sun's view-projection, how far; their vertices in dyn, in the world */
     float tunnelWin[8][4];              /* its windows (course3d.h C3_TunnelWin): the middle of each opening at the road's right edge (world), w the daylight's reach in from it; 0 none */
     float tunnelPath[8][4];             /* its tube: 8 points along it (world), w the radius of the stretch to the next (W3TunnelPlanes) */
     float tunnel[4][4];                 /* a tunnel's darkness: its entrance (a point, how dark: 0 none), the way in there, its exit (a point, the reach of the daylight in from either end), the way out */
@@ -972,6 +1015,7 @@ static int R3_EnsureRefl(R3 *r, int w, int h)
 
 /* the sun's shadow map: a depth texture R3_SHMAP square, drawn from the sun (R3Frame.shadowVP) and compared in the main pass (t3 / s1) */
 #define R3_SHMAP 2048
+#define R3_SQMAP 1024   /* (the cards': R3Frame.cardVP) */
 /* the shadow map is drawn again only every R3_SHEVERY-th frame (test switch RR_SHEVERY=<n>): what casts stands still and the map's box moves in whole texels, so in between the
    last one is read with the matrix it was drawn with (g_r3ShVP) - on the Steam Deck the pass cost the Sierra 7 ms a frame, 65 fps against 124 (2026-12-31) */
 #define R3_SHEVERY 8
@@ -989,6 +1033,20 @@ static int R3_EnsureShadow(R3 *r)
     memset(&sv, 0, sizeof sv); sv.Format = DXGI_FORMAT_R32_FLOAT; sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sv.Texture2D.MipLevels = 1;
     if (FAILED(ID3D11Device_CreateDepthStencilView(r->dev, (ID3D11Resource *)r->shTex, &dv, &r->shDsv)) || FAILED(ID3D11Device_CreateShaderResourceView(r->dev, (ID3D11Resource *)r->shTex, &sv, &r->shSrv))) {
         R3_REL(r->shDsv); R3_REL(r->shSrv); R3_REL(r->shTex); r->shDsv = NULL; r->shSrv = NULL; r->shTex = NULL; return 0; }
+    return 1;
+}
+static int R3_EnsureCards(R3 *r)   /* (the same, for the cards' shadows on the sprites) */
+{
+    D3D11_TEXTURE2D_DESC td; D3D11_DEPTH_STENCIL_VIEW_DESC dv; D3D11_SHADER_RESOURCE_VIEW_DESC sv; static int bad;
+    if (r->sqSrv) return 1;
+    if (bad || !r->vsSh || !r->psSh || !r->smpCmp) return 0;
+    memset(&td, 0, sizeof td); td.Width = td.Height = R3_SQMAP; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R32_TYPELESS; td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(ID3D11Device_CreateTexture2D(r->dev, &td, NULL, &r->sqTex))) { r->sqTex = NULL; bad = 1; return 0; }
+    memset(&dv, 0, sizeof dv); dv.Format = DXGI_FORMAT_D32_FLOAT; dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    memset(&sv, 0, sizeof sv); sv.Format = DXGI_FORMAT_R32_FLOAT; sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sv.Texture2D.MipLevels = 1;
+    if (FAILED(ID3D11Device_CreateDepthStencilView(r->dev, (ID3D11Resource *)r->sqTex, &dv, &r->sqDsv)) || FAILED(ID3D11Device_CreateShaderResourceView(r->dev, (ID3D11Resource *)r->sqTex, &sv, &r->sqSrv))) {
+        R3_REL(r->sqDsv); R3_REL(r->sqSrv); R3_REL(r->sqTex); r->sqDsv = NULL; r->sqSrv = NULL; r->sqTex = NULL; bad = 1; return 0; }
     return 1;
 }
 /* GPU time of the world passes (RR_PROFILE, user 2026-11-15: the Steam Deck's 50 fps did not change with the CPU clock): timestamp queries round the
@@ -1025,6 +1083,7 @@ static void R3_Consts(R3 *r, const R3Frame *f, const float *vpm, const float *rf
         memcpy(c + 252, rfl, 16); memcpy(c + 256, f->sun, 16); memcpy(c + 260, f->opt, 16);
         memcpy(c + 264, g_r3ShHave ? g_r3ShVP : f->shadowVP, 64); c[280] = r->shSrv ? f->shadow : 0.0f; c[281] = 1.0f / R3_SHMAP; c[282] = g_r3ShFade ? 0.00054f : 0.0004f;   /* (the bias; above 0.00045 the shader also fades the shadows in by distance, 10000 .. 4500 from the eye: at the map's edge alone they popped in, a step every 8th frame - user 2027-01-01 "the shadow pop in is distracting") */ c[283] = f->beach;
         memcpy(c + 284, f->tunnel, 64); memcpy(c + 300, f->tunnelPath, 128); memcpy(c + 332, f->tunnelWin, 128);
+        memcpy(c + 364, f->cardVP, 64); c[380] = r->sqSrv && f->nCardBatches > 0 ? f->card : 0.0f; c[381] = 1.0f / R3_SQMAP; c[382] = 0.0006f; c[383] = f->cardFar;
         ID3D11DeviceContext_Unmap(r->ctx, (ID3D11Resource *)r->cb, 0);
     }
 }
@@ -1088,7 +1147,7 @@ static int R3_Render(R3 *r, const R3Frame *f)
     ID3D11DeviceContext_PSSetSamplers(r->ctx, 0, 1, &r->smp);
     { ID3D11ShaderResourceView *k = f->snow > 0 ? f->flat : NULL; ID3D11DeviceContext_PSSetShaderResources(r->ctx, 6, 1, &k); ID3D11DeviceContext_VSSetShaderResources(r->ctx, 6, 1, &k); ID3D11DeviceContext_VSSetSamplers(r->ctx, 0, 1, &r->smp); }   /* (none bound reads 0: nothing pressed down) */
     { ID3D11ShaderResourceView *k = f->tracks ? f->tracks : r->white; ID3D11DeviceContext_PSSetShaderResources(r->ctx, 1, 1, &k); }
-    { ID3D11ShaderResourceView *k = r->waterN ? r->waterN : r->white; ID3D11DeviceContext_PSSetShaderResources(r->ctx, 4, 1, &k); }   /* (the sea's bump map) */
+    { ID3D11ShaderResourceView *k = r->waterN ? r->waterN : r->white; ID3D11DeviceContext_PSSetShaderResources(r->ctx, 4, 1, &k); ID3D11DeviceContext_PSSetShaderResources(r->ctx, 8, 1, &r->snowN); }   /* (the sea's bump map; the snow's noise) */
     ID3D11DeviceContext_PSSetShaderResources(r->ctx, 2, 1, &none);
     if (f->nDyn > 0 && f->nDynBatches > 0) {
         if (f->nDyn > r->capDyn) { if (r->vbDyn) ID3D11Buffer_Release(r->vbDyn); r->capDyn = f->nDyn * 2; r->vbDyn = R3_Buffer(r, NULL, r->capDyn, 1); }
@@ -1121,6 +1180,19 @@ static int R3_Render(R3 *r, const R3Frame *f)
         ID3D11DeviceContext_PSSetShaderResources(r->ctx, 3, 1, &r->shSrv); ID3D11DeviceContext_PSSetSamplers(r->ctx, 1, 1, &r->smpCmp);
       }
     }
+    if (f->clipSpace && f->shadow > 0 && g_r3ShHave && r->shSrv) { ID3D11DeviceContext_PSSetShaderResources(r->ctx, 3, 1, &r->shSrv); ID3D11DeviceContext_PSSetSamplers(r->ctx, 1, 1, &r->smpCmp); }   /* (the sprites: the world pass's map) */
+    if (f->clipSpace && dyn && f->nCardBatches > 0 && f->card > 0 && R3_EnsureCards(r)) {   /* the cards' depth from the sun: every frame - the riders move; some 50 quads */
+        D3D11_VIEWPORT sv; D3D11_RECT ss; float z4[4] = { 0, 0, 0, 0 };
+        R3_Consts(r, f, f->cardVP, z4);
+        ID3D11DeviceContext_PSSetShaderResources(r->ctx, 7, 1, &none); ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 0, NULL, r->sqDsv); ID3D11DeviceContext_ClearDepthStencilView(r->ctx, r->sqDsv, D3D11_CLEAR_DEPTH, 0.0f, 0);
+        sv.TopLeftX = sv.TopLeftY = 0; sv.Width = sv.Height = (float)R3_SQMAP; sv.MinDepth = 0; sv.MaxDepth = 1; ss.left = ss.top = 0; ss.right = ss.bottom = R3_SQMAP;
+        ID3D11DeviceContext_RSSetViewports(r->ctx, 1, &sv); ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &ss);
+        ID3D11DeviceContext_VSSetShader(r->ctx, r->vsSh, NULL, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psSh, NULL, 0);
+        R3_DrawPass(r, r->vbDyn, f->cardBatches, f->nCardBatches, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(r->ctx, 0, NULL, NULL);
+        ID3D11DeviceContext_VSSetShader(r->ctx, r->vs, NULL, 0); ID3D11DeviceContext_PSSetShader(r->ctx, r->psNow, NULL, 0);
+        ID3D11DeviceContext_PSSetShaderResources(r->ctx, 7, 1, &r->sqSrv); ID3D11DeviceContext_PSSetSamplers(r->ctx, 1, 1, &r->smpCmp);
+    }
     if (!f->clipSpace) R3_GpuMark(r, 1);
     if (mirror) {   /* the world mirrored in the plane y = reflectY (p' = p * M * vp, M: y -> 2 reflectY - y), what is above it only, at half size */
         float mm[16], mvp[16], clr[4] = { 0, 0, 0, 0 }; D3D11_VIEWPORT hv; D3D11_RECT hs;
@@ -1151,7 +1223,7 @@ static int R3_Render(R3 *r, const R3Frame *f)
     ID3D11DeviceContext_RSSetScissorRects(r->ctx, 1, &sc);
     R3_DrawWorld(r, f, &vpt, dyn, 0);
     if (!f->clipSpace) R3_GpuMark(r, 3);
-    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 2, 1, &none); ID3D11DeviceContext_PSSetShaderResources(r->ctx, 3, 1, &none);
+    ID3D11DeviceContext_PSSetShaderResources(r->ctx, 2, 1, &none); ID3D11DeviceContext_PSSetShaderResources(r->ctx, 3, 1, &none); if (f->clipSpace) ID3D11DeviceContext_PSSetShaderResources(r->ctx, 7, 1, &none);
     if (r->deferred) {
         ID3D11CommandList *cl = NULL;
         if (SUCCEEDED(ID3D11DeviceContext_FinishCommandList(r->ctx, FALSE, &cl))) { ID3D11DeviceContext_ExecuteCommandList(r->imm, cl, TRUE); ID3D11CommandList_Release(cl); }

@@ -32,6 +32,7 @@ RR_HudBegin=_RR_HudBegin@8
 RR_HudEnd=_RR_HudEnd@12
 RR_HudNeedle=_RR_HudNeedle@24
 RR_HudNeedleOwn=_RR_HudNeedleOwn@0
+RR_MakeShaders=_RR_MakeShaders@16
 RR_TextMemo=_RR_TextMemo@16
 RR_DrawDistance=_RR_DrawDistance@0
 RR_World3DWanted=_RR_World3DWanted@0

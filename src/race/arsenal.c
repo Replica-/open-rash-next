@@ -99,7 +99,7 @@ void rr_ArsenalSet(const RrArsenalSave *s)
         if (g_arsenal.s.dmgLv[w] > RraDmgMax(w)) g_arsenal.s.dmgLv[w] = (unsigned char)RraDmgMax(w);
         if (!RraRanged(w) && g_arsenal.s.reachLv[w] > RRA_MAXLV) g_arsenal.s.reachLv[w] = RRA_MAXLV;
         if (g_arsenal.s.backLv[w] > RRA_MAXLV) g_arsenal.s.backLv[w] = RRA_MAXLV;
-        if (g_arsenal.s.wear[2] != RRA_SHK_MARK || w > 2) g_arsenal.s.wear[w] = 0;   /* (weapons do not wear any more; files from before 2026-12-26 had it - wear[0..2] are the shields now, arsenal_api.h) */
+        if (g_arsenal.s.wear[2] != RRA_SHK_MARK || w >= 3 + 3 * RRA_JOB_N) g_arsenal.s.wear[w] = 0;   /* (weapons do not wear any more; files from before 2026-12-26 had it - wear[0..2] are the shields now, arsenal_api.h) */
     }
     if (g_arsenal.s.bootDmg > RRA_MAXLV) g_arsenal.s.bootDmg = RRA_MAXLV;
     if (g_arsenal.s.bootPush > RRA_MAXLV) g_arsenal.s.bootPush = RRA_MAXLV;
@@ -130,6 +130,7 @@ void rr_ArsenalSet(const RrArsenalSave *s)
     if (g_arsenal.s.bountyChar > 8) g_arsenal.s.bountyChar = 0;
     if (g_arsenal.s.bribes > RRA_BRIBE_MAX) g_arsenal.s.bribes = RRA_BRIBE_MAX;
     if (g_arsenal.s.koBy > 8) g_arsenal.s.koBy = 0;
+    for (w = 0; w < RRA_JOB_N; w++) { unsigned char *j = RraJob(&g_arsenal.s, w); if (j[0] > 8 || !j[0] || !j[1] || j[1] > RRA_JOB_MAX) j[0] = j[1] = j[2] = 0; }   /* (the crash and the chaos job) */
     if (g_arsenal.s.wingmen > 3) g_arsenal.s.wingmen = 3;
 }
 
@@ -303,7 +304,8 @@ void rr_ArsenalHud(RrCourseProgress *p)
     p->healAge = g_healT ? (int)(RaceT() + 1 - g_healT) : -1;
     p->scanner = BigGame() && g_scanOn;
     p->ascanner = BigGame() && g_ascanOn;
-    p->vrN = BigGame() && RraCharmWorn(&g_arsenal.s, RRC_GOGGLES) ? -1 : 0;   /* (the VR goggles: -1 = on, gpu_scene.c lists the riders) */
+    static int goggles = -1; if (goggles < 0) { char e[4]; goggles = GetEnvironmentVariableA("RR_TESTGOGGLES", e, sizeof e) > 0; }   /* (test switch: the VR Goggles worn) */
+    p->vrN = BigGame() && (goggles || RraCharmWorn(&g_arsenal.s, RRC_GOGGLES)) ? -1 : 0;   /* (the VR goggles: -1 = on, gpu_scene.c lists the riders) */
     p->ranged = RangedW(); p->taser = p->ranged ? g_taserCh : -1; p->starAge = g_stT && RaceT() + 1 >= g_stT && RaceT() + 1 - g_stT < 70 ? (int)(RaceT() + 1 - g_stT) : -1; p->starFly = g_stFly; p->starId = (unsigned)g_stRec; p->taserMid = RangedMid(); p->reload = g_uzRel && g_taserCh > 0 ? (int)(RaceT() + 1 - g_uzRel) : -1; p->reloadTicks = UZ_LOAD; p->taserOut = g_tzT != 0 || p->taserMid;
     p->aimStep = p->taserOut ? g_aimStep : 0; p->aimId = g_tzT && (!g_tzDone || p->ranged == RRA_UZI) && !g_low && !g_aimLost && g_aimObj ? (unsigned)g_aimRec : 0; p->aimAge = p->aimId ? (int)(RaceT() + 1 - g_aimAcq) : -1; p->taserHitId = (unsigned)g_tzVictim;
     {   int i; p->zapN = 0; for (i = 0; i < ZAP_N; i++) { int a = ZapAge(g_zap[i].obj); if (a >= 0) { p->zapId[p->zapN] = (unsigned)g_zap[i].rec; p->zapAge[p->zapN] = a; p->zapDir[p->zapN] = g_zap[i].dir; p->zapLeft[p->zapN++] = ZAP_TICKS - a; } } }
@@ -328,6 +330,7 @@ void rr_ArsenalHud(RrCourseProgress *p)
         p->wpnAge = BigGame() && g_wpnEvT && t + 1 >= g_wpnEvT ? (int)(t + 1 - g_wpnEvT) : -1; p->wpnEvent = g_wpnEv; }
     {   int w = g_arsenal.s.equipped < RRA_N ? g_arsenal.s.equipped : 0;
         lstrcpynA(p->wpnName, g_rraWeapons[p->wpnAge >= 0 ? g_wpnEvW : w].name, sizeof p->wpnName); }
+    { int rr_RulesMsgGood(void), rr_LaunchRevs(void); p->rulesGood = rr_RulesMsgGood(); p->launch = rr_LaunchRevs(); }
     p->rulesAge = rr_RulesHud(p->rulesMsg, sizeof p->rulesMsg);   /* (rules.c: a message on the course - "SOMEONE IS OUT TO GET YOU") */
 }
 /* a weapon event for the HUD */
@@ -387,6 +390,10 @@ static void RaceBegin(void)
     }
     {   /* test switch RR_ARS_ITEMS=<medikits>,<adrenaline>,<nitro packs>,<repair kits>,<scanners>: the player holds those from this race on */
         char e[32], *q = e; int v[5] = { -1, -1, -1, -1, -1 }, i;
+        {   char jb[12]; if (BigGame() && GetEnvironmentVariableA("RR_ARS_JOBS", jb, sizeof jb) >= 4) { int k; for (k = 0; k < 2; k++) { unsigned char *j = RraJob(&g_arsenal.s, k); j[0] = (unsigned char)(jb[k * 2] - '0'); j[1] = (unsigned char)(jb[k * 2 + 1] - '0'); j[2] = j[0] ? 20 : 0; }
+            if (jb[4]) { g_arsenal.s.bountyChar = (unsigned char)(jb[4] - '0'); g_arsenal.s.bountyBy = 1; g_arsenal.s.bountyReward = 1000; g_arsenal.s.bountyPenalty = 500;
+                if (jb[5]) { g_arsenal.s.pad2[1] = (unsigned char)(jb[5] - '0'); g_arsenal.s.koBy = jb[5] == '0' ? 0 : 1; g_arsenal.s.koN = 2; g_arsenal.s.koReward = 1000; } } } }   /* (test switch RR_ARS_JOBS=<who><n><who><n>[<leader>[<gang>]]: the crash and the chaos job taken,
+                                                                     $1,000 each, who 0 = none; a bounty on that leader, a knockout deal for 2 of that gang) */
         if (BigGame() && GetEnvironmentVariableA("RR_ARS_ITEMS", e, sizeof e) > 0) {
             for (i = 0; i < 5 && *q; i++) { v[i] = 0; while (*q >= '0' && *q <= '9') v[i] = v[i] * 10 + *q++ - '0'; if (*q == ',') q++; }
             if (v[0] >= 0) g_arsenal.s.medikits = (unsigned char)v[0]; if (v[1] >= 0) g_arsenal.s.adrenaline = (unsigned char)v[1]; if (v[2] >= 0) g_arsenal.s.nitroPacks = (unsigned char)v[2];
@@ -1038,10 +1045,17 @@ int rr_ArsenalLethal(int a, int b)
     ArsLog("race: an assassin's katana - lethal (no arm guards)");
     return 1;
 }
-/* ai.c rr_AiAttackResolve: the sideways shove v of a kick by rider object a (the boots' spring heels: +40 % a level) */
+/* ai.c rr_AiAttackResolve: the sideways shove v of a kick by rider object a (the boots' spring heels: +40 % a level; the
+   player's without any: KICK_PLAIN percent - user 2027-01-02 "the kick without upgrades is kicking the bikers too far off that needs to be reduced by 30%") */
+#define KICK_PLAIN 82   /* (the force: the distance falls faster - 70 took 45 % off it, 80 37 %, 84 24 %, measured with analysis\shop\kick_push.ps1) */
+int rr_ArsenalPlainKick(int a)   /* a's kick is the player's, no spring heels (RR_OLDPLAINKICK=1: as before): KICK_PLAIN, else 0 */
+{   static int old = -1; char e[4]; if (old < 0) old = GetEnvironmentVariableA("RR_OLDPLAINKICK", e, sizeof e) > 0;
+    return !old && a == g_playerRider && !(BigGame() && g_arsenal.s.bootPush) ? KICK_PLAIN : 0; }
 int rr_ArsenalKickPush(int a, int v)
 {
-    return BigGame() && a == g_playerRider ? Pct(v, 100 + 40 * g_arsenal.s.bootPush) : v;
+    int lv = BigGame() ? g_arsenal.s.bootPush : 0;
+    if (a != g_playerRider) return v;
+    return lv ? Pct(v, 100 + 40 * lv) : rr_ArsenalPlainKick(a) ? Pct(v, KICK_PLAIN) : v;
 }
 /* render\anim_script.c: the hold (race ticks) of a step of animation script s - the player's swings (modes 10..27: chain, club, fists, kicks,
    tbl_laneSlotsA1/B1) last the carried weapon's swing percent longer or shorter (user, 2026-12-04: "pool cue (long but slow)") */
@@ -1185,6 +1199,9 @@ static void GuardTick(void)
         {   static int lg = -1, pm = -1, pf = -1; if (lg < 0) { char e[4]; lg = GetEnvironmentVariableA("RR_SWINGLOG", e, sizeof e) > 0; }
             if (lg && g_playerRider) { int s = I32(g_playerRider, 0x2fc) + 0x70, en = I32(s, 0xc), md = *(unsigned char *)(s + 0x10), fr = *(char *)(s + 0x11);
                 if (md != pm || fr != pf) { char m[120]; sprintf(m, "swing t=%u: player mode %d frame %d hold %d (class %d)", t, md, fr, en ? *(char *)(en + 0xc) : -1, I32(I32(g_playerRider, 0x2fc), 0x1d4)); ArsLog(m); pm = md; pf = fr; } } }
+        {   static int sh = -1, sn; if (sh < 0) { char e[4]; sh = GetEnvironmentVariableA("RR_SWINGHOLD", e, sizeof e) > 0; }   /* (test switch RR_SWINGHOLD=1: in an AI drive too, attack held - the next swing as the last one ends, sides in turn) */
+            if (sh && t > 90 && g_playerRider && I32(g_playerRider, 0x2fc)) { int own = I32(g_playerRider, 0x2fc), md = *(unsigned char *)(own + 0x80); unsigned int __fastcall AnimModeWithFallback(int a1, int a2);
+                if (md < 10 || md > 27) { I32(own, 0x1d4) = I32(own, 0x1c8); AnimModeWithFallback(own + 0x70, ++sn & 1 ? 17 : 16); } } }
         k = (*in & 0xa0) != 0;
         if (k && !g_atkPrev) { g_atkDownT = g_atkLastT && t + 1 - g_atkLastT < RRA_ATKPARRY_LOCK ? 0 : t + 1; g_atkLastT = t + 1; }
         g_atkPrev = k; }
@@ -1634,21 +1651,26 @@ const char *rr_GangName(int leader); int rr_SchmoozeInfo(int c, int *a, int *b, 
 static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
 {
     char e[16], m1[24], m2[24];
-    int kinds[5], nk = 0, k, forced = 0, cash = rec_playerRecord.g_playerCash, w, i, lvl = (unsigned char)rec_playerRecord.g_playerLevel;
+    int kinds[8], nk = 0, nm, k, forced = 0, cash = rec_playerRecord.g_playerCash, w, i, lvl = (unsigned char)rec_playerRecord.g_playerLevel;
     int cand[RRA_N], nc, charm[RRC_N], nch, rr_RepShown(void), rr_Rep(int c);
     int top = rr_RepShown() && rr_Rep(by) >= 10;   /* (the reputation with him at its +10 top: a deal can't raise it - he gives a bit more cash instead, user 2026-12-22 "for the offers
                                                       if you have max reputation it just gives abit more cash": a bounty / knockout pays 25 % more, a sale is 15 % cheaper) */
 #define TOPPAY(p) (top ? ((p) * 5 / 4 + 25) / 50 * 50 : (p))
 #define TOPSALE(p) (top ? (p) * 85 / 100 / 10 * 10 : (p))
-    if (GetEnvironmentVariableA("RR_SCHMOOZE_OFFER", e, sizeof e) > 0) forced = e[0] == 'b' ? 1 : e[0] == 'w' ? 2 : e[0] == 'u' ? 3 : e[0] == 'c' ? 4 : e[0] == 'k' ? 5 : 0;
+    if (GetEnvironmentVariableA("RR_OFFERLEVEL", e, sizeof e) > 0 && e[0] >= '1' && e[0] <= '5') lvl = e[0] - '1';   /* (test switch: the offers as at level 1..5) */
+    if (GetEnvironmentVariableA("RR_SCHMOOZE_OFFER", e, sizeof e) > 0) forced = e[0] == 'b' ? 1 : e[0] == 'w' ? 2 : e[0] == 'u' ? 3 : e[0] == 'c' ? (e[1] == 'r' ? 7 : e[1] && e[2] == 'a' && e[3] == 'o' ? 8 : 4) : e[0] == 'k' ? 5 : e[0] == 's' ? 6 : 0;   /* (bounty, weapon, upgrade, charm, knockout, supply, crash, chaos) */
     if (!g_arsenal.s.bountyChar) kinds[nk++] = 1;
+    if (!g_arsenal.s.koBy && rr_Rule(6)) kinds[nk++] = 5;   /* (the knockout bounty: rules.c RULE_BOUNTY) */
+    if (!RraJob(&g_arsenal.s, 0)[0] && rr_Rule(6)) kinds[nk++] = 7;
+    if (!RraJob(&g_arsenal.s, 1)[0] && rr_Rule(6)) kinds[nk++] = 8;
+    nm = nk;   /* (the jobs; then what the store sells too) */
     /* (user 2026-12-20: "the offers shouldn't offer weapons - only expendables the player hasn't maxed out on": kind 6, a spare of a supply the player is not full of) */
     for (nc = 0, w = 0; w < SUP_N; w++) if (SupHave(w) < SupMax(w) && SupPrice(w) * 60 / 100 <= cash && (w != 4 || rr_Rule(5))) cand[nc++] = w;
     if (nc) kinds[nk++] = 6;
     nch = 0; (void)charm;
-    if (!g_arsenal.s.koBy && rr_Rule(6)) kinds[nk++] = 5;   /* (the knockout bounty: rules.c RULE_BOUNTY) */
     if (forced) { for (i = 0; i < nk && kinds[i] != forced; i++) {} if (i == nk) return 0; k = forced; }
-    else { if (!nk) return 0; k = kinds[rand() % nk]; }   /* (every rider has something to offer) */
+    else { if (!nk) return 0; k = nm && (nk == nm || rand() % 100 >= 15) ? kinds[rand() % nm] : kinds[nk - 1]; }   /* (every rider has something to offer: mostly a job - a store item about one time in
+                                                                     seven, user 2027-01-02 "offer less hardware shop items and it should be more bounty related missions"; it was one in three) */
     if (k == 1) {
         int t, c[8], n = 0;
         for (t = 1; t <= 8; t++) if (t != by && t != rec_playerRecord.g_playerCharacter) c[n++] = t;
@@ -1669,6 +1691,17 @@ static int MakeOffer(int by, char *text, int *price, int *what, int *extra)
             if (!t) { int c[8], n = 0, q; for (q = 1; q <= 8; q++) if (q != by && q != pc) c[n++] = q; t = c[rand() % n]; }
             *extra = t; }   /* (the rival gang: its leader's character) */
         sprintf(text, "Put down %d of the %s" GANG_GAP " next race and %s is yours.  Touch me or any of my gang and the deal's off.", *what, rr_GangName(*extra), Money(m1, *price));
+    } else if (k == 7) {   /* make N riders crash, any gang but the asker's: 1-2 of them at level 1, 4-5 at level 5 */
+        static const unsigned char cn[5] = { 1, 2, 2, 3, 4 };
+        *what = cn[lvl > 4 ? 4 : lvl] + rand() % 2;
+        *price = TOPPAY(250 * *what + lvl * 350 + rand() % 4 * 50);
+        *extra = 0;
+        sprintf(text, "Make %d rider%s crash next race, any gang but mine, and %s is yours.  Put down me or any of my gang and the deal's off.", *what, *what == 1 ? "" : "s", Money(m1, *price));
+    } else if (k == 8) {   /* chaos: anyone at all, 2 at level 1 .. RRA_JOB_MAX at level 5 (user 2027-01-02 "at most it will be 6 but much lower at lower levels ... the bounty should also increase") */
+        *what = 2 + (lvl > 4 ? 4 : lvl);
+        *price = TOPPAY(300 * *what + lvl * 400 + rand() % 4 * 50);
+        *extra = 0;
+        sprintf(text, "I want chaos.  Knock %d riders off their bikes next race - anybody, I don't care who - and %s is yours.", *what, Money(m1, *price));
     } else if (k == 6) {
         w = cand[rand() % nc];
         *what = w;
@@ -1704,6 +1737,7 @@ static int OfferStale(const OfferT *o)
     switch (o->kind) {
     case 1: return g_arsenal.s.bountyChar != 0;
     case 5: return g_arsenal.s.koBy != 0;
+    case 7: case 8: return RraJob(&g_arsenal.s, o->kind - 7)[0] != 0;
     case 6: return SupHave(o->what) >= SupMax(o->what);
     case 2: return RraOwns(&g_arsenal.s, o->what);
     case 4: return RraCharm(&g_arsenal.s, o->what);
@@ -1758,6 +1792,8 @@ int rr_ArsenalOfferBrief(int c, char *out, int n)
     case 3: sprintf(t, "Weapon upgrade, %s", m); break;
     case 4: sprintf(t, "%s, %s", g_rraCharms[o->what].name, m); break;
     case 5: sprintf(t, "Knockout %d of %s, %s", o->what, rr_GangName(o->extra), m); break;
+    case 7: sprintf(t, "Crash %d riders, %s", o->what, m); break;
+    case 8: sprintf(t, "Chaos: knock %d off, %s", o->what, m); break;
     default: sprintf(t, "%s, %s", SupName(o->what), m); break;
     }
     lstrcpynA(out, t, n);
@@ -1768,24 +1804,15 @@ int rr_ArsenalOfferBrief(int c, char *out, int n)
 int rr_ArsenalSchmoozeWho(void) { return g_schmoozeChar; }
 
 /* ui\menu_widgets.c (the Schmooze page's Who's Who): the bounty's target (0 = none) and who pays */
-/* the offers the player has accepted and not finished (Der Panzer Klub's panel, user 2026-12-20): 0 = the bounty, 1 = the knockout deal; 1 and the text, or 0 when there is none */
-int rr_ArsenalAcceptedBrief(int i, char *out, int n)
-{
-    const char *rr_GangName(int leader);
-    if (!BigGame()) return 0;
-    if (i == 0 && g_arsenal.s.bountyChar >= 1 && g_arsenal.s.bountyChar <= 8) {
-        sprintf(out, "Bounty: %s leader, $%d from the %s", rr_GangName(g_arsenal.s.bountyChar), g_arsenal.s.bountyReward, rr_GangName(g_arsenal.s.bountyBy)); out[n - 1] = 0; return 1; }   /* (gangs, not leaders' names - user 2026-12-22) */
-    if (i == 1 && g_arsenal.s.koN && g_arsenal.s.koBy >= 1 && g_arsenal.s.koBy <= 8) {
-        sprintf(out, "Knock out %d of %s, $%d from the %s", g_arsenal.s.koN, rr_GangName(g_arsenal.s.pad2[1]), g_arsenal.s.koReward, rr_GangName(g_arsenal.s.koBy)); out[n - 1] = 0; return 1; }
-    return 0;
-}
-/* the same in parts, for the Klub panel's row of symbols (user 2026-12-22 "on the der panzer club accepted offers can you use the symbols to simplify the message"): *target = the
+/* the offers the player has accepted and not finished (Der Panzer Klub's panel, user 2026-12-20): 0 = the bounty, 1 = the knockout deal; 2 the crash job, 3 the chaos job */
+/* in parts, for the panels' rows of symbols (user 2026-12-22 "on the der panzer club accepted offers can you use the symbols to simplify the message"): *target = the
    gang (leader) to hit, *n = how many (a knockout deal; 1 a bounty), *reward dollars, *by = the gang paying.  0 = none */
 int rr_ArsenalAcceptedParts(int i, int *target, int *n, int *reward, int *by)
 {
     if (!BigGame()) return 0;
     if (i == 0 && g_arsenal.s.bountyChar >= 1 && g_arsenal.s.bountyChar <= 8) { *target = g_arsenal.s.bountyChar; *n = 1; *reward = g_arsenal.s.bountyReward; *by = g_arsenal.s.bountyBy; return 1; }
     if (i == 1 && g_arsenal.s.koN && g_arsenal.s.koBy >= 1 && g_arsenal.s.koBy <= 8) { *target = g_arsenal.s.pad2[1]; *n = g_arsenal.s.koN; *reward = g_arsenal.s.koReward; *by = g_arsenal.s.koBy; return 1; }
+    if (i == 2 || i == 3) { const unsigned char *j = RraJob(&g_arsenal.s, i - 2); if (!j[0]) return 0; *target = 0; *n = j[1]; *reward = j[2] * 50; *by = j[0]; return 1; }
     return 0;
 }
 int rr_ArsenalBounty(int *by) { *by = g_arsenal.s.bountyBy; return BigGame() ? g_arsenal.s.bountyChar : 0; }
@@ -1842,11 +1869,12 @@ int rr_ArsenalOfferFail(int *by, int *dWin, int *dFail, int *money, int *dForfei
     *by = g_schmoozeChar; *dWin = *dFail = *money = *dForfeit = 0;
     if (!g_offer.kind || g_offer.answered || !rr_RepShown() || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a || g_schmoozeChar < 1 || g_schmoozeChar > 8) return 0;
     if (g_offer.kind == 1) { *dWin = 2; *dFail = -1; *money = g_offer.extra; return 1; }
-    if (g_offer.kind == 5) { *dWin = 2; *dForfeit = -2; return 5; }
+    if (g_offer.kind == 5 || g_offer.kind == 7) { *dWin = 2; *dForfeit = -2; return 5; }
+    if (g_offer.kind == 8) { *dWin = 2; return 8; }   /* (chaos: nobody is off limits, nothing to forfeit) */
     return 0;
 }
 /* how many lines the offer's answer area needs (ui\menu_widgets.c draws there): the buttons, then Success / Failure (and the knockout deal's "hit their gang") */
-static int OfferLines(void) { return g_offer.kind == 1 ? 7 : g_offer.kind == 5 ? 8 : 4; }
+static int OfferLines(void) { return g_offer.kind == 1 || g_offer.kind == 8 ? 7 : g_offer.kind == 5 || g_offer.kind == 7 ? 8 : 4; }
 
 /* ui\menu_widgets.c (the Schmooze page's text): the offer under the quote, and the last line - "[ Yes ]   No" / "Yes   [ No ]" (*sel = the one
    picked) or the reply.  0 = no offer on this page */
@@ -1870,7 +1898,7 @@ static void Redraw(void)
     if (it) rr_MenuItemDraw(it, it);
     InvalidateRect(g_mainWindow, NULL, TRUE);
 }
-static void Answer(int yes)
+static int Answer(int yes)   /* 1 = done with this rider: on to the next one; 0 = the page stays (not enough cash) */
 {
     char b[160], m[24];
     const char *tg = g_offer.kind == 1 ? rr_CharacterNameOf((unsigned char)g_offer.what) : "";
@@ -1881,11 +1909,14 @@ static void Answer(int yes)
         Impact(0, &c1, &d1, &c2, &d2); if (d1) rr_RepAdd(c1, d1, "turned the offer down");
         g_offerOf[g_schmoozeChar >= 1 && g_schmoozeChar <= 8 ? g_schmoozeChar : 0].kind = 0;   /* (turned down: gone for good - it cost reputation - until the next race's new round; user 2026-12-20) */
     }
-    else if (g_offer.kind != 1 && g_offer.kind != 5 && g_offer.price > rec_playerRecord.g_playerCash) { sprintf(g_offer.reply, "You're %s short.  Come back with cash.", Money(m, g_offer.price - rec_playerRecord.g_playerCash)); yes = 0; }
+    else if (g_offer.kind != 1 && g_offer.kind != 5 && g_offer.kind < 7 && g_offer.price > rec_playerRecord.g_playerCash) { sprintf(g_offer.reply, "You're %s short.  Come back with cash.", Money(m, g_offer.price - rec_playerRecord.g_playerCash)); yes = 0; }
     else {
         if (g_offer.kind == 5) {
             g_arsenal.s.koBy = (unsigned char)g_schmoozeChar; g_arsenal.s.koN = (unsigned char)g_offer.what; g_arsenal.s.koReward = g_offer.price; g_arsenal.s.pad2[1] = (unsigned char)g_offer.extra;
             sprintf(g_offer.reply, "Deal.  %d of the %s.  And keep your hands off my gang.", g_offer.what, rr_GangName(g_offer.extra));
+        } else if (g_offer.kind >= 7) {
+            unsigned char *j = RraJob(&g_arsenal.s, g_offer.kind - 7); int p = g_offer.price / 50;
+            j[0] = (unsigned char)g_schmoozeChar; j[1] = (unsigned char)g_offer.what; j[2] = (unsigned char)(p > 255 ? 255 : p); strcpy(g_offer.reply, "Deal.");
         } else if (g_offer.kind == 1) {
             g_arsenal.s.bountyChar = (unsigned char)g_offer.what; g_arsenal.s.bountyBy = (unsigned char)g_schmoozeChar;
             g_arsenal.s.bountyReward = g_offer.price; g_arsenal.s.bountyPenalty = g_offer.extra;
@@ -1904,33 +1935,33 @@ static void Answer(int yes)
     }
     sprintf(b, "schmooze: answered %s", yes ? "yes" : "no");
     ArsLog(b);
-    if (yes || declined) {   /* (user 2026-12-21 "when accepting an offer dont update the message just go to the next offer": no reply shown - an Enter follows at once, as if the player pressed it on the
-                                reply; a No too since 2026-12-22.  "You're $X short" still shows: that Yes did not go through) */
-        PostMessageA((HWND)(INT_PTR)g_mainWindow, WM_KEYDOWN, VK_RETURN, 0); PostMessageA((HWND)(INT_PTR)g_mainWindow, WM_KEYUP, VK_RETURN, 0); return; }
+    if (yes || declined) return 1;   /* (user 2026-12-21 "when accepting an offer dont update the message just go to the next offer", a No too since 2026-12-22: no reply shown, the same press
+                                goes on to the next rider.  An Enter was posted to the main window for that, which the page's item never saw: the answer went in but the page stayed until
+                                he pressed again - user 2027-01-02 "i have to push the ok button twice".  "You're $X short" still shows: that Yes did not go through) */
     Redraw();
+    return 0;
 }
-/* window.c (a key on a menu item): on an open offer Left / Right pick Yes / No, Y / N answer at once.  1 = taken */
+/* window.c (a key on a menu item): on an open offer Left / Right pick Yes / No, Y / N answer at once.  1 = taken, 2 = answered: on to the next rider */
 int rr_ArsenalOfferKey(int vk)
 {
     if (!g_offer.kind || g_offer.answered || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
     if (vk == VK_LEFT || vk == VK_RIGHT || vk == 0x64 || vk == 0x66 || vk == VK_UP || vk == VK_DOWN || vk == 0x68 || vk == 0x62) { g_offer.sel ^= 1; Redraw(); return 1; }   /* (Up / Down too: Yes over No) */
-    if (vk == 'Y' || vk == 'N') { Answer(vk == 'Y'); return 1; }
+    if (vk == 'Y' || vk == 'N') return 1 + Answer(vk == 'Y');
     return 0;
 }
-/* menu_pages.c rr_ResultPageStep (Enter / a click on the page): an open offer is answered with the choice instead of the next rider.  1 = taken */
+/* menu_pages.c rr_ResultPageStep (Enter / a click on the page): an open offer is answered with the choice, then the next rider comes.  1 = taken: the page stays */
 int rr_ArsenalOfferEnter(void)
 {
     if (!g_offer.kind || g_offer.answered || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
-    Answer(g_offer.sel == 0);
-    return 1;
+    return !Answer(g_offer.sel == 0);
 }
 /* window.c (a click on the Schmooze page, frame pixels x, y): on an open offer only a click on the Yes / No line counts - its left part Yes, the rest
-   No (a line's height of slack: the window's text may wrap a line more or less).  1 = taken (answered or ignored) */
+   No (a line's height of slack: the window's text may wrap a line more or less).  1 = taken (ignored, or not enough cash), 0 = answered: on to the next rider */
 int rr_ArsenalOfferClick(int x, int y)
 {
     int h = (g_yesNo[3] - g_yesNo[1]) / 2, mid = (g_yesNo[0] + g_yesNo[2]) / 2;   /* (the two buttons side by side: Yes left, No right) */
     if (!g_offer.kind || g_offer.answered || (*(int *)&rec_menuScreen.g_menuScreen) != 0x1a) return 0;
-    if (x >= g_yesNo[0] - 6 && x < g_yesNo[2] + 6 && y >= g_yesNo[1] - h && y < g_yesNo[3] + h) { g_offer.sel = x >= mid; Answer(g_offer.sel == 0); }
+    if (x >= g_yesNo[0] - 6 && x < g_yesNo[2] + 6 && y >= g_yesNo[1] - h && y < g_yesNo[3] + h) { g_offer.sel = x >= mid; return !Answer(g_offer.sel == 0); }
     return 1;
 }
 

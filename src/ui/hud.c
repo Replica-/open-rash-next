@@ -78,7 +78,7 @@ void __stdcall rr_HudTick(void)
     HudPickupCounter();
     HudSpeedBar();
     if ((*(char *)&rec_fadeFactors.g_hudMode) == 0) {
-        int v = I32(g_playerRider, 0x2dc) / 0x2c;
+        int rr_LaunchRevs(void), lr = rr_LaunchRevs(), v = lr > 0 ? 186 + lr * 1690 / 1000 : I32(g_playerRider, 0x2dc) / 0x2c;   /* (revving on the grid the needle goes on into the red, from 825 of 1000) */
         g_hudHeading = v - 0x400;
         if (g_hudHeading < 0) g_hudHeading = v + 0xc00;
     }

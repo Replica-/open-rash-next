@@ -399,6 +399,11 @@ static int RraSwing(int w) { return w >= 0 && w < RRA_N ? g_rraWeapons[w].swing 
 #define RRA_SHK_TASER 1
 #define RRA_SHK_ARM 2     /* the Cross Shield (user 2026-12-31 "make the forearm shield a shield the shape of a cross", an X of two bars with a circle in the middle: their picture), with the old Steel Shield's values; before it a steel forearm shield; the Steel Shield - a buckler - and a Riot Shield were there for a day: "get rid of teh riot shield and steel shield") */
 #define RRA_SHK_MARK 0xA5
+/* Schmooze's two open jobs (user 2027-01-02 "bounty related missions to crash x amount ... chaos bounties that just want you to knock everyone off their bike"): k = 0 the crash job (anyone but the
+   asker's gang), 1 the chaos job (anyone at all).  Three bytes each in the save's unused wear bytes, after the shields': who asks (1..8, 0 = none), how many riders, the pay / 50 */
+#define RRA_JOB_N 2
+#define RRA_JOB_MAX 6                       /* (never more riders than that) */
+#define RraJob(s, k) (&(s)->wear[3 + (k) * 3])
 #define RraShieldBits(s) ((s)->wear[0])
 #define RraShieldKind(s) ((s)->wear[1] < RRA_SHK_N ? (s)->wear[1] : 0)
 /* size: percent of the Stop Sign's size in his hand - small ones (user 2026-12-31 "need to make a shield suitable for a bike. a large mass would be bad for a bike because of wind

@@ -201,7 +201,7 @@ LRESULT __stdcall rr_MenuItemWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     case 0x100:
     case 0x104:                                                  /* WM_KEYDOWN / WM_SYSKEYDOWN */
         if (g_musicBusy != 0) { TextEditKey((int)hwnd, (int)msg, (int)wp); return 0; }
-        { int rr_ArsenalOfferKey(int vk); if (rr_ArsenalOfferKey((int)wp)) return 0; }   /* (a Schmooze offer: Left / Right, Y / N - race\arsenal.c) */
+        { int rr_ArsenalOfferKey(int vk); int k = rr_ArsenalOfferKey((int)wp); if (k == 2) MenuItemActivate(tbl_controlRecords); if (k) return 0; }   /* (a Schmooze offer: Left / Right, Y / N - race\arsenal.c) */
         switch (wp) {
         case 9:                                                  /* TAB */
             if (g_tabLock == 0) mi_focus_chain((int)(unsigned char)I8(rec, 0x20) + g_focusBase, 0x20);

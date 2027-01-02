@@ -706,7 +706,7 @@ static void WxLeaves(int fw, int fh)
     if (!g_w3On || !g_w3HaveCam || !g_w3c.ntr || g_w3c.obN < g_w3c.n) { g_wxlOn = 0; return; }
     vp = (g_w3cam.viewPos - g_w3Piece0) / 256.0; k0 = (int)vp - 2; k1 = (int)vp + 12; if (k0 < 0) k0 = 0; if (k1 > g_w3c.n) k1 = g_w3c.n;
     for (k = k0; k < k1; k++) { int a = g_w3c.ntr[k], b = g_w3lo >= 0 && g_w3l.ntr && k < g_w3l.obN ? g_w3l.ntr[k] : 0; n += a > b ? a : b; }   /* (the live stretch's trees: its own build) */
-    n *= 9; if (n > WX_NL) n = WX_NL; if (g_vid.wxfx == 1) n = n * 2 / 5;
+    n *= 9; if (n > WX_NL) n = WX_NL; n = n * 3 / 5;   /* (user 2027-01-02 "reduce the falling leaf effect by 40%": off the most there can be too) */ if (g_vid.wxfx == 1) n = n * 2 / 5;
     if (n <= 0) { g_wxlOn = 0; return; }
     if (!g_wxLeafTex && (g_wxLeafTex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, WX_LEAFW, WX_LEAFH)) != NULL) {
         SDL_UpdateTexture(g_wxLeafTex, NULL, k_wxLeafPx, WX_LEAFW * 4); SDL_SetTextureBlendMode(g_wxLeafTex, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(g_wxLeafTex, SDL_SCALEMODE_LINEAR); }

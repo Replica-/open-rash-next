@@ -194,7 +194,8 @@ void __fastcall rr_RiderSpeedUpdate(int o)
     thrust = (thrust + ((thrust >> 31) & 0xf)) >> 4;
     if (-1 < grade) {
         int force = I32(o, 0x114);
-        if (force > 0) { int rr_AiEdgePct(int r); int edge = rr_AiEdgePct(o); if (edge) force = force * (100 + edge) / 100; }   /* (the computer riders' edge: ai.c) */
+        if (force > 0) { int rr_AiEdgePct(int r); int edge = rr_AiEdgePct(o); if (edge) force = force * (100 + edge) / 100; }
+        if (force > 0 && o == g_playerRider) { int rr_LaunchPct(void); int lp = rr_LaunchPct(); if (lp) force = force * (100 + lp) / 100; }   /* (a perfect start: player_control.c) */   /* (the computer riders' edge: ai.c) */
         rec_roadTexStart.g_netForce = (force - drag) - thrust;
         grade += I32(o, 0x18) * rec_roadTexStart.g_netForce;
         if (grade < 1) {

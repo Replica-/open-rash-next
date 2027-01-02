@@ -240,8 +240,64 @@ static void HrShade(DWORD s, int k, const unsigned *c, float Y, float *r, float 
     if (f <= 1) { *r += ((cc >> 16) & 255) * f; *g += ((cc >> 8) & 255) * f; *b += (cc & 255) * f; }
     else { float t = (f - 1) * 0.6f; if (t > 1) t = 1;
         *r += ((cc >> 16) & 255) + (255 - ((cc >> 16) & 255)) * t; *g += ((cc >> 8) & 255) + (255 - ((cc >> 8) & 255)) * t; *b += (cc & 255) + (255 - (cc & 255)) * t; } }
+/* the colours with more shape (user 2027-01-02 "can you make the colours look less flat", the softer of two previews; analysis\shop\rider_depth.py): a bright colour hardly changed over the white
+   leather's few shades.  Each part is shaded towards the rider's edges and underneath, its creases are brought out against their own surroundings (HrDepth: a factor for every pixel), and a colour
+   keeps some room under white for its highlights, its shadows a little richer (HrTab).  RR_OLDRIDERPAINT=1: as before */
+#define HR_TN 1024
+typedef struct HrTab { float tone[HR_PARTS][256], out[HR_PARTS][3][HR_TN]; } HrTab;   /* tone: the picture's brightness -> f; out: f (0 .. 2) -> the colour's channel 0 .. 255 */
+static const float g_hrK[HR_PARTS][3] = { { 0, 0, 1 }, { 0.18f, 1.0f, 1.06f }, { 0.5f, 2.4f, 1.06f }, { 0.3f, 1.2f, 1.03f }, { 0.4f, 1.2f, 1.03f }, { 0.3f, 1.4f, 1.02f } };   /* edge shading, creases, level */
+static void HrTabMake(HrTab *t, const unsigned *c)
+{   int k, i, h;
+    for (k = 1; k < HR_PARTS; k++) {
+        for (i = 0; i < 256; i++) { float f = i / 255.0f / g_hrYref[k]; t->tone[k][i] = 0.86f * (f > 1 ? 1 + (f - 1) * 0.55f : powf(f, k == 2 ? 1.4f : 1.1f)); }
+        for (h = 0; h < 3; h++) { float col = ((c[k] >> (16 - 8 * h)) & 255) / 255.0f;
+            for (i = 0; i < HR_TN; i++) { float f = i * 2.0f / (HR_TN - 1), w = (f - 0.92f) * 0.85f, b = col * powf(f < 1 ? f : 1, 1 + 0.25f * (1 - col)); if (w < 0) w = 0; if (w > 0.8f) w = 0.8f;
+                t->out[k][h][i] = 255 * (b + (1 - b) * w); } } } }
+static void HrBox(const float *a, float *o, float *tmp, int w, int h, int r)   /* a box of 2r + 1 each way, twice (near enough a Gaussian); 0 outside */
+{   int pass, x, y; const float n = 1.0f / (2 * r + 1);
+    for (pass = 0; pass < 2; pass++) { const float *in = pass ? o : a;
+        for (y = 0; y < h; y++) { const float *q = in + y * w; float s = 0; for (x = 0; x < r && x < w; x++) s += q[x];
+            for (x = 0; x < w; x++) { if (x + r < w) s += q[x + r]; if (x - r - 1 >= 0) s -= q[x - r - 1]; tmp[y * w + x] = s * n; } }
+        {   float *col = tmp + w * h; for (x = 0; x < w; x++) col[x] = 0;   /* (the columns, a row at a time) */
+            for (y = 0; y < r && y < h; y++) for (x = 0; x < w; x++) col[x] += tmp[y * w + x];
+            for (y = 0; y < h; y++) { if (y + r < h) for (x = 0; x < w; x++) col[x] += tmp[(y + r) * w + x]; if (y - r - 1 >= 0) for (x = 0; x < w; x++) col[x] -= tmp[(y - r - 1) * w + x];
+                for (x = 0; x < w; x++) o[y * w + x] = col[x] * n; } } } }
+static float *HrDepth(const HrPic *p, const float *Y)   /* W x H factors, or NULL (no memory) */
+{   static const unsigned char group[HR_PARTS] = { 0, 1, 2, 2, 2, 3 };   /* (shaded as one body each: the helmet; jacket, stripes, trousers; the bike) */
+    int W = 4 * p->w, H = 4 * p->h, N = W * H, i, k, g, pass; float *G = (float *)malloc((size_t)N * 4), *B = (float *)malloc(((size_t)N * 5 + W) * 4), *a, *m, *u, *v, *tmp;
+    if (!G || !B) { free(G); free(B); return NULL; }
+    a = B; m = B + N; u = B + 2 * N; v = B + 3 * N; tmp = B + 4 * N;
+    for (i = 0; i < N; i++) G[i] = 1;
+    for (pass = 0; pass < 2; pass++) for (k = 1; k < (pass ? HR_PARTS : 4); k++) {   /* pass 0: the groups' shape; 1: the parts' creases */
+        const int mar = pass ? 10 : 24; int x0 = W, x1 = -1, y0 = H, y1 = -1, x, y, w, h;
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) { int l = p->lab[y * W + x]; if (l >= HR_PARTS || (pass ? l : group[l]) != k) continue; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        if (x1 < 0) continue;
+        x0 = x0 > mar ? x0 - mar : 0; y0 = y0 > mar ? y0 - mar : 0; x1 = x1 + mar < W ? x1 + mar : W - 1; y1 = y1 + mar < H ? y1 + mar : H - 1; w = x1 - x0 + 1; h = y1 - y0 + 1;   /* (only where the part is) */
+        for (y = 0; y < h; y++) for (x = 0; x < w; x++) { int q = (y + y0) * W + x + x0, l = p->lab[q], on = l < HR_PARTS && (pass ? l : group[l]) == k; m[y * w + x] = on ? 1.0f : 0; a[y * w + x] = on ? Y[q] : 0; }
+        HrBox(m, u, tmp, w, h, pass ? 4 : 11); if (pass) HrBox(a, v, tmp, w, h, 4);
+        for (y = 0; y < h; y++) for (x = 0; x < w; x++) { int q = (y + y0) * W + x + x0, j = y * w + x; if (m[j] == 0) continue;
+            if (pass) { float ref = g_hrYref[k] > 0.4f ? g_hrYref[k] : 0.4f, d = (Y[q] - v[j] / (u[j] + 1e-4f)) / ref; if (d < -0.3f) d = -0.3f; if (d > 0.3f) d = 0.3f; G[q] *= g_hrK[k][2] * (1 + g_hrK[k][1] * d); }
+            else { float s = (u[j] - 0.5f) * 2, up = (y >= 6 ? u[j - 6 * w] : 0) - (y + 6 < h ? u[j + 6 * w] : 0); if (s < 0) s = 0; if (s > 1) s = 1; s = 1 - s; g = p->lab[q];
+                G[q] *= (1 - g_hrK[g][0] * s * (0.7f + 0.3f * s)) * (1 - 0.22f * up); } } }
+    free(B); return G; }
+static DWORD *HrPaintDeep(const HrPic *p, const unsigned *c)
+{   int W = 4 * p->w, H = 4 * p->h, N = W * H, x, y, i, j; DWORD *o = (DWORD *)malloc((size_t)N * 4); HrTab *t = (HrTab *)malloc(sizeof *t); float *Y = (float *)malloc((size_t)N * 4), *G = NULL;
+    if (o && t && Y) { for (i = 0; i < N; i++) { DWORD s = p->px[i]; Y[i] = (0.299f * ((s >> 16) & 255) + 0.587f * ((s >> 8) & 255) + 0.114f * (s & 255)) / 255.0f; } G = HrDepth(p, Y); }
+    if (!G) { free(o); free(t); free(Y); return NULL; }
+    HrTabMake(t, c);
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) { int q = y * W + x, n = 0, cnt[HR_PARTS] = { 0 }, k; DWORD s = p->px[q]; float r[3] = { 0, 0, 0 };
+        if (!(s >> 24)) { o[q] = s; continue; }
+        for (j = -1; j <= 1; j++) for (i = -1; i <= 1; i++) if (x + i >= 0 && y + j >= 0 && x + i < W && y + j < H) { k = p->lab[q + j * W + i]; cnt[k < HR_PARTS ? k : 0]++; n++; }   /* (the parts blend over 3 x 3, as in HrPaint) */
+        for (k = 0; k < HR_PARTS; k++) if (cnt[k]) { float w = (float)cnt[k] / n; int f;
+            if (!k) { r[0] += w * ((s >> 16) & 255); r[1] += w * ((s >> 8) & 255); r[2] += w * (s & 255); continue; }
+            f = (int)(t->tone[k][(int)(Y[q] * 255 + 0.5f)] * G[q] * ((HR_TN - 1) / 2.0f) + 0.5f); if (f < 0) f = 0; if (f >= HR_TN) f = HR_TN - 1;
+            r[0] += w * t->out[k][0][f]; r[1] += w * t->out[k][1][f]; r[2] += w * t->out[k][2][f]; }
+        o[q] = (s & 0xff000000u) | ((DWORD)(r[0] + 0.5f) << 16) | ((DWORD)(r[1] + 0.5f) << 8) | (DWORD)(r[2] + 0.5f); }
+    free(t); free(Y); free(G); return o; }
 static DWORD *HrPaint(const HrPic *p, const unsigned *c)
 {   int W = 4 * p->w, H = 4 * p->h, x, y; DWORD *o = (DWORD *)malloc((size_t)W * H * 4);
+    {   static int old = -1; if (old < 0) { char e[4]; old = GetEnvironmentVariableA("RR_OLDRIDERPAINT", e, sizeof e) > 0 && e[0] == '1'; }
+        if (!old) { DWORD *d = HrPaintDeep(p, c); if (d) { free(o); return d; } } }
     if (!o) return NULL;
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) { DWORD s = p->px[y * W + x]; int i, j, n = 0, k0 = p->lab[y * W + x], same = 1; float r = 0, g = 0, b = 0, Y;
         if (!(s >> 24)) { o[y * W + x] = s; continue; }
@@ -967,14 +1023,30 @@ static int HrQuad(const RrGpuQuad *q)
         own = dspr >= 0;   /* (a pose's own picture, or the guard's / a long weapon's on its canvas; else an in-between) */
         if (on && !oldP && q->objKind == RRO_PLAYER && !(q->objFlags & RRQ_SHADOW) && HrRiding(spB) && p->foot > 0 && (own || (m && HrRiding(m->a)))
             && W3OrigAt(q->objDepth, &ocx, &ory, &osc) && osc > 0) {
-            static float mn[HR_SPR]; static int nm[HR_SPR]; float bx, by, tx2, ty2, b, dy;
+            /* (the mean is one for all the poses, each pose by a small offset of its own (ofs), learned from the step at each change of pose - a jump's own movement is no offset, kept: with a mean each, the riding pose's followed a hill and the swings' stayed at
+               the last one's - the bike jumped up to 23 units at each picture of a swing held on the Sierra's fork B (user 2027-01-02 "when i hold down attack the bike bounces around
+               alot").  RR_OLDPOSEMEAN=1 as before) */
+            static float mn[HR_SPR], ofs[HR_SPR], base, bp0, ease, fin0; static int nm[HR_SPR], sp0 = -1, oldM = -1; static unsigned long f0; float bx, by, tx2, ty2, b, dy, bn, fin;
+            if (oldM < 0) oldM = getenv("RR_OLDPOSEMEAN") != NULL;
             HrPoint(q, q->w, q->h, 0.5f, 1, &bx, &by);   /* (the game's own tile: its bottom is the tyre in every pose) */ HrPoint(&q2, p->w, p->h, p->tyx, p->tyy, &tx2, &ty2);
             b = (by - (float)ory) / (float)osc;   /* (units under the road line) */
             if (b > -20 && b < 70) { mn[spB] = nm[spB] ? mn[spB] + (b - mn[spB]) * (nm[spB] < 20 ? 1.0f / (nm[spB] + 1) : 0.05f) : b; if (nm[spB] < 1000) nm[spB]++; }
             dy = nm[spB] ? (float)-HR_FOOTREF + (b - mn[spB]) - (ty2 - (float)ory) / (float)osc : 0; if (dy > 30) dy = 30; if (dy < -30) dy = -30;
+            bn = b - mn[spB];
+            if (!oldM) {
+                int ch = sp0 >= 0 && spB != sp0;
+                if (sp0 < 0 || (unsigned long)g_gpuFrame - f0 > 30) { base = b - ofs[spB]; ch = 0; ease = 0; } else if (spB != sp0) { float d = b - ofs[spB] - bp0; if (d > -8 && d < 8) ofs[spB] += d * 0.3f; if (ofs[spB] > 12) ofs[spB] = 12; if (ofs[spB] < -12) ofs[spB] = -12; }   /* (a new race, or back on the bike: afresh) */
+                b -= ofs[spB]; bp0 = b;
+                if (b > -20 && b < 70) base += (b - base) * 0.05f;
+                bn = b - base; sp0 = spB; f0 = (unsigned long)g_gpuFrame;
+                dy = (float)-HR_FOOTREF + bn - b; if (dy > 30) dy = 30; if (dy < -30) dy = -30;   /* (held near the game's own place on a steep hill, as ever: from the tile's bottom, the same in every pose) */
+                dy += b;   /* (where the tyre stands) */
+                ease *= 0.85f; if (ch && dy - fin0 > -12 && dy - fin0 < 12) ease = fin0 - dy;   /* (the step left at a change of pose - a bump of the road on that very frame - eased in over some frames; a jump's bigger ones not) */
+                dy += ease; fin0 = dy; dy -= (ty2 - (float)ory) / (float)osc; }
+            fin = (ty2 - (float)ory) / (float)osc + dy;
             for (k = 0; k < 4; k++) q2.y[k] += dy * (float)osc;
             g_hrTyU = p->tyx; g_hrTyV = p->tyy;
-            { static int lg = -1; if (lg < 0) lg = getenv("RR_HRFOOTLOG") != NULL; if (lg) LOG("hrtyre spr %d%s at %.3f,%.3f under %.1f mean %.1f moved %+.1f", spB, own ? gs >= 0 ? " (guard)" : "" : " (in-between)", p->tyx, p->tyy, b, mn[spB], dy); }
+            { static int lg = -1; if (lg < 0) lg = getenv("RR_HRFOOTLOG") != NULL; if (lg) LOG("hrtyre spr %d%s at %.3f,%.3f under %.1f mean %.1f moved %+.1f stands %.2f", spB, own ? gs >= 0 ? " (guard)" : "" : " (in-between)", p->tyx, p->tyy, b, oldM ? mn[spB] : base, dy, fin); }
             { static int init = 0, left[HR_SPR]; static unsigned long lastf[HR_SPR];   /* (test switch RR_POSESHOT, as below) */
               if (!init) { const char *e = getenv("RR_POSESHOT"); init = 1; while (e && *e) { int v2 = atoi(e); if (v2 >= 0 && v2 < HR_SPR) left[v2] = 4; e = strchr(e, ','); if (e) e++; } }
               if (left[spB] > 0 && (lastf[spB] == 0 || (unsigned long)g_gpuFrame - lastf[spB] > 8)) { lastf[spB] = (unsigned long)g_gpuFrame; left[spB]--; g_hrReactShot = 1; } } }
